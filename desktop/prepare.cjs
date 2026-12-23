@@ -6,4 +6,7 @@ const assets=['index.html','app.js','core.js','style.css','LICENSE',...(id==='re
 for(const name of assets)fs.copyFileSync(path.join(root,id,name),path.join(out,name));
 fs.copyFileSync(path.join(__dirname,'main.cjs'),path.join(out,'main.cjs'));
 const pkg={name:'zephyr-'+id,version:'0.6.0',description:names[id]+' experimental desktop preview',author:'Zephyr Labs',license:'MIT',private:true,main:'main.cjs',scripts:{start:'electron .',dist:'electron-builder --win portable --x64 --publish never'},devDependencies:{electron:'45.8.2','electron-builder':'26.18.0'},build:{appId:'net.zephyrlabs.'+id,productName:names[id],files:['main.cjs',...assets],directories:{output:'dist'},win:{target:['portable'],signAndEditExecutable:false},artifactName:'Zephyr-'+id+'-${version}-${arch}.${ext}',npmRebuild:false}};
-fs.writeFileSync(path.join(out,'package.json'),JSON.stringify(pkg,null,2));console.log(out);
+fs.writeFileSync(path.join(out,'package.json'),JSON.stringify(pkg,null,2));
+const lockSrc=path.join(__dirname,'package-lock.json');
+if(fs.existsSync(lockSrc)){const lock=JSON.parse(fs.readFileSync(lockSrc,'utf8'));lock.name=pkg.name;lock.version=pkg.version;if(lock.packages&&lock.packages['']){lock.packages[''].name=pkg.name;lock.packages[''].version=pkg.version;}fs.writeFileSync(path.join(out,'package-lock.json'),JSON.stringify(lock,null,2));}
+console.log(out);

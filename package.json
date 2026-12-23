@@ -1,0 +1,21 @@
+{
+  "name": "zephyr-labs",
+  "version": "0.6.0",
+  "private": true,
+  "description": "Zephyr Labs offline-first creative and engineering tools (Foundry, Dimension, Reality, MotionScope).",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "audit:compliance": "node scripts/audit-compliance.cjs",
+    "test:core": "node reality/test.cjs && node reality/spatial.test.cjs && node foundry/test.cjs && node foundry/assembly.test.cjs && node foundry/enclosure.test.cjs && node foundry/layout.test.cjs && node dimension/test.cjs && npm test --prefix motionscope",
+    "test:browser": "node desktop/browser-check.cjs",
+    "test:offline-export": "node desktop/offline-export.test.cjs",
+    "test:motionscope-installed": "node motionscope/tests/installed.test.cjs",
+    "test": "npm run audit:compliance && npm run test:core"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}
