@@ -107,6 +107,19 @@
         "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
       ],
       "verifiedAt": "2026-12-23"
+    },
+    {
+      "id": "KB-0009",
+      "product": "foundry",
+      "taskId": "foundry-3",
+      "title": "Foundry Constructive Solid Geometry, Coordinate-Compressed Orthogonal Booleans, Worker Cancellation, and Volume Verification",
+      "path": "docs/intelligence/cards/KB-0009-foundry-csg-worker-and-volume-verification.md",
+      "sources": [
+        "https://doi.org/10.1145/97880.97892",
+        "https://doi.org/10.1145/3550454.3555447",
+        "https://www.geometrictools.com/Documentation/PolyhedralMassProperties.pdf"
+      ],
+      "verifiedAt": "2026-12-23"
     }
   ],
   "status": "Active compound intelligence index"

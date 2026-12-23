@@ -123,7 +123,14 @@
       "completedAt": "2026-12-23T22:47:20Z"
     }
   ],
-  "activePRs": [],
+  "activePRs": [
+    {
+      "round": 9,
+      "taskId": "foundry-3",
+      "product": "foundry",
+      "branch": "zephyr/round-009-foundry-csg"
+    }
+  ],
   "pendingExternalAudits": [],
   "defects": [
     {
