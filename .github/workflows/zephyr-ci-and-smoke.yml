@@ -16,7 +16,7 @@ jobs:
         with:
           node-version: '22'
       - run: node scripts/audit-compliance.cjs
-      - run: node reality/test.cjs && node reality/spatial.test.cjs && node foundry/test.cjs && node foundry/schema.test.cjs && node foundry/assembly.test.cjs && node foundry/enclosure.test.cjs && node foundry/layout.test.cjs && node dimension/test.cjs && node dimension/schema.test.cjs
+      - run: node reality/test.cjs && node reality/spatial.test.cjs && node reality/schema.test.cjs && node foundry/test.cjs && node foundry/schema.test.cjs && node foundry/assembly.test.cjs && node foundry/enclosure.test.cjs && node foundry/layout.test.cjs && node dimension/test.cjs && node dimension/schema.test.cjs
       - run: npm test --prefix motionscope
   browser:
     needs: core

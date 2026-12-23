@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "gravity": 0,
+  "bounce": 1,
+  "bodies": [
+    {
+      "id": "body-0",
+      "p": [-0.5, 0, -0.1],
+      "v": [1, 0, 0],
+      "m": 1,
+      "r": 0.6,
+      "fixed": false,
+      "color": "#75e4c1"
+    },
+    {
+      "id": "body-1",
+      "p": [0.5, 0, 0.1],
+      "v": [-1, 0, 0],
+      "m": 1,
+      "r": 0.6,
+      "fixed": false,
+      "color": "#c3a6ff"
+    }
+  ],
+  "springs": []
+}

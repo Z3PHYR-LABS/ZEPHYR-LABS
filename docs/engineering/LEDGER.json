@@ -23,14 +23,25 @@
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
       "completedAt": "2026-12-23T18:11:34Z"
+    },
+    {
+      "round": 3,
+      "taskId": "dimension-1",
+      "prNumber": 3,
+      "headSha": "22bca66b55997538f96855c82748e9fca9f45475",
+      "mergeCommit": "3503534",
+      "product": "dimension",
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "completedAt": "2026-12-23T18:21:52Z"
     }
   ],
   "activePRs": [
     {
-      "round": 3,
-      "taskId": "dimension-1",
-      "product": "dimension",
-      "branch": "zephyr/round-003-dimension-schema",
+      "round": 4,
+      "taskId": "reality-1",
+      "product": "reality",
+      "branch": "zephyr/round-004-reality-schema",
       "status": "pending_review"
     }
   ],
@@ -39,8 +50,8 @@
   "rotation": {
     "foundry": 1,
     "dimension": 1,
-    "reality": 0,
+    "reality": 1,
     "motionscope": 1
   },
-  "evidence": "Round 1 & 2 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified. Round 3 dimension-1 schema tests passing 12/12."
+  "evidence": "Round 1, 2 & 3 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified. Round 4 reality-1 schema tests passing 14/14."
 }

@@ -1,25 +1,394 @@
-const SpatialCore=(function spatialCore(){
- const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0),sub=(a,b)=>a.map((x,i)=>x-b[i]),mag=a=>Math.hypot(...a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
- const colors=["#75e4c1","#c3a6ff","#f5bc76","#75baff"];
- function body(i,p,v=[0,0,0],fixed=false,r=.42){return{id:"body-"+i,p:[...p],v:[...v],m:1,r,fixed,color:fixed?"#dfb36f":colors[i%4]}}
- function preset(name){
-  if(name==="pendulum")return{gravity:9.8,bounce:.75,bodies:[body(0,[0,3.5,0],[0,0,0],true,.22),body(1,[2,1.2,.8],[0,0,1.5],false,.45)],springs:[{a:0,b:1,length:3.1,k:180,damping:.08}]};
-  if(name==="chain"){const bs=[body(0,[-2.6,3.6,0],[0,0,0],true,.2)];for(let i=1;i<=5;i++)bs.push(body(i,[-2.6+i*.85,3.6-i*.78,i*.22],[0,0,i*.25],false,.26));return{gravity:9.8,bounce:.75,bodies:bs,springs:bs.slice(1).map((_,i)=>({a:i,b:i+1,length:1.18,k:220,damping:.15}))}}
-  if(name==="oscillator")return{gravity:0,bounce:1,bodies:[body(0,[-2,0,0],[0,0,0],true,.22),body(1,[1,0,0],[0,0,0],false,.45)],springs:[{a:0,b:1,length:2,k:12,damping:0}]};
-  return{gravity:9.8,bounce:.8,bodies:Array.from({length:8},(_,i)=>body(i,[(i%4-1.5)*1.35,1+Math.floor(i/4)*1.1,((i*3)%5-2)*.65],[Math.sin(i)*1.8,0,Math.cos(i)*1.8])),springs:[]}
- }
- function validate(s){const f=(x,a,b)=>typeof x==="number"&&Number.isFinite(x)&&x>=a&&x<=b,vec=(x,lim)=>Array.isArray(x)&&x.length===3&&x.every(v=>f(v,-lim,lim));
- if(!s||!f(s.gravity,0,20)||!f(s.bounce,0,1)||!Array.isArray(s.bodies)||s.bodies.length>32||!Array.isArray(s.springs??[])||(s.springs??[]).length>64)throw Error("Invalid experiment");
- const ids=new Set();for(let i=0;i<s.bodies.length;i++){const b=s.bodies[i];if(!b||!vec(b.p,100)||!vec(b.v,100)||!f(b.m,.05,100)||!f(b.r,.05,1)||!(b.fixed===undefined||typeof b.fixed==="boolean")||!/^#[0-9a-f]{6}$/i.test(b.color))throw Error("Invalid body "+i);const id=b.id??"body-"+i;if(typeof id!=="string"||id.length>64||ids.has(id))throw Error("Invalid body ID");ids.add(id)}
- for(const j of s.springs??[])if(!j||!Number.isInteger(j.a)||!Number.isInteger(j.b)||j.a<0||j.b<0||j.a>=s.bodies.length||j.b>=s.bodies.length||j.a===j.b||!f(j.length,.1,12)||!f(j.k,0,250)||!f(j.damping,0,10))throw Error("Invalid spring");
- return{gravity:s.gravity,bounce:s.bounce,bodies:s.bodies.map((b,i)=>({...b,id:b.id??"body-"+i,fixed:!!b.fixed,p:[...b.p],v:b.fixed?[0,0,0]:[...b.v]})),springs:(s.springs??[]).map(j=>({...j}))}}
- function step(s,dt=1/240){const bs=s.bodies,forces=bs.map(b=>[0,-s.gravity*b.m,0]);
- for(const j of s.springs??[]){const a=bs[j.a],b=bs[j.b],d=sub(b.p,a.p),l=mag(d);if(l<1e-9)continue;const n=d.map(x=>x/l),q=j.k*(l-j.length)+j.damping*dot(sub(b.v,a.v),n);for(let i=0;i<3;i++){forces[j.a][i]+=q*n[i];forces[j.b][i]-=q*n[i]}}
- bs.forEach((b,i)=>{if(b.fixed)return;for(let k=0;k<3;k++){b.v[k]+=forces[i][k]/b.m*dt;b.p[k]+=b.v[k]*dt}});
- for(let i=0;i<bs.length;i++)for(let j=i+1;j<bs.length;j++){const a=bs[i],b=bs[j],d=sub(b.p,a.p),l=mag(d),r=a.r+b.r;if(l>=r)continue;const n=l>1e-9?d.map(x=>x/l):[1,0,0],u=a.fixed?0:1/a.m,v=b.fixed?0:1/b.m;if(!u&&!v)continue;const q=dot(sub(b.v,a.v),n),imp=q<0?-(1+s.bounce)*q/(u+v):0;for(let k=0;k<3;k++){a.p[k]-=n[k]*(r-l)*u/(u+v);b.p[k]+=n[k]*(r-l)*v/(u+v);a.v[k]-=n[k]*imp*u;b.v[k]+=n[k]*imp*v}}
- for(const b of bs){if(b.fixed)continue;for(let k=0;k<3;k++){const lo=k===1?-2+b.r:-4+b.r,hi=k===1?5-b.r:4-b.r;if(b.p[k]<lo){b.p[k]=lo;if(b.v[k]<0)b.v[k]*=-s.bounce}if(b.p[k]>hi){b.p[k]=hi;if(b.v[k]>0)b.v[k]*=-s.bounce}}if(![...b.p,...b.v].every(Number.isFinite))throw Error("Numerical instability")}
- return s}
- function energy(s){let kinetic=0,gravity=0,elastic=0;for(const b of s.bodies){kinetic+=.5*b.m*dot(b.v,b.v);gravity+=b.m*s.gravity*(b.p[1]+2)}for(const j of s.springs??[])elastic+=.5*j.k*(mag(sub(s.bodies[j.a].p,s.bodies[j.b].p))-j.length)**2;return {kinetic,gravity,elastic,total:kinetic+gravity+elastic}}
- function linkPose(a,b){const d=sub(b,a),l=mag(d);return {length:l,pose:[...a.map((v,i)=>(v+b[i])/2),0,-Math.asin(clamp(d[2]/Math.max(l,1e-9),-1,1)),Math.atan2(d[1],d[0])]}}
- return{preset,validate,step,energy,linkPose,body}
-})();if(typeof module==="object")module.exports=SpatialCore;else globalThis.SpatialCore=SpatialCore;
+'use strict';
+
+const SpatialCore = (function spatialCore() {
+  const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+  const sub = (a, b) => a.map((x, i) => x - b[i]);
+  const mag = a => Math.hypot(...a);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const colors = ['#75e4c1', '#c3a6ff', '#f5bc76', '#75baff'];
+
+  const f = (x, a, b) => typeof x === 'number' && Number.isFinite(x) && x >= a && x <= b;
+  const vec = (x, lim) => Array.isArray(x) && x.length === 3 && x.every(v => f(v, -lim, lim));
+  const hex = x => typeof x === 'string' && /^#[0-9a-f]{6}$/i.test(x);
+
+  function safeClone(obj) {
+    if (obj === null || typeof obj !== 'object') return obj;
+    if (Array.isArray(obj)) return obj.map(safeClone);
+    const out = Object.create(null);
+    for (const key of Object.keys(obj)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+      out[key] = safeClone(obj[key]);
+    }
+    return Object.assign({}, out);
+  }
+
+  function body(i, p, v = [0, 0, 0], fixed = false, r = 0.42) {
+    const isFixed = !!fixed;
+    return {
+      id: 'body-' + i,
+      p: [...p],
+      v: isFixed ? [0, 0, 0] : [...v],
+      m: 1,
+      r,
+      fixed: isFixed,
+      color: isFixed ? '#dfb36f' : colors[i % 4]
+    };
+  }
+
+  function preset(name) {
+    if (name === 'pendulum') {
+      return {
+        schema: 1,
+        gravity: 9.8,
+        bounce: 0.75,
+        bodies: [
+          body(0, [0, 3.5, 0], [0, 0, 0], true, 0.22),
+          body(1, [2, 1.2, 0.8], [0, 0, 1.5], false, 0.45)
+        ],
+        springs: [{ a: 0, b: 1, length: 3.1, k: 180, damping: 0.08 }]
+      };
+    }
+    if (name === 'chain') {
+      const bs = [body(0, [-2.6, 3.6, 0], [0, 0, 0], true, 0.2)];
+      for (let i = 1; i <= 5; i++) {
+        bs.push(body(i, [-2.6 + i * 0.85, 3.6 - i * 0.78, i * 0.22], [0, 0, i * 0.25], false, 0.26));
+      }
+      return {
+        schema: 1,
+        gravity: 9.8,
+        bounce: 0.75,
+        bodies: bs,
+        springs: bs.slice(1).map((_, i) => ({ a: i, b: i + 1, length: 1.18, k: 220, damping: 0.15 }))
+      };
+    }
+    if (name === 'oscillator') {
+      return {
+        schema: 1,
+        gravity: 0,
+        bounce: 1,
+        bodies: [
+          body(0, [-2, 0, 0], [0, 0, 0], true, 0.22),
+          body(1, [1, 0, 0], [0, 0, 0], false, 0.45)
+        ],
+        springs: [{ a: 0, b: 1, length: 2, k: 12, damping: 0 }]
+      };
+    }
+    if (name === 'collision') {
+      return {
+        schema: 1,
+        gravity: 0,
+        bounce: 1,
+        bodies: [
+          body(0, [-0.5, 0, -0.1], [1, 0, 0], false, 0.6),
+          body(1, [0.5, 0, 0.1], [-1, 0, 0], false, 0.6)
+        ],
+        springs: []
+      };
+    }
+    return {
+      schema: 1,
+      gravity: 9.8,
+      bounce: 0.8,
+      bodies: Array.from({ length: 8 }, (_, i) =>
+        body(
+          i,
+          [(i % 4 - 1.5) * 1.35, 1 + Math.floor(i / 4) * 1.1, ((i * 3) % 5 - 2) * 0.65],
+          [Math.sin(i) * 1.8, 0, Math.cos(i) * 1.8]
+        )
+      ),
+      springs: []
+    };
+  }
+
+  function defaults(name = 'pendulum') {
+    return preset(name);
+  }
+
+  function migrate(s) {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return defaults();
+    const cloned = safeClone(s);
+    const base = defaults();
+
+    const rawSchema = cloned.schema;
+    if (rawSchema !== undefined && rawSchema !== null && rawSchema !== 0 && rawSchema !== 1) {
+      throw Error('Unsupported schema version ' + rawSchema);
+    }
+    const schema = 1;
+
+    const gravity = f(cloned.gravity, -50, 50) ? cloned.gravity : base.gravity;
+    const bounce = f(cloned.bounce, 0, 1) ? cloned.bounce : base.bounce;
+
+    const rawBodies = Array.isArray(cloned.bodies) && cloned.bodies.length > 0 ? cloned.bodies : base.bodies;
+    const bodyIdToIndex = new Map();
+    const bodies = [];
+    const usedIds = new Set();
+
+    for (let idx = 0; idx < Math.min(rawBodies.length, 32); idx++) {
+      const b = rawBodies[idx];
+      if (!b || typeof b !== 'object') continue;
+
+      let id = typeof b.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(b.id) ? b.id : 'body-' + idx;
+      if (usedIds.has(id)) {
+        id = 'body-' + idx + '-' + Math.random().toString(36).slice(2, 6);
+      }
+      usedIds.add(id);
+
+      const fixed = !!b.fixed;
+      const p = vec(b.p, 100) ? [...b.p] : [0, 0, 0];
+      const v = fixed ? [0, 0, 0] : (vec(b.v, 100) ? [...b.v] : [0, 0, 0]);
+      const m = f(b.m, 0.01, 100) ? b.m : 1.0;
+      const r = f(b.r, 0.02, 2.0) ? b.r : 0.42;
+      const color = hex(b.color) ? b.color : (fixed ? '#dfb36f' : colors[idx % 4]);
+
+      bodyIdToIndex.set(id, bodies.length);
+      if (b.id && typeof b.id === 'string') {
+        bodyIdToIndex.set(b.id, bodies.length);
+      }
+
+      bodies.push({ id, p, v, m, r, fixed, color });
+    }
+
+    if (bodies.length === 0) {
+      return defaults();
+    }
+
+    const rawSprings = Array.isArray(cloned.springs) ? cloned.springs : [];
+    const springs = [];
+
+    for (const j of rawSprings) {
+      if (!j || typeof j !== 'object') continue;
+      if (springs.length >= 64) break;
+
+      let a = j.a;
+      let b = j.b;
+
+      if (typeof a === 'string') {
+        if (!bodyIdToIndex.has(a)) throw Error('Invalid spring: dangling body ID ' + a);
+        a = bodyIdToIndex.get(a);
+      }
+      if (typeof b === 'string') {
+        if (!bodyIdToIndex.has(b)) throw Error('Invalid spring: dangling body ID ' + b);
+        b = bodyIdToIndex.get(b);
+      }
+
+      if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0 || a >= bodies.length || b >= bodies.length || a === b) {
+        continue;
+      }
+
+      const defaultLen = mag(sub(bodies[b].p, bodies[a].p)) || 1.0;
+      const length = f(j.length, 0.05, 20) ? j.length : Math.max(0.05, Math.min(20, defaultLen));
+      const k = f(j.k, 0, 500) ? j.k : 100;
+      const damping = f(j.damping, 0, 50) ? j.damping : 0.1;
+
+      springs.push({ a, b, length, k, damping });
+    }
+
+    return {
+      schema,
+      gravity,
+      bounce,
+      bodies,
+      springs
+    };
+  }
+
+  function normalize(s) {
+    return migrate(s);
+  }
+
+  function validate(s) {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) throw Error('Invalid experiment');
+
+    const rawSchema = s.schema;
+    if (rawSchema !== undefined) {
+      if (typeof rawSchema !== 'number' || !Number.isInteger(rawSchema) || rawSchema !== 1) {
+        throw Error('Invalid experiment: unsupported schema version ' + rawSchema);
+      }
+    }
+
+    if (!f(s.gravity, -50, 50) || !f(s.bounce, 0, 1) || !Array.isArray(s.bodies) || s.bodies.length < 1 || s.bodies.length > 32 || !Array.isArray(s.springs ?? []) || (s.springs ?? []).length > 64) {
+      throw Error('Invalid experiment');
+    }
+
+    const ids = new Set();
+    for (let i = 0; i < s.bodies.length; i++) {
+      const b = s.bodies[i];
+      if (!b || typeof b !== 'object') throw Error('Invalid body ' + i);
+      if (b.id === null || (b.id !== undefined && (typeof b.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(b.id)))) {
+        throw Error('Invalid body ID ' + b.id);
+      }
+      const id = b.id ?? ('body-' + i);
+      if (ids.has(id)) {
+        throw Error('Invalid body ID ' + id);
+      }
+      ids.add(id);
+
+      if (!vec(b.p, 100) || !vec(b.v, 100) || !f(b.m, 0.01, 100) || !f(b.r, 0.02, 2.0) || !(b.fixed === undefined || typeof b.fixed === 'boolean') || !hex(b.color)) {
+        throw Error('Invalid body ' + i);
+      }
+    }
+
+    for (const j of s.springs ?? []) {
+      if (!j || typeof j !== 'object' || !Number.isInteger(j.a) || !Number.isInteger(j.b) || j.a < 0 || j.b < 0 || j.a >= s.bodies.length || j.b >= s.bodies.length || j.a === j.b || !f(j.length, 0.05, 20) || !f(j.k, 0, 500) || !f(j.damping, 0, 50)) {
+        throw Error('Invalid spring');
+      }
+    }
+
+    return {
+      schema: 1,
+      gravity: s.gravity,
+      bounce: s.bounce,
+      bodies: s.bodies.map((b, i) => ({
+        id: b.id ?? 'body-' + i,
+        fixed: !!b.fixed,
+        p: [...b.p],
+        v: b.fixed ? [0, 0, 0] : [...b.v],
+        m: b.m,
+        r: b.r,
+        color: b.color
+      })),
+      springs: (s.springs ?? []).map(j => ({
+        a: j.a,
+        b: j.b,
+        length: j.length,
+        k: j.k,
+        damping: j.damping
+      }))
+    };
+  }
+
+  function step(s, dt = 1 / 240) {
+    if (typeof dt !== 'number' || !Number.isFinite(dt) || dt <= 0 || dt > 0.1) {
+      throw Error('Invalid dt: must be a positive finite number <= 0.1');
+    }
+
+    const bs = s.bodies;
+    for (const b of bs) {
+      if (![...b.p, ...b.v].every(Number.isFinite)) {
+        throw Error('Numerical instability');
+      }
+    }
+
+    const forces = bs.map(b => [0, -s.gravity * b.m, 0]);
+
+    for (const j of s.springs ?? []) {
+      const a = bs[j.a];
+      const b = bs[j.b];
+      const d = sub(b.p, a.p);
+      const l = mag(d);
+      if (l < 1e-9) continue;
+      const n = d.map(x => x / l);
+      const q = j.k * (l - j.length) + j.damping * dot(sub(b.v, a.v), n);
+      for (let i = 0; i < 3; i++) {
+        forces[j.a][i] += q * n[i];
+        forces[j.b][i] -= q * n[i];
+      }
+    }
+
+    bs.forEach((b, i) => {
+      if (b.fixed) {
+        b.v = [0, 0, 0];
+        return;
+      }
+      for (let k = 0; k < 3; k++) {
+        b.v[k] += forces[i][k] / b.m * dt;
+        b.p[k] += b.v[k] * dt;
+      }
+    });
+
+    for (let i = 0; i < bs.length; i++) {
+      for (let j = i + 1; j < bs.length; j++) {
+        const a = bs[i];
+        const b = bs[j];
+        const d = sub(b.p, a.p);
+        const l = mag(d);
+        const r = a.r + b.r;
+        if (l >= r) continue;
+        const n = l > 1e-9 ? d.map(x => x / l) : [1, 0, 0];
+        const u = a.fixed ? 0 : 1 / a.m;
+        const v = b.fixed ? 0 : 1 / b.m;
+        if (!u && !v) continue;
+        const q = dot(sub(b.v, a.v), n);
+        const imp = q < 0 ? -(1 + s.bounce) * q / (u + v) : 0;
+        for (let k = 0; k < 3; k++) {
+          a.p[k] -= n[k] * (r - l) * u / (u + v);
+          b.p[k] += n[k] * (r - l) * v / (u + v);
+          a.v[k] -= n[k] * imp * u;
+          b.v[k] += n[k] * imp * v;
+        }
+      }
+    }
+
+    for (const b of bs) {
+      if (b.fixed) {
+        b.v = [0, 0, 0];
+        continue;
+      }
+      for (let k = 0; k < 3; k++) {
+        const lo = k === 1 ? -2 + b.r : -4 + b.r;
+        const hi = k === 1 ? 5 - b.r : 4 - b.r;
+        if (b.p[k] < lo) {
+          b.p[k] = lo;
+          if (b.v[k] < 0) b.v[k] *= -s.bounce;
+        }
+        if (b.p[k] > hi) {
+          b.p[k] = hi;
+          if (b.v[k] > 0) b.v[k] *= -s.bounce;
+        }
+      }
+      if (![...b.p, ...b.v].every(Number.isFinite)) {
+        throw Error('Numerical instability');
+      }
+    }
+
+    return s;
+  }
+
+  function energy(s) {
+    let kinetic = 0;
+    let gravity = 0;
+    let elastic = 0;
+    for (const b of s.bodies) {
+      kinetic += 0.5 * b.m * dot(b.v, b.v);
+      gravity += b.m * s.gravity * (b.p[1] + 2);
+    }
+    for (const j of s.springs ?? []) {
+      elastic += 0.5 * j.k * (mag(sub(s.bodies[j.a].p, s.bodies[j.b].p)) - j.length) ** 2;
+    }
+    const total = kinetic + gravity + elastic;
+    if (![kinetic, gravity, elastic, total].every(Number.isFinite)) {
+      throw Error('Numerical instability in energy calculation');
+    }
+    return { kinetic, gravity, elastic, total };
+  }
+
+  function linkPose(a, b) {
+    const d = sub(b, a);
+    const l = mag(d);
+    return {
+      length: l,
+      pose: [
+        ...a.map((v, i) => (v + b[i]) / 2),
+        0,
+        -Math.asin(clamp(d[2] / Math.max(l, 1e-9), -1, 1)),
+        Math.atan2(d[1], d[0])
+      ]
+    };
+  }
+
+  return {
+    preset,
+    defaults,
+    safeClone,
+    migrate,
+    normalize,
+    validate,
+    step,
+    energy,
+    linkPose,
+    body
+  };
+})();
+
+if (typeof module === 'object') module.exports = SpatialCore;
+else globalThis.SpatialCore = SpatialCore;
