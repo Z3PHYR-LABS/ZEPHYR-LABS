@@ -20,7 +20,9 @@ import {
   compareVolume,
   auditManifold,
   CSGJobManager,
-  defaultYield
+  defaultYield,
+  serializeSolid,
+  resolveSolid
 } from './core/csg.js';
 
 export {
@@ -36,7 +38,9 @@ export {
   compareVolume,
   auditManifold,
   CSGJobManager,
-  defaultYield
+  defaultYield,
+  serializeSolid,
+  resolveSolid
 };
 
 /**
@@ -99,7 +103,13 @@ export function runCSGOperation(op, solidA, solidB, options = {}) {
         rejectPromise(err);
         try { worker.terminate(); } catch {}
       };
-      worker.postMessage({ jobId, op, solidA, solidB, options });
+      worker.postMessage({
+        jobId,
+        op,
+        solidA: serializeSolid(solidA),
+        solidB: serializeSolid(solidB),
+        options
+      });
       return { jobId, cancel, promise };
     } catch {}
   } else if (typeof process !== 'undefined' && process.versions && process.versions.node) {
@@ -126,7 +136,13 @@ export function runCSGOperation(op, solidA, solidB, options = {}) {
           rejectPromise(err);
           try { worker.terminate(); } catch {}
         });
-        worker.postMessage({ jobId, op, solidA, solidB, options });
+        worker.postMessage({
+          jobId,
+          op,
+          solidA: serializeSolid(solidA),
+          solidB: serializeSolid(solidB),
+          options
+        });
       } catch {
         runFallback();
       }

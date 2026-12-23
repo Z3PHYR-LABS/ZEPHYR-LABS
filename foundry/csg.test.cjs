@@ -118,7 +118,7 @@ console.log('--- Foundry CSG & Volume Verification Falsification Tests ---');
   assert.deepEqual(audit.bounds, [[0, 0, 0], [10, 10, 10]], 'Intersection bounds match overlap cube');
 }
 
-// 6. Polyhedral BSP Difference (Box minus Cylindrical Bore) Volume Parity
+// 6. Polyhedral BSP Difference (Box minus Cylindrical Bore) Volume Parity & Manifold Watertightness
 {
   const box = CSG.cube({ size: [30, 30, 20], center: [0, 0, 0] });
   const drill = CSG.cylinder({ radius: 5, height: 30, segments: 16, center: [0, 0, 0] });
@@ -134,6 +134,14 @@ console.log('--- Foundry CSG & Volume Verification Falsification Tests ---');
   const cmp = compareVolume(discVol, expectedVol, 0.005);
   assert.equal(cmp.pass, true, `BSP drilled box volume mismatch: discrete=${discVol}, expected=${expectedVol}`);
   assert.ok(Math.abs(discVol - expectedVol) / expectedVol < 0.001, 'BSP volume matches analytical bore within 0.1%');
+
+  const audit = auditManifold(tris);
+  assert.equal(audit.watertight, true, 'Drilled BSP box must be strictly watertight 2-manifold after stitching');
+
+  const stlBuffer = EnclosureMesh.stl(tris, 'bore');
+  const parsedSTL = EnclosureMesh.parseSTL(stlBuffer);
+  assert.equal(parsedSTL.watertight, true, 'Parsed STL of drilled bore must be watertight');
+  assert.ok(Math.abs(parsedSTL.volume - expectedVol) / expectedVol < 0.005, 'Parsed STL volume matches expected bore volume');
 }
 
 // 7. Falsification: Non-Finite Values Rejection
@@ -388,7 +396,54 @@ console.log('--- Foundry CSG & Volume Verification Falsification Tests ---');
     assert.deepEqual(result.triangles, [], 'Worker identical subtraction produces empty triangles array');
   }
 
-  console.log('Passed all 18 Foundry CSG falsification & volume verification checks.');
+  // 19. Empty operand propagation in chained BSP boolean operations
+  {
+    const cube = CSG.cube({ size: 2 });
+    const empty = cube.subtract(cube);
+
+    assert.equal(empty.polygons.length, 0, 'Subtracting identical cube produces 0 polygons');
+
+    const emptyIntersectCube = empty.intersect(cube);
+    assert.equal(emptyIntersectCube.polygons.length, 0, 'empty.intersect(cube) must remain empty');
+    assert.equal(meshVolume(emptyIntersectCube.toTriangles()), 0, 'empty.intersect(cube) volume is 0');
+
+    const cubeIntersectEmpty = cube.intersect(empty);
+    assert.equal(cubeIntersectEmpty.polygons.length, 0, 'cube.intersect(empty) must remain empty');
+    assert.equal(meshVolume(cubeIntersectEmpty.toTriangles()), 0, 'cube.intersect(empty) volume is 0');
+
+    const emptySubtractCube = empty.subtract(cube);
+    assert.equal(emptySubtractCube.polygons.length, 0, 'empty.subtract(cube) must remain empty');
+    assert.equal(meshVolume(emptySubtractCube.toTriangles()), 0, 'empty.subtract(cube) volume is 0');
+
+    const cubeSubtractEmpty = cube.subtract(empty);
+    assert.ok(Math.abs(meshVolume(cubeSubtractEmpty.toTriangles()) - 8) < 1e-6, 'cube.subtract(empty) preserves cube volume 8');
+
+    const emptyUnionCube = empty.union(cube);
+    assert.ok(Math.abs(meshVolume(emptyUnionCube.toTriangles()) - 8) < 1e-6, 'empty.union(cube) produces cube volume 8');
+
+    const cubeUnionEmpty = cube.union(empty);
+    assert.ok(Math.abs(meshVolume(cubeUnionEmpty.toTriangles()) - 8) < 1e-6, 'cube.union(empty) produces cube volume 8');
+  }
+
+  // 20. Real background worker round-trip with pre-composed solid instances
+  {
+    const solidA = CSG.cube({ size: 2 });
+    const solidB = CSG.cube({ size: 1 });
+
+    const task = await runCSGOperation('subtract', solidA, solidB);
+    const result = await task.promise;
+    assert.equal(result.audit.watertight, true, 'Worker subtraction of solid instances produces watertight mesh');
+    assert.ok(Math.abs(result.audit.volume - 7) < 1e-4, 'Worker subtraction of solid instances produces exact volume 7 mm^3');
+
+    const orthoA = OrthogonalCSG.box({ size: 2 });
+    const orthoB = OrthogonalCSG.box({ size: 1 });
+    const taskOrtho = await runCSGOperation('subtract', orthoA, orthoB);
+    const resultOrtho = await taskOrtho.promise;
+    assert.equal(resultOrtho.audit.watertight, true, 'Worker subtraction of OrthogonalCSG instances produces watertight mesh');
+    assert.ok(Math.abs(resultOrtho.audit.volume - 7) < 1e-4, 'Worker subtraction of OrthogonalCSG instances produces exact volume 7 mm^3');
+  }
+
+  console.log('Passed all 20 Foundry CSG falsification & volume verification checks.');
 })().catch(err => {
   console.error(err);
   process.exit(1);

@@ -469,6 +469,92 @@ class OrthogonalCSG {
   }
 }
 
+function stitchBSPPolygons(polygons, tol = 1e-4) {
+  if (!polygons || polygons.length === 0) return [];
+  const points = [];
+  const key = p => `${Math.round(p[0] * 1e4) / 1e4},${Math.round(p[1] * 1e4) / 1e4},${Math.round(p[2] * 1e4) / 1e4}`;
+  const pointMap = new Map();
+
+  for (const poly of polygons) {
+    for (const v of poly.vertices) {
+      const arr = [v.pos.x, v.pos.y, v.pos.z];
+      const k = key(arr);
+      if (!pointMap.has(k)) {
+        pointMap.set(k, arr);
+        points.push(arr);
+      }
+    }
+  }
+
+  function pointOnSegment(p, a, b) {
+    const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+    const lenSq = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    if (lenSq < tol * tol) return -1;
+    const t = (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / lenSq;
+    if (t <= tol || t >= 1 - tol) return -1;
+    const proj = [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]];
+    const distSq = (p[0] - proj[0]) ** 2 + (p[1] - proj[1]) ** 2 + (p[2] - proj[2]) ** 2;
+    if (distSq < tol * tol) return t;
+    return -1;
+  }
+
+  const allTris = [];
+  for (const poly of polygons) {
+    const verts = poly.vertices.map(v => [v.pos.x, v.pos.y, v.pos.z]);
+    const stitchedVerts = [];
+    const n = verts.length;
+    for (let i = 0; i < n; i++) {
+      const a = verts[i];
+      const b = verts[(i + 1) % n];
+      stitchedVerts.push(a);
+
+      const splits = [];
+      for (const p of points) {
+        const t = pointOnSegment(p, a, b);
+        if (t > 0) {
+          splits.push({ p, t });
+        }
+      }
+      splits.sort((x, y) => x.t - y.t);
+      for (const s of splits) {
+        stitchedVerts.push(s.p);
+      }
+    }
+
+    const cleanVerts = [];
+    for (let i = 0; i < stitchedVerts.length; i++) {
+      const cur = stitchedVerts[i];
+      const next = stitchedVerts[(i + 1) % stitchedVerts.length];
+      const dist = Math.hypot(cur[0] - next[0], cur[1] - next[1], cur[2] - next[2]);
+      if (dist > tol) {
+        cleanVerts.push(cur);
+      }
+    }
+
+    if (cleanVerts.length < 3) continue;
+
+    if (cleanVerts.length === verts.length && cleanVerts.length <= 4) {
+      for (let i = 1; i < cleanVerts.length - 1; i++) {
+        allTris.push([cleanVerts[0], cleanVerts[i], cleanVerts[i + 1]]);
+      }
+    } else {
+      let cx = 0, cy = 0, cz = 0;
+      for (const v of cleanVerts) {
+        cx += v[0]; cy += v[1]; cz += v[2];
+      }
+      const c = [cx / cleanVerts.length, cy / cleanVerts.length, cz / cleanVerts.length];
+      const m = cleanVerts.length;
+      for (let i = 0; i < m; i++) {
+        const p1 = cleanVerts[i];
+        const p2 = cleanVerts[(i + 1) % m];
+        allTris.push([c, p1, p2]);
+      }
+    }
+  }
+  return allTris;
+}
+
 class CSG {
   constructor() {
     this.polygons = [];
@@ -491,17 +577,12 @@ class CSG {
   }
 
   toTriangles() {
-    const tris = [];
-    for (const p of this.polygons) {
-      const sub = p.toTriangles();
-      for (const t of sub) {
-        tris.push(t);
-      }
-    }
-    return tris;
+    return stitchBSPPolygons(this.polygons);
   }
 
   union(other) {
+    if (this.polygons.length === 0) return other.clone();
+    if (other.polygons.length === 0) return this.clone();
     const a = new BSPNode(this.clone().polygons);
     const b = new BSPNode(other.clone().polygons);
     a.clipTo(b);
@@ -514,6 +595,8 @@ class CSG {
   }
 
   subtract(other) {
+    if (this.polygons.length === 0) return CSG.fromPolygons([]);
+    if (other.polygons.length === 0) return this.clone();
     const a = new BSPNode(this.clone().polygons);
     const b = new BSPNode(other.clone().polygons);
     a.invert();
@@ -528,6 +611,9 @@ class CSG {
   }
 
   intersect(other) {
+    if (this.polygons.length === 0 || other.polygons.length === 0) {
+      return CSG.fromPolygons([]);
+    }
     const a = new BSPNode(this.clone().polygons);
     const b = new BSPNode(other.clone().polygons);
     a.invert();
@@ -817,6 +903,56 @@ const defaultYield = () => new Promise(resolve => {
   else setTimeout(resolve, 0);
 });
 
+function serializeSolid(solid) {
+  if (!solid || typeof solid !== 'object') return solid;
+  if (solid instanceof OrthogonalCSG || Array.isArray(solid.boxes)) {
+    return {
+      type: 'orthogonal_serialized',
+      boxes: solid.boxes.map(b => ({ min: [...b.min], max: [...b.max] }))
+    };
+  }
+  if (solid instanceof CSG || Array.isArray(solid.polygons)) {
+    return {
+      type: 'csg_serialized',
+      polygons: solid.polygons.map(p => ({
+        vertices: p.vertices.map(v => (v.pos && typeof v.pos.toArray === 'function') ? v.pos.toArray() : (Array.isArray(v.pos) ? [...v.pos] : (v.pos ? [v.pos.x, v.pos.y, v.pos.z] : [v.x, v.y, v.z]))),
+        shared: p.shared
+      }))
+    };
+  }
+  return solid;
+}
+
+function resolveSolid(s) {
+  if (!s || typeof s !== 'object') {
+    throw new Error(`Invalid solid operand: ${s}`);
+  }
+  if (s instanceof OrthogonalCSG) return s;
+  if (s instanceof CSG) return s;
+  if (s.type === 'orthogonal_serialized' || Array.isArray(s.boxes)) {
+    return new OrthogonalCSG(s.boxes);
+  }
+  if (s.type === 'csg_serialized' || Array.isArray(s.polygons)) {
+    const polygons = s.polygons.map(p => {
+      const vertices = p.vertices.map(v => {
+        if (Array.isArray(v)) return new Vertex(v);
+        if (v && v.pos) {
+          const pt = Array.isArray(v.pos) ? v.pos : [v.pos.x, v.pos.y, v.pos.z];
+          return new Vertex(pt);
+        }
+        return new Vertex([v.x, v.y, v.z]);
+      });
+      return new Polygon(vertices, p.shared);
+    });
+    return CSG.fromPolygons(polygons);
+  }
+  if (s.type === 'orthogonal') return OrthogonalCSG.box(s);
+  if (s.type === 'cube' || s.type === 'box') return CSG.cube(s);
+  if (s.type === 'cylinder') return CSG.cylinder(s);
+  if (s.type === 'sphere') return CSG.sphere(s);
+  throw new Error(`Unknown solid type: ${s.type}`);
+}
+
 class CSGJobManager {
   constructor() {
     this.jobs = new Map();
@@ -889,26 +1025,14 @@ class CSGJobManager {
     let a;
     let b;
 
-    if (job.solidA instanceof OrthogonalCSG || job.solidA.type === 'orthogonal') {
-      a = job.solidA instanceof OrthogonalCSG ? job.solidA : OrthogonalCSG.box(job.solidA);
-    } else if (job.solidA instanceof CSG) a = job.solidA;
-    else if (job.solidA.type === 'cube' || job.solidA.type === 'box') a = CSG.cube(job.solidA);
-    else if (job.solidA.type === 'cylinder') a = CSG.cylinder(job.solidA);
-    else if (job.solidA.type === 'sphere') a = CSG.sphere(job.solidA);
-    else throw new Error(`Unknown solidA type: ${job.solidA.type}`);
+    a = resolveSolid(job.solidA);
 
     if (this.isCancelled(job.jobId)) {
       job.status = 'cancelled';
       throw new Error(`Job cancelled: ${job.jobId}`);
     }
 
-    if (job.solidB instanceof OrthogonalCSG || job.solidB.type === 'orthogonal') {
-      b = job.solidB instanceof OrthogonalCSG ? job.solidB : OrthogonalCSG.box(job.solidB);
-    } else if (job.solidB instanceof CSG) b = job.solidB;
-    else if (job.solidB.type === 'cube' || job.solidB.type === 'box') b = CSG.cube(job.solidB);
-    else if (job.solidB.type === 'cylinder') b = CSG.cylinder(job.solidB);
-    else if (job.solidB.type === 'sphere') b = CSG.sphere(job.solidB);
-    else throw new Error(`Unknown solidB type: ${job.solidB.type}`);
+    b = resolveSolid(job.solidB);
 
     if (this.isCancelled(job.jobId)) {
       job.status = 'cancelled';
@@ -986,13 +1110,7 @@ class CSGJobManager {
     let a;
     let b;
 
-    if (job.solidA instanceof OrthogonalCSG || job.solidA.type === 'orthogonal') {
-      a = job.solidA instanceof OrthogonalCSG ? job.solidA : OrthogonalCSG.box(job.solidA);
-    } else if (job.solidA instanceof CSG) a = job.solidA;
-    else if (job.solidA.type === 'cube' || job.solidA.type === 'box') a = CSG.cube(job.solidA);
-    else if (job.solidA.type === 'cylinder') a = CSG.cylinder(job.solidA);
-    else if (job.solidA.type === 'sphere') a = CSG.sphere(job.solidA);
-    else throw new Error(`Unknown solidA type: ${job.solidA.type}`);
+    a = resolveSolid(job.solidA);
 
     await yieldFn();
     if (this.isCancelled(job.jobId)) {
@@ -1000,13 +1118,7 @@ class CSGJobManager {
       throw new Error(`Job cancelled: ${job.jobId}`);
     }
 
-    if (job.solidB instanceof OrthogonalCSG || job.solidB.type === 'orthogonal') {
-      b = job.solidB instanceof OrthogonalCSG ? job.solidB : OrthogonalCSG.box(job.solidB);
-    } else if (job.solidB instanceof CSG) b = job.solidB;
-    else if (job.solidB.type === 'cube' || job.solidB.type === 'box') b = CSG.cube(job.solidB);
-    else if (job.solidB.type === 'cylinder') b = CSG.cylinder(job.solidB);
-    else if (job.solidB.type === 'sphere') b = CSG.sphere(job.solidB);
-    else throw new Error(`Unknown solidB type: ${job.solidB.type}`);
+    b = resolveSolid(job.solidB);
 
     await yieldFn();
     if (this.isCancelled(job.jobId)) {
@@ -1206,8 +1318,8 @@ function runCSGOperation(op, solidA, solidB, options = {}) {
     worker.postMessage({
       jobId,
       op,
-      solidA,
-      solidB,
+      solidA: serializeSolid(solidA),
+      solidB: serializeSolid(solidB),
       options
     });
   } catch (workerErr) {
