@@ -63,6 +63,12 @@ function isTrustedAuditorComment(item, x) {
   return false;
 }
 
+function isPinnedAuditor(item, x) {
+  if (!item || typeof item !== 'object') return false;
+  if (isTrustedOwner(item, x.ownerId)) return true;
+  return Number.isInteger(x.trustedAuditorId) && x.trustedAuditorId > 0 && extractUserId(item) === x.trustedAuditorId;
+}
+
 function isBlockingFindingSeverity(sev) {
   return BLOCKING_SEVERITIES.has(String(sev || '').toUpperCase());
 }
@@ -96,9 +102,6 @@ function gate(x) {
   let codexCodeReviewTs = NaN;
   let codexSecurityReviewForHead = null;
   let codexSecurityReviewTs = NaN;
-  let latestCleanReceiptTs = NaN;
-
-  const shortHead7 = x.headSha.slice(0, 7);
 
   for (const c of allComments) {
     if (!isTrustedBot(c, x.trustedBotId)) continue;
@@ -117,34 +120,33 @@ function gate(x) {
       if (!parsed || typeof parsed !== 'object') return false;
 
       if (parsed.code_review && parsed.code_review.commit_sha === x.headSha) {
-        if (
-          codexCodeReviewForHead === null ||
-          (Number.isFinite(ts) && (!Number.isFinite(codexCodeReviewTs) || ts >= codexCodeReviewTs))
-        ) {
+        if (codexCodeReviewForHead === null) {
           codexCodeReviewForHead = parsed.code_review;
           codexCodeReviewTs = ts;
+        } else {
+          if (!Number.isFinite(ts) || !Number.isFinite(codexCodeReviewTs)) return false;
+          if (ts > codexCodeReviewTs) {
+            codexCodeReviewForHead = parsed.code_review;
+            codexCodeReviewTs = ts;
+          } else if (ts === codexCodeReviewTs && JSON.stringify(parsed.code_review) !== JSON.stringify(codexCodeReviewForHead)) {
+            return false;
+          }
         }
       }
 
       if (parsed.security_review && parsed.security_review.commit_sha === x.headSha) {
-        if (
-          codexSecurityReviewForHead === null ||
-          (Number.isFinite(ts) && (!Number.isFinite(codexSecurityReviewTs) || ts >= codexSecurityReviewTs))
-        ) {
+        if (codexSecurityReviewForHead === null) {
           codexSecurityReviewForHead = parsed.security_review;
           codexSecurityReviewTs = ts;
+        } else {
+          if (!Number.isFinite(ts) || !Number.isFinite(codexSecurityReviewTs)) return false;
+          if (ts > codexSecurityReviewTs) {
+            codexSecurityReviewForHead = parsed.security_review;
+            codexSecurityReviewTs = ts;
+          } else if (ts === codexSecurityReviewTs && JSON.stringify(parsed.security_review) !== JSON.stringify(codexSecurityReviewForHead)) {
+            return false;
+          }
         }
-      }
-    }
-
-    // Check for clean codex-review-receipt:v1 on exact headSha
-    if (
-      body.includes('<!-- codex-review-receipt:v1 -->') &&
-      /Didn't find any major issues/i.test(body) &&
-      body.includes(shortHead7)
-    ) {
-      if (Number.isFinite(ts) && (!Number.isFinite(latestCleanReceiptTs) || ts > latestCleanReceiptTs)) {
-        latestCleanReceiptTs = ts;
       }
     }
   }
@@ -162,7 +164,7 @@ function gate(x) {
     if (typeof codexSecurityReviewForHead.has_unresolved_findings !== 'boolean') return false;
   }
 
-  // 3. Codex Usage-Limit Exhaustion Check (Fail Closed unless strictly newer clean completion on headSha)
+  // 3. Codex Usage-Limit Exhaustion Check (Fail Closed unless strictly newer clean completion metadata on headSha)
   let hasUsageLimitHit = false;
   let latestLimitTs = -Infinity;
   for (const c of allComments) {
@@ -187,12 +189,7 @@ function gate(x) {
       codexCodeReviewForHead.has_any_findings === false
     ) ? codexCodeReviewTs : NaN;
 
-    const cleanCompletionTs = Math.max(
-      Number.isFinite(cleanStateTs) ? cleanStateTs : -Infinity,
-      Number.isFinite(latestCleanReceiptTs) ? latestCleanReceiptTs : -Infinity
-    );
-
-    if (!Number.isFinite(latestLimitTs) || !Number.isFinite(cleanCompletionTs) || cleanCompletionTs <= latestLimitTs) {
+    if (!Number.isFinite(latestLimitTs) || !Number.isFinite(cleanStateTs) || cleanStateTs <= latestLimitTs) {
       return false;
     }
   }
@@ -231,7 +228,9 @@ function gate(x) {
         return false;
       }
       if (v.verdict === 'VERIFIED' && v.reviewerIdentity === 'chatgpt-principal-auditor') {
-        exactHeadAnyVerified.push({ v, ts });
+        if (isPinnedAuditor(c, x)) {
+          exactHeadAnyVerified.push({ v, ts });
+        }
         if (isTrustedOwner(c, x.ownerId)) {
           exactHeadOwnerVerified.push({ v, ts });
         }
@@ -268,12 +267,14 @@ function gate(x) {
     return false;
   }
 
-  // 5. Authenticated trusted-bot reviews[] and inline reviewComments[] checks (BEFORE any fallback)
+  // 5. Authenticated trusted-bot & trusted-human reviews[] and inline reviewComments[] checks (BEFORE any fallback)
   let botReviewObjClean = false;
   for (const r of allReviews) {
-    if (!isTrustedBot(r, x.trustedBotId)) continue;
-    const commitSha = r.commitSha || r.commit?.oid || r.commit_id;
-    if (commitSha !== x.headSha) continue;
+    const fromBot = isTrustedBot(r, x.trustedBotId);
+    const fromHuman = isTrustedAuditorComment(r, x);
+    if (!fromBot && !fromHuman) continue;
+    const commitSha = r.commitSha || r.commit?.oid || r.commit_id || null;
+    if (commitSha !== null && commitSha !== x.headSha) continue;
 
     if (
       r.state === 'CHANGES_REQUESTED' ||
@@ -284,30 +285,51 @@ function gate(x) {
       return false;
     }
 
-    if (r.completed === true && r.unresolvedMajorCount === 0) {
+    if (fromBot && commitSha === x.headSha && r.completed === true && r.unresolvedMajorCount === 0) {
       botReviewObjClean = true;
     }
   }
 
   for (const rc of allInlineComments) {
-    if (!isTrustedBot(rc, x.trustedBotId)) continue;
+    const fromTrustedBot = isTrustedBot(rc, x.trustedBotId);
+    const fromTrustedHuman = isTrustedAuditorComment(rc, x);
+    if (!fromTrustedBot && !fromTrustedHuman) continue;
     if (!isBlockingInlineBody(rc.body)) continue;
     if (rc.isResolved === true) continue;
 
     const origCommit = rc.original_commit_id || rc.originalCommit?.oid || rc.commit_id || rc.commitSha || null;
     if (!origCommit || origCommit === x.headSha) {
-      return false; // Exact-head or unattributed P0/P1 inline finding always fails closed
+      return false; // Exact-head or unattributed P0/P1 inline finding from bot or trusted human always fails closed
     }
 
-    // Prior-commit unresolved thread remains blocking unless exact-head Codex metadata explicitly cleared all findings
-    const clearedByHeadCodex = (
-      codexCodeReviewForHead !== null &&
-      codexCodeReviewForHead.status === 'completed' &&
-      codexCodeReviewForHead.has_unresolved_findings === false &&
-      codexCodeReviewForHead.has_any_findings === false
-    );
-    if (!clearedByHeadCodex) {
+    // Prior-commit unresolved finding: chronology MUST be established (fail closed on missing timestamp)
+    const rcTs = extractTimestamp(rc);
+    if (!Number.isFinite(rcTs)) {
       return false;
+    }
+
+    if (fromTrustedBot) {
+      // Require strictly newer clean exact-head Codex metadata to clear prior-commit bot finding
+      const clearedByNewerCodex = (
+        codexCodeReviewForHead !== null &&
+        codexCodeReviewForHead.status === 'completed' &&
+        codexCodeReviewForHead.has_unresolved_findings === false &&
+        codexCodeReviewForHead.has_any_findings === false &&
+        Number.isFinite(codexCodeReviewTs) &&
+        codexCodeReviewTs > rcTs
+      );
+      if (!clearedByNewerCodex) {
+        return false;
+      }
+    } else {
+      // Trusted human/auditor prior-commit P0/P1 finding cannot be silently overridden by Codex bot metadata;
+      // requires thread resolution (isResolved === true) or strictly newer exact-head VERIFIED verdict from pinned auditor/owner.
+      const clearedByNewerAuditorVerdict = exactHeadAnyVerified.some(
+        entry => Number.isFinite(entry.ts) && entry.ts > rcTs
+      );
+      if (!clearedByNewerAuditorVerdict) {
+        return false;
+      }
     }
   }
 

@@ -439,6 +439,8 @@ check('PR #2/#4/#8 shape: prior-commit P1 cleared by exact-head clean Codex meta
         user: trustedBotUser(),
         original_commit_id: PRIOR_PR8,
         commit_id: PRIOR_PR8,
+        created_at: '2026-12-23T21:07:54Z',
+        updated_at: '2026-12-23T21:07:54Z',
         body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Preserve recorded layout-shift precision during migration**'
       }
     ]
@@ -504,6 +506,293 @@ check('Owner attestation with mismatched ownerId rejected', () => {
         user: { login: 'Z3PHYR-LABS', id: 111111, type: 'User' },
         author_association: 'OWNER',
         body: `<!-- ZEPHYR_AI_VERDICT_V3 -->\n\`\`\`json\n{"verdict":"VERIFIED","reviewerIdentity":"chatgpt-principal-auditor","reviewedHeadSha":"${HEAD_PR6}","prNumber":9,"findings":[]}\n\`\`\``
+      }
+    ],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+// 16. Codex PR #9 Cycle-1 P1 #1 (5039373671): Paired-author exact-head inline P1 checks
+check('PR #9 cycle-1 P1 #1: unresolved exact-head inline P1 from OWNER blocked despite clean Codex metadata', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR6, {}, '2026-12-23T21:00:00Z')],
+    reviews: [],
+    reviewComments: [
+      {
+        user: ownerUser(),
+        author_association: 'OWNER',
+        original_commit_id: HEAD_PR6,
+        commit_id: HEAD_PR6,
+        created_at: '2026-12-23T21:05:00Z',
+        body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Owner-reported blocker**'
+      }
+    ]
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('PR #9 cycle-1 P1 #1: identical payload authored by trusted bot blocked', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR6, {}, '2026-12-23T21:00:00Z')],
+    reviews: [],
+    reviewComments: [
+      {
+        user: trustedBotUser(),
+        author_association: 'NONE',
+        original_commit_id: HEAD_PR6,
+        commit_id: HEAD_PR6,
+        created_at: '2026-12-23T21:05:00Z',
+        body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Bot-reported blocker**'
+      }
+    ]
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('PR #9 cycle-1 P1 #1: unresolved exact-head inline P1 from COLLABORATOR blocked', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    trustedAuditorId: 777777,
+    comments: [botStateComment(HEAD_PR6, {}, '2026-12-23T21:00:00Z')],
+    reviews: [],
+    reviewComments: [
+      {
+        user: { login: 'principal-auditor', id: 777777, type: 'User' },
+        author_association: 'COLLABORATOR',
+        original_commit_id: HEAD_PR6,
+        commit_id: HEAD_PR6,
+        created_at: '2026-12-23T21:05:00Z',
+        body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Auditor-reported blocker**'
+      }
+    ]
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('PR #9 cycle-1 P1 #1: resolved exact-head inline P1 from OWNER accepted', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR6, {}, '2026-12-23T21:00:00Z')],
+    reviews: [],
+    reviewComments: [
+      {
+        user: ownerUser(),
+        author_association: 'OWNER',
+        original_commit_id: HEAD_PR6,
+        commit_id: HEAD_PR6,
+        isResolved: true,
+        created_at: '2026-12-23T21:05:00Z',
+        body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Resolved blocker**'
+      }
+    ]
+  };
+  assert.equal(gate(payload), true);
+});
+
+// 17. Codex PR #9 Cycle-1 P1 #2 (5039373680): Prior-commit inline P1 strict timestamp ordering
+check('PR #9 cycle-1 P1 #2: clean Codex summary (20:00Z) cannot clear newer prior-commit bot P1 (21:00Z)', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 8,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-23T20:00:00Z')],
+    reviews: [],
+    reviewComments: [
+      {
+        user: trustedBotUser(),
+        original_commit_id: PRIOR_PR8,
+        commit_id: PRIOR_PR8,
+        created_at: '2026-12-23T21:00:00Z',
+        updated_at: '2026-12-23T21:00:00Z',
+        body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Concurrent newer finding**'
+      }
+    ]
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('PR #9 cycle-1 P1 #2: prior-commit bot P1 lacking timestamp fails closed', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 8,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-23T20:00:00Z')],
+    reviews: [],
+    reviewComments: [
+      {
+        user: trustedBotUser(),
+        original_commit_id: PRIOR_PR8,
+        commit_id: PRIOR_PR8,
+        body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Missing timestamp finding**'
+      }
+    ]
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('PR #9 cycle-1 P1 #2: clean Codex metadata lacking timestamp cannot clear prior-commit bot P1', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 8,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [
+      {
+        user: trustedBotUser(),
+        body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD_PR8}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`
+      }
+    ],
+    reviews: [],
+    reviewComments: [
+      {
+        user: trustedBotUser(),
+        original_commit_id: PRIOR_PR8,
+        commit_id: PRIOR_PR8,
+        created_at: '2026-12-23T19:00:00Z',
+        body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Prior finding**'
+      }
+    ]
+  };
+  assert.equal(gate(payload), false);
+});
+
+// 18. Trusted human prior-commit inline P1 requires resolution or newer pinned VERIFIED verdict
+check('Prior-commit OWNER inline P1 cannot be cleared by Codex metadata alone', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-23T21:00:00Z')],
+    reviews: [],
+    reviewComments: [
+      {
+        user: ownerUser(),
+        author_association: 'OWNER',
+        original_commit_id: PRIOR_PR8,
+        commit_id: PRIOR_PR8,
+        created_at: '2026-12-23T20:00:00Z',
+        body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Owner prior-commit finding**'
+      }
+    ]
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('Prior-commit OWNER inline P1 cleared by strictly newer exact-head OWNER VERIFIED verdict', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [
+      botStateComment(HEAD_PR8, {}, '2026-12-23T21:00:00Z'),
+      {
+        user: ownerUser(),
+        author_association: 'OWNER',
+        created_at: '2026-12-23T21:30:00Z',
+        body: `<!-- ZEPHYR_AI_VERDICT_V3 -->\n\`\`\`json\n{"verdict":"VERIFIED","reviewerIdentity":"chatgpt-principal-auditor","reviewedHeadSha":"${HEAD_PR8}","prNumber":9,"findings":[]}\n\`\`\``
+      }
+    ],
+    reviews: [],
+    reviewComments: [
+      {
+        user: ownerUser(),
+        author_association: 'OWNER',
+        original_commit_id: PRIOR_PR8,
+        commit_id: PRIOR_PR8,
+        created_at: '2026-12-23T20:00:00Z',
+        body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Owner prior-commit finding**'
+      }
+    ]
+  };
+  assert.equal(gate(payload), true);
+});
+
+// 19. Trusted human CHANGES_REQUESTED review blocks clean Codex metadata
+check('Trusted OWNER CHANGES_REQUESTED review on headSha blocks clean Codex metadata', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-23T21:00:00Z')],
+    reviews: [
+      {
+        user: ownerUser(),
+        author_association: 'OWNER',
+        commit_id: HEAD_PR8,
+        state: 'CHANGES_REQUESTED'
+      }
+    ],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+// 20. Contradictory same-timestamp Codex state comments and prose receipt usage-limit bypass
+check('Contradictory same-timestamp exact-head Codex state comments fail closed', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [
+      botStateComment(HEAD_PR8, { has_any_findings: false, has_unresolved_findings: false }, '2026-12-23T21:00:00Z'),
+      botStateComment(HEAD_PR8, { has_any_findings: true, has_unresolved_findings: true }, '2026-12-23T21:00:00Z')
+    ],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('Prose codex-review-receipt:v1 comment cannot override Codex usage limit', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [
+      {
+        user: trustedBotUser(),
+        created_at: '2026-12-23T20:00:00Z',
+        body: 'You have reached your Codex usage limits for code reviews.'
+      },
+      {
+        user: trustedBotUser(),
+        created_at: '2026-12-23T21:00:00Z',
+        body: `<!-- codex-review-receipt:v1 -->\nCodex Review: Didn't find any major issues.\n**Reviewed commit:** \`${HEAD_PR8.slice(0, 10)}\``
       }
     ],
     reviews: [],
