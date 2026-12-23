@@ -77,7 +77,7 @@
         "Independent raw STL parser rejects flipped and degenerate triangles",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "dimension-2",

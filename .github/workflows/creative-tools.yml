@@ -33,6 +33,7 @@ jobs:
       - run: node foundry/schema.test.cjs
       - run: node foundry/assembly.test.cjs
       - run: node foundry/enclosure.test.cjs
+      - run: node foundry/mesh.test.cjs
       - run: node foundry/layout.test.cjs
       - run: node dimension/test.cjs
       - run: node dimension/schema.test.cjs

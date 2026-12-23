@@ -33,5 +33,184 @@ const EnclosureMesh=(function makeEnclosure(){
  return {watertight:[...edges.values()].every(([count,dir])=>count===2&&dir===0)&&volume>0,volume,area,bounds,triangles:tris.length};}
  function stl(tris,name="ZephyrFoundry"){const out=new ArrayBuffer(84+50*tris.length),v=new DataView(out),bytes=new Uint8Array(out);for(let i=0;i<Math.min(name.length,80);i++)bytes[i]=name.charCodeAt(i)&127;v.setUint32(80,tris.length,true);let offset=84;for(const [a,b,c] of tris){let n=cross(sub(b,a),sub(c,a));const len=Math.hypot(...n);n=n.map(x=>x/len);for(const x of [...n,...a,...b,...c]){v.setFloat32(offset,x,true);offset+=4}v.setUint16(offset,0,true);offset+=2;}return out;}
  function scad(model){const {d,base,lid}=model;const block=([p,s])=>"  translate("+JSON.stringify(p)+") cube("+JSON.stringify(s)+");";return "// Zephyr Foundry enclosure, millimeters. Verify connector and board fit before printing.\nw="+d.w+"; l="+d.l+"; h="+d.h+";\nmodule base(){union(){\n"+base.boxes.map(block).join("\n")+"\n}}\nmodule lid(){union(){\n"+lid.boxes.map(block).join("\n")+"\n}}\nbase(); translate([w+8,0,0]) lid();\n";}
- return {settings,dimensions,build,audit,stl,scad};
+  function parseSTL(input) {
+    let tris = [];
+    if (typeof input === 'string') {
+      tris = parseAsciiSTL(input);
+    } else {
+      let buf;
+      if (input instanceof ArrayBuffer) {
+        buf = input;
+      } else if (ArrayBuffer.isView(input)) {
+        buf = input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength);
+      } else {
+        throw Error('Invalid STL input: expected ArrayBuffer, Uint8Array, Buffer, or string');
+      }
+
+      if (buf.byteLength < 84) {
+        const text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+        if (/^\s*solid\b/i.test(text) && /\bvertex\b/i.test(text)) {
+          tris = parseAsciiSTL(text);
+        } else {
+          throw Error('Invalid STL buffer: length must be at least 84 bytes (received ' + buf.byteLength + ')');
+        }
+      } else {
+        const view = new DataView(buf);
+        const count = view.getUint32(80, true);
+        const expectedBytes = 84 + 50 * count;
+
+        if (buf.byteLength === expectedBytes) {
+          let offset = 84;
+          for (let i = 0; i < count; i++) {
+            const floats = [];
+            for (let f = 0; f < 12; f++) {
+              const val = view.getFloat32(offset, true);
+              if (!Number.isFinite(val)) {
+                throw Error('Non-finite coordinate in STL facet ' + i + ' at float index ' + f);
+              }
+              floats.push(val);
+              offset += 4;
+            }
+            offset += 2;
+            const v0 = [floats[3], floats[4], floats[5]];
+            const v1 = [floats[6], floats[7], floats[8]];
+            const v2 = [floats[9], floats[10], floats[11]];
+            tris.push([v0, v1, v2]);
+          }
+        } else {
+          const text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+          if (/^\s*solid\b/i.test(text) && /\bvertex\b/i.test(text)) {
+            tris = parseAsciiSTL(text);
+          } else {
+            throw Error('Invalid binary STL: buffer size ' + buf.byteLength + ' does not match facet count ' + count + ' (expected ' + expectedBytes + ' bytes)');
+          }
+        }
+      }
+    }
+
+    return auditTopology(tris);
+  }
+
+  function parseAsciiSTL(text) {
+    if (!/^\s*solid\b/i.test(text)) {
+      throw Error('Invalid ASCII STL: must begin with solid header');
+    }
+    const tris = [];
+    const facetRegex = /facet\s+normal\s+([^\n]+)[\s\S]*?outer\s+loop([\s\S]*?)endloop[\s\S]*?endfacet/gi;
+    let match;
+    let foundFacets = 0;
+    while ((match = facetRegex.exec(text)) !== null) {
+      foundFacets++;
+      const loopText = match[2];
+      const vertexMatches = [...loopText.matchAll(/vertex\s+([^\n\r]+)/gi)];
+      if (vertexMatches.length !== 3) {
+        throw Error('Invalid ASCII STL: facet must contain exactly 3 vertices');
+      }
+      const tri = [];
+      for (const vm of vertexMatches) {
+        const parts = vm[1].trim().split(/\s+/).map(Number);
+        if (parts.length !== 3 || !parts.every(Number.isFinite)) {
+          throw Error('Invalid ASCII STL: non-finite vertex coordinate');
+        }
+        tri.push(parts);
+      }
+      tris.push(tri);
+    }
+    if (foundFacets === 0 || !/\bendsolid\b/i.test(text)) {
+      throw Error('Invalid ASCII STL: missing endsolid or no valid facets found');
+    }
+    return tris;
+  }
+
+  function auditTopology(tris) {
+    const eps = 1e-5;
+    const qKey = p => `${Math.round(p[0] / eps)},${Math.round(p[1] / eps)},${Math.round(p[2] / eps)}`;
+    const edges = new Map();
+    let volume = 0;
+    let area = 0;
+    const bounds = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+    const uniqueVertices = new Set();
+    let degenerateFaces = 0;
+
+    for (let i = 0; i < tris.length; i++) {
+      const [a, b, c] = tris[i];
+      for (const p of [a, b, c]) {
+        for (let k = 0; k < 3; k++) {
+          bounds[0][k] = Math.min(bounds[0][k], p[k]);
+          bounds[1][k] = Math.max(bounds[1][k], p[k]);
+        }
+        uniqueVertices.add(qKey(p));
+      }
+
+      const ab = sub(b, a);
+      const ac = sub(c, a);
+      const n = cross(ab, ac);
+      const len = Math.hypot(...n);
+      const ka = qKey(a);
+      const kb = qKey(b);
+      const kc = qKey(c);
+
+      if (len <= 1e-9 || ka === kb || kb === kc || kc === ka) {
+        degenerateFaces++;
+        throw Error('Degenerate triangle detected in STL facet ' + i);
+      }
+
+      area += len / 2;
+      volume += dot(a, cross(b, c)) / 6;
+
+      const faceEdges = [[ka, kb], [kb, kc], [kc, ka]];
+      for (const [u, v] of faceEdges) {
+        const edgeKey = u < v ? u + '|' + v : v + '|' + u;
+        const dir = u < v ? 1 : -1;
+        const rec = edges.get(edgeKey) || { count: 0, dir: 0 };
+        rec.count++;
+        rec.dir += dir;
+        edges.set(edgeKey, rec);
+      }
+    }
+
+    let openEdges = 0;
+    let nonManifoldEdges = 0;
+    let flippedEdges = 0;
+
+    for (const rec of edges.values()) {
+      if (rec.count === 1) {
+        openEdges++;
+      } else if (rec.count > 2) {
+        nonManifoldEdges++;
+      } else if (rec.count === 2) {
+        if (rec.dir !== 0) {
+          flippedEdges++;
+        }
+      }
+    }
+
+    if (nonManifoldEdges > 0) {
+      throw Error('Non-manifold edge detected: edge shared by more than 2 faces (' + nonManifoldEdges + ' non-manifold edges)');
+    }
+    if (flippedEdges > 0) {
+      throw Error('Inconsistent triangle winding / flipped face detected: ' + flippedEdges + ' edges have matching orientation');
+    }
+    if (openEdges > 0) {
+      throw Error('Open boundary edges detected: mesh is not watertight (' + openEdges + ' open edges)');
+    }
+    if (volume <= 0) {
+      throw Error('Inverted mesh: signed volume is negative or zero (' + volume + ')');
+    }
+
+    return {
+      watertight: openEdges === 0 && nonManifoldEdges === 0 && flippedEdges === 0 && volume > 0,
+      volume,
+      area,
+      bounds,
+      triangles: tris.length,
+      vertices: uniqueVertices.size,
+      openEdges,
+      nonManifoldEdges,
+      flippedEdges,
+      degenerateFaces
+    };
+  }
+
+ return {settings,dimensions,build,audit,stl,scad,parseSTL,auditTopology};
 })();if(typeof module==="object")module.exports=EnclosureMesh;else globalThis.EnclosureMesh=EnclosureMesh;

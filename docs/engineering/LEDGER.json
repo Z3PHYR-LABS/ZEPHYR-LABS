@@ -33,25 +33,34 @@
       "product": "dimension",
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
-      "completedAt": "2026-12-23T18:21:52Z"
+    {
+      "round": 4,
+      "taskId": "reality-1",
+      "prNumber": 4,
+      "headSha": "62555c937e2ccb05e07fbbebd750d62605bc7802",
+      "mergeCommit": "028762a",
+      "product": "reality",
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "completedAt": "2026-12-23T19:09:46Z"
     }
   ],
   "activePRs": [
     {
-      "round": 4,
-      "taskId": "reality-1",
-      "product": "reality",
-      "branch": "zephyr/round-004-reality-schema",
-      "status": "pending_review"
+      "round": 5,
+      "taskId": "foundry-2",
+      "product": "foundry",
+      "branch": "zephyr/round-005-foundry-mesh",
+      "status": "in_progress"
     }
   ],
   "pendingExternalAudits": [],
   "defects": [],
   "rotation": {
-    "foundry": 1,
+    "foundry": 2,
     "dimension": 1,
     "reality": 1,
     "motionscope": 1
   },
-  "evidence": "Round 1, 2 & 3 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified. Round 4 reality-1 schema tests passing 15/15."
+  "evidence": "Round 1, 2, 3 & 4 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified, Reality spatial schema migration/finite-state guards/dissipative quasi-implicit damping verified. Round 5 foundry-2 raw STL topology parser in progress."
 }
