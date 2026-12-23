@@ -56,17 +56,20 @@
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
       "completedAt": "2026-12-23T19:21:40Z"
-    }
-  ],
-  "activePRs": [
+    },
     {
       "round": 6,
       "taskId": "dimension-2",
+      "prNumber": 6,
+      "headSha": "8b9abdca0b05b648e5022741667c7148410c123d",
+      "mergeCommit": "0e25711",
       "product": "dimension",
-      "branch": "zephyr/round-006-dimension-renderer",
-      "status": "in_progress"
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "completedAt": "2026-12-23T19:42:08Z"
     }
   ],
+  "activePRs": [],
   "pendingExternalAudits": [],
   "defects": [],
   "rotation": {
@@ -75,5 +78,5 @@
     "reality": 1,
     "motionscope": 1
   },
-  "evidence": "Round 1, 2, 3, 4 & 5 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified, Reality spatial schema migration/finite-state guards/dissipative quasi-implicit damping verified, Foundry raw STL topology parser and directed half-edge winding verification verified. Round 6 dimension-2 Three.js renderer adapter and offline pixel comparison in progress."
+  "evidence": "Round 1, 2, 3, 4, 5 & 6 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified, Reality spatial schema migration/finite-state guards/dissipative quasi-implicit damping verified, Foundry raw STL topology parser and directed half-edge winding verification verified, Dimension modular Three.js renderer adapter, PBR mapping, 18/18 falsification tests, and offline pixel diffing verified."
 }
