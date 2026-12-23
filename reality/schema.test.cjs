@@ -489,4 +489,38 @@ console.log('--- Reality Spatial Schema & Falsification Tests ---');
   }
 }
 
-console.log('Passed 15 Reality spatial schema falsification checks.');
+// 16. Cumulative multi-link damping stability and monotonic dissipation (P1 multi-link regression)
+{
+  const bs = [
+    { id: "moving", p: [0, 0, 0], v: [1, 0, 0], m: 0.01, r: 0.2, fixed: false, color: "#75e4c1" },
+    { id: "a1", p: [-3, 0, 0], v: [0, 0, 0], m: 1, r: 0.02, fixed: true, color: "#dfb36f" },
+    { id: "a2", p: [-2, 0, 0], v: [0, 0, 0], m: 1, r: 0.02, fixed: true, color: "#dfb36f" },
+    { id: "a3", p: [-1, 0, 0], v: [0, 0, 0], m: 1, r: 0.02, fixed: true, color: "#dfb36f" },
+    { id: "a4", p: [1, 0, 0], v: [0, 0, 0], m: 1, r: 0.02, fixed: true, color: "#dfb36f" },
+    { id: "a5", p: [2, 0, 0], v: [0, 0, 0], m: 1, r: 0.02, fixed: true, color: "#dfb36f" },
+    { id: "a6", p: [3, 0, 0], v: [0, 0, 0], m: 1, r: 0.02, fixed: true, color: "#dfb36f" }
+  ];
+  const springs = [1, 2, 3, 4, 5, 6].map(idx => ({ a: 0, b: idx, length: 1, k: 0, damping: 2.4 }));
+  const s = { schema: 1, gravity: 0, bounce: 1, bodies: bs, springs };
+
+  // 1. validate must reject excessive cumulative damping on moving body (6 * 2.4 = 14.4 > 240 * 0.01 = 2.4)
+  assert.throws(
+    () => SpatialCore.validate(s),
+    /cumulative damping|stability|Invalid spring/i,
+    'Cumulative damping exceeding body mass capacity must be rejected by validate'
+  );
+
+  // 2. migrate must scale cumulative damping to stability limit
+  const migrated = SpatialCore.migrate(s);
+  assert.doesNotThrow(() => SpatialCore.validate(migrated), 'Migrated multi-link system must validate');
+
+  // 3. Multi-link dissipation invariant: energy must strictly decrease or conserve under zero gravity/stiffness
+  const initialE = SpatialCore.energy(migrated).total;
+  for (let step = 0; step < 600; step++) {
+    SpatialCore.step(migrated);
+    const curE = SpatialCore.energy(migrated).total;
+    assert.ok(curE <= initialE + 1e-12, `Step ${step}: energy ${curE} must not exceed initial ${initialE}`);
+  }
+}
+
+console.log('Passed 16 Reality spatial schema falsification checks.');

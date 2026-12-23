@@ -180,10 +180,21 @@ const SpatialCore = (function spatialCore() {
       const defaultLen = mag(sub(bodies[b].p, bodies[a].p)) || 1.0;
       const length = f(j.length, 0.05, 20) ? j.length : Math.max(0.05, Math.min(20, defaultLen));
       const k = f(j.k, 0, 500) ? j.k : 100;
-      const rawDamp = f(j.damping, 0, 50) ? j.damping : 0.1;
-      const damping = Math.min(rawDamp, maxDamping);
+      const damping = f(j.damping, 0, 50) ? j.damping : 0.1;
 
       springs.push({ a, b, length, k, damping });
+    }
+
+    const dampingOnBody = new Float64Array(bodies.length);
+    for (const j of springs) {
+      dampingOnBody[j.a] += j.damping;
+      dampingOnBody[j.b] += j.damping;
+    }
+    for (const j of springs) {
+      const capA = bodies[j.a].fixed ? 1.0 : Math.min(1.0, (240 * bodies[j.a].m) / Math.max(1e-9, dampingOnBody[j.a]));
+      const capB = bodies[j.b].fixed ? 1.0 : Math.min(1.0, (240 * bodies[j.b].m) / Math.max(1e-9, dampingOnBody[j.b]));
+      const scale = Math.min(capA, capB);
+      j.damping *= scale;
     }
 
     return {
@@ -231,18 +242,18 @@ const SpatialCore = (function spatialCore() {
       }
     }
 
+    const dampingOnBody = new Float64Array(s.bodies.length);
     for (const j of s.springs ?? []) {
       if (!j || typeof j !== 'object' || !Number.isInteger(j.a) || !Number.isInteger(j.b) || j.a < 0 || j.b < 0 || j.a >= s.bodies.length || j.b >= s.bodies.length || j.a === j.b || !f(j.length, 0.05, 20) || !f(j.k, 0, 500) || !f(j.damping, 0, 50)) {
         throw Error('Invalid spring');
       }
-      const bodyA = s.bodies[j.a];
-      const bodyB = s.bodies[j.b];
-      const invMassSum = (bodyA.fixed ? 0 : 1 / bodyA.m) + (bodyB.fixed ? 0 : 1 / bodyB.m);
-      if (invMassSum > 0) {
-        const maxDamping = 240 / invMassSum;
-        if (j.damping > maxDamping) {
-          throw Error('Invalid spring: damping exceeds stability limit for connected body mass');
-        }
+      dampingOnBody[j.a] += j.damping;
+      dampingOnBody[j.b] += j.damping;
+    }
+    for (let i = 0; i < s.bodies.length; i++) {
+      const b = s.bodies[i];
+      if (!b.fixed && dampingOnBody[i] * (1 / 240) / b.m > 1.0) {
+        throw Error('Invalid spring: cumulative damping exceeds stability limit for connected body mass');
       }
     }
 
@@ -281,77 +292,96 @@ const SpatialCore = (function spatialCore() {
       }
     }
 
-    const forces = bs.map(b => [0, -s.gravity * b.m, 0]);
-
-    for (const j of s.springs ?? []) {
-      const a = bs[j.a];
-      const b = bs[j.b];
-      const d = sub(b.p, a.p);
-      const l = mag(d);
-      if (l < 1e-9) continue;
-      const n = d.map(x => x / l);
-      const invM = (a.fixed ? 0 : 1 / a.m) + (b.fixed ? 0 : 1 / b.m);
-      const effDamping = invM > 0 ? (j.damping / (1 + j.damping * invM * dt)) : j.damping;
-      const q = j.k * (l - j.length) + effDamping * dot(sub(b.v, a.v), n);
-      for (let i = 0; i < 3; i++) {
-        forces[j.a][i] += q * n[i];
-        forces[j.b][i] -= q * n[i];
-      }
-    }
-
-    bs.forEach((b, i) => {
-      if (b.fixed) {
-        b.v = [0, 0, 0];
-        return;
-      }
-      for (let k = 0; k < 3; k++) {
-        b.v[k] += forces[i][k] / b.m * dt;
-        b.p[k] += b.v[k] * dt;
-      }
-    });
-
+    let maxCourant = 1;
     for (let i = 0; i < bs.length; i++) {
-      for (let j = i + 1; j < bs.length; j++) {
-        const a = bs[i];
-        const b = bs[j];
+      if (bs[i].fixed) continue;
+      let cTotal = 0;
+      let kTotal = 0;
+      for (const j of s.springs ?? []) {
+        if (j.a === i || j.b === i) {
+          cTotal += j.damping;
+          kTotal += j.k;
+        }
+      }
+      const rate = (cTotal / bs[i].m) * dt + Math.sqrt(kTotal / bs[i].m) * dt;
+      if (rate > maxCourant) maxCourant = rate;
+    }
+    const substeps = Math.min(32, Math.max(1, Math.ceil(maxCourant)));
+    const subDt = dt / substeps;
+
+    for (let stepIdx = 0; stepIdx < substeps; stepIdx++) {
+      const forces = bs.map(b => [0, -s.gravity * b.m, 0]);
+
+      for (const j of s.springs ?? []) {
+        const a = bs[j.a];
+        const b = bs[j.b];
         const d = sub(b.p, a.p);
         const l = mag(d);
-        const r = a.r + b.r;
-        if (l >= r) continue;
-        const n = l > 1e-9 ? d.map(x => x / l) : [1, 0, 0];
-        const u = a.fixed ? 0 : 1 / a.m;
-        const v = b.fixed ? 0 : 1 / b.m;
-        if (!u && !v) continue;
-        const q = dot(sub(b.v, a.v), n);
-        const imp = q < 0 ? -(1 + s.bounce) * q / (u + v) : 0;
-        for (let k = 0; k < 3; k++) {
-          a.p[k] -= n[k] * (r - l) * u / (u + v);
-          b.p[k] += n[k] * (r - l) * v / (u + v);
-          a.v[k] -= n[k] * imp * u;
-          b.v[k] += n[k] * imp * v;
+        if (l < 1e-9) continue;
+        const n = d.map(x => x / l);
+        const invM = (a.fixed ? 0 : 1 / a.m) + (b.fixed ? 0 : 1 / b.m);
+        const effDamping = invM > 0 ? (j.damping / (1 + j.damping * invM * subDt)) : j.damping;
+        const q = j.k * (l - j.length) + effDamping * dot(sub(b.v, a.v), n);
+        for (let i = 0; i < 3; i++) {
+          forces[j.a][i] += q * n[i];
+          forces[j.b][i] -= q * n[i];
         }
       }
-    }
 
-    for (const b of bs) {
-      if (b.fixed) {
-        b.v = [0, 0, 0];
-        continue;
-      }
-      for (let k = 0; k < 3; k++) {
-        const lo = k === 1 ? -2 + b.r : -4 + b.r;
-        const hi = k === 1 ? 5 - b.r : 4 - b.r;
-        if (b.p[k] < lo) {
-          b.p[k] = lo;
-          if (b.v[k] < 0) b.v[k] *= -s.bounce;
+      bs.forEach((b, i) => {
+        if (b.fixed) {
+          b.v = [0, 0, 0];
+          return;
         }
-        if (b.p[k] > hi) {
-          b.p[k] = hi;
-          if (b.v[k] > 0) b.v[k] *= -s.bounce;
+        for (let k = 0; k < 3; k++) {
+          b.v[k] += forces[i][k] / b.m * subDt;
+          b.p[k] += b.v[k] * subDt;
+        }
+      });
+
+      for (let i = 0; i < bs.length; i++) {
+        for (let j = i + 1; j < bs.length; j++) {
+          const a = bs[i];
+          const b = bs[j];
+          const d = sub(b.p, a.p);
+          const l = mag(d);
+          const r = a.r + b.r;
+          if (l >= r) continue;
+          const n = l > 1e-9 ? d.map(x => x / l) : [1, 0, 0];
+          const u = a.fixed ? 0 : 1 / a.m;
+          const v = b.fixed ? 0 : 1 / b.m;
+          if (!u && !v) continue;
+          const q = dot(sub(b.v, a.v), n);
+          const imp = q < 0 ? -(1 + s.bounce) * q / (u + v) : 0;
+          for (let k = 0; k < 3; k++) {
+            a.p[k] -= n[k] * (r - l) * u / (u + v);
+            b.p[k] += n[k] * (r - l) * v / (u + v);
+            a.v[k] -= n[k] * imp * u;
+            b.v[k] += n[k] * imp * v;
+          }
         }
       }
-      if (![...b.p, ...b.v].every(Number.isFinite)) {
-        throw Error('Numerical instability');
+
+      for (const b of bs) {
+        if (b.fixed) {
+          b.v = [0, 0, 0];
+          continue;
+        }
+        for (let k = 0; k < 3; k++) {
+          const lo = k === 1 ? -2 + b.r : -4 + b.r;
+          const hi = k === 1 ? 5 - b.r : 4 - b.r;
+          if (b.p[k] < lo) {
+            b.p[k] = lo;
+            if (b.v[k] < 0) b.v[k] *= -s.bounce;
+          }
+          if (b.p[k] > hi) {
+            b.p[k] = hi;
+            if (b.v[k] > 0) b.v[k] *= -s.bounce;
+          }
+        }
+        if (![...b.p, ...b.v].every(Number.isFinite)) {
+          throw Error('Numerical instability');
+        }
       }
     }
 
