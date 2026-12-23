@@ -93,6 +93,20 @@
         "https://doi.org/10.1007/978-3-540-56670-0"
       ],
       "verifiedAt": "2026-12-23"
+    },
+    {
+      "id": "KB-0008",
+      "product": "motionscope",
+      "taskId": "motionscope-2",
+      "title": "MotionScope Recording Schema Migration, Defensive Ingestion & Storage Boundaries",
+      "path": "docs/intelligence/cards/KB-0008-motionscope-recording-schema-and-defensive-ingestion.md",
+      "sources": [
+        "https://www.w3.org/TR/long-animation-frames/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Prototype_Pollution_Prevention_Cheat_Sheet.html",
+        "https://developer.chrome.com/docs/extensions/reference/storage/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
+      ],
+      "verifiedAt": "2026-12-23"
     }
   ],
   "status": "Active compound intelligence index"

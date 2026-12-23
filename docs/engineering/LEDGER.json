@@ -88,14 +88,13 @@
       "branch": "zephyr/round-008-motionscope-schema",
       "status": "in_progress"
     }
-  ],
   "pendingExternalAudits": [],
   "defects": [],
   "rotation": {
     "foundry": 2,
     "dimension": 2,
     "reality": 2,
-    "motionscope": 1
+    "motionscope": 2
   },
-  "evidence": "Round 1, 2, 3, 4, 5, 6 & 7 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified, Reality spatial schema migration/finite-state guards/dissipative quasi-implicit damping verified, Foundry raw STL topology parser and directed half-edge winding verification verified, Dimension modular Three.js renderer adapter, PBR mapping, 18/18 falsification tests, and offline pixel diffing verified, Reality symplectic Velocity Verlet, Yoshida 4th-order composition, classical RK4, step-halving order 2 and 4 verification, RK error curves benchmark, and mutation test suite verified."
+  "evidence": "Round 1, 2, 3, 4, 5, 6 & 7 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified, Reality spatial schema migration/finite-state guards/dissipative quasi-implicit damping verified, Foundry raw STL topology parser and directed half-edge winding verification verified, Dimension modular Three.js renderer adapter, PBR mapping, 18/18 falsification tests, and offline pixel diffing verified, Reality symplectic Velocity Verlet, Yoshida 4th-order composition, classical RK4, step-halving order 2 and 4 verification, RK error curves benchmark, and mutation test suite verified. Round 8 motionscope-2 recording schema migration, defensive bounds, prototype pollution defense, XSS rejection, 6-decimal layout-shift precision preservation, and storage chunking verified (13 falsification checks, 6/6 mutations killed)."
 }
