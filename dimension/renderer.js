@@ -541,6 +541,8 @@
 
       // Ambient light matching base reflection
       this.ambientLight = new THREE.AmbientLight(0x22283a, 0.6);
+      this.scene.add(this.ambientLight);
+
       // Standard geometries cache
       this.geometries = new Map();
       const shapes = DimensionCore ? DimensionCore.shapes : ['cube', 'sphere', 'torus'];
@@ -566,9 +568,12 @@
 
     _createBufferGeometry(m) {
       const THREE = this.THREE;
+      if (!m || !m.vertices || !m.indices || m.vertices.length % 6 !== 0) {
+        throw new Error('Invalid interleaved mesh data: expected 6-float [x,y,z,nx,ny,nz] vertex records.');
+      }
       const geom = new THREE.BufferGeometry();
       const raw = m.vertices;
-      const vertexCount = Math.floor(raw.length / 6);
+      const vertexCount = raw.length / 6;
       const positions = new Float32Array(vertexCount * 3);
       const normals = new Float32Array(vertexCount * 3);
 
@@ -583,9 +588,13 @@
         normals[dstOffset + 2] = raw[srcOffset + 5];
       }
 
+      const indexArray = (vertexCount > 65535 || m.indices instanceof Uint32Array)
+        ? new Uint32Array(m.indices)
+        : new Uint16Array(m.indices);
+
       geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-      geom.setIndex(new THREE.BufferAttribute(new Uint16Array(m.indices), 1));
+      geom.setIndex(new THREE.BufferAttribute(indexArray, 1));
       return geom;
     }
 

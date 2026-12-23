@@ -541,6 +541,10 @@ test('ThreeRendererAdapter: translates Dimension camera and lighting parameters 
   assert.ok(Math.abs(camera.position.x - expectedX) < 1e-4, 'orbit camera X');
   assert.ok(Math.abs(camera.position.y - expectedY) < 1e-4, 'orbit camera Y');
   assert.ok(Math.abs(camera.position.z - expectedZ) < 1e-4, 'orbit camera Z');
+
+  assert.ok(adapter.scene.children.includes(adapter.keyLight), 'keyLight must be added to scene');
+  assert.ok(adapter.scene.children.includes(adapter.fillLight), 'fillLight must be added to scene');
+  assert.ok(adapter.scene.children.includes(adapter.ambientLight), 'ambientLight must be added to scene');
 });
 
 test('ThreeRendererAdapter: maps materials and clamp roughness >= 0.08', () => {
@@ -644,6 +648,39 @@ test('FALSIFICATION: ThreeRendererAdapter decodes interleaved [x,y,z,nx,ny,nz] r
     const len = Math.hypot(normAttr.getX(i), normAttr.getY(i), normAttr.getZ(i));
     assert.ok(Math.abs(len - 1.0) < 1e-5, `Normal at vertex ${i} must be a unit vector, got length ${len}`);
   }
+
+  // Also test the imported-geometry path with an interleaved 6-float quad mesh
+  const importedMesh = {
+    vertices: [
+      -1, -1, 0, 0, 0, 1,
+       1, -1, 0, 0, 0, 1,
+       1,  1, 0, 0, 0, 1,
+      -1,  1, 0, 0, 0, 1
+    ],
+    indices: [0, 1, 2, 0, 2, 3]
+  };
+  adapter.render({
+    schema: 1, duration: 6, mode: 'time', background: '#10101d',
+    camera: { yaw: 0, pitch: 0, distance: 8 },
+    objects: [{ id: 'imp_quad', shape: 'imported', mesh: importedMesh, color: '#00ff88', scale: 1, from: [0,0,0,0,0,0], to: [0,0,0,0,0,0], easing: 'smooth' }]
+  }, 0);
+
+  const meshes = adapter.getMeshes();
+  assert.equal(meshes.length, 1, 'Imported mesh must be rendered');
+  const impGeom = meshes[0].geometry;
+  const impPos = impGeom.getAttribute('position');
+  const impNorm = impGeom.getAttribute('normal');
+  assert.equal(impPos.count, 4, 'Imported quad must decode exactly 4 position vertices');
+  assert.equal(impNorm.count, 4, 'Imported quad must decode exactly 4 normal vectors');
+  assert.deepEqual([impPos.getX(1), impPos.getY(1), impPos.getZ(1)], [1, -1, 0], 'Imported vertex 1 position');
+  assert.deepEqual([impNorm.getX(0), impNorm.getY(0), impNorm.getZ(0)], [0, 0, 1], 'Imported vertex 0 normal');
+  assert.deepEqual(Array.from(impGeom.index.array), [0, 1, 2, 0, 2, 3], 'Imported triangle indices preserved');
+
+  // Invalid interleaved record length (not divisible by 6) must throw
+  assert.throws(
+    () => adapter._createBufferGeometry({ vertices: [0, 0, 0, 1], indices: [0, 0, 0] }),
+    /Invalid interleaved mesh data/i
+  );
 
   adapter.dispose();
 });

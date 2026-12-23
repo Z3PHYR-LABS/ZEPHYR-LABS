@@ -5,196 +5,511 @@ const gate = require('./verify-review-gate.cjs');
 
 console.log('Testing verify-review-gate falsification and regression suite...');
 
-const VALID_HEAD = '8b9abdca0b05b648e5022741667c7148410c123d';
-const OTHER_SHA = '1cd22edd2b812d10e0079047b59aa943ab65588f';
+const TRUSTED_BOT_ID = 199175422;
+const OWNER_ID = 372746122;
+const HEAD_PR6 = '8b9abdca0b05b648e5022741667c7148410c123d';
+const PRIOR_PR6 = '4a3bda42219b0e3c4998c4f270089623843272e7';
+const HEAD_PR7 = '1cd22edd2b812d10e0079047b59aa943ab65588f';
+const HEAD_PR8 = '5e57e2f423d2d1630a4380b84ce3329a8e0d92fd';
+const PRIOR_PR8 = '6110ebc6858138aed5c832d198eded159a0f3ecd';
 
-// Test 1: PR #6 failure mode — Codex posted "Didn't find any major issues", but has_unresolved_findings is true
-{
-  const pr6Payload = {
-    headSha: VALID_HEAD,
+function trustedBotUser() {
+  return { login: 'chatgpt-codex-connector[bot]', id: TRUSTED_BOT_ID, type: 'Bot' };
+}
+
+function ownerUser() {
+  return { login: 'Z3PHYR-LABS', id: OWNER_ID, type: 'User' };
+}
+
+function botStateComment(sha, codeReviewFields, timestamp = '2026-12-23T21:45:00Z') {
+  const payload = {
+    code_review: {
+      commit_sha: sha,
+      has_any_findings: false,
+      has_unresolved_findings: false,
+      status: 'completed',
+      ...codeReviewFields
+    },
+    security_review: {
+      commit_sha: null,
+      has_any_findings: null,
+      has_unresolved_findings: null,
+      status: null
+    }
+  };
+  return {
+    user: trustedBotUser(),
+    updated_at: timestamp,
+    created_at: timestamp,
+    body: `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify(payload)} -->`
+  };
+}
+
+let passed = 0;
+function check(name, fn) {
+  fn();
+  passed++;
+  console.log(`  ✓ ${passed}. ${name}`);
+}
+
+// 1. Codex PR #9 P1 #1: Spoofed attacker-codex account, wrong bot ID, and missing trustedBotId
+check('PR #9 P1 #1: spoofed attacker-codex account rejected', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [
+      {
+        user: { login: 'attacker-codex', id: 999999, type: 'User' },
+        updated_at: '2026-12-23T22:00:00Z',
+        body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD_PR6}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`
+      }
+    ],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('PR #9 P1 #1: right bot login with wrong numeric ID rejected', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [
+      {
+        user: { login: 'chatgpt-codex-connector[bot]', id: 999999, type: 'Bot' },
+        updated_at: '2026-12-23T22:00:00Z',
+        body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD_PR6}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`
+      }
+    ],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('PR #9 P1 #1: missing trustedBotId rejected', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 9,
+    ciPassed: true,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR6, {})],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+// 2. Codex PR #9 P1 #2: Unresolved Codex metadata blocks BOTH owner attestation and preview fallback
+check('PR #9 P1 #2: unresolved metadata blocks allowSameAccountAttestation fallback', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    allowSameAccountAttestation: true,
+    comments: [
+      botStateComment(HEAD_PR6, { has_any_findings: true, has_unresolved_findings: true, status: 'completed' }),
+      {
+        user: ownerUser(),
+        author_association: 'OWNER',
+        created_at: '2026-12-23T22:10:00Z',
+        body: `<!-- ZEPHYR_AI_VERDICT_V3 -->\n\`\`\`json\n{"verdict":"VERIFIED","reviewerIdentity":"chatgpt-principal-auditor","reviewedHeadSha":"${HEAD_PR6}","prNumber":9,"findings":[]}\n\`\`\``
+      }
+    ],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('PR #9 P1 #2: unresolved metadata blocks 3-hour preview fallback', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    preview: true,
+    allApplicableChecksPassed: true,
+    noKnownBlockers: true,
+    reviewUnavailableHours: 4,
+    pendingExternalAudits: [{ headSha: HEAD_PR6, prNumber: 9, reason: 'REVIEW_UNAVAILABLE' }],
+    comments: [
+      botStateComment(HEAD_PR6, { has_any_findings: true, has_unresolved_findings: true, status: 'completed' })
+    ],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+// 3. PR #6 exact reproduction
+check('PR #6 exact reproduction: positive phrase + has_unresolved_findings:true + prior P1s rejected', () => {
+  const payload = {
+    headSha: HEAD_PR6,
     prNumber: 6,
     ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
     comments: [
+      botStateComment(HEAD_PR6, { has_any_findings: true, has_unresolved_findings: true, status: 'completed' }, '2026-12-23T19:37:26Z'),
       {
-        user: { login: 'chatgpt-codex-connector[bot]' },
-        body: '<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"commit_sha":"8b9abdca0b05b648e5022741667c7148410c123d","has_any_findings":true,"has_unresolved_findings":true,"status":"completed"}} -->'
-      },
-      {
-        user: { login: 'chatgpt-codex-connector[bot]' },
-        body: 'Codex Review: Didn\'t find any major issues. :tada:\n\n**Reviewed commit:** `8b9abdca0b`'
-      }
-    ],
-    reviews: [],
-    reviewComments: []
-  };
-
-  const result = gate(pr6Payload);
-  assert.equal(result, false, 'PR #6 case MUST be rejected because has_unresolved_findings is true despite positive comment text');
-  console.log('  ✓ Test 1 Passed: PR #6 unresolved findings in metadata blocked');
-}
-
-// Test 2: PR #7 failure mode A — Codex hit usage limits
-{
-  const pr7UsageLimitPayload = {
-    headSha: OTHER_SHA,
-    prNumber: 7,
-    ciPassed: true,
-    comments: [
-      {
-        user: { login: 'chatgpt-codex-connector[bot]' },
-        body: '<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"commit_sha":"1cd22edd2b812d10e0079047b59aa943ab65588f","has_any_findings":true,"has_unresolved_findings":false,"status":"completed"}} -->'
-      },
-      {
-        user: { login: 'chatgpt-codex-connector[bot]' },
-        body: 'You have reached your Codex usage limits for code reviews. You can see your limits in the [Codex usage dashboard](https://chatgpt.com/codex/cloud/settings/usage).'
-      }
-    ],
-    reviews: [],
-    reviewComments: []
-  };
-
-  const result = gate(pr7UsageLimitPayload);
-  assert.equal(result, false, 'PR #7 case MUST be rejected when Codex usage limits were hit');
-  console.log('  ✓ Test 2 Passed: Codex usage limit block enforced');
-}
-
-// Test 3: PR #7 failure mode B — Inline P1 Badge present
-{
-  const pr7InlineP1Payload = {
-    headSha: OTHER_SHA,
-    prNumber: 7,
-    ciPassed: true,
-    comments: [
-      {
-        user: { login: 'chatgpt-codex-connector[bot]' },
-        body: '<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"commit_sha":"1cd22edd2b812d10e0079047b59aa943ab65588f","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->'
+        user: trustedBotUser(),
+        created_at: '2026-12-23T19:37:24Z',
+        body: `<!-- codex-review-receipt:v1 -->\nCodex Review: Didn't find any major issues. :tada:\n**Reviewed commit:** \`${HEAD_PR6.slice(0, 10)}\``
       }
     ],
     reviews: [],
     reviewComments: [
       {
-        user: { login: 'chatgpt-codex-connector[bot]' },
+        user: trustedBotUser(),
+        original_commit_id: PRIOR_PR6,
+        commit_id: HEAD_PR6,
+        body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Decode interleaved positions and normals**'
+      }
+    ]
+  };
+  assert.equal(gate(payload), false);
+});
+
+// 4. PR #7 exact reproduction
+check('PR #7 exact reproduction: usage limit + inline P1s + unresolved metadata rejected', () => {
+  const payload = {
+    headSha: HEAD_PR7,
+    prNumber: 7,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [
+      botStateComment(HEAD_PR7, { has_any_findings: true, has_unresolved_findings: true, status: 'completed' }, '2026-12-23T21:23:55Z'),
+      {
+        user: trustedBotUser(),
+        created_at: '2026-12-23T20:13:26Z',
+        body: 'You have reached your Codex usage limits for code reviews. You can see your limits in the [Codex usage dashboard](https://chatgpt.com/codex/cloud/settings/usage).'
+      }
+    ],
+    reviews: [],
+    reviewComments: [
+      {
+        user: trustedBotUser(),
+        original_commit_id: HEAD_PR7,
+        commit_id: HEAD_PR7,
         body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Guard fixed-step methods against spring stiffness**'
       }
     ]
   };
+  assert.equal(gate(payload), false);
+});
 
-  const result = gate(pr7InlineP1Payload);
-  assert.equal(result, false, 'PR #7 inline P1 comment MUST block merge even if metadata claimed false');
-  console.log('  ✓ Test 3 Passed: Inline P1 badge comment blocked');
-}
-
-// Test 4: Stale commit SHA in review metadata
-{
-  const staleShaPayload = {
-    headSha: VALID_HEAD,
-    prNumber: 6,
+// 5. Usage-limit exhaustion without strictly newer clean completion
+check('Usage limit with clean metadata lacking timestamps rejected', () => {
+  const payload = {
+    headSha: HEAD_PR7,
+    prNumber: 7,
     ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
     comments: [
       {
-        user: { login: 'chatgpt-codex-connector[bot]' },
-        body: '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"1cd22edd2b812d10e0079047b59aa943ab65588f","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->'
+        user: trustedBotUser(),
+        body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD_PR7}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`
+      },
+      {
+        user: trustedBotUser(),
+        body: 'You have reached your Codex usage limits for code reviews.'
       }
     ],
     reviews: [],
     reviewComments: []
   };
+  assert.equal(gate(payload), false);
+});
 
-  const result = gate(staleShaPayload);
-  assert.equal(result, false, 'Stale commit SHA MUST be rejected');
-  console.log('  ✓ Test 4 Passed: Stale review SHA rejected');
-}
-
-// Test 5: Incomplete review status ('in_progress')
-{
-  const inProgressPayload = {
-    headSha: VALID_HEAD,
-    prNumber: 6,
+check('Usage limit followed by strictly newer clean completion on exact headSha accepted', () => {
+  const payload = {
+    headSha: HEAD_PR7,
+    prNumber: 7,
     ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
     comments: [
       {
-        user: { login: 'chatgpt-codex-connector[bot]' },
-        body: '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"8b9abdca0b05b648e5022741667c7148410c123d","has_any_findings":false,"has_unresolved_findings":false,"status":"in_progress"}} -->'
-      }
+        user: trustedBotUser(),
+        created_at: '2026-12-23T20:13:26Z',
+        body: 'You have reached your Codex usage limits for code reviews.'
+      },
+      botStateComment(HEAD_PR7, { has_any_findings: false, has_unresolved_findings: false, status: 'completed' }, '2026-12-23T21:30:00Z')
     ],
     reviews: [],
     reviewComments: []
   };
+  assert.equal(gate(payload), true);
+});
 
-  const result = gate(inProgressPayload);
-  assert.equal(result, false, 'In-progress review MUST NOT be treated as approval');
-  console.log('  ✓ Test 5 Passed: In-progress review rejected');
-}
+// 6. Contradictory evidence: clean metadata vs exact-head inline P1
+check('Contradictory inline P1 on headSha blocks clean metadata', () => {
+  const payload = {
+    headSha: HEAD_PR7,
+    prNumber: 7,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [
+      botStateComment(HEAD_PR7, { has_any_findings: false, has_unresolved_findings: false, status: 'completed' })
+    ],
+    reviews: [],
+    reviewComments: [
+      {
+        user: trustedBotUser(),
+        original_commit_id: HEAD_PR7,
+        commit_id: HEAD_PR7,
+        body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Unresolved defect**'
+      }
+    ]
+  };
+  assert.equal(gate(payload), false);
+});
 
-// Test 6: CI failure with clean review
-{
-  const ciFailedPayload = {
-    headSha: VALID_HEAD,
+// 7. Stale commit SHA in metadata
+check('Stale commit SHA in metadata rejected', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 6,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR7, {})],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+// 8. In-progress review status (including with preview fallback)
+check('In-progress review rejected even with preview fallback', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 6,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    preview: true,
+    allApplicableChecksPassed: true,
+    noKnownBlockers: true,
+    reviewUnavailableHours: 5,
+    pendingExternalAudits: [{ headSha: HEAD_PR6, prNumber: 6, reason: 'PENDING' }],
+    comments: [
+      botStateComment(HEAD_PR6, { status: 'running', has_any_findings: null, has_unresolved_findings: null })
+    ],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+// 9. Failing CI
+check('Failing CI rejected despite clean review', () => {
+  const payload = {
+    headSha: HEAD_PR6,
     prNumber: 6,
     ciPassed: false,
-    comments: [
-      {
-        user: { login: 'chatgpt-codex-connector[bot]' },
-        body: '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"8b9abdca0b05b648e5022741667c7148410c123d","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->'
-      }
-    ],
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR6, {})],
     reviews: [],
     reviewComments: []
   };
+  assert.equal(gate(payload), false);
+});
 
-  const result = gate(ciFailedPayload);
-  assert.equal(result, false, 'Failing CI MUST reject merge');
-  console.log('  ✓ Test 6 Passed: Failing CI rejected');
-}
-
-// Test 7: Independent ChatGPT auditor requested changes
-{
-  const chatGptChangesPayload = {
-    headSha: VALID_HEAD,
+// 10. Independent ChatGPT auditor CHANGES_REQUIRED, malformed JSON, and independentAuditFindings
+check('ChatGPT CHANGES_REQUIRED blocks clean Codex review', () => {
+  const payload = {
+    headSha: HEAD_PR6,
     prNumber: 6,
     ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
     comments: [
+      botStateComment(HEAD_PR6, {}),
       {
-        user: { login: 'chatgpt-codex-connector[bot]' },
-        body: '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"8b9abdca0b05b648e5022741667c7148410c123d","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->'
-      },
-      {
-        authorAssociation: 'COLLABORATOR',
-        body: '<!-- ZEPHYR_AI_VERDICT_V3 -->\n```json\n{"verdict": "CHANGES_REQUIRED", "reviewedHeadSha": "8b9abdca0b05b648e5022741667c7148410c123d", "prNumber": 6, "findings": [{"severity": "P1", "title": "Stiffness issue"}]}\n```'
+        user: { login: 'principal-auditor', id: 12345, type: 'User' },
+        author_association: 'COLLABORATOR',
+        created_at: '2026-12-23T22:00:00Z',
+        body: `<!-- ZEPHYR_AI_VERDICT_V3 -->\n\`\`\`json\n{"verdict":"CHANGES_REQUIRED","reviewedHeadSha":"${HEAD_PR6}","prNumber":6,"findings":[{"severity":"P1","title":"Stiffness issue"}]}\n\`\`\``
       }
     ],
     reviews: [],
     reviewComments: []
   };
+  assert.equal(gate(payload), false);
+});
 
-  const result = gate(chatGptChangesPayload);
-  assert.equal(result, false, 'ChatGPT CHANGES_REQUIRED MUST reject merge');
-  console.log('  ✓ Test 7 Passed: ChatGPT CHANGES_REQUIRED rejected');
-}
-
-// Test 8: Legitimate Clean Codex Review on exact head SHA
-{
-  const cleanCodexPayload = {
-    headSha: VALID_HEAD,
+check('Malformed ZEPHYR_AI_VERDICT_V3 JSON from owner rejected', () => {
+  const payload = {
+    headSha: HEAD_PR6,
     prNumber: 6,
     ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
     comments: [
+      botStateComment(HEAD_PR6, {}),
       {
-        user: { login: 'chatgpt-codex-connector[bot]' },
-        body: '<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"commit_sha":"8b9abdca0b05b648e5022741667c7148410c123d","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->'
-      },
-      {
-        user: { login: 'chatgpt-codex-connector[bot]' },
-        body: 'Codex Review: Didn\'t find any issues.'
+        user: ownerUser(),
+        author_association: 'OWNER',
+        body: '<!-- ZEPHYR_AI_VERDICT_V3 -->\n```json\n{bad json\n```'
       }
     ],
     reviews: [],
     reviewComments: []
   };
+  assert.equal(gate(payload), false);
+});
 
-  const result = gate(cleanCodexPayload);
-  assert.equal(result, true, 'Clean Codex review with passing CI on exact SHA MUST PASS');
-  console.log('  ✓ Test 8 Passed: Clean Codex review accepted');
-}
+check('Unresolved independentAuditFindings P1 blocks merge', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 6,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    independentAuditFindings: [{ severity: 'P1', resolved: false, summary: 'Math bug' }],
+    comments: [botStateComment(HEAD_PR6, {})],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
 
-console.log('All 8 gate regression tests passed cleanly.');
+// 11. Builder ledger entries cannot substitute for authenticated review
+check('Builder ledger entries cannot authorize merge', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 6,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    ledger: { verdict: 'VERIFIED' },
+    ledgerVerdict: 'VERIFIED',
+    claimedVerified: true,
+    comments: [],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+// 12. PR #1/#3/#5 shape: clean first-pass trusted Codex review
+check('PR #1/#3/#5 shape: clean first-pass trusted Codex review accepted', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 1,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR6, { has_any_findings: false, has_unresolved_findings: false, status: 'completed' })],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), true);
+});
+
+// 13. PR #2/#4/#8 shape: prior-commit P1 cleared by exact-head clean Codex metadata
+check('PR #2/#4/#8 shape: prior-commit P1 cleared by exact-head clean Codex metadata accepted', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 8,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [
+      botStateComment(HEAD_PR8, { has_any_findings: false, has_unresolved_findings: false, status: 'completed' }, '2026-12-23T21:45:15Z')
+    ],
+    reviews: [],
+    reviewComments: [
+      {
+        user: trustedBotUser(),
+        original_commit_id: PRIOR_PR8,
+        commit_id: PRIOR_PR8,
+        body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Preserve recorded layout-shift precision during migration**'
+      }
+    ]
+  };
+  assert.equal(gate(payload), true);
+});
+
+// 14. Legacy reviews[] shape
+check('Legacy reviews[] shape with trustedBotId accepted', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 5,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [],
+    reviews: [
+      {
+        commitSha: HEAD_PR6,
+        login: 'chatgpt-codex-connector[bot]',
+        userId: TRUSTED_BOT_ID,
+        completed: true,
+        unresolvedMajorCount: 0
+      }
+    ],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), true);
+});
+
+// 15. Owner attestation with matching vs mismatched ownerId
+check('Valid owner attestation accepted when enabled and no Codex review exists', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    allowSameAccountAttestation: true,
+    comments: [
+      {
+        user: ownerUser(),
+        author_association: 'OWNER',
+        body: `<!-- ZEPHYR_AI_VERDICT_V3 -->\n\`\`\`json\n{"verdict":"VERIFIED","reviewerIdentity":"chatgpt-principal-auditor","reviewedHeadSha":"${HEAD_PR6}","prNumber":9,"findings":[]}\n\`\`\``
+      }
+    ],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), true);
+});
+
+check('Owner attestation with mismatched ownerId rejected', () => {
+  const payload = {
+    headSha: HEAD_PR6,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    allowSameAccountAttestation: true,
+    comments: [
+      {
+        user: { login: 'Z3PHYR-LABS', id: 111111, type: 'User' },
+        author_association: 'OWNER',
+        body: `<!-- ZEPHYR_AI_VERDICT_V3 -->\n\`\`\`json\n{"verdict":"VERIFIED","reviewerIdentity":"chatgpt-principal-auditor","reviewedHeadSha":"${HEAD_PR6}","prNumber":9,"findings":[]}\n\`\`\``
+      }
+    ],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+console.log(`All ${passed} gate regression tests passed cleanly.`);

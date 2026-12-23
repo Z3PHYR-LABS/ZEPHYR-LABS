@@ -64,12 +64,16 @@
       "headSha": "8b9abdca0b05b648e5022741667c7148410c123d",
       "mergeCommit": "0e25711",
       "product": "dimension",
-      "verdict": "VERIFIED_WITH_RETROSPECTIVE_REMEDIATION",
+      "recordedVerdictAtMerge": "VERIFIED",
+      "auditedVerdict": "MERGED_WITH_UNRESOLVED_P1_DEFECTS",
+      "verdict": "MERGED_WITH_UNRESOLVED_P1_DEFECTS",
+      "remediationPrNumber": 9,
       "reviewer": "chatgpt-codex-connector[bot]",
       "completedAt": "2026-12-23T19:42:08Z",
       "retrospectiveAudit": {
-        "finding": "Interleaved vertex/normal 6-float records assigned directly to Float32BufferAttribute(vertices, 3), doubling vertex count and corrupting normals/lighting.",
-        "remediation": "De-interleaved into separate position and normal BufferAttributes with itemSize 3; verified by falsification test #19 in dimension/renderer.test.cjs."
+        "finding": "Interleaved vertex/normal 6-float records assigned directly to Float32BufferAttribute(vertices, 3), doubling vertex count and corrupting normals/lighting (dimension/renderer.js:553).",
+        "finding2": "Evict imported geometries when they leave active scene (dimension/renderer.js:582) — fixed in 8b9abdca0b05b648e5022741667c7148410c123d.",
+        "remediation": "Fix in PR #9 (pending independent verification on exact head SHA): de-interleaved into separate position and normal BufferAttributes with itemSize 3, restored scene.add(ambientLight), added validation/Uint32Array support; verified locally by falsification test #19 in dimension/renderer.test.cjs."
       }
     },
     {
@@ -79,12 +83,15 @@
       "headSha": "1cd22edd2b812d10e0079047b59aa943ab65588f",
       "mergeCommit": "e065f9b",
       "product": "reality",
-      "verdict": "VERIFIED_WITH_RETROSPECTIVE_REMEDIATION",
+      "recordedVerdictAtMerge": "VERIFIED",
+      "auditedVerdict": "MERGED_WITH_UNRESOLVED_P1_DEFECTS",
+      "verdict": "MERGED_WITH_UNRESOLVED_P1_DEFECTS",
+      "remediationPrNumber": 9,
       "reviewer": "chatgpt-codex-connector[bot]",
       "completedAt": "2026-12-23T21:37:55Z",
       "retrospectiveAudit": {
-        "finding": "Stiff springs (k=500, m=0.01) caused catastrophic numerical explosion without substepping; damped step-halving Richardson order overstated error order by assuming order 4 instead of order 1 for damped symplectic updates.",
-        "remediation": "Added Courant substepping (up to 64 substeps for omega*dt > 1.0) and Courant guard; routed damped step-halving to RK4 or order 1; verified by falsification tests #12 and #13 in reality/integrators.test.cjs."
+        "finding": "Stiff springs (k=500, m=0.01) caused catastrophic numerical explosion without substepping (reality/integrators.js:147); damped step-halving Richardson order overstated error order by assuming order 4 instead of order 1 for damped symplectic updates (reality/integrators.js:389).",
+        "remediation": "Fix in PR #9 (pending independent verification on exact head SHA): added Gershgorin coupled free-body Courant bound, method-aware stability limits and substepping up to 256 with overflow rejection, shared resolveMethodAndOrder across stepHalving and adaptiveStep; verified locally by falsification tests #12-#17 in reality/integrators.test.cjs and 7/7 mutations killed."
       }
     },
     {
@@ -99,7 +106,13 @@
       "completedAt": "2026-12-23T21:48:16Z"
     }
   ],
-  "activePRs": [],
+  "activePRs": [
+    {
+      "prNumber": 9,
+      "branch": "zephyr/remediation-audit-and-fixes",
+      "purpose": "Retrospective audit remediation for PR #6, PR #7, and hardened fail-closed merge gate"
+    }
+  ],
   "pendingExternalAudits": [],
   "defects": [
     {
@@ -107,7 +120,8 @@
       "severity": "P1",
       "round": 6,
       "prNumber": 6,
-      "status": "RESOLVED",
+      "status": "FIX_IN_PR_9_PENDING_VERIFICATION",
+      "remediationPrNumber": 9,
       "remediationBranch": "zephyr/remediation-audit-and-fixes"
     },
     {
@@ -115,7 +129,17 @@
       "severity": "P1",
       "round": 7,
       "prNumber": 7,
-      "status": "RESOLVED",
+      "status": "FIX_IN_PR_9_PENDING_VERIFICATION",
+      "remediationPrNumber": 9,
+      "remediationBranch": "zephyr/remediation-audit-and-fixes"
+    },
+    {
+      "id": "review-gate-actor-spoofing-and-fallback-bypass",
+      "severity": "P1",
+      "round": 9,
+      "prNumber": 9,
+      "status": "FIX_IN_PR_9_PENDING_VERIFICATION",
+      "remediationPrNumber": 9,
       "remediationBranch": "zephyr/remediation-audit-and-fixes"
     }
   ],
@@ -125,5 +149,5 @@
     "reality": 2,
     "motionscope": 2
   },
-  "evidence": "Rounds 1-8 verified with retrospective quality audit: full CI suite passing (core, browser, windows, gate), installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified, Reality spatial schema migration/finite-state guards/dissipative quasi-implicit damping verified, Foundry raw STL topology parser and directed half-edge winding verification verified, Dimension modular Three.js renderer adapter with de-interleaved position/normal buffers (falsification #19) and offline pixel diffing verified, Reality symplectic Velocity Verlet, Yoshida 4th-order composition, classical RK4, Courant condition adaptive substepping, damped Richardson extrapolation order correction (falsifications #12 and #13), and mutation test suite verified, MotionScope recording schema migration, defensive bounds, prototype pollution defense, XSS rejection, 6-decimal layout-shift precision preservation, storage chunking round-trip, 13 falsification checks, and 6/6 mutations killed; automated merge gate hardened against metadata bypass and usage limit failures (scripts/test-review-gate.cjs)."
+  "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub API metadata, review threads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs. PR #6 and PR #7 confirmed merged with unresolved P1 defects; remediation implemented in PR #9 (pending fresh exact-head CI and authenticated Codex review). Automated merge gate hardened with exact numeric bot/owner ID auth, fail-closed checks before fallbacks, usage-limit timestamp comparison, malformed JSON rejection, and 22 regression tests wired into CI (ADR-0009)."
 }

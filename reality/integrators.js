@@ -154,31 +154,71 @@ const RealityIntegrators = (function makeIntegrators() {
     for (let i = 0; i < n; i++) {
       const b = bs[i];
       if (b.fixed || !isFiniteNumber(b.m) || b.m <= 0) continue;
-      let kTotal = 0;
-      let cTotal = 0;
+      let omegaSqSum = 0;
+      let gammaSum = 0;
       for (const j of state.springs ?? []) {
         if (!j || !Number.isInteger(j.a) || !Number.isInteger(j.b)) continue;
         if (j.a === i || j.b === i) {
-          if (isFiniteNumber(j.k) && j.k > 0) kTotal += j.k;
-          if (isFiniteNumber(j.damping) && j.damping > 0) cTotal += j.damping;
+          const otherIdx = j.a === i ? j.b : j.a;
+          const other = bs[otherIdx];
+          if (!other || !isFiniteNumber(other.m) || other.m <= 0) continue;
+          const massFactor = (1 / b.m) + (other.fixed ? 0 : (1 / Math.sqrt(b.m * other.m)));
+          if (isFiniteNumber(j.k) && j.k > 0) omegaSqSum += j.k * massFactor;
+          if (isFiniteNumber(j.damping) && j.damping > 0) gammaSum += j.damping * massFactor;
         }
       }
-      const rate = (cTotal / b.m) * dt + Math.sqrt(kTotal / b.m) * dt;
+      const rate = (gammaSum + Math.sqrt(omegaSqSum)) * dt;
       if (rate > maxRate) maxRate = rate;
     }
     return maxRate;
   }
 
-  function assertStability(state, dt, options = {}) {
+  function getStabilityLimit(method) {
+    if (method === 'yoshida' || method === 'yoshida4') return 1.4; // exact linear stability limit ~1.57
+    if (method === 'rk4') return 2.5; // exact linear stability limit ~2.785 real / ~2.828 imag
+    return 1.8; // verlet / semi-implicit-euler exact limit 2.0
+  }
+
+  function getSubstepTarget(method) {
+    if (method === 'yoshida' || method === 'yoshida4') return 0.75;
+    if (method === 'rk4') return 1.0;
+    return 0.9;
+  }
+
+  function assertStability(state, dt, method = 'verlet', options = {}) {
     if (options.strictStability === false) return;
+    const limit = getStabilityLimit(method);
     const rate = computeCourantRate(state, dt);
-    if (rate > 2.0) {
-      throw Error(`Unstable timestep/stiffness combination: Courant rate ${rate.toFixed(2)} exceeds stability limit 2.0. Reduce dt or use RealityIntegrators.step() with substepping.`);
+    if (rate > limit) {
+      throw Error(`Unstable timestep/stiffness combination: Courant rate ${rate.toFixed(2)} exceeds stability limit ${limit.toFixed(2)} for ${method}. Reduce dt or use RealityIntegrators.step() with substepping.`);
     }
   }
 
   function hasViscousDamping(state) {
     return (state.springs ?? []).some(j => isFiniteNumber(j.damping) && j.damping > 0);
+  }
+
+  function resolveMethodAndOrder(state, options = {}) {
+    const dampingPresent = options.damping !== false && hasViscousDamping(state);
+    let method = options.method || 'verlet';
+    if (dampingPresent && options.routeDampedToRK4 === true && (method === 'verlet' || method === 'yoshida' || method === 'yoshida4')) {
+      method = 'rk4';
+    }
+    let order;
+    if (options.order !== undefined) {
+      order = options.order;
+    } else if (method === 'rk4') {
+      order = 4;
+    } else if (dampingPresent) {
+      order = 1;
+    } else if (method === 'yoshida' || method === 'yoshida4') {
+      order = 4;
+    } else if (method === 'euler' || method === 'semi-implicit-euler') {
+      order = 1;
+    } else {
+      order = 2;
+    }
+    return { method, order, dampingPresent };
   }
 
   /**
@@ -188,7 +228,7 @@ const RealityIntegrators = (function makeIntegrators() {
    */
   function semiImplicitEuler(state, dt, options = {}) {
     validateDt(dt);
-    assertStability(state, dt, options);
+    assertStability(state, dt, 'euler', options);
     const acc = computeAccelerations(state, { dt, quasiImplicit: true, ...options });
     for (let i = 0; i < state.bodies.length; i++) {
       const b = state.bodies[i];
@@ -214,7 +254,7 @@ const RealityIntegrators = (function makeIntegrators() {
    */
   function verlet(state, dt, options = {}) {
     validateDt(dt);
-    assertStability(state, dt, options);
+    assertStability(state, dt, 'verlet', options);
     const bs = state.bodies;
     const n = bs.length;
 
@@ -263,7 +303,7 @@ const RealityIntegrators = (function makeIntegrators() {
    */
   function yoshida4(state, dt, options = {}) {
     validateDt(dt);
-    assertStability(state, dt, options);
+    assertStability(state, dt, 'yoshida4', options);
     for (let stage = 0; stage < 3; stage++) {
       const subDt = YOSHIDA_WEIGHTS[stage] * dt;
       // Verlet sub-step
@@ -308,7 +348,7 @@ const RealityIntegrators = (function makeIntegrators() {
    */
   function rk4(state, dt, options = {}) {
     validateDt(dt);
-    assertStability(state, dt, options);
+    assertStability(state, dt, 'rk4', options);
     const bs = state.bodies;
     const n = bs.length;
 
@@ -425,40 +465,20 @@ const RealityIntegrators = (function makeIntegrators() {
    */
   function stepHalving(state, dt, options = {}) {
     validateDt(dt);
-    const dampingPresent = hasViscousDamping(state);
-    let method = options.method || 'verlet';
-
-    if (dampingPresent && options.routeDampedToRK4 === true && (method === 'verlet' || method === 'yoshida' || method === 'yoshida4')) {
-      method = 'rk4';
-    }
-
-    let order;
-    if (options.order !== undefined) {
-      order = options.order;
-    } else if (method === 'rk4') {
-      order = 4;
-    } else if (dampingPresent) {
-      // Damped springs with Verlet/Yoshida have 1st-order velocity convergence
-      order = 1;
-    } else if (method === 'yoshida' || method === 'yoshida4') {
-      order = 4;
-    } else if (method === 'euler' || method === 'semi-implicit-euler') {
-      order = 1;
-    } else {
-      order = 2;
-    }
+    const { method, order } = resolveMethodAndOrder(state, options);
+    assertStability(state, dt, method, options);
 
     const divisor = Math.pow(2, order) - 1;
 
     // 1. Coarse step (1 step with dt)
     const coarseState = safeClone(state);
-    dispatchSingleStep(coarseState, dt, method, { ...options, strictStability: false });
+    dispatchSingleStep(coarseState, dt, method, options);
 
     // 2. Fine steps (2 steps with dt/2)
     const fineState = safeClone(state);
     const halfDt = dt / 2;
-    dispatchSingleStep(fineState, halfDt, method, { ...options, strictStability: false });
-    dispatchSingleStep(fineState, halfDt, method, { ...options, strictStability: false });
+    dispatchSingleStep(fineState, halfDt, method, options);
+    dispatchSingleStep(fineState, halfDt, method, options);
 
     // 3. Compute local error norm and Richardson extrapolation
     let maxPosErr = 0;
@@ -513,18 +533,28 @@ const RealityIntegrators = (function makeIntegrators() {
     validateDt(dt);
     const tol = isFiniteNumber(options.tolerance) && options.tolerance > 0 ? options.tolerance : 1e-5;
     const minDt = isFiniteNumber(options.minDt) && options.minDt > 0 ? options.minDt : 1e-5;
-    const method = options.method || 'verlet';
-    const order = options.order || (method === 'yoshida' || method === 'yoshida4' || method === 'rk4' ? 4 : 2);
+    const maxIterations = Number.isInteger(options.maxIterations) && options.maxIterations > 0 ? options.maxIterations : 10000;
+    const { method, order } = resolveMethodAndOrder(state, options);
+
+    const ratePerSec = computeCourantRate(state, 1.0);
+    const maxStableH = ratePerSec > 0 ? getSubstepTarget(method) / ratePerSec : dt;
+    if (options.strictStability !== false && ratePerSec > 0 && minDt > getStabilityLimit(method) / ratePerSec) {
+      throw Error(`Unstable timestep/stiffness combination: minDt ${minDt} exceeds stability limit ${(getStabilityLimit(method) / ratePerSec).toExponential(2)} for ${method}.`);
+    }
 
     let t = 0;
-    let curH = Math.min(dt, 1 / 120);
+    let curH = Math.min(dt, 1 / 120, maxStableH);
+    let iterations = 0;
 
     while (t < dt - 1e-12) {
+      if (++iterations > maxIterations) {
+        throw Error(`Adaptive integration exceeded maxIterations (${maxIterations}) without reaching target dt.`);
+      }
       const remaining = dt - t;
-      let h = Math.min(curH, remaining);
-      if (h < minDt) h = minDt;
+      let h = Math.min(curH, remaining, maxStableH);
+      if (h < minDt) h = Math.min(remaining, minDt);
 
-      const halving = stepHalving(state, h, { method, order, ...options });
+      const halving = stepHalving(state, h, { ...options, method, order });
       const err = halving.error;
 
       if (err <= tol || h <= minDt) {
@@ -537,11 +567,11 @@ const RealityIntegrators = (function makeIntegrators() {
         t += h;
         // Adjust step size up for next step: h_new = h * safety * (tol / err)^(1/(order+1))
         const factor = err > 1e-15 ? Math.max(0.2, Math.min(2.0, 0.9 * Math.pow(tol / err, 1 / (order + 1)))) : 2.0;
-        curH = Math.max(minDt, h * factor);
+        curH = Math.min(maxStableH, Math.max(minDt, h * factor));
       } else {
         // Reject and shrink step size
         const factor = Math.max(0.1, Math.min(0.5, 0.9 * Math.pow(tol / err, 1 / (order + 1))));
-        curH = Math.max(minDt, h * factor);
+        curH = Math.min(maxStableH, Math.max(minDt, h * factor));
       }
     }
 
@@ -777,14 +807,24 @@ const RealityIntegrators = (function makeIntegrators() {
     }
 
     const rate = computeCourantRate(state, dt);
-    if (rate > 1.0) {
+    const target = getSubstepTarget(method);
+    const limit = getStabilityLimit(method);
+    if (rate > target) {
       if (options.substepping === false) {
-        throw Error(`Unstable timestep/stiffness combination: Courant rate ${rate.toFixed(2)} exceeds stability limit 1.0.`);
+        if (rate > limit) {
+          throw Error(`Unstable timestep/stiffness combination: Courant rate ${rate.toFixed(2)} exceeds stability limit ${limit.toFixed(2)} for ${method}.`);
+        }
+        return dispatchSingleStep(state, dt, method, options);
       }
-      const substeps = Math.min(64, Math.max(1, Math.ceil(rate)));
+      const maxSubsteps = Number.isInteger(options.maxSubsteps) && options.maxSubsteps > 0 ? options.maxSubsteps : 256;
+      const needed = Math.max(1, Math.ceil(rate / target));
+      if (needed > maxSubsteps && (rate / maxSubsteps) > limit) {
+        throw Error(`Unstable timestep/stiffness combination: required substeps (${needed}) exceeds maxSubsteps (${maxSubsteps}) and substep rate ${(rate / maxSubsteps).toFixed(2)} exceeds stability limit ${limit.toFixed(2)} for ${method}.`);
+      }
+      const substeps = Math.min(maxSubsteps, needed);
       const subDt = dt / substeps;
       for (let s = 0; s < substeps; s++) {
-        dispatchSingleStep(state, subDt, method, { ...options, strictStability: false });
+        dispatchSingleStep(state, subDt, method, options);
       }
       return state;
     }

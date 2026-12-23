@@ -31,6 +31,16 @@ const mutations = [
     name: 'Corrupt step-halving order divisor for order 4',
     find: 'const divisor = Math.pow(2, order) - 1;',
     replace: 'const divisor = Math.pow(2, order);'
+  },
+  {
+    name: 'Disable Courant stability guard',
+    find: 'if (rate > limit) {',
+    replace: 'if (false) {'
+  },
+  {
+    name: 'Corrupt damped order selection',
+    find: '} else if (dampingPresent) {\n      order = 1;',
+    replace: '} else if (dampingPresent) {\n      order = 4;'
   }
 ];
 
