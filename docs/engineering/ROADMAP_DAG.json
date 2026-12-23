@@ -30,7 +30,7 @@
         "Legacy scene parity and bounded imports",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "reality-1",
