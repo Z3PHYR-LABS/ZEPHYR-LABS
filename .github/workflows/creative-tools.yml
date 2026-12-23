@@ -29,6 +29,7 @@ jobs:
       - run: node reality/test.cjs
       - run: node reality/spatial.test.cjs
       - run: node reality/schema.test.cjs
+      - run: node reality/integrators.test.cjs
       - run: node foundry/test.cjs
       - run: node foundry/schema.test.cjs
       - run: node foundry/assembly.test.cjs
@@ -38,7 +39,7 @@ jobs:
       - run: node dimension/test.cjs
       - run: node dimension/schema.test.cjs
       - run: node dimension/renderer.test.cjs
-      - run: node --check reality/app.js && node --check foundry/app.js && node --check dimension/app.js && node --check dimension/renderer.js && node --check desktop/main.cjs && node --check desktop/prepare.cjs
+      - run: node --check reality/app.js && node --check reality/integrators.js && node --check foundry/app.js && node --check dimension/app.js && node --check dimension/renderer.js && node --check desktop/main.cjs && node --check desktop/prepare.cjs
   browser:
     runs-on: ubuntu-latest
     needs: core
