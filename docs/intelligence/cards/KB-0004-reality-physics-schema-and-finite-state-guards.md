@@ -57,7 +57,9 @@ Reality simulates 2D and 3D physical systems (mass-spring networks, elastic coll
   - `length` (rest length): finite number in $[0.05, 20]\,\text{m}$.
   - `k` (stiffness): finite number in $[0, 500]\,\text{N/m}$.
   - `damping`: finite number in $[0, 50]\,\text{N}\cdot\text{s/m}$.
+  - Coupled mass/damping stability: for every spring, $c \le 240 / u_{eff}$ where $u_{eff} = (a.fixed ? 0 : 1/m_a) + (b.fixed ? 0 : 1/m_b)$, preventing explicit damping overshoot at nominal 240 Hz. In `migrate()`, excessive damping is clamped to this stability ceiling.
 - **Finite-State Rejection & Numerical Stability:**
   - Step size $\Delta t$: must be finite, strictly positive, and $\le 0.1\,\text{s}$.
+  - Quasi-implicit dissipative damping: $q_{damp} = \frac{c}{1 + c \cdot u_{eff} \cdot \Delta t} \cdot ((v_b - v_a) \cdot n)$ unconditionally guarantees monotonic kinetic energy dissipation without reversal or amplification under stiff dampers or light masses.
   - If any body position, velocity, force, or energy evaluates to non-finite (`NaN` or `Infinity`), the engine immediately throws `Error("Numerical instability")`.
   - Conservative Hamiltonian oscillator: relative energy drift remains $< 0.03$ over 2,400 steps ($10\,\text{s}$ simulated at $240\,\text{Hz}$).

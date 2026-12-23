@@ -53,5 +53,5 @@
     "reality": 1,
     "motionscope": 1
   },
-  "evidence": "Round 1, 2 & 3 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified. Round 4 reality-1 schema tests passing 14/14."
+  "evidence": "Round 1, 2 & 3 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified. Round 4 reality-1 schema tests passing 15/15."
 }

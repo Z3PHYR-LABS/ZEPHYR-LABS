@@ -28,11 +28,13 @@ Prior to this ADR, `reality/spatial-core.js` had no `migrate()` or `normalize()`
    - Bounded springs: 0 to 64 springs.
    - Distinct non-loop spring endpoints ($a \ne b$, $0 \le a, b < \text{bodies.length}$).
    - Bounded spring rest length $[0.05, 20]\,\text{m}$, stiffness $k \in [0, 500]\,\text{N/m}$, damping $\in [0, 50]\,\text{N}\cdot\text{s/m}$.
+   - Coupled mass/damping stability: require $c \le 240 / u_{eff}$ where $u_{eff} = (a.fixed ? 0 : 1/m_a) + (b.fixed ? 0 : 1/m_b)$ preventing explicit damping overshoot at 240 Hz nominal step.
 4. Implement Finite-State Guards in `SpatialCore.step(s, dt)` and `SpatialCore.energy(s)`:
    - Guard against invalid or non-positive time step $\Delta t$.
+   - Implement unconditionally dissipative quasi-implicit damping $q_{damp} = \frac{c}{1 + c \cdot u_{eff} \cdot \Delta t} v_{rel}$ ensuring monotonic energy dissipation under stiff dampers.
    - Detect non-finite numbers (`NaN`, `Infinity`, `-Infinity`) in any coordinate, velocity, force, or energy term and throw `Error("Numerical instability")`.
 5. Provide golden experiment fixtures (`reality/fixtures/oscillator.json`, `pendulum.json`, `chain.json`, `collision.json`) and verify bit-for-bit round-trip serialization.
-6. Create deterministic falsification suite `reality/schema.test.cjs` with 14 checks and integrate into `package.json` and CI workflows.
+6. Create deterministic falsification suite `reality/schema.test.cjs` with 15 checks and integrate into `package.json` and CI workflows.
 
 ## Consequences
 - Guaranteed backward compatibility for legacy Reality spatial experiments.

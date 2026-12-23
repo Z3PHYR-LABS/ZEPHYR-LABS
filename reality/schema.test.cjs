@@ -457,4 +457,36 @@ console.log('--- Reality Spatial Schema & Falsification Tests ---');
   assert.deepEqual(cleaned.bodies[0].v, [0, 0, 0], 'Fixed body velocity remains zero after step');
 }
 
-console.log('Passed 14 Reality spatial schema falsification checks.');
+// 15. Coupled mass/damping stability check and energy dissipation invariant (P1 defect regression)
+{
+  const s = SpatialCore.preset('oscillator');
+  s.bodies[1].m = 0.01;
+  s.bodies[1].v = [1, 0, 0];
+  s.springs[0] = { a: 0, b: 1, length: 2, k: 0, damping: 50 };
+
+  // 1. validate must reject this combination because damping (50) is unstable for m=0.01 at nominal dt (240 Hz)
+  assert.throws(
+    () => SpatialCore.validate(s),
+    /stability|Invalid spring/i,
+    'Damping exceeding stability limit for connected mass must be rejected by validate'
+  );
+
+  // 2. migrate must clamp damping to coupled stability limit
+  const migrated = SpatialCore.migrate(s);
+  assert.doesNotThrow(() => SpatialCore.validate(migrated), 'Migrated damped oscillator must validate');
+
+  // 3. Dissipation invariant: under zero stiffness and zero gravity, damping MUST strictly dissipate energy, not amplify it
+  const initialE = SpatialCore.energy(migrated).total;
+  SpatialCore.step(migrated);
+  const afterStepE = SpatialCore.energy(migrated).total;
+  assert.ok(afterStepE <= initialE, `Energy must dissipate or conserve: initial=${initialE}, after=${afterStepE}`);
+
+  // 4. Multi-step test: verify 240 steps without throwing or energy explosion
+  for (let i = 0; i < 240; i++) {
+    SpatialCore.step(migrated);
+    const e = SpatialCore.energy(migrated).total;
+    assert.ok(e <= initialE, `Energy at step ${i} (${e}) must not exceed initial (${initialE})`);
+  }
+}
+
+console.log('Passed 15 Reality spatial schema falsification checks.');

@@ -175,10 +175,13 @@ const SpatialCore = (function spatialCore() {
         continue;
       }
 
+      const invMassSum = (bodies[a].fixed ? 0 : 1 / bodies[a].m) + (bodies[b].fixed ? 0 : 1 / bodies[b].m);
+      const maxDamping = invMassSum > 0 ? (240 / invMassSum) : 50;
       const defaultLen = mag(sub(bodies[b].p, bodies[a].p)) || 1.0;
       const length = f(j.length, 0.05, 20) ? j.length : Math.max(0.05, Math.min(20, defaultLen));
       const k = f(j.k, 0, 500) ? j.k : 100;
-      const damping = f(j.damping, 0, 50) ? j.damping : 0.1;
+      const rawDamp = f(j.damping, 0, 50) ? j.damping : 0.1;
+      const damping = Math.min(rawDamp, maxDamping);
 
       springs.push({ a, b, length, k, damping });
     }
@@ -232,6 +235,15 @@ const SpatialCore = (function spatialCore() {
       if (!j || typeof j !== 'object' || !Number.isInteger(j.a) || !Number.isInteger(j.b) || j.a < 0 || j.b < 0 || j.a >= s.bodies.length || j.b >= s.bodies.length || j.a === j.b || !f(j.length, 0.05, 20) || !f(j.k, 0, 500) || !f(j.damping, 0, 50)) {
         throw Error('Invalid spring');
       }
+      const bodyA = s.bodies[j.a];
+      const bodyB = s.bodies[j.b];
+      const invMassSum = (bodyA.fixed ? 0 : 1 / bodyA.m) + (bodyB.fixed ? 0 : 1 / bodyB.m);
+      if (invMassSum > 0) {
+        const maxDamping = 240 / invMassSum;
+        if (j.damping > maxDamping) {
+          throw Error('Invalid spring: damping exceeds stability limit for connected body mass');
+        }
+      }
     }
 
     return {
@@ -278,7 +290,9 @@ const SpatialCore = (function spatialCore() {
       const l = mag(d);
       if (l < 1e-9) continue;
       const n = d.map(x => x / l);
-      const q = j.k * (l - j.length) + j.damping * dot(sub(b.v, a.v), n);
+      const invM = (a.fixed ? 0 : 1 / a.m) + (b.fixed ? 0 : 1 / b.m);
+      const effDamping = invM > 0 ? (j.damping / (1 + j.damping * invM * dt)) : j.damping;
+      const q = j.k * (l - j.length) + effDamping * dot(sub(b.v, a.v), n);
       for (let i = 0; i < 3; i++) {
         forces[j.a][i] += q * n[i];
         forces[j.b][i] -= q * n[i];
