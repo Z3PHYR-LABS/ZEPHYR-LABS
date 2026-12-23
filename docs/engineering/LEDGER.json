@@ -73,7 +73,7 @@
       "retrospectiveAudit": {
         "finding": "Interleaved vertex/normal 6-float records assigned directly to Float32BufferAttribute(vertices, 3), doubling vertex count and corrupting normals/lighting (dimension/renderer.js:553).",
         "finding2": "Evict imported geometries when they leave active scene (dimension/renderer.js:582) — fixed in 8b9abdca0b05b648e5022741667c7148410c123d.",
-        "remediation": "Fix in PR #9 (pending independent verification on exact head SHA): de-interleaved into separate position and normal BufferAttributes with itemSize 3, restored scene.add(ambientLight), added validation/Uint32Array support; verified locally by falsification test #19 in dimension/renderer.test.cjs."
+        "remediation": "Resolved and verified in PR #9 (head 711d52af8172f46233cd76f209dd11fb7764d40c, merged a71864dd2ce825aa7c2f5ef448d538a91563a93b): de-interleaved into separate position and normal BufferAttributes with itemSize 3, restored scene.add(ambientLight), added validation/Uint32Array support; verified by CI, falsification test #19, and clean authenticated Codex review."
       }
     },
     {
@@ -91,7 +91,7 @@
       "completedAt": "2026-12-23T21:37:55Z",
       "retrospectiveAudit": {
         "finding": "Stiff springs (k=500, m=0.01) caused catastrophic numerical explosion without substepping (reality/integrators.js:147); damped step-halving Richardson order overstated error order by assuming order 4 instead of order 1 for damped symplectic updates (reality/integrators.js:389).",
-        "remediation": "Fix in PR #9 (pending independent verification on exact head SHA): added Gershgorin coupled free-body Courant bound, method-aware stability limits and substepping up to 256 with overflow rejection, shared resolveMethodAndOrder across stepHalving and adaptiveStep; verified locally by falsification tests #12-#17 in reality/integrators.test.cjs and 7/7 mutations killed."
+        "remediation": "Resolved and verified in PR #9 (head 711d52af8172f46233cd76f209dd11fb7764d40c, merged a71864dd2ce825aa7c2f5ef448d538a91563a93b): added Gershgorin coupled free-body Courant bound, method-aware stability limits and substepping up to 256 with overflow rejection, shared resolveMethodAndOrder across stepHalving and adaptiveStep; verified by CI, falsification tests #12-#17, 7/7 mutations killed, and clean authenticated Codex review."
       }
     },
     {
@@ -104,15 +104,26 @@
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
       "completedAt": "2026-12-23T21:48:16Z"
-    }
-  ],
-  "activePRs": [
+    },
     {
+      "round": 9,
+      "taskId": "remediation-audit-and-gate",
       "prNumber": 9,
-      "branch": "zephyr/remediation-audit-and-fixes",
-      "purpose": "Retrospective audit remediation for PR #6, PR #7, and hardened fail-closed merge gate"
+      "headSha": "711d52af8172f46233cd76f209dd11fb7764d40c",
+      "mergeCommit": "a71864dd2ce825aa7c2f5ef448d538a91563a93b",
+      "product": "all",
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "reviewState": {
+        "commit_sha": "711d52af8172f46233cd76f209dd11fb7764d40c",
+        "status": "completed",
+        "has_any_findings": false,
+        "has_unresolved_findings": false
+      },
+      "completedAt": "2026-12-23T22:47:20Z"
     }
   ],
+  "activePRs": [],
   "pendingExternalAudits": [],
   "defects": [
     {
@@ -120,8 +131,10 @@
       "severity": "P1",
       "round": 6,
       "prNumber": 6,
-      "status": "FIX_IN_PR_9_PENDING_VERIFICATION",
+      "status": "RESOLVED_AND_VERIFIED",
       "remediationPrNumber": 9,
+      "remediationHeadSha": "711d52af8172f46233cd76f209dd11fb7764d40c",
+      "remediationMergeCommit": "a71864dd2ce825aa7c2f5ef448d538a91563a93b",
       "remediationBranch": "zephyr/remediation-audit-and-fixes"
     },
     {
@@ -129,8 +142,10 @@
       "severity": "P1",
       "round": 7,
       "prNumber": 7,
-      "status": "FIX_IN_PR_9_PENDING_VERIFICATION",
+      "status": "RESOLVED_AND_VERIFIED",
       "remediationPrNumber": 9,
+      "remediationHeadSha": "711d52af8172f46233cd76f209dd11fb7764d40c",
+      "remediationMergeCommit": "a71864dd2ce825aa7c2f5ef448d538a91563a93b",
       "remediationBranch": "zephyr/remediation-audit-and-fixes"
     },
     {
@@ -138,8 +153,10 @@
       "severity": "P1",
       "round": 9,
       "prNumber": 9,
-      "status": "FIX_IN_PR_9_PENDING_VERIFICATION",
+      "status": "RESOLVED_AND_VERIFIED",
       "remediationPrNumber": 9,
+      "remediationHeadSha": "711d52af8172f46233cd76f209dd11fb7764d40c",
+      "remediationMergeCommit": "a71864dd2ce825aa7c2f5ef448d538a91563a93b",
       "remediationBranch": "zephyr/remediation-audit-and-fixes"
     }
   ],
@@ -149,5 +166,5 @@
     "reality": 2,
     "motionscope": 2
   },
-  "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub API metadata, review threads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs. PR #6 and PR #7 confirmed merged with unresolved P1 defects; remediation implemented in PR #9 (pending fresh exact-head CI and authenticated Codex review). Automated merge gate hardened with exact numeric bot/owner ID auth, fail-closed checks before fallbacks, usage-limit timestamp comparison, malformed JSON rejection, and 22 regression tests wired into CI (ADR-0009)."
+  "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009)."
 }
