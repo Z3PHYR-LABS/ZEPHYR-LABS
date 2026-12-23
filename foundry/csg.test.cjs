@@ -1,0 +1,271 @@
+/**
+ * Zephyr Foundry — CSG Engine, Volume Verification & Worker Falsification Suite
+ *
+ * Verifies BSP and coordinate-compressed Boolean solid modeling,
+ * analytic vs discrete volume comparison, watertight 2-manifold topology,
+ * raw float32 STL round-trip parsing, and cooperative job cancellation.
+ *
+ * License: MIT
+ */
+
+'use strict';
+
+const assert = require('node:assert/strict');
+const {
+  Vector3,
+  Vertex,
+  Plane,
+  Polygon,
+  CSG,
+  OrthogonalCSG,
+  meshVolume,
+  analyticVolume,
+  compareVolume,
+  auditManifold,
+  CSGJobManager
+} = require('./csg.cjs');
+const EnclosureMesh = require('./enclosure-mesh.js');
+
+console.log('--- Foundry CSG & Volume Verification Falsification Tests ---');
+
+// 1. Primitive Box Analytic vs Discrete Volume
+{
+  const cube = CSG.cube({ size: [20, 30, 10], center: [0, 0, 0] });
+  const tris = cube.toTriangles();
+  const discVol = meshVolume(tris);
+  const targetVol = analyticVolume('box', { size: [20, 30, 10] });
+  const cmp = compareVolume(discVol, targetVol, 1e-6);
+
+  assert.equal(cmp.pass, true, `Cube volume comparison failed: discrete=${discVol}, target=${targetVol}`);
+  assert.ok(cmp.relativeError < 1e-9, `Cube volume relative error too high: ${cmp.relativeError}`);
+
+  const audit = auditManifold(tris);
+  assert.equal(audit.watertight, true, 'Cube mesh must be watertight 2-manifold');
+  assert.equal(audit.triangleCount, 12, 'Cube should produce exactly 12 triangles (2 per quad)');
+  assert.deepEqual(audit.bounds, [[-10, -15, -5], [10, 15, 5]], 'Cube bounds match extents');
+}
+
+// 2. Regular N-gon Cylinder Analytic vs Discrete Volume
+{
+  const r = 5;
+  const h = 20;
+  const segments = 16;
+  const cyl = CSG.cylinder({ radius: r, height: h, segments, center: [0, 0, 0] });
+  const tris = cyl.toTriangles();
+  const discVol = meshVolume(tris);
+
+  const exactNgonVol = analyticVolume('cylinder', { radius: r, height: h, segments });
+  const cmp = compareVolume(discVol, exactNgonVol, 1e-5);
+  assert.equal(cmp.pass, true, `Cylinder N-gon volume mismatch: discrete=${discVol}, exact=${exactNgonVol}`);
+
+  const audit = auditManifold(tris);
+  assert.equal(audit.watertight, true, 'Cylinder mesh must be watertight');
+}
+
+// 3. Orthogonal Boolean Difference (Box minus Through-Bore)
+{
+  const box = OrthogonalCSG.box({ size: [30, 30, 20], center: [0, 0, 0] });
+  const bore = OrthogonalCSG.box({ size: [10, 10, 30], center: [0, 0, 0] });
+
+  const drilled = box.subtract(bore);
+  const tris = drilled.toTriangles();
+  const discVol = meshVolume(tris);
+
+  const expectedVol = 30 * 30 * 20 - 10 * 10 * 20; // 18000 - 2000 = 16000
+  const cmp = compareVolume(discVol, expectedVol, 1e-6);
+  assert.equal(cmp.pass, true, `Drilled box volume mismatch: discrete=${discVol}, expected=${expectedVol}`);
+
+  const audit = auditManifold(tris);
+  assert.equal(audit.watertight, true, 'Drilled orthogonal box must be strictly watertight 2-manifold');
+  assert.ok(Math.abs(audit.volume - 16000) < 1e-4, 'Drilled volume must equal 16000 mm^3 within float precision');
+}
+
+// 4. Orthogonal Boolean Union (Box + Mounting Boss)
+{
+  const box = OrthogonalCSG.box({ size: [40, 40, 10], center: [20, 20, 5] });
+  const boss = OrthogonalCSG.box({ size: [10, 10, 8], center: [20, 20, 14] });
+
+  const united = box.union(boss);
+  const tris = united.toTriangles();
+  const discVol = meshVolume(tris);
+
+  const expectedVol = 40 * 40 * 10 + 10 * 10 * 8; // 16000 + 800 = 16800
+  const cmp = compareVolume(discVol, expectedVol, 1e-6);
+  assert.equal(cmp.pass, true, `Boss union volume mismatch: discrete=${discVol}, expected=${expectedVol}`);
+
+  const audit = auditManifold(tris);
+  assert.equal(audit.watertight, true, 'Boss union mesh must be strictly watertight 2-manifold');
+  assert.ok(Math.abs(audit.volume - 16800) < 1e-4, 'Boss union volume must equal 16800 mm^3 within float precision');
+}
+
+// 5. Orthogonal Boolean Intersection (Overlapping Orthogonal Boxes)
+{
+  const boxA = OrthogonalCSG.box({ size: [20, 20, 20], center: [0, 0, 0] });
+  const boxB = OrthogonalCSG.box({ size: [20, 20, 20], center: [10, 10, 10] });
+
+  const inter = boxA.intersect(boxB);
+  const tris = inter.toTriangles();
+  const discVol = meshVolume(tris);
+  const expectedVol = 10 * 10 * 10; // Overlap region: [0, 10] x [0, 10] x [0, 10] = 1000
+
+  const cmp = compareVolume(discVol, expectedVol, 1e-6);
+  assert.equal(cmp.pass, true, `Intersection volume mismatch: discrete=${discVol}, expected=${expectedVol}`);
+
+  const audit = auditManifold(tris);
+  assert.equal(audit.watertight, true, 'Intersection mesh must be watertight');
+  assert.deepEqual(audit.bounds, [[0, 0, 0], [10, 10, 10]], 'Intersection bounds match overlap cube');
+}
+
+// 6. Polyhedral BSP Difference (Box minus Cylindrical Bore) Volume Parity
+{
+  const box = CSG.cube({ size: [30, 30, 20], center: [0, 0, 0] });
+  const drill = CSG.cylinder({ radius: 5, height: 30, segments: 16, center: [0, 0, 0] });
+
+  const drilled = box.subtract(drill);
+  const tris = drilled.toTriangles();
+  const discVol = meshVolume(tris);
+
+  const boxVol = analyticVolume('box', { size: [30, 30, 20] });
+  const boreVol = analyticVolume('cylinder', { radius: 5, height: 20, segments: 16 });
+  const expectedVol = boxVol - boreVol;
+
+  const cmp = compareVolume(discVol, expectedVol, 0.005);
+  assert.equal(cmp.pass, true, `BSP drilled box volume mismatch: discrete=${discVol}, expected=${expectedVol}`);
+  assert.ok(Math.abs(discVol - expectedVol) / expectedVol < 0.001, 'BSP volume matches analytical bore within 0.1%');
+}
+
+// 7. Falsification: Non-Finite Values Rejection
+{
+  assert.throws(
+    () => new Vector3(NaN, 0, 0),
+    /finite number/i,
+    'Vector3 must reject NaN'
+  );
+  assert.throws(
+    () => new Vector3(0, Infinity, 0),
+    /finite number/i,
+    'Vector3 must reject Infinity'
+  );
+  assert.throws(
+    () => CSG.cube({ size: [-10, 20, 20] }),
+    /positive finite/i,
+    'Cube must reject negative dimensions'
+  );
+  assert.throws(
+    () => OrthogonalCSG.box({ size: [0, 10, 10] }),
+    /positive finite/i,
+    'OrthogonalCSG must reject zero dimension'
+  );
+  assert.throws(
+    () => CSG.cylinder({ radius: 0, height: 10 }),
+    /Invalid cylinder dimensions/i,
+    'Cylinder must reject zero radius'
+  );
+}
+
+// 8. Falsification: Degenerate Triangle Rejection in auditManifold
+{
+  const degenerateTris = [
+    [[0, 0, 0], [0, 0, 0], [1, 0, 0]]
+  ];
+  assert.throws(
+    () => auditManifold(degenerateTris),
+    /Degenerate triangle/i,
+    'auditManifold must reject zero-area degenerate triangles'
+  );
+}
+
+// 9. Job Manager Cooperative Cancellation
+{
+  const manager = new CSGJobManager();
+  const job = manager.createJob('subtract', { type: 'orthogonal', size: [20, 20, 20] }, { type: 'orthogonal', size: [10, 10, 10] });
+
+  assert.equal(job.status, 'pending', 'Job starts in pending status');
+  const cancelled = manager.cancelJob(job.jobId);
+  assert.equal(cancelled, true, 'Job cancellation returned true');
+  assert.equal(manager.isCancelled(job.jobId), true, 'Job marked cancelled');
+
+  assert.throws(
+    () => manager.execute(job),
+    /Job cancelled/i,
+    'Executing a cancelled job must throw cancellation error'
+  );
+  assert.equal(job.status, 'cancelled', 'Job final status is cancelled');
+}
+
+// 10. Independent Raw float32 STL Export & Round-Trip Parsing
+{
+  const box = OrthogonalCSG.box({ size: [20, 20, 10], center: [0, 0, 0] });
+  const tris = box.toTriangles();
+
+  const stlBuffer = EnclosureMesh.stl(tris, 'CSG_Box');
+  assert.ok(stlBuffer.byteLength > 84, 'STL buffer generated');
+
+  const parsedAudit = EnclosureMesh.parseSTL(stlBuffer);
+  assert.equal(parsedAudit.triangles, tris.length, 'Parsed triangle count matches original');
+  assert.equal(parsedAudit.watertight, true, 'Parsed STL must be watertight');
+  assert.ok(Math.abs(parsedAudit.volume - 4000) < 1e-3, `Parsed volume ~4000, got ${parsedAudit.volume}`);
+}
+
+// 11. Enclosure Wall Port Cut-Out Verification
+{
+  const outer = OrthogonalCSG.box({ size: [40, 60, 20], center: [20, 30, 10] });
+  const portCutout = OrthogonalCSG.box({ size: [14, 10, 8], center: [20, 60, 8] });
+
+  const enclosureWithPort = outer.subtract(portCutout);
+  const tris = enclosureWithPort.toTriangles();
+
+  const audit = auditManifold(tris);
+  assert.equal(audit.watertight, true, 'Enclosure with cutout must remain strictly 2-manifold');
+
+  const outerVol = 40 * 60 * 20;
+  const cutVol = 14 * 5 * 8; // Half inside the box [55, 60]
+  assert.ok(Math.abs(audit.volume - (outerVol - cutVol)) < 1e-4, 'Volume reduction matches cutout volume exactly');
+}
+
+// 12. Worker Message Handler & Dispatch Round-Trip
+{
+  const { handleMessage } = require('./csg.cjs');
+  let replyData = null;
+  const postReply = msg => { replyData = msg; };
+
+  // 12a: Successful execution via worker message handler
+  handleMessage({
+    jobId: 'worker_test_1',
+    op: 'subtract',
+    solidA: { type: 'orthogonal', size: [20, 20, 20], center: [0, 0, 0] },
+    solidB: { type: 'orthogonal', size: [10, 10, 10], center: [0, 0, 0] }
+  }, postReply);
+
+  assert.equal(replyData.ok, true, 'Worker message returned ok: true');
+  assert.equal(replyData.jobId, 'worker_test_1', 'Worker reply preserved jobId');
+  assert.equal(replyData.result.audit.watertight, true, 'Worker produced watertight mesh');
+  assert.ok(Math.abs(replyData.result.audit.volume - (8000 - 1000)) < 1e-4, 'Worker calculated exact volume 7000 mm^3');
+
+  // 12b: Cancellation message handling
+  handleMessage({
+    type: 'cancel',
+    jobId: 'worker_cancel_1'
+  }, postReply);
+
+  assert.equal(replyData.ok, true, 'Cancel request returned ok: true');
+  assert.equal(replyData.type, 'cancelled', 'Cancel response confirmed type');
+}
+
+// 13. Falsification: Non-Watertight Open Mesh Detection
+{
+  const openCubeTris = [
+    [[-10, -10, -10], [10, -10, -10], [10, 10, -10]],
+    [[-10, -10, -10], [10, 10, -10], [-10, 10, -10]],
+    [[-10, -10, -10], [-10, 10, -10], [-10, 10, 10]],
+    [[-10, -10, -10], [-10, 10, 10], [-10, -10, 10]],
+    [[10, -10, -10], [10, -10, 10], [10, 10, 10]],
+    [[10, -10, -10], [10, 10, 10], [10, 10, -10]],
+    [[-10, 10, -10], [10, 10, -10], [10, 10, 10]],
+    [[-10, 10, -10], [10, 10, 10], [-10, 10, 10]]
+  ];
+  const audit = auditManifold(openCubeTris);
+  assert.equal(audit.watertight, false, 'Open mesh missing faces must not be reported as watertight');
+}
+
+console.log('Passed all 13 Foundry CSG falsification & volume verification checks.');
