@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MotionScopeSchema, validate, migrate, defaults, safeClone, chunkReport, assembleReport } from '../extension/schema.js';
+import { summarize } from '../extension/metrics.js';
 
 test('schema migration from unversioned/schema 0 to schema 1', () => {
   const legacy0 = {
@@ -227,4 +228,26 @@ test('golden synthetic demo fixture verification', () => {
   const migratedDemo = migrate(demoReport);
   assert.equal(migratedDemo.synthetic, true);
   assert.equal(migratedDemo.endReason, 'demo');
+});
+
+test('falsification: preserve recorded layout-shift precision during migration and maintain CLS stability', () => {
+  const fixture = {
+    ...defaults(),
+    durationMs: 5000,
+    support: { 'layout-shift': true },
+    events: Array.from({ length: 3000 }, (_, i) => ({
+      kind: 'layout-shift',
+      time: i,
+      value: 0.000049,
+      hadRecentInput: false
+    }))
+  };
+
+  const rawSummary = summarize(fixture);
+  const migrated = migrate(fixture);
+  const migratedSummary = summarize(migrated);
+
+  assert.ok(Math.abs(rawSummary.cls - 0.147) < 0.001, `Expected raw CLS ~0.147, got ${rawSummary.cls}`);
+  assert.equal(migratedSummary.cls, rawSummary.cls, `Migrated CLS (${migratedSummary.cls}) must match raw CLS (${rawSummary.cls})`);
+  assert.equal(migrated.events[0].value, 0.000049, `Event value must preserve 6-decimal precision: expected 0.000049, got ${migrated.events[0].value}`);
 });

@@ -31,6 +31,11 @@ const mutations = [
     name: 'Disable prototype pollution vector stripping in safeClone',
     find: "if (key === '__proto__' || key === 'constructor' || key === 'prototype') {",
     replace: "if (false) {"
+  },
+  {
+    name: 'Truncate layout-shift precision from 6 decimal places to 4 decimal places during migration',
+    find: "Math.round(e.value * 1000000) / 1000000",
+    replace: "Math.round(e.value * 10000) / 10000"
   }
 ];
 

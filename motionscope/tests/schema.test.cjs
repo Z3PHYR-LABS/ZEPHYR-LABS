@@ -363,4 +363,42 @@ console.log('--- MotionScope Schema & Falsification Tests ---');
   assert.equal(migratedDemo.endReason, 'demo', 'EndReason preserved');
 }
 
-console.log('Passed 12 MotionScope schema falsification checks.');
+// 13. Falsification & golden migration: layout-shift precision preservation under small values (CLS stability)
+{
+  const fixture = {
+    ...MotionScopeSchema.defaults(),
+    durationMs: 5000,
+    support: { 'layout-shift': true },
+    events: Array.from({ length: 3000 }, (_, i) => ({
+      kind: 'layout-shift',
+      time: i,
+      value: 0.000049,
+      hadRecentInput: false
+    }))
+  };
+
+  const migrated = MotionScopeSchema.migrate(fixture);
+  assert.equal(migrated.events[0].value, 0.000049, `Event value must preserve 6-decimal precision: expected 0.000049, got ${migrated.events[0].value}`);
+
+  function computeCls(r) {
+    const shifts = r.events.filter(e => e.kind === 'layout-shift' && !e.hadRecentInput && Number.isFinite(e.value));
+    let cls = 0, windowStart = -Infinity, last = -Infinity, sum = 0;
+    for (const e of [...shifts].sort((a, b) => a.time - b.time)) {
+      if (e.time - last >= 1000 || e.time - windowStart >= 5000) {
+        sum = 0;
+        windowStart = e.time;
+      }
+      sum += e.value;
+      last = e.time;
+      cls = Math.max(cls, sum);
+    }
+    return cls;
+  }
+
+  const rawCls = computeCls(fixture);
+  const migratedCls = computeCls(migrated);
+  assert.ok(Math.abs(rawCls - 0.147) < 0.001, `Expected raw CLS ~0.147, got ${rawCls}`);
+  assert.equal(migratedCls, rawCls, `Migrated CLS (${migratedCls}) must match raw CLS (${rawCls})`);
+}
+
+console.log('Passed 13 MotionScope schema falsification checks.');

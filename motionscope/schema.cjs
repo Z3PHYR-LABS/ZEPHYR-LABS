@@ -314,7 +314,7 @@ function migrate(raw) {
 
       const normEvent = { kind: e.kind, time };
       if (e.kind === 'layout-shift') {
-        normEvent.value = Number.isFinite(e.value) && e.value >= 0 ? Math.min(100, Math.round(e.value * 10000) / 10000) : 0;
+        normEvent.value = Number.isFinite(e.value) && e.value >= 0 ? Math.min(100, Math.round(e.value * 1000000) / 1000000) : 0;
         normEvent.hadRecentInput = Boolean(e.hadRecentInput);
       } else if (e.kind === 'longtask' || e.kind === 'loaf') {
         normEvent.duration = Number.isFinite(e.duration) && e.duration >= 0 ? Math.min(MAX_MS, Math.round(e.duration * 100) / 100) : 50;
