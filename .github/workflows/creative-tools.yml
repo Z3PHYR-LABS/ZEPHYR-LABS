@@ -31,6 +31,7 @@ jobs:
       - run: node foundry/test.cjs
       - run: node foundry/assembly.test.cjs
       - run: node foundry/enclosure.test.cjs
+      - run: node foundry/layout.test.cjs
       - run: node dimension/test.cjs
       - run: node --check reality/app.js && node --check foundry/app.js && node --check dimension/app.js && node --check desktop/main.cjs && node --check desktop/prepare.cjs
   browser:

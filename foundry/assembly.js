@@ -1,10 +1,10 @@
-const AssemblyGeometry=(function assemblyGeometry(project,exploded=0,mechanicalModel=null){
+const AssemblyGeometry=(function assemblyGeometry(project,exploded=0,mechanicalModel=null,fitReport=null){
  const w=project.boardWidth,l=project.boardLength,t=project.wall,h=project.height,c=project.clearance;
  if(![w,l,t,h,c,exploded].every(Number.isFinite)||Math.min(w,l,t,h,c)<=0)throw Error("Invalid assembly dimensions");
  const ew=w+2*(t+c),el=l+2*(t+c),k=0.1,objects=[];
  function part(id,shape,color,p,size,rot=[0,0,0]){const from=[...p.map(x=>x*k),...rot];objects.push({id,shape,color,scale:size.map(x=>x*k/2),from,to:from,easing:"linear"});}
  const box=(id,color,p,size)=>part(id,"cube",color,p,size);
- const y=-h/2,pcbY=y+t+3;
+ const y=-h/2,pcbY=y+t+(fitReport?.dimensions.boardLift??3)+.8;
  if(mechanicalModel){
   const {d,base,lid}=mechanicalModel;
   for(const [i,[p,s]] of base.boxes.entries())box("case-cell-"+i,"#535e6d",[p[0]+s[0]/2-ew/2,y+p[2]+s[2]/2,p[1]+s[1]/2-el/2],[s[0],s[2],s[1]]);
@@ -28,8 +28,8 @@ const AssemblyGeometry=(function assemblyGeometry(project,exploded=0,mechanicalM
   box("header"+side,"#202328",[side*(w/2-2),pcbY+2,0],[2.6,2.4,rows*2.54]);
   for(let i=0;i<rows;i++){const z=(i-(rows-1)/2)*2.54;box("pin"+side+"-"+i,"#d5b373",[side*(w/2-2),pcbY+3.5,z],[.65,3,.65]);}
  }
- for(let i=0;i<Math.min(project.parts.length,12);i++){
-  const item=project.parts[i],side=i%2?-1:1,z=(Math.floor(i/2)-2.5)*7;
+ for(let i=0;i<project.parts.length;i++){
+  const item=project.parts[i],inside=fitReport?.boxes.find(b=>b.id===item.id);if(inside){const mid=inside.min.map((v,j)=>(v+inside.max[j])/2),size=inside.max.map((v,j)=>v-inside.min[j]),bad=fitReport.findings.some(i=>i.severity==="error"&&(i.a===item.id||i.b===item.id));box("fit-"+item.id,bad?"#ef5b57":item.type==="i2c"?"#286ca8":"#74b9a0",[mid[0],y+t+mid[1],mid[2]],size);continue;}const side=i%2?-1:1,z=(Math.floor(i/2)-2.5)*7;
   const x=side*(ew/2+11);
   if(item.type==="led"){part(item.id,"sphere","#e95e48",[x,pcbY+3,z],[5,6,5]);box(item.id+"-leg1","#c9cdd1",[x-1,pcbY,z],[.5,5,.5]);box(item.id+"-leg2","#c9cdd1",[x+1,pcbY,z],[.5,5,.5]);}
   else if(item.type==="button"){box(item.id,"#474d57",[x,pcbY,z],[6,3,6]);box(item.id+"-cap","#161a20",[x,pcbY+2,z],[3,2,3]);}
