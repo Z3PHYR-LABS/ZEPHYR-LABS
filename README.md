@@ -8,7 +8,7 @@ Independent, local-first open-source developer software.
 
 | Project | Purpose | Status |
 |---|---|---|
-| MotionScope | Browser motion diagnostics | Initial developer preview in preparation |
+| [MotionScope](motionscope/) | Browser motion diagnostics | v0.1.0 developer preview |
 | StackRescue | Environment diagnostics | Planned |
 | ProofBuild | Evidence-based software verification | Planned |
 | ContextBridge | Cross-agent project continuity | Planned |
@@ -20,4 +20,6 @@ Independent, local-first open-source developer software.
 
 Stars, reproducible bug reports and contributions help build the lab. Financial sponsorship will support maintenance, documentation, compatibility testing and new features. Verified payment links will be added once sponsorship is configured.
 
-No mandatory paid AI APIs. No invented test results. Each tool will include installation instructions and its license.
+No mandatory paid AI APIs. No invented test results. Each tool includes its installation instructions and license.
+
+[Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)

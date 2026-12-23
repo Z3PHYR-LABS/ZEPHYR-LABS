@@ -1,0 +1,3 @@
+# Initial verification
+
+Executed locally in the build environment: 6/6 Node metric tests passed. Offline real Chromium smoke tests passed: captured a deliberately induced 110 ms main-thread stall, layout shift, and CSS animation; exercised report import, threshold, timeline cursor, baseline comparison, filters, export and mobile width. Local HTTP and file navigation were blocked by browser administrator policy in this environment. Therefore the smoke tests loaded identical source assets into an inline fixture, not an installed extension. Actual toolbar/activeTab permission flow, cross-browser compatibility, long capture stress and a real-world site audit remain unverified.
