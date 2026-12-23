@@ -1,0 +1,63 @@
+name: Zephyr v3.4 verification
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/audit-compliance.cjs
+      - run: node reality/test.cjs && node reality/spatial.test.cjs && node foundry/test.cjs && node foundry/assembly.test.cjs && node foundry/enclosure.test.cjs && node foundry/layout.test.cjs && node dimension/test.cjs
+      - run: npm test --prefix motionscope
+  browser:
+    needs: core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node desktop/browser-check.cjs
+      - run: node desktop/offline-export.test.cjs
+      - run: node motionscope/tests/installed.test.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zephyr-browser-evidence
+          path: screenshots/
+          retention-days: 7
+  windows:
+    needs: core
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [foundry, dimension, reality]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node desktop/prepare.cjs ${{ matrix.product }}
+      - run: npm ci
+        working-directory: desktop/work/${{ matrix.product }}
+      - run: npm run dist
+        working-directory: desktop/work/${{ matrix.product }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - run: node desktop/packaged-smoke.cjs ${{ matrix.product }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zephyr-${{ matrix.product }}-preview
+          path: desktop/work/${{ matrix.product }}/dist/*.exe
+          retention-days: 7
