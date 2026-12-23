@@ -774,8 +774,22 @@ export function compareVolume(discreteVol, targetVol, maxRelativeTolerance = 0.0
  * Verifies 2-manifold topology: watertightness, directed half-edge balance, and non-degeneracy.
  */
 export function auditManifold(tris) {
-  if (!Array.isArray(tris) || tris.length === 0) {
+  if (!Array.isArray(tris)) {
     throw new Error('Triangles array cannot be empty');
+  }
+
+  if (tris.length === 0) {
+    return {
+      watertight: true,
+      volume: 0,
+      area: 0,
+      bounds: [
+        [0, 0, 0],
+        [0, 0, 0]
+      ],
+      triangleCount: 0,
+      edgeCount: 0
+    };
   }
 
   const edges = new Map();
@@ -970,6 +984,26 @@ export class CSGJobManager {
     }
 
     const tris = resultSolid.toTriangles();
+    if (tris.length === 0) {
+      job.result = {
+        triangles: [],
+        audit: {
+          watertight: true,
+          volume: 0,
+          area: 0,
+          bounds: [
+            [0, 0, 0],
+            [0, 0, 0]
+          ],
+          triangleCount: 0,
+          edgeCount: 0
+        },
+        triangleCount: 0
+      };
+      job.status = 'completed';
+      return job.result;
+    }
+
     const audit = auditManifold(tris);
 
     job.result = {
@@ -1055,6 +1089,26 @@ export class CSGJobManager {
     if (this.isCancelled(job.jobId)) {
       job.status = 'cancelled';
       throw new Error(`Job cancelled: ${job.jobId}`);
+    }
+
+    if (tris.length === 0) {
+      job.result = {
+        triangles: [],
+        audit: {
+          watertight: true,
+          volume: 0,
+          area: 0,
+          bounds: [
+            [0, 0, 0],
+            [0, 0, 0]
+          ],
+          triangleCount: 0,
+          edgeCount: 0
+        },
+        triangleCount: 0
+      };
+      job.status = 'completed';
+      return job.result;
     }
 
     const audit = auditManifold(tris);

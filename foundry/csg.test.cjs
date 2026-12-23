@@ -340,7 +340,55 @@ console.log('--- Foundry CSG & Volume Verification Falsification Tests ---');
     assert.equal(task.cancel(), false, 'task.cancel() after completion must return false');
   }
 
-  console.log('Passed all 16 Foundry CSG falsification & volume verification checks.');
+  // 17. Disjoint intersection (valid empty geometry) in synchronous and worker execution
+  {
+    const manager = new CSGJobManager();
+    const syncJob = manager.createJob(
+      'intersect',
+      { type: 'orthogonal', size: 2, center: [0, 0, 0] },
+      { type: 'orthogonal', size: 2, center: [10, 0, 0] }
+    );
+    const syncResult = manager.execute(syncJob);
+    assert.equal(syncResult.triangleCount, 0, 'Synchronous disjoint intersection produces 0 triangles');
+    assert.equal(syncResult.audit.volume, 0, 'Synchronous disjoint intersection produces 0 volume');
+    assert.deepEqual(syncResult.triangles, [], 'Synchronous disjoint intersection produces empty triangles array');
+
+    const task = await runCSGOperation(
+      'intersect',
+      { type: 'orthogonal', size: 2, center: [0, 0, 0] },
+      { type: 'orthogonal', size: 2, center: [10, 0, 0] }
+    );
+    const result = await task.promise;
+    assert.equal(result.triangleCount, 0, 'Worker disjoint intersection produces 0 triangles');
+    assert.equal(result.audit.volume, 0, 'Worker disjoint intersection produces 0 volume');
+    assert.deepEqual(result.triangles, [], 'Worker disjoint intersection produces empty triangles array');
+  }
+
+  // 18. Identical-solid subtraction (valid empty geometry) in synchronous and worker execution
+  {
+    const manager = new CSGJobManager();
+    const syncJob = manager.createJob(
+      'subtract',
+      { type: 'orthogonal', size: 2, center: [0, 0, 0] },
+      { type: 'orthogonal', size: 2, center: [0, 0, 0] }
+    );
+    const syncResult = manager.execute(syncJob);
+    assert.equal(syncResult.triangleCount, 0, 'Synchronous identical subtraction produces 0 triangles');
+    assert.equal(syncResult.audit.volume, 0, 'Synchronous identical subtraction produces 0 volume');
+    assert.deepEqual(syncResult.triangles, [], 'Synchronous identical subtraction produces empty triangles array');
+
+    const task = await runCSGOperation(
+      'subtract',
+      { type: 'orthogonal', size: 2, center: [0, 0, 0] },
+      { type: 'orthogonal', size: 2, center: [0, 0, 0] }
+    );
+    const result = await task.promise;
+    assert.equal(result.triangleCount, 0, 'Worker identical subtraction produces 0 triangles');
+    assert.equal(result.audit.volume, 0, 'Worker identical subtraction produces 0 volume');
+    assert.deepEqual(result.triangles, [], 'Worker identical subtraction produces empty triangles array');
+  }
+
+  console.log('Passed all 18 Foundry CSG falsification & volume verification checks.');
 })().catch(err => {
   console.error(err);
   process.exit(1);
