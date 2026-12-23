@@ -1,0 +1,149 @@
+'use strict';
+const assert = require('node:assert/strict');
+const FoundryCore = require('./core.js');
+
+console.log('--- Foundry Schema & Falsification Tests ---');
+
+// 1. Valid default project passes inspection
+{
+  const p = FoundryCore.defaults();
+  const res = FoundryCore.inspect(p);
+  assert.equal(res.errors.length, 0, 'Default project should have zero errors');
+  assert.ok(res.warnings.length > 0, 'Default project should have informative warnings');
+}
+
+// 2. Reject non-object or null project
+{
+  assert.ok(FoundryCore.inspect(null).errors.length > 0, 'null project rejected');
+  assert.ok(FoundryCore.inspect(undefined).errors.length > 0, 'undefined project rejected');
+  assert.ok(FoundryCore.inspect('bad').errors.length > 0, 'string project rejected');
+  assert.ok(FoundryCore.inspect(123).errors.length > 0, 'number project rejected');
+}
+
+// 3. Reject future schema version
+{
+  const p = FoundryCore.defaults();
+  p.schema = 2;
+  const res = FoundryCore.inspect(p);
+  assert.ok(res.errors.some(e => e.includes('Unsupported') || e.includes('schema')), 'schema 2 rejected');
+}
+
+// 4. Migrate legacy unversioned or schema 0 fixtures
+{
+  const legacy = {
+    board: 'esp32-devkit-classic',
+    boardWidth: 28,
+    boardLength: 52,
+    clearance: 6,
+    wall: 2,
+    height: 22,
+    parts: [
+      { id: 'led1', type: 'led', pin: 18, resistance: 330 }
+    ]
+  };
+  const migrated = FoundryCore.migrate(legacy);
+  assert.equal(migrated.schema, 1, 'migrated to schema 1');
+  assert.equal(migrated.board, 'esp32-devkit-classic');
+  assert.equal(migrated.parts.length, 1);
+  const check = FoundryCore.inspect(migrated);
+  assert.equal(check.errors.length, 0, 'migrated legacy fixture passes inspection');
+}
+
+// 5. Dimension boundary and corruption tests
+{
+  const testDims = [
+    ['boardWidth', 14.9, 100.1, -5, NaN, Infinity, '30'],
+    ['boardLength', 19.9, 150.1, 0, NaN, Infinity, '50'],
+    ['clearance', 2.9, 30.1, -1, NaN, Infinity, null],
+    ['wall', 1.1, 5.1, 0, NaN, Infinity, undefined],
+    ['height', 11.9, 70.1, -2, NaN, Infinity, false]
+  ];
+  for (const [dim, tooLow, tooHigh, negative, nanVal, infVal, wrongType] of testDims) {
+    for (const bad of [tooLow, tooHigh, negative, nanVal, infVal, wrongType]) {
+      const p = FoundryCore.defaults();
+      p[dim] = bad;
+      const res = FoundryCore.inspect(p);
+      assert.ok(res.errors.some(e => e.includes(dim)), `Dimension ${dim}=${bad} must be rejected`);
+    }
+  }
+}
+
+// 6. Parts count and ID validation
+{
+  const p = FoundryCore.defaults();
+  p.parts = Array.from({ length: 21 }, (_, i) => ({ id: `led${i}`, type: 'button', pin: 18 }));
+  assert.ok(FoundryCore.inspect(p).errors.some(e => e.includes('20') || e.includes('Unsupported')), 'Over 20 parts rejected');
+
+  const pBadId = FoundryCore.defaults();
+  pBadId.parts = [{ id: '123_invalid', type: 'button', pin: 19 }];
+  assert.ok(FoundryCore.inspect(pBadId).errors.some(e => e.includes('ID')), 'Leading number in ID rejected');
+
+  const pLongId = FoundryCore.defaults();
+  pLongId.parts = [{ id: 'a'.repeat(30), type: 'button', pin: 19 }];
+  assert.ok(FoundryCore.inspect(pLongId).errors.some(e => e.includes('ID')), 'Overly long ID rejected');
+}
+
+// 7. Input-only GPIO rejection on output components
+{
+  const inputOnlyPins = [34, 35, 36, 39];
+  for (const pin of inputOnlyPins) {
+    const p = FoundryCore.defaults();
+    p.parts = [{ id: 'led_test', type: 'led', pin, resistance: 330 }];
+    const res = FoundryCore.inspect(p);
+    assert.ok(res.errors.length > 0, `Pin ${pin} must be rejected for output component LED`);
+  }
+}
+
+// 8. Resistor and I2C bounds
+{
+  const pLowR = FoundryCore.defaults();
+  pLowR.parts[0].resistance = 219;
+  assert.ok(FoundryCore.inspect(pLowR).errors.some(e => e.includes('resistor')), 'Resistor < 220 rejected');
+
+  const pHighR = FoundryCore.defaults();
+  pHighR.parts[0].resistance = 10001;
+  assert.ok(FoundryCore.inspect(pHighR).errors.some(e => e.includes('resistor')), 'Resistor > 10000 rejected');
+
+  const pFloatR = FoundryCore.defaults();
+  pFloatR.parts[0].resistance = 330.5;
+  assert.ok(FoundryCore.inspect(pFloatR).errors.some(e => e.includes('resistor')), 'Non-integer resistor rejected');
+
+  const pLowAddr = FoundryCore.defaults();
+  pLowAddr.parts[2].address = 7;
+  assert.ok(FoundryCore.inspect(pLowAddr).errors.some(e => e.includes('address')), 'Address < 8 rejected');
+
+  const pHighAddr = FoundryCore.defaults();
+  pHighAddr.parts[2].address = 120;
+  assert.ok(FoundryCore.inspect(pHighAddr).errors.some(e => e.includes('address')), 'Address > 119 rejected');
+}
+
+// 9. Mechanical & placement bounds validation
+{
+  const pMechBad = FoundryCore.defaults();
+  pMechBad.mechanical = { port: true, portWidth: 2, portHeight: 7, portBottom: 2, fit: 0.35 };
+  const resMech = FoundryCore.inspect(pMechBad);
+  assert.ok(resMech.errors.some(e => e.includes('portWidth') || e.includes('mechanical')), 'Invalid portWidth rejected');
+
+  const pMechHigh = FoundryCore.defaults();
+  pMechHigh.mechanical = { port: true, portWidth: 12, portHeight: 7, portBottom: 25, fit: 0.35 }; // portBottom > height (22)
+  const resHigh = FoundryCore.inspect(pMechHigh);
+  assert.ok(resHigh.errors.some(e => e.includes('portBottom') || e.includes('mechanical')), 'Port bottom exceeding height rejected');
+}
+
+// 10. Canonical normalization and round-trip idempotency
+{
+  const p = FoundryCore.defaults();
+  const n1 = FoundryCore.normalize(p);
+  const n2 = FoundryCore.normalize(n1);
+  assert.deepEqual(n1, n2, 'Normalization must be idempotent');
+  assert.equal(JSON.stringify(n1), JSON.stringify(n2), 'JSON round-trip identical');
+}
+
+// 11. Prototype pollution defense
+{
+  const evilPayload = JSON.parse('{"__proto__":{"polluted":true},"schema":1,"board":"esp32-devkit-classic","boardWidth":28,"boardLength":52,"clearance":6,"wall":2,"height":22,"parts":[]}');
+  const normalized = FoundryCore.normalize(evilPayload);
+  assert.equal(Object.prototype.polluted, undefined, 'Object.prototype must not be polluted');
+}
+
+console.log('Passed 11 schema falsification checks.');
