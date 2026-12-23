@@ -52,6 +52,20 @@
         "https://csrc.nist.gov/publications/detail/sp/800-95/final"
       ],
       "verifiedAt": "2026-12-23"
+    },
+    {
+      "id": "KB-0005",
+      "product": "foundry",
+      "taskId": "foundry-2",
+      "title": "Raw STL Topology, Directed Half-Edge Manifold Verification, and Divergence Theorem Volume",
+      "path": "docs/intelligence/cards/KB-0005-foundry-raw-stl-topology-parsing.md",
+      "sources": [
+        "https://www.3dsystems.com/press-releases/3d-systems-announces-stereolithography-stl-interface-specification",
+        "https://www.geometrictools.com/Documentation/PolyhedralMassProperties.pdf",
+        "https://www.pmp-book.org/",
+        "https://doi.org/10.1108/13552549610109054"
+      ],
+      "verifiedAt": "2026-12-23"
     }
   ],
   "status": "Active compound intelligence index"

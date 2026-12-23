@@ -1,0 +1,279 @@
+'use strict';
+
+const assert = require('assert');
+const EnclosureMesh = require('./enclosure-mesh.js');
+
+console.log('--- Foundry Raw STL Topology & Winding Falsification Tests ---');
+
+// Helper to construct a synthetic binary STL buffer from triangle vertices
+function buildBinarySTL(triangles, name = 'TestModel') {
+  const count = triangles.length;
+  const out = new ArrayBuffer(84 + 50 * count);
+  const view = new DataView(out);
+  const bytes = new Uint8Array(out);
+
+  for (let i = 0; i < Math.min(name.length, 80); i++) {
+    bytes[i] = name.charCodeAt(i) & 127;
+  }
+  view.setUint32(80, count, true);
+
+  let offset = 84;
+  for (const [a, b, c] of triangles) {
+    // Normal calculation
+    const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const n = [
+      ab[1] * ac[2] - ab[2] * ac[1],
+      ab[2] * ac[0] - ab[0] * ac[2],
+      ab[0] * ac[1] - ab[1] * ac[0]
+    ];
+    const len = Math.hypot(...n);
+    const norm = len > 0 ? n.map(x => x / len) : [0, 0, 0];
+
+    for (const val of [...norm, ...a, ...b, ...c]) {
+      view.setFloat32(offset, val, true);
+      offset += 4;
+    }
+    view.setUint16(offset, 0, true);
+    offset += 2;
+  }
+  return out;
+}
+
+// Canonical closed tetrahedron vertices
+const tetV = [
+  [0, 0, 0],
+  [10, 0, 0],
+  [0, 10, 0],
+  [0, 0, 10]
+];
+// Counter-clockwise outward winding facets for tetrahedron
+const validTetTris = [
+  [tetV[0], tetV[2], tetV[1]], // base in XY plane (normal -Z)
+  [tetV[0], tetV[1], tetV[3]], // front in XZ plane (normal -Y)
+  [tetV[0], tetV[3], tetV[2]], // left in YZ plane (normal -X)
+  [tetV[1], tetV[2], tetV[3]]  // sloped outer face (normal +X+Y+Z)
+];
+const tetVolume = (10 * 10 * 10) / 6; // 166.666667 mm^3
+
+// Test 1: Valid Base & Lid binary STL round-trip and analytical volume verification
+{
+  const p = { boardWidth: 30, boardLength: 50, clearance: 5, wall: 2, height: 20 };
+  const model = EnclosureMesh.build(p);
+  const baseSTL = EnclosureMesh.stl(model.base.tris);
+  const lidSTL = EnclosureMesh.stl(model.lid.tris);
+
+  const baseAudit = EnclosureMesh.parseSTL(baseSTL);
+  assert.strictEqual(baseAudit.watertight, true, 'Base STL must be watertight');
+  assert.strictEqual(baseAudit.triangles, model.base.tris.length, 'Triangle count must match');
+  assert.strictEqual(baseAudit.openEdges, 0, 'Base STL must have 0 open boundary edges');
+  assert.strictEqual(baseAudit.nonManifoldEdges, 0, 'Base STL must have 0 non-manifold edges');
+  assert.strictEqual(baseAudit.flippedEdges, 0, 'Base STL must have 0 flipped edges');
+  assert.strictEqual(baseAudit.degenerateFaces, 0, 'Base STL must have 0 degenerate faces');
+
+  const expBaseVol = model.d.w * model.d.l * model.d.h -
+    (model.d.w - 2 * model.d.t) * (model.d.l - 2 * model.d.t) * (model.d.h - model.d.t) -
+    model.d.m.portWidth * model.d.m.portHeight * model.d.t;
+  assert.ok(Math.abs(baseAudit.volume - expBaseVol) < 1e-4, `Base volume ${baseAudit.volume} must match expected ${expBaseVol}`);
+
+  const lidAudit = EnclosureMesh.parseSTL(lidSTL);
+  assert.strictEqual(lidAudit.watertight, true, 'Lid STL must be watertight');
+  assert.strictEqual(lidAudit.triangles, model.lid.tris.length, 'Lid triangle count must match');
+  assert.strictEqual(lidAudit.openEdges, 0, 'Lid STL must have 0 open edges');
+  assert.strictEqual(lidAudit.nonManifoldEdges, 0, 'Lid STL must have 0 non-manifold edges');
+  assert.strictEqual(lidAudit.flippedEdges, 0, 'Lid STL must have 0 flipped edges');
+}
+
+// Test 2: Valid synthetic tetrahedron passes parseSTL
+{
+  const buf = buildBinarySTL(validTetTris);
+  const audit = EnclosureMesh.parseSTL(buf);
+  assert.strictEqual(audit.watertight, true);
+  assert.strictEqual(audit.triangles, 4);
+  assert.ok(Math.abs(audit.volume - tetVolume) < 1e-5, `Tet volume must match ${tetVolume}`);
+}
+
+// Test 3: Truncated header (< 84 bytes) rejected
+{
+  assert.throws(() => {
+    EnclosureMesh.parseSTL(new ArrayBuffer(80));
+  }, /length must be at least 84 bytes/);
+}
+
+// Test 4: Truncated facet records rejected (buffer byteLength < 84 + 50*N)
+{
+  const buf = buildBinarySTL(validTetTris);
+  const truncated = buf.slice(0, buf.byteLength - 10);
+  assert.throws(() => {
+    EnclosureMesh.parseSTL(truncated);
+  }, /does not match facet count/);
+}
+
+// Test 5: Trailing garbage bytes rejected (buffer byteLength > 84 + 50*N)
+{
+  const buf = buildBinarySTL(validTetTris);
+  const enlarged = new Uint8Array(buf.byteLength + 16);
+  enlarged.set(new Uint8Array(buf), 0);
+  assert.throws(() => {
+    EnclosureMesh.parseSTL(enlarged.buffer);
+  }, /does not match facet count/);
+}
+
+// Test 6: Non-finite float coordinate (NaN) rejected
+{
+  const badTris = [
+    [tetV[0], tetV[2], [NaN, 0, 0]],
+    tetV[1], tetV[2], tetV[3]
+  ];
+  const buf = buildBinarySTL(validTetTris);
+  const view = new DataView(buf);
+  // Facet 0 vertex 0 x coordinate at offset 84 + 12 = 96
+  view.setFloat32(96, NaN, true);
+  assert.throws(() => {
+    EnclosureMesh.parseSTL(buf);
+  }, /Non-finite coordinate/);
+}
+
+// Test 7: Non-finite float coordinate (Infinity) rejected
+{
+  const buf = buildBinarySTL(validTetTris);
+  const view = new DataView(buf);
+  view.setFloat32(96, Infinity, true);
+  assert.throws(() => {
+    EnclosureMesh.parseSTL(buf);
+  }, /Non-finite coordinate/);
+}
+
+// Test 8: Degenerate triangle (collapsed edge with identical vertices) rejected
+{
+  const degenTris = [
+    [tetV[0], tetV[0], tetV[1]], // v0 and v1 are identical!
+    [tetV[0], tetV[1], tetV[3]],
+    [tetV[0], tetV[3], tetV[2]],
+    [tetV[1], tetV[2], tetV[3]]
+  ];
+  const buf = buildBinarySTL(degenTris);
+  assert.throws(() => {
+    EnclosureMesh.parseSTL(buf);
+  }, /Degenerate triangle/);
+}
+
+// Test 9: Degenerate triangle (colinear points with zero cross product) rejected
+{
+  const colinearTris = [
+    [[0, 0, 0], [5, 0, 0], [10, 0, 0]], // perfectly colinear!
+    [tetV[0], tetV[1], tetV[3]],
+    [tetV[0], tetV[3], tetV[2]],
+    [tetV[1], tetV[2], tetV[3]]
+  ];
+  const buf = buildBinarySTL(colinearTris);
+  assert.throws(() => {
+    EnclosureMesh.parseSTL(buf);
+  }, /Degenerate triangle/);
+}
+
+// Test 10: Flipped triangle (inconsistent winding on single facet) rejected
+{
+  // Invert winding on face 3: [tetV[1], tetV[3], tetV[2]] instead of [tetV[1], tetV[2], tetV[3]]
+  const flippedTris = [
+    validTetTris[0],
+    validTetTris[1],
+    validTetTris[2],
+    [tetV[1], tetV[3], tetV[2]] // Flipped!
+  ];
+  const buf = buildBinarySTL(flippedTris);
+  assert.throws(() => {
+    EnclosureMesh.parseSTL(buf);
+  }, /Inconsistent triangle winding|flipped/i);
+}
+
+// Test 11: Open boundary / missing triangle (3 faces instead of 4) rejected
+{
+  const openTris = [
+    validTetTris[0],
+    validTetTris[1],
+    validTetTris[2]
+    // missing face 3
+  ];
+  const buf = buildBinarySTL(openTris);
+  assert.throws(() => {
+    EnclosureMesh.parseSTL(buf);
+  }, /Open boundary edges|not watertight/i);
+}
+
+// Test 12: Non-manifold edge (> 2 incident triangles) rejected
+{
+  const nonManifoldTris = [
+    ...validTetTris,
+    // Add extra triangle sharing edge [tetV[0], tetV[1]]
+    [tetV[0], tetV[1], [5, 5, 5]]
+  ];
+  const buf = buildBinarySTL(nonManifoldTris);
+  assert.throws(() => {
+    EnclosureMesh.parseSTL(buf);
+  }, /Non-manifold edge/i);
+}
+
+// Test 13: Globally inverted mesh (negative volume) rejected
+{
+  // Invert all 4 faces
+  const invertedTris = validTetTris.map(([a, b, c]) => [a, c, b]);
+  const buf = buildBinarySTL(invertedTris);
+  assert.throws(() => {
+    EnclosureMesh.parseSTL(buf);
+  }, /Inverted mesh|negative volume/i);
+}
+
+// Test 14: Valid ASCII STL parsing
+{
+  const asciiSTL = `solid tetrahedron
+  facet normal 0 0 -1
+    outer loop
+      vertex 0 0 0
+      vertex 0 10 0
+      vertex 10 0 0
+    endloop
+  endfacet
+  facet normal 0 -1 0
+    outer loop
+      vertex 0 0 0
+      vertex 10 0 0
+      vertex 0 0 10
+    endloop
+  endfacet
+  facet normal -1 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 0 10
+      vertex 0 10 0
+    endloop
+  endfacet
+  facet normal 0.577 0.577 0.577
+    outer loop
+      vertex 10 0 0
+      vertex 0 10 0
+      vertex 0 0 10
+    endloop
+  endfacet
+endsolid tetrahedron`;
+
+  const audit = EnclosureMesh.parseSTL(asciiSTL);
+  assert.strictEqual(audit.watertight, true);
+  assert.strictEqual(audit.triangles, 4);
+  assert.ok(Math.abs(audit.volume - tetVolume) < 1e-4);
+}
+
+// Test 15: Malformed ASCII STL rejected
+{
+  const incompleteAscii = `solid bad
+  facet normal 0 0 1
+    outer loop
+      vertex 0 0 0
+      vertex 1 0 0
+  endsolid bad`;
+  assert.throws(() => {
+    EnclosureMesh.parseSTL(incompleteAscii);
+  }, /Invalid ASCII STL/);
+}
+
+console.log('Passed 15 Foundry raw STL topology falsification checks.');
