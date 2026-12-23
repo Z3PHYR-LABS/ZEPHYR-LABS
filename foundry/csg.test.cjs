@@ -22,7 +22,9 @@ const {
   analyticVolume,
   compareVolume,
   auditManifold,
-  CSGJobManager
+  CSGJobManager,
+  handleMessage,
+  runCSGOperation
 } = require('./csg.cjs');
 const EnclosureMesh = require('./enclosure-mesh.js');
 
@@ -183,7 +185,11 @@ console.log('--- Foundry CSG & Volume Verification Falsification Tests ---');
   assert.equal(job.status, 'pending', 'Job starts in pending status');
   const cancelled = manager.cancelJob(job.jobId);
   assert.equal(cancelled, true, 'Job cancellation returned true');
+  assert.equal(manager.cancelledJobs.has(job.jobId), true, 'cancelledJobs set must record cancelled jobId');
   assert.equal(manager.isCancelled(job.jobId), true, 'Job marked cancelled');
+
+  manager.cancelJob('pre_cancel_job');
+  assert.equal(manager.isCancelled('pre_cancel_job'), true, 'Job cancelled prior to creation must be reported cancelled');
 
   assert.throws(
     () => manager.execute(job),
@@ -223,35 +229,6 @@ console.log('--- Foundry CSG & Volume Verification Falsification Tests ---');
   assert.ok(Math.abs(audit.volume - (outerVol - cutVol)) < 1e-4, 'Volume reduction matches cutout volume exactly');
 }
 
-// 12. Worker Message Handler & Dispatch Round-Trip
-{
-  const { handleMessage } = require('./csg.cjs');
-  let replyData = null;
-  const postReply = msg => { replyData = msg; };
-
-  // 12a: Successful execution via worker message handler
-  handleMessage({
-    jobId: 'worker_test_1',
-    op: 'subtract',
-    solidA: { type: 'orthogonal', size: [20, 20, 20], center: [0, 0, 0] },
-    solidB: { type: 'orthogonal', size: [10, 10, 10], center: [0, 0, 0] }
-  }, postReply);
-
-  assert.equal(replyData.ok, true, 'Worker message returned ok: true');
-  assert.equal(replyData.jobId, 'worker_test_1', 'Worker reply preserved jobId');
-  assert.equal(replyData.result.audit.watertight, true, 'Worker produced watertight mesh');
-  assert.ok(Math.abs(replyData.result.audit.volume - (8000 - 1000)) < 1e-4, 'Worker calculated exact volume 7000 mm^3');
-
-  // 12b: Cancellation message handling
-  handleMessage({
-    type: 'cancel',
-    jobId: 'worker_cancel_1'
-  }, postReply);
-
-  assert.equal(replyData.ok, true, 'Cancel request returned ok: true');
-  assert.equal(replyData.type, 'cancelled', 'Cancel response confirmed type');
-}
-
 // 13. Falsification: Non-Watertight Open Mesh Detection
 {
   const openCubeTris = [
@@ -268,4 +245,103 @@ console.log('--- Foundry CSG & Volume Verification Falsification Tests ---');
   assert.equal(audit.watertight, false, 'Open mesh missing faces must not be reported as watertight');
 }
 
-console.log('Passed all 13 Foundry CSG falsification & volume verification checks.');
+(async () => {
+  // 12. Worker Message Handler & Dispatch Round-Trip
+  {
+    let replyData = null;
+    const postReply = msg => { replyData = msg; };
+
+    // 12a: Cancellation message handling
+    handleMessage({
+      type: 'cancel',
+      jobId: 'worker_cancel_1'
+    }, postReply);
+
+    assert.equal(replyData.ok, true, 'Cancel request returned ok: true');
+    assert.equal(replyData.type, 'cancelled', 'Cancel response confirmed type');
+
+    // 12b: Asynchronous execution via worker message handler
+    replyData = null;
+    handleMessage({
+      jobId: 'worker_test_1',
+      op: 'subtract',
+      solidA: { type: 'orthogonal', size: [20, 20, 20], center: [0, 0, 0] },
+      solidB: { type: 'orthogonal', size: [10, 10, 10], center: [0, 0, 0] }
+    }, postReply);
+
+    await new Promise(resolve => {
+      const check = setInterval(() => {
+        if (replyData) {
+          clearInterval(check);
+          resolve();
+        }
+      }, 5);
+    });
+
+    assert.equal(replyData.ok, true, 'Worker message returned ok: true');
+    assert.equal(replyData.jobId, 'worker_test_1', 'Worker reply preserved jobId');
+    assert.equal(replyData.result.audit.watertight, true, 'Worker produced watertight mesh');
+    assert.ok(Math.abs(replyData.result.audit.volume - (8000 - 1000)) < 1e-4, 'Worker calculated exact volume 7000 mm^3');
+  }
+
+  // 14. Finding 1: runCSGOperation returns cancellable handle before background work completes
+  {
+    const task = await runCSGOperation(
+      'subtract',
+      { type: 'orthogonal', size: [20, 20, 20], center: [0, 0, 0] },
+      { type: 'orthogonal', size: [10, 10, 10], center: [0, 0, 0] }
+    );
+    assert.ok(task && typeof task.cancel === 'function', 'runCSGOperation returns handle with cancel()');
+    assert.ok(task.promise instanceof Promise, 'runCSGOperation returns handle with promise');
+
+    const cancelResult = task.cancel();
+    assert.equal(cancelResult, true, 'task.cancel() immediately after await runCSGOperation must return true');
+    await assert.rejects(task.promise, /cancelled/i, 'task.promise must reject with cancellation error');
+  }
+
+  // 15. Finding 2: Real worker thread cancellation during computation
+  {
+    const { Worker } = require('node:worker_threads');
+    const path = require('node:path');
+    const worker = new Worker(path.resolve(__dirname, 'csg-worker.cjs'));
+    const responses = [];
+    worker.on('message', m => responses.push(m));
+
+    worker.postMessage({
+      jobId: 'worker_race_test',
+      op: 'subtract',
+      solidA: { type: 'orthogonal', size: [20, 20, 20], center: [0, 0, 0] },
+      solidB: { type: 'orthogonal', size: [10, 10, 10], center: [0, 0, 0] }
+    });
+    worker.postMessage({
+      type: 'cancel',
+      jobId: 'worker_race_test'
+    });
+
+    await new Promise(r => setTimeout(r, 400));
+    await worker.terminate();
+
+    const cancelResp = responses.find(r => r.type === 'cancelled');
+    const successResp = responses.find(r => r.ok && r.result);
+    assert.equal(cancelResp?.cancelled, true, 'Cancellation message to running worker must produce cancelled: true');
+    assert.equal(successResp, undefined, 'Worker must not return successful computation when cancelled');
+  }
+
+  // 16. Successful background worker execution round-trip
+  {
+    const task = await runCSGOperation(
+      'subtract',
+      { type: 'orthogonal', size: [20, 20, 20], center: [0, 0, 0] },
+      { type: 'orthogonal', size: [10, 10, 10], center: [0, 0, 0] }
+    );
+    const result = await task.promise;
+    assert.equal(result.audit.watertight, true, 'Worker round-trip produced watertight mesh');
+    assert.ok(Math.abs(result.audit.volume - 7000) < 1e-4, 'Worker round-trip produced exact volume 7000 mm^3');
+    assert.equal(task.cancel(), false, 'task.cancel() after completion must return false');
+  }
+
+  console.log('Passed all 16 Foundry CSG falsification & volume verification checks.');
+})().catch(err => {
+  console.error(err);
+  process.exit(1);
+});

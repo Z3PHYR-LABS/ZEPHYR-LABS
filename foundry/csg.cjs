@@ -798,6 +798,11 @@ function auditManifold(tris) {
   };
 }
 
+const defaultYield = () => new Promise(resolve => {
+  if (typeof setImmediate === 'function') setImmediate(resolve);
+  else setTimeout(resolve, 0);
+});
+
 class CSGJobManager {
   constructor() {
     this.jobs = new Map();
@@ -805,7 +810,7 @@ class CSGJobManager {
   }
 
   createJob(op, solidA, solidB, options = {}) {
-    const jobId = `job_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    const jobId = options.jobId || `job_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
     const job = {
       jobId,
       op,
@@ -831,11 +836,32 @@ class CSGJobManager {
       return false;
     }
     job.status = 'cancelled';
+    if (job.options && job.options.cancelBuffer) {
+      const buf = job.options.cancelBuffer;
+      if (typeof Atomics !== 'undefined' && buf instanceof Int32Array) {
+        Atomics.store(buf, 0, 1);
+      } else {
+        buf[0] = 1;
+      }
+    }
     return true;
   }
 
   isCancelled(jobId) {
-    return this.cancelledJobs.has(jobId);
+    if (this.cancelledJobs.has(jobId)) return true;
+    const job = this.jobs.get(jobId);
+    if (job) {
+      if (job.status === 'cancelled') return true;
+      if (job.options && job.options.cancelBuffer) {
+        const buf = job.options.cancelBuffer;
+        if (typeof Atomics !== 'undefined' && buf instanceof Int32Array) {
+          if (Atomics.load(buf, 0) === 1) return true;
+        } else if (buf[0] === 1) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   execute(job) {
@@ -908,6 +934,93 @@ class CSGJobManager {
     job.status = 'completed';
     return job.result;
   }
+
+  async executeAsync(job, yieldFn = defaultYield) {
+    if (this.isCancelled(job.jobId)) {
+      job.status = 'cancelled';
+      throw new Error(`Job cancelled: ${job.jobId}`);
+    }
+
+    job.status = 'running';
+
+    await yieldFn();
+    if (this.isCancelled(job.jobId)) {
+      job.status = 'cancelled';
+      throw new Error(`Job cancelled: ${job.jobId}`);
+    }
+
+    let a;
+    let b;
+
+    if (job.solidA instanceof OrthogonalCSG || job.solidA.type === 'orthogonal') {
+      a = job.solidA instanceof OrthogonalCSG ? job.solidA : OrthogonalCSG.box(job.solidA);
+    } else if (job.solidA instanceof CSG) a = job.solidA;
+    else if (job.solidA.type === 'cube' || job.solidA.type === 'box') a = CSG.cube(job.solidA);
+    else if (job.solidA.type === 'cylinder') a = CSG.cylinder(job.solidA);
+    else if (job.solidA.type === 'sphere') a = CSG.sphere(job.solidA);
+    else throw new Error(`Unknown solidA type: ${job.solidA.type}`);
+
+    await yieldFn();
+    if (this.isCancelled(job.jobId)) {
+      job.status = 'cancelled';
+      throw new Error(`Job cancelled: ${job.jobId}`);
+    }
+
+    if (job.solidB instanceof OrthogonalCSG || job.solidB.type === 'orthogonal') {
+      b = job.solidB instanceof OrthogonalCSG ? job.solidB : OrthogonalCSG.box(job.solidB);
+    } else if (job.solidB instanceof CSG) b = job.solidB;
+    else if (job.solidB.type === 'cube' || job.solidB.type === 'box') b = CSG.cube(job.solidB);
+    else if (job.solidB.type === 'cylinder') b = CSG.cylinder(job.solidB);
+    else if (job.solidB.type === 'sphere') b = CSG.sphere(job.solidB);
+    else throw new Error(`Unknown solidB type: ${job.solidB.type}`);
+
+    await yieldFn();
+    if (this.isCancelled(job.jobId)) {
+      job.status = 'cancelled';
+      throw new Error(`Job cancelled: ${job.jobId}`);
+    }
+
+    let resultSolid;
+    switch (job.op) {
+      case 'union':
+        resultSolid = a.union(b);
+        break;
+      case 'subtract':
+      case 'difference':
+        resultSolid = a.subtract(b);
+        break;
+      case 'intersect':
+      case 'intersection':
+        resultSolid = a.intersect(b);
+        break;
+      default:
+        throw new Error(`Unknown CSG operation: ${job.op}`);
+    }
+
+    await yieldFn();
+    if (this.isCancelled(job.jobId)) {
+      job.status = 'cancelled';
+      throw new Error(`Job cancelled: ${job.jobId}`);
+    }
+
+    const tris = resultSolid.toTriangles();
+
+    await yieldFn();
+    if (this.isCancelled(job.jobId)) {
+      job.status = 'cancelled';
+      throw new Error(`Job cancelled: ${job.jobId}`);
+    }
+
+    const audit = auditManifold(tris);
+
+    job.result = {
+      triangles: tris,
+      audit,
+      triangleCount: tris.length
+    };
+    job.status = 'completed';
+    return job.result;
+  }
 }
 
 const defaultWorkerJobManager = new CSGJobManager();
@@ -935,22 +1048,147 @@ function handleMessage(data, postReply, manager = defaultWorkerJobManager) {
     return;
   }
 
-  try {
-    const job = manager.createJob(op, solidA, solidB, options);
-    job.jobId = jobId;
-    manager.jobs.set(jobId, job);
+  const job = manager.createJob(op, solidA, solidB, options);
+  job.jobId = jobId;
+  manager.jobs.set(jobId, job);
 
-    const result = manager.execute(job);
-    postReply({ ok: true, jobId, result });
-  } catch (err) {
-    const isCancelled = manager.isCancelled(jobId);
-    postReply({
-      ok: false,
+  // Yield to allow any pending cancel message in the queue to be handled first
+  defaultYield().then(async () => {
+    try {
+      if (manager.isCancelled(jobId)) {
+        postReply({
+          ok: false,
+          jobId,
+          cancelled: true,
+          error: `Job cancelled: ${jobId}`
+        });
+        return;
+      }
+
+      const result = await manager.executeAsync(job, defaultYield);
+
+      if (manager.isCancelled(jobId)) {
+        postReply({
+          ok: false,
+          jobId,
+          cancelled: true,
+          error: `Job cancelled: ${jobId}`
+        });
+        return;
+      }
+
+      postReply({ ok: true, jobId, result });
+    } catch (err) {
+      const isCancelled = manager.isCancelled(jobId);
+      postReply({
+        ok: false,
+        jobId,
+        cancelled: isCancelled,
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
+  });
+}
+
+function runCSGOperation(op, solidA, solidB, options = {}) {
+  const jobId = options.jobId || `job_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+  let isDone = false;
+  let isCancelled = false;
+  let worker = null;
+  let fallbackManager = null;
+
+  let resolvePromise;
+  let rejectPromise;
+  const promise = new Promise((resolve, reject) => {
+    resolvePromise = resolve;
+    rejectPromise = reject;
+  });
+
+  function cancel() {
+    if (isDone || isCancelled) return false;
+    isCancelled = true;
+    if (fallbackManager) {
+      fallbackManager.cancelJob(jobId);
+    }
+    if (worker) {
+      try {
+        worker.postMessage({ type: 'cancel', jobId });
+        setTimeout(() => {
+          try { worker.terminate(); } catch {}
+        }, 50);
+      } catch {}
+    }
+    rejectPromise(new Error(`Job cancelled: ${jobId}`));
+    return true;
+  }
+
+  try {
+    const { Worker } = require('node:worker_threads');
+    const path = require('node:path');
+    const workerPath = path.resolve(__dirname, 'csg-worker.cjs');
+
+    worker = new Worker(workerPath);
+
+    worker.on('message', reply => {
+      if (!reply || reply.jobId !== jobId) return;
+      if (isDone || isCancelled) return;
+      if (reply.ok) {
+        isDone = true;
+        resolvePromise(reply.result);
+      } else {
+        isDone = true;
+        rejectPromise(new Error(reply.error || 'CSG worker execution failed'));
+      }
+      try { worker.terminate(); } catch {}
+    });
+
+    worker.on('error', err => {
+      if (isDone || isCancelled) return;
+      isDone = true;
+      rejectPromise(err);
+      try { worker.terminate(); } catch {}
+    });
+
+    worker.postMessage({
       jobId,
-      cancelled: isCancelled,
-      error: err instanceof Error ? err.message : String(err)
+      op,
+      solidA,
+      solidB,
+      options
+    });
+  } catch (workerErr) {
+    fallbackManager = new CSGJobManager();
+    const job = fallbackManager.createJob(op, solidA, solidB, options);
+    job.jobId = jobId;
+    fallbackManager.jobs.set(jobId, job);
+
+    defaultYield().then(async () => {
+      if (isCancelled || fallbackManager.isCancelled(jobId)) {
+        isDone = true;
+        rejectPromise(new Error(`Job cancelled: ${jobId}`));
+        return;
+      }
+      try {
+        const result = await fallbackManager.executeAsync(job, defaultYield);
+        if (isCancelled || fallbackManager.isCancelled(jobId)) {
+          isDone = true;
+          rejectPromise(new Error(`Job cancelled: ${jobId}`));
+          return;
+        }
+        isDone = true;
+        resolvePromise(result);
+      } catch (e) {
+        isDone = true;
+        rejectPromise(e);
+      }
     });
   }
+
+  return {
+    jobId,
+    cancel,
+    promise
+  };
 }
 
 module.exports = {
@@ -966,5 +1204,7 @@ module.exports = {
   compareVolume,
   auditManifold,
   CSGJobManager,
-  handleMessage
+  handleMessage,
+  runCSGOperation,
+  defaultYield
 };

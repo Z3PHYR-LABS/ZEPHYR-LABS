@@ -7,7 +7,7 @@
  * License: MIT
  */
 
-import { CSG, auditManifold, CSGJobManager } from './csg.js';
+import { CSG, auditManifold, CSGJobManager, defaultYield } from './csg.js';
 
 const jobManager = new CSGJobManager();
 
@@ -34,23 +34,46 @@ function handleMessage(data, postReply) {
     return;
   }
 
-  try {
-    const job = jobManager.createJob(op, solidA, solidB, options);
-    // Bind the incoming jobId
-    job.jobId = jobId;
-    jobManager.jobs.set(jobId, job);
+  const job = jobManager.createJob(op, solidA, solidB, options);
+  job.jobId = jobId;
+  jobManager.jobs.set(jobId, job);
 
-    const result = jobManager.execute(job);
-    postReply({ ok: true, jobId, result });
-  } catch (err) {
-    const isCancelled = jobManager.isCancelled(jobId);
-    postReply({
-      ok: false,
-      jobId,
-      cancelled: isCancelled,
-      error: err instanceof Error ? err.message : String(err)
-    });
-  }
+  // Yield to allow any pending cancel message in the queue to be handled first
+  defaultYield().then(async () => {
+    try {
+      if (jobManager.isCancelled(jobId)) {
+        postReply({
+          ok: false,
+          jobId,
+          cancelled: true,
+          error: `Job cancelled: ${jobId}`
+        });
+        return;
+      }
+
+      const result = await jobManager.executeAsync(job, defaultYield);
+
+      if (jobManager.isCancelled(jobId)) {
+        postReply({
+          ok: false,
+          jobId,
+          cancelled: true,
+          error: `Job cancelled: ${jobId}`
+        });
+        return;
+      }
+
+      postReply({ ok: true, jobId, result });
+    } catch (err) {
+      const isCancelled = jobManager.isCancelled(jobId);
+      postReply({
+        ok: false,
+        jobId,
+        cancelled: isCancelled,
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
+  });
 }
 
 if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {

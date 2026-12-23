@@ -39,6 +39,6 @@ General polyhedral BSP (Binary Space Partitioning) face clipping can introduce T
 - `analyticVolume(shape, params)`: Computes exact closed-form analytical volumes for boxes, cylinders (regular $N$-gon prisms and true smooth limits), and spheres.
 - `compareVolume(discreteVol, targetVol, tol)`: Verifies discrete volume matches analytical expectation within relative tolerance.
 - `auditManifold(tris)`: Quantized directed half-edge analysis verifying 2-manifold completeness, orientation sum, and positive volume.
-- `CSGJobManager` & `csg-worker.js`: Thread-safe job tracking, cooperative cancellation, and worker messaging.
-- `foundry/csg.test.cjs`: 13 deterministic falsification checks covering primitive volumes, orthogonal booleans, BSP cylindrical bores, non-finite input guards, degenerate face rejection, cooperative job cancellation, raw STL round-trip parsing, port cutouts, worker messaging, and open mesh detection.
+- `CSGJobManager`, `csg-worker.js`, and `csg-worker.cjs`: Thread-safe job tracking, cooperative yielding (`defaultYield`, `executeAsync`), and worker messaging with immediate handle return (`runCSGOperation`).
+- `foundry/csg.test.cjs`: 16 deterministic falsification checks covering primitive volumes, orthogonal booleans, BSP cylindrical bores, non-finite input guards, degenerate face rejection, cooperative job cancellation, raw STL round-trip parsing, port cutouts, worker messaging, open mesh detection, immediate handle cancellation, and worker thread race prevention.
 - `scripts/mutate-foundry-csg.cjs`: Targeted mutation suite verifying 6/6 killed mutations across divergence volume, analytic formulas, non-finite guards, cancellation tracking, degenerate checks, and manifold audits.

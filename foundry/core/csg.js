@@ -840,6 +840,11 @@ export function auditManifold(tris) {
   };
 }
 
+export const defaultYield = () => new Promise(resolve => {
+  if (typeof setImmediate === 'function') setImmediate(resolve);
+  else setTimeout(resolve, 0);
+});
+
 /**
  * In-memory CSG Job Manager supporting job cancellation and synchronous/asynchronous execution.
  */
@@ -850,7 +855,7 @@ export class CSGJobManager {
   }
 
   createJob(op, solidA, solidB, options = {}) {
-    const jobId = `job_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    const jobId = options.jobId || `job_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
     const job = {
       jobId,
       op,
@@ -876,11 +881,32 @@ export class CSGJobManager {
       return false;
     }
     job.status = 'cancelled';
+    if (job.options && job.options.cancelBuffer) {
+      const buf = job.options.cancelBuffer;
+      if (typeof Atomics !== 'undefined' && buf instanceof Int32Array) {
+        Atomics.store(buf, 0, 1);
+      } else {
+        buf[0] = 1;
+      }
+    }
     return true;
   }
 
   isCancelled(jobId) {
-    return this.cancelledJobs.has(jobId);
+    if (this.cancelledJobs.has(jobId)) return true;
+    const job = this.jobs.get(jobId);
+    if (job) {
+      if (job.status === 'cancelled') return true;
+      if (job.options && job.options.cancelBuffer) {
+        const buf = job.options.cancelBuffer;
+        if (typeof Atomics !== 'undefined' && buf instanceof Int32Array) {
+          if (Atomics.load(buf, 0) === 1) return true;
+        } else if (buf[0] === 1) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   execute(job) {
@@ -944,6 +970,93 @@ export class CSGJobManager {
     }
 
     const tris = resultSolid.toTriangles();
+    const audit = auditManifold(tris);
+
+    job.result = {
+      triangles: tris,
+      audit,
+      triangleCount: tris.length
+    };
+    job.status = 'completed';
+    return job.result;
+  }
+
+  async executeAsync(job, yieldFn = defaultYield) {
+    if (this.isCancelled(job.jobId)) {
+      job.status = 'cancelled';
+      throw new Error(`Job cancelled: ${job.jobId}`);
+    }
+
+    job.status = 'running';
+
+    await yieldFn();
+    if (this.isCancelled(job.jobId)) {
+      job.status = 'cancelled';
+      throw new Error(`Job cancelled: ${job.jobId}`);
+    }
+
+    let a;
+    let b;
+
+    if (job.solidA instanceof OrthogonalCSG || job.solidA.type === 'orthogonal') {
+      a = job.solidA instanceof OrthogonalCSG ? job.solidA : OrthogonalCSG.box(job.solidA);
+    } else if (job.solidA instanceof CSG) a = job.solidA;
+    else if (job.solidA.type === 'cube' || job.solidA.type === 'box') a = CSG.cube(job.solidA);
+    else if (job.solidA.type === 'cylinder') a = CSG.cylinder(job.solidA);
+    else if (job.solidA.type === 'sphere') a = CSG.sphere(job.solidA);
+    else throw new Error(`Unknown solidA type: ${job.solidA.type}`);
+
+    await yieldFn();
+    if (this.isCancelled(job.jobId)) {
+      job.status = 'cancelled';
+      throw new Error(`Job cancelled: ${job.jobId}`);
+    }
+
+    if (job.solidB instanceof OrthogonalCSG || job.solidB.type === 'orthogonal') {
+      b = job.solidB instanceof OrthogonalCSG ? job.solidB : OrthogonalCSG.box(job.solidB);
+    } else if (job.solidB instanceof CSG) b = job.solidB;
+    else if (job.solidB.type === 'cube' || job.solidB.type === 'box') b = CSG.cube(job.solidB);
+    else if (job.solidB.type === 'cylinder') b = CSG.cylinder(job.solidB);
+    else if (job.solidB.type === 'sphere') b = CSG.sphere(job.solidB);
+    else throw new Error(`Unknown solidB type: ${job.solidB.type}`);
+
+    await yieldFn();
+    if (this.isCancelled(job.jobId)) {
+      job.status = 'cancelled';
+      throw new Error(`Job cancelled: ${job.jobId}`);
+    }
+
+    let resultSolid;
+    switch (job.op) {
+      case 'union':
+        resultSolid = a.union(b);
+        break;
+      case 'subtract':
+      case 'difference':
+        resultSolid = a.subtract(b);
+        break;
+      case 'intersect':
+      case 'intersection':
+        resultSolid = a.intersect(b);
+        break;
+      default:
+        throw new Error(`Unknown CSG operation: ${job.op}`);
+    }
+
+    await yieldFn();
+    if (this.isCancelled(job.jobId)) {
+      job.status = 'cancelled';
+      throw new Error(`Job cancelled: ${job.jobId}`);
+    }
+
+    const tris = resultSolid.toTriangles();
+
+    await yieldFn();
+    if (this.isCancelled(job.jobId)) {
+      job.status = 'cancelled';
+      throw new Error(`Job cancelled: ${job.jobId}`);
+    }
+
     const audit = auditManifold(tris);
 
     job.result = {
