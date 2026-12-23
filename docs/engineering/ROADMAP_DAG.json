@@ -15,7 +15,7 @@
         "Legacy fixtures round-trip and invalid dimensions rejected",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "dimension-1",
@@ -60,7 +60,7 @@
         "Real persistent Chromium extension capture and report",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "foundry-2",

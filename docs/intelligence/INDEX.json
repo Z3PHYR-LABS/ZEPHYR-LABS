@@ -13,6 +13,18 @@
         "https://web.dev/articles/cls"
       ],
       "verifiedAt": "2026-12-23"
+    },
+    {
+      "id": "KB-0002",
+      "product": "foundry",
+      "taskId": "foundry-1",
+      "title": "ESP32 Hardware Schema, Pin Limitations & Enclosure Verification",
+      "path": "docs/intelligence/cards/KB-0002-esp32-enclosure-schema-verification.md",
+      "sources": [
+        "https://www.espressif.com/sites/default/files/documentation/esp32_datasheet_en.pdf",
+        "https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/peripherals/gpio.html"
+      ],
+      "verifiedAt": "2026-12-23"
     }
   ],
   "status": "Active compound intelligence index"

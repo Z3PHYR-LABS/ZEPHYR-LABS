@@ -29,6 +29,7 @@ jobs:
       - run: node reality/test.cjs
       - run: node reality/spatial.test.cjs
       - run: node foundry/test.cjs
+      - run: node foundry/schema.test.cjs
       - run: node foundry/assembly.test.cjs
       - run: node foundry/enclosure.test.cjs
       - run: node foundry/layout.test.cjs

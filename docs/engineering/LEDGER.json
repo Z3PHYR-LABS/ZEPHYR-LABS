@@ -1,15 +1,35 @@
 {
   "schemaVersion": 1,
   "baseline": "ceffb36cd3fd4231bd0b61617cd874ca08f51b52",
-  "rounds": [],
-  "activePRs": [],
+  "rounds": [
+    {
+      "round": 1,
+      "taskId": "motionscope-1",
+      "prNumber": 1,
+      "headSha": "cf7a22f54a0fb8d9550518d6f9792e2538f5454d",
+      "mergeCommit": "a59ada4",
+      "product": "motionscope",
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "completedAt": "2026-12-23T17:57:44Z"
+    }
+  ],
+  "activePRs": [
+    {
+      "round": 2,
+      "taskId": "foundry-1",
+      "product": "foundry",
+      "branch": "zephyr/round-002-foundry-schema",
+      "status": "pending_review"
+    }
+  ],
   "pendingExternalAudits": [],
   "defects": [],
   "rotation": {
-    "foundry": 0,
+    "foundry": 1,
     "dimension": 0,
     "reality": 0,
-    "motionscope": 0
+    "motionscope": 1
   },
-  "evidence": "README and workflow inspection only; fresh tests pending"
+  "evidence": "Round 1 verified: full CI suite passing (core, browser, windows), clean Codex review, installed MV3 extension test verified. Round 2 foundry-1 schema tests passing 11/11."
 }
