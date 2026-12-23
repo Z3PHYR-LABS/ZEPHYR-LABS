@@ -1,0 +1,5 @@
+node_modules/
+desktop/work/
+*.zip
+*.exe
+.DS_Store

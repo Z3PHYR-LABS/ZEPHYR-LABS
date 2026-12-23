@@ -1,11 +1,15 @@
 # Roadmap
 
-1. MotionScope: publish developer preview; verify installed Chromium extension; add repeatable motion regression tests.
-2. StackRescue: read-only Node, Python, Docker and port diagnostics; preview proposed fixes.
-3. ProofBuild: executable acceptance contracts and evidence reports.
-4. ContextBridge: portable local project handoff.
-5. RepoAtlas: static dependency graph and code navigation.
-6. MCP Forge: local protocol test harness.
-7. DependencyTimeMachine: reproducible dependency comparison.
+## Flagship creation tools
+- Reality: numerical core and four experiments → rigid constraints, editable spring graph, deterministic replay, richer visualization, quantitative validation.
+- Foundry: validated classic ESP32 starter projects → real board/component catalog with datasheet references, firmware compilation tests, connector/mounting geometry, physical fit checks, circuit simulation research.
+- Dimension: WebGL primitives and two-keyframe motion → multi-keyframe timeline, asset import, materials/shader graph, richer standalone code export, responsive scenes.
+- MotionScope: verify installed Chromium extension, extend motion regression measurements.
 
-Projects are not considered released until source, documentation and verification are available.
+## Distribution
+
+Independent folders, licenses, versioned packages and tests. Desktop portable builds via GitHub Actions. Windows launch tests, signing and public release packages before claiming stable desktop support.
+
+Earlier utility concepts (StackRescue, ProofBuild, ContextBridge, RepoAtlas, MCP Forge, DependencyTimeMachine) remain parked, not released. Focus on tools for creating real things.
+
+No project is considered stable merely because source or a preview was published.

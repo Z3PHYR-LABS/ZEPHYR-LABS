@@ -1,25 +1,26 @@
 # ZEPHYR LABS
 
-**Extraordinary tools. Open to everyone.**
+**Build what does not exist yet.**
 
-Independent, local-first open-source developer software.
+An independent open-source lab building creative and engineering software. One repository, independently versioned projects. No mandatory accounts, paid AI APIs, or hosted backends.
 
 ## Projects
 
-| Project | Purpose | Status |
+| Project | What it does | Status |
 |---|---|---|
-| [MotionScope](motionscope/) | Browser motion diagnostics | v0.1.0 developer preview |
-| StackRescue | Environment diagnostics | Planned |
-| ProofBuild | Evidence-based software verification | Planned |
-| ContextBridge | Cross-agent project continuity | Planned |
-| RepoAtlas | Codebase architecture | Planned |
-| MCP Forge | MCP testing | Planned |
-| DependencyTimeMachine | Dependency regression diagnosis | Planned |
+| [Zephyr Reality](reality/) | Interactive Newtonian physics experiments and editable scenes | 0.1 experimental |
+| [Zephyr Foundry](foundry/) | ESP32 wiring plans, Arduino starter code and parametric enclosure concepts | 0.1 experimental |
+| [Zephyr Dimension](dimension/) | WebGL scene design, keyframe editing and standalone website export | 0.1 experimental |
+| [MotionScope](motionscope/) | Browser motion recording and diagnostics | 0.1 developer preview |
 
-## Support
-
-Stars, reproducible bug reports and contributions help build the lab. Financial sponsorship will support maintenance, documentation, compatibility testing and new features. Verified payment links will be added once sponsorship is configured.
-
-No mandatory paid AI APIs. No invented test results. Each tool includes its installation instructions and license.
+Each of the three new tools can be opened locally in a browser: clone/download the repository, then open the project's index.html. For Windows portable applications, see [desktop builds](desktop/README.md) and the [Actions tab](https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/actions). Executables are unsigned experimental builds, when available; not yet official stable releases.
 
 [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
+
+## Help the lab
+
+Useful feedback, reproducible bugs, documentation and code contributions are welcome. Future sponsorship will support maintenance, hardware tests, accessibility, documentation and distribution. Verified sponsorship links will be added when configured. Free to use, MIT licensed per project.
+
+## Scope and verification
+
+Core tests cover deterministic mathematics, geometry, validation and generation, not full engineering safety or feature completeness. See each project README for limitations. Hardware firmware compilation, physical enclosure fit, installed browser extension and Windows executable launch require additional verification. All products are experimental.
