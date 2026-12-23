@@ -1,0 +1,474 @@
+{
+  "schemaVersion": 1,
+  "notes": "Targets are proposed paths; inspect current layout before adding. Order is round-robin among ready tasks; P0 preempts.",
+  "tasks": [
+    {
+      "id": "foundry-1",
+      "product": "foundry",
+      "phase": 0,
+      "title": "schema",
+      "targets": [
+        "foundry/core.js"
+      ],
+      "dependsOn": [],
+      "acceptance": [
+        "Legacy fixtures round-trip and invalid dimensions rejected",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "dimension-1",
+      "product": "dimension",
+      "phase": 0,
+      "title": "schema",
+      "targets": [
+        "dimension/core.js"
+      ],
+      "dependsOn": [],
+      "acceptance": [
+        "Legacy scene parity and bounded imports",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "reality-1",
+      "product": "reality",
+      "phase": 0,
+      "title": "schema",
+      "targets": [
+        "reality/spatial-core.js"
+      ],
+      "dependsOn": [],
+      "acceptance": [
+        "Golden experiments and finite-state rejection",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "motionscope-1",
+      "product": "motionscope",
+      "phase": 0,
+      "title": "install",
+      "targets": [
+        "motionscope/tests/installed.test.cjs"
+      ],
+      "dependsOn": [],
+      "acceptance": [
+        "Real persistent Chromium extension capture and report",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "foundry-2",
+      "product": "foundry",
+      "phase": 1,
+      "title": "mesh",
+      "targets": [
+        "foundry/enclosure-mesh.js"
+      ],
+      "dependsOn": [
+        "foundry-1"
+      ],
+      "acceptance": [
+        "Independent raw STL parser rejects flipped and degenerate triangles",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "dimension-2",
+      "product": "dimension",
+      "phase": 1,
+      "title": "renderer",
+      "targets": [
+        "dimension/core/renderer.js"
+      ],
+      "dependsOn": [
+        "dimension-1"
+      ],
+      "acceptance": [
+        "Compare Three.js adapter with existing renderer, offline pixels",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "reality-2",
+      "product": "reality",
+      "phase": 1,
+      "title": "integrators",
+      "targets": [
+        "reality/core/integrators.js"
+      ],
+      "dependsOn": [
+        "reality-1"
+      ],
+      "acceptance": [
+        "Step-halving order 2 and 4 on oscillator; RK error curves",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "motionscope-2",
+      "product": "motionscope",
+      "phase": 1,
+      "title": "schema",
+      "targets": [
+        "motionscope/extension/schema.js"
+      ],
+      "dependsOn": [
+        "motionscope-1"
+      ],
+      "acceptance": [
+        "Golden recordings and oversized/malicious rejection",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "foundry-3",
+      "product": "foundry",
+      "phase": 1,
+      "title": "csg",
+      "targets": [
+        "foundry/core/csg-worker.js"
+      ],
+      "dependsOn": [
+        "foundry-2"
+      ],
+      "acceptance": [
+        "Compare Manifold and analytic box volume; cancel jobs",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "dimension-3",
+      "product": "dimension",
+      "phase": 1,
+      "title": "gltf",
+      "targets": [
+        "dimension/core/gltf.js"
+      ],
+      "dependsOn": [
+        "dimension-2"
+      ],
+      "acceptance": [
+        "Hierarchy, textures, transforms and unsupported extensions fixtures",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "reality-3",
+      "product": "reality",
+      "phase": 1,
+      "title": "rotation",
+      "targets": [
+        "reality/core/rotation.js"
+      ],
+      "dependsOn": [
+        "reality-2"
+      ],
+      "acceptance": [
+        "Torque-free angular momentum and quaternion norm",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "motionscope-3",
+      "product": "motionscope",
+      "phase": 1,
+      "title": "storage",
+      "targets": [
+        "motionscope/extension/storage.js"
+      ],
+      "dependsOn": [
+        "motionscope-2"
+      ],
+      "acceptance": [
+        "MV3 suspension, reload and bounded chunk recovery",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "foundry-4",
+      "product": "foundry",
+      "phase": 2,
+      "title": "placement",
+      "targets": [
+        "foundry/layout.js"
+      ],
+      "dependsOn": [
+        "foundry-3"
+      ],
+      "acceptance": [
+        "Rotated OBB and lid/connector collision fixtures",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "dimension-4",
+      "product": "dimension",
+      "phase": 2,
+      "title": "curves",
+      "targets": [
+        "dimension/core/curves.js"
+      ],
+      "dependsOn": [
+        "dimension-3"
+      ],
+      "acceptance": [
+        "Quaternion shortest path and cubic endpoints",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "reality-4",
+      "product": "reality",
+      "phase": 2,
+      "title": "contacts",
+      "targets": [
+        "reality/core/rigid-backend.js"
+      ],
+      "dependsOn": [
+        "reality-3"
+      ],
+      "acceptance": [
+        "Compare deterministic Rapier variant and alternative; contact/joint fixtures",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "motionscope-4",
+      "product": "motionscope",
+      "phase": 2,
+      "title": "metrics",
+      "targets": [
+        "motionscope/extension/metrics.js"
+      ],
+      "dependsOn": [
+        "motionscope-3"
+      ],
+      "acceptance": [
+        "60/90/120/144 Hz fixtures, hidden gaps and percentile correctness",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "foundry-5",
+      "product": "foundry",
+      "phase": 2,
+      "title": "rules",
+      "targets": [
+        "foundry/core/board-rules.js"
+      ],
+      "dependsOn": [
+        "foundry-4"
+      ],
+      "acceptance": [
+        "Datasheet-backed strap, voltage and current counterexamples",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "dimension-5",
+      "product": "dimension",
+      "phase": 2,
+      "title": "story",
+      "targets": [
+        "dimension/app.js"
+      ],
+      "dependsOn": [
+        "dimension-4"
+      ],
+      "acceptance": [
+        "Responsive camera and DOM scroll at 0/50/100 percent",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "reality-5",
+      "product": "reality",
+      "phase": 2,
+      "title": "ast",
+      "targets": [
+        "reality/core/expressions.js"
+      ],
+      "dependsOn": [
+        "reality-4"
+      ],
+      "acceptance": [
+        "Reject eval and dimensional mismatch; bounded AST",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "motionscope-5",
+      "product": "motionscope",
+      "phase": 2,
+      "title": "signals",
+      "targets": [
+        "motionscope/extension/recorder.js"
+      ],
+      "dependsOn": [
+        "motionscope-4"
+      ],
+      "acceptance": [
+        "Feature-detected LoAF, ScrollTimeline, DPR; no PII/network",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "foundry-6",
+      "product": "foundry",
+      "phase": 3,
+      "title": "exports",
+      "targets": [
+        "foundry/core/fabrication.js"
+      ],
+      "dependsOn": [
+        "foundry-5"
+      ],
+      "acceptance": [
+        "3MF topology, SCAD, Python, KiCad, GLB and caliper scale",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "dimension-6",
+      "product": "dimension",
+      "phase": 3,
+      "title": "export",
+      "targets": [
+        "dimension/core/export.js"
+      ],
+      "dependsOn": [
+        "dimension-5"
+      ],
+      "acceptance": [
+        "Offline HTML/ESM XSS, axe, reduced motion and 25 load cycles",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "reality-6",
+      "product": "reality",
+      "phase": 3,
+      "title": "ghost",
+      "targets": [
+        "reality/app.js"
+      ],
+      "dependsOn": [
+        "reality-5"
+      ],
+      "acceptance": [
+        "Ghost overlays and work-energy plots; worker sweeps",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "motionscope-6",
+      "product": "motionscope",
+      "phase": 3,
+      "title": "compare",
+      "targets": [
+        "motionscope/extension/report.js"
+      ],
+      "dependsOn": [
+        "motionscope-5"
+      ],
+      "acceptance": [
+        "A/B timeline, accessible controls and measured overhead",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "foundry-7",
+      "product": "foundry",
+      "phase": 4,
+      "title": "challenge",
+      "targets": [
+        "foundry/examples/sensor-node.json"
+      ],
+      "dependsOn": [
+        "foundry-6"
+      ],
+      "acceptance": [
+        "Measured sensor node; slicer, compile and human fit evidence",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "dimension-7",
+      "product": "dimension",
+      "phase": 4,
+      "title": "challenge",
+      "targets": [
+        "dimension/examples/product-launch.json"
+      ],
+      "dependsOn": [
+        "dimension-6"
+      ],
+      "acceptance": [
+        "Editable launch site with actual screenshots and no manual edits",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "reality-7",
+      "product": "reality",
+      "phase": 4,
+      "title": "challenge",
+      "targets": [
+        "reality/examples/verification-lab.json"
+      ],
+      "dependsOn": [
+        "reality-6"
+      ],
+      "acceptance": [
+        "Analytical, constrained and contact lab with tolerances",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "motionscope-7",
+      "product": "motionscope",
+      "phase": 4,
+      "title": "challenge",
+      "targets": [
+        "motionscope/tests/fixtures/jank.html"
+      ],
+      "dependsOn": [
+        "motionscope-6"
+      ],
+      "acceptance": [
+        "Controlled before/after capture and portable report ZIP",
+        "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    }
+  ]
+}
