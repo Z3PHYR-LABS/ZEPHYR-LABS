@@ -121,16 +121,26 @@
         "has_unresolved_findings": false
       },
       "completedAt": "2026-12-23T22:47:20Z"
-    }
-  ],
-  "activePRs": [
+    },
     {
-      "round": 9,
+      "round": 10,
       "taskId": "foundry-3",
+      "prNumber": 10,
+      "headSha": "eb62b9c70ae81d402b76eb4b84d8f2d959c82d9b",
+      "mergeCommit": "2aa0593c2637b4219efdc13d84c2c31dd2c4076c",
       "product": "foundry",
-      "branch": "zephyr/round-009-foundry-csg"
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "reviewState": {
+        "commit_sha": "eb62b9c70ae81d402b76eb4b84d8f2d959c82d9b",
+        "status": "completed",
+        "has_any_findings": false,
+        "has_unresolved_findings": false
+      },
+      "completedAt": "2026-12-23T23:53:43Z"
     }
   ],
+  "activePRs": [],
   "pendingExternalAudits": [],
   "defects": [
     {
@@ -168,7 +178,7 @@
     }
   ],
   "rotation": {
-    "foundry": 2,
+    "foundry": 3,
     "dimension": 2,
     "reality": 2,
     "motionscope": 2

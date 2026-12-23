@@ -145,7 +145,7 @@
         "Compare Manifold and analytic box volume; cancel jobs",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "in_progress"
+      "status": "completed"
     },
     {
       "id": "dimension-3",
