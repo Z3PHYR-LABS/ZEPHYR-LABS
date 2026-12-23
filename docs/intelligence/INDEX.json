@@ -80,6 +80,19 @@
         "https://doi.org/10.1109/TIP.2003.819861"
       ],
       "verifiedAt": "2026-12-23"
+    },
+    {
+      "id": "KB-0007",
+      "product": "reality",
+      "taskId": "reality-2",
+      "title": "Reality Symplectic Integrators, Yoshida 4th-Order Composition & Step-Halving Error Analysis",
+      "path": "docs/intelligence/cards/KB-0007-reality-symplectic-and-adaptive-integrators.md",
+      "sources": [
+        "https://doi.org/10.1016/0375-9601(90)90092-3",
+        "https://link.springer.com/book/10.1007/3-540-30666-8",
+        "https://doi.org/10.1007/978-3-540-56670-0"
+      ],
+      "verifiedAt": "2026-12-23"
     }
   ],
   "status": "Active compound intelligence index"

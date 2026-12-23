@@ -1,0 +1,736 @@
+'use strict';
+
+/**
+ * RealityIntegrators - Advanced Numerical Integration & Verification Suite
+ *
+ * Provides symplectic and general high-order integrators for Reality physical simulations:
+ * - Velocity Verlet (Order 2 Symplectic, phase-space and Hamiltonian energy-preserving)
+ * - Yoshida (Order 4 Symplectic composition, O(dt^4) Hamiltonian accuracy)
+ * - Classical RK4 (Order 4 Runge-Kutta for non-conservative / velocity-dependent systems)
+ * - Semi-Implicit Euler (Order 1 Symplectic baseline)
+ * - Step-Halving & Richardson Extrapolation (Order 2 and 4 local error estimation and extrapolation)
+ * - RK Error Curves Benchmark (Analytical convergence rate verification on harmonic oscillators)
+ * - Work-Energy & Momentum Audit (Strict physical invariant validation)
+ *
+ * Conforms to Zephyr v3.4 zero-external-dependency, strict-CSP, offline architecture.
+ */
+const RealityIntegrators = (function makeIntegrators() {
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const mag = a => Math.hypot(a[0], a[1], a[2]);
+
+  function isFiniteNumber(x) {
+    return typeof x === 'number' && Number.isFinite(x);
+  }
+
+  function isFiniteVec3(v) {
+    return Array.isArray(v) && v.length === 3 && v.every(isFiniteNumber);
+  }
+
+  function safeClone(obj) {
+    if (obj === null || typeof obj !== 'object') return obj;
+    if (Array.isArray(obj)) return obj.map(safeClone);
+    const out = Object.create(null);
+    for (const key of Object.keys(obj)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+      out[key] = safeClone(obj[key]);
+    }
+    return Object.assign({}, out);
+  }
+
+  // Coefficients for Yoshida 4th-order symplectic integrator
+  // Reference: Haruo Yoshida (1990), Phys. Lett. A 150(5-7): 262-268
+  const YOSHIDA_W1 = 1 / (2 - Math.cbrt(2));
+  const YOSHIDA_W0 = 1 - 2 * YOSHIDA_W1;
+  const YOSHIDA_WEIGHTS = [YOSHIDA_W1, YOSHIDA_W0, YOSHIDA_W1];
+
+  /**
+   * Computes accelerations for all bodies in the state.
+   * Separates conservative potential forces (gravity, linear spring tension)
+   * from dissipative damping forces.
+   */
+  function computeAccelerations(state, options = {}) {
+    if (!state || !Array.isArray(state.bodies)) {
+      throw Error('Invalid simulation state: bodies array required');
+    }
+
+    const bs = state.bodies;
+    const n = bs.length;
+    const gravity = isFiniteNumber(state.gravity) ? state.gravity : 0;
+    const includeDamping = options.damping !== false;
+    const forces = [];
+
+    for (let i = 0; i < n; i++) {
+      const b = bs[i];
+      if (!b || !isFiniteVec3(b.p) || !isFiniteVec3(b.v) || !isFiniteNumber(b.m) || b.m <= 0) {
+        throw Error('Numerical instability: invalid or non-finite body parameters');
+      }
+      // Gravity points downwards along Y-axis in spatial coordinates
+      forces.push([0, -gravity * b.m, 0]);
+    }
+
+    for (const j of state.springs ?? []) {
+      if (!j || !Number.isInteger(j.a) || !Number.isInteger(j.b) || j.a < 0 || j.b < 0 || j.a >= n || j.b >= n || j.a === j.b) {
+        continue;
+      }
+      const a = bs[j.a];
+      const b = bs[j.b];
+      const dx = b.p[0] - a.p[0];
+      const dy = b.p[1] - a.p[1];
+      const dz = b.p[2] - a.p[2];
+      const d = Math.hypot(dx, dy, dz);
+      if (d < 1e-9) continue; // Singularity avoidance
+
+      const nx = dx / d;
+      const ny = dy / d;
+      const nz = dz / d;
+
+      const restLen = isFiniteNumber(j.length) ? j.length : d;
+      const k = isFiniteNumber(j.k) ? j.k : 0;
+      const c = isFiniteNumber(j.damping) ? j.damping : 0;
+
+      // Conservative elastic spring force: F_spring = k * (d - restLen)
+      let tension = k * (d - restLen);
+
+      // Dissipative viscous damping along spring axis: F_damping = c * (v_rel . n)
+      if (includeDamping && c > 0) {
+        const dvx = b.v[0] - a.v[0];
+        const dvy = b.v[1] - a.v[1];
+        const dvz = b.v[2] - a.v[2];
+        const relVel = dvx * nx + dvy * ny + dvz * nz;
+
+        // Quasi-implicit damping attenuation when requested for high stiffness/damping
+        if (options.quasiImplicit && options.dt && options.dt > 0) {
+          const invM = (a.fixed ? 0 : 1 / a.m) + (b.fixed ? 0 : 1 / b.m);
+          const factor = invM > 0 ? (1 / (1 + c * invM * options.dt)) : 1.0;
+          tension += c * factor * relVel;
+        } else {
+          tension += c * relVel;
+        }
+      }
+
+      if (!Number.isFinite(tension)) {
+        throw Error('Numerical instability: non-finite spring tension');
+      }
+
+      forces[j.a][0] += tension * nx;
+      forces[j.a][1] += tension * ny;
+      forces[j.a][2] += tension * nz;
+
+      forces[j.b][0] -= tension * nx;
+      forces[j.b][1] -= tension * ny;
+      forces[j.b][2] -= tension * nz;
+    }
+
+    const accelerations = [];
+    for (let i = 0; i < n; i++) {
+      const b = bs[i];
+      if (b.fixed) {
+        accelerations.push([0, 0, 0]);
+      } else {
+        const ax = forces[i][0] / b.m;
+        const ay = forces[i][1] / b.m;
+        const az = forces[i][2] / b.m;
+        if (!isFiniteNumber(ax) || !isFiniteNumber(ay) || !isFiniteNumber(az)) {
+          throw Error('Numerical instability: non-finite acceleration detected');
+        }
+        accelerations.push([ax, ay, az]);
+      }
+    }
+
+    return accelerations;
+  }
+
+  function validateDt(dt) {
+    if (!isFiniteNumber(dt) || dt <= 0 || dt > 0.1) {
+      throw Error('Invalid dt: must be a positive finite number <= 0.1');
+    }
+  }
+
+  /**
+   * Semi-Implicit Euler (Order 1 Symplectic)
+   * v(t + dt) = v(t) + a(q(t)) * dt
+   * q(t + dt) = q(t) + v(t + dt) * dt
+   */
+  function semiImplicitEuler(state, dt) {
+    validateDt(dt);
+    const acc = computeAccelerations(state, { dt, quasiImplicit: true });
+    for (let i = 0; i < state.bodies.length; i++) {
+      const b = state.bodies[i];
+      if (b.fixed) {
+        b.v = [0, 0, 0];
+        continue;
+      }
+      for (let k = 0; k < 3; k++) {
+        b.v[k] += acc[i][k] * dt;
+        b.p[k] += b.v[k] * dt;
+      }
+    }
+    return state;
+  }
+
+  /**
+   * Velocity Verlet (Order 2 Symplectic)
+   * v(t + dt/2) = v(t) + 0.5 * a(q(t)) * dt
+   * q(t + dt)   = q(t) + v(t + dt/2) * dt
+   * v(t + dt)   = v(t + dt/2) + 0.5 * a(q(t + dt)) * dt
+   *
+   * Exactly preserves phase-space symplectic structure and modified Hamiltonian.
+   */
+  function verlet(state, dt, options = {}) {
+    validateDt(dt);
+    const bs = state.bodies;
+    const n = bs.length;
+
+    // 1. Initial acceleration a(q_0)
+    const a0 = computeAccelerations(state, { dt, quasiImplicit: true, ...options });
+
+    // 2. Velocity half-step and position full-step
+    for (let i = 0; i < n; i++) {
+      const b = bs[i];
+      if (b.fixed) {
+        b.v = [0, 0, 0];
+        continue;
+      }
+      for (let k = 0; k < 3; k++) {
+        b.v[k] += 0.5 * a0[i][k] * dt;
+        b.p[k] += b.v[k] * dt;
+      }
+    }
+
+    // 3. Acceleration at updated position a(q_{n+1})
+    const a1 = computeAccelerations(state, { dt, quasiImplicit: true, ...options });
+
+    // 4. Final velocity half-step
+    for (let i = 0; i < n; i++) {
+      const b = bs[i];
+      if (b.fixed) {
+        b.v = [0, 0, 0];
+        continue;
+      }
+      for (let k = 0; k < 3; k++) {
+        b.v[k] += 0.5 * a1[i][k] * dt;
+      }
+      if (!b.p.every(isFiniteNumber) || !b.v.every(isFiniteNumber)) {
+        throw Error('Numerical instability');
+      }
+    }
+
+    return state;
+  }
+
+  /**
+   * Yoshida 4th-Order Symplectic Integrator
+   * Composes 3 Velocity Verlet substeps with weights [w1, w0, w1] such that
+   * 2*w1 + w0 = 1 and 2*w1^3 + w0^3 = 0.
+   * Cancels all 2nd and 3rd order error terms, achieving 4th order symplectic accuracy.
+   */
+  function yoshida4(state, dt, options = {}) {
+    validateDt(dt);
+    for (let stage = 0; stage < 3; stage++) {
+      const subDt = YOSHIDA_WEIGHTS[stage] * dt;
+      // Verlet sub-step
+      const bs = state.bodies;
+      const n = bs.length;
+      const a0 = computeAccelerations(state, { dt: Math.abs(subDt), quasiImplicit: true, ...options });
+
+      for (let i = 0; i < n; i++) {
+        const b = bs[i];
+        if (b.fixed) {
+          b.v = [0, 0, 0];
+          continue;
+        }
+        for (let k = 0; k < 3; k++) {
+          b.v[k] += 0.5 * a0[i][k] * subDt;
+          b.p[k] += b.v[k] * subDt;
+        }
+      }
+
+      const a1 = computeAccelerations(state, { dt: Math.abs(subDt), quasiImplicit: true, ...options });
+      for (let i = 0; i < n; i++) {
+        const b = bs[i];
+        if (b.fixed) {
+          b.v = [0, 0, 0];
+          continue;
+        }
+        for (let k = 0; k < 3; k++) {
+          b.v[k] += 0.5 * a1[i][k] * subDt;
+        }
+        if (!b.p.every(isFiniteNumber) || !b.v.every(isFiniteNumber)) {
+          throw Error('Numerical instability');
+        }
+      }
+    }
+    return state;
+  }
+
+  /**
+   * Classical 4th-Order Runge-Kutta (RK4)
+   * General non-symplectic 4th-order integrator for ODE system dy/dt = f(t, y).
+   * Computes 4 intermediate stage evaluations per step.
+   */
+  function rk4(state, dt, options = {}) {
+    validateDt(dt);
+    const bs = state.bodies;
+    const n = bs.length;
+
+    // Helper to evaluate accelerations for arbitrary positions & velocities
+    function evalState(positions, velocities) {
+      const tempState = {
+        gravity: state.gravity,
+        springs: state.springs,
+        bodies: bs.map((b, i) => ({
+          p: [...positions[i]],
+          v: [...velocities[i]],
+          m: b.m,
+          fixed: b.fixed
+        }))
+      };
+      return computeAccelerations(tempState, options);
+    }
+
+    const p0 = bs.map(b => [...b.p]);
+    const v0 = bs.map(b => (b.fixed ? [0, 0, 0] : [...b.v]));
+
+    // Stage 1: k1 = f(y0)
+    const k1_p = v0.map(v => [...v]);
+    const k1_v = evalState(p0, v0);
+
+    // Stage 2: k2 = f(y0 + 0.5 * dt * k1)
+    const p1 = bs.map((b, i) => b.fixed ? [...p0[i]] : [
+      p0[i][0] + 0.5 * dt * k1_p[i][0],
+      p0[i][1] + 0.5 * dt * k1_p[i][1],
+      p0[i][2] + 0.5 * dt * k1_p[i][2]
+    ]);
+    const v1 = bs.map((b, i) => b.fixed ? [0, 0, 0] : [
+      v0[i][0] + 0.5 * dt * k1_v[i][0],
+      v0[i][1] + 0.5 * dt * k1_v[i][1],
+      v0[i][2] + 0.5 * dt * k1_v[i][2]
+    ]);
+    const k2_p = v1.map(v => [...v]);
+    const k2_v = evalState(p1, v1);
+
+    // Stage 3: k3 = f(y0 + 0.5 * dt * k2)
+    const p2 = bs.map((b, i) => b.fixed ? [...p0[i]] : [
+      p0[i][0] + 0.5 * dt * k2_p[i][0],
+      p0[i][1] + 0.5 * dt * k2_p[i][1],
+      p0[i][2] + 0.5 * dt * k2_p[i][2]
+    ]);
+    const v2 = bs.map((b, i) => b.fixed ? [0, 0, 0] : [
+      v0[i][0] + 0.5 * dt * k2_v[i][0],
+      v0[i][1] + 0.5 * dt * k2_v[i][1],
+      v0[i][2] + 0.5 * dt * k2_v[i][2]
+    ]);
+    const k3_p = v2.map(v => [...v]);
+    const k3_v = evalState(p2, v2);
+
+    // Stage 4: k4 = f(y0 + dt * k3)
+    const p3 = bs.map((b, i) => b.fixed ? [...p0[i]] : [
+      p0[i][0] + dt * k3_p[i][0],
+      p0[i][1] + dt * k3_p[i][1],
+      p0[i][2] + dt * k3_p[i][2]
+    ]);
+    const v3 = bs.map((b, i) => b.fixed ? [0, 0, 0] : [
+      v0[i][0] + dt * k3_v[i][0],
+      v0[i][1] + dt * k3_v[i][1],
+      v0[i][2] + dt * k3_v[i][2]
+    ]);
+    const k4_p = v3.map(v => [...v]);
+    const k4_v = evalState(p3, v3);
+
+    // Accumulate weighted stages
+    for (let i = 0; i < n; i++) {
+      const b = bs[i];
+      if (b.fixed) {
+        b.v = [0, 0, 0];
+        continue;
+      }
+      for (let k = 0; k < 3; k++) {
+        b.p[k] += (dt / 6) * (k1_p[i][k] + 2 * k2_p[i][k] + 2 * k3_p[i][k] + k4_p[i][k]);
+        b.v[k] += (dt / 6) * (k1_v[i][k] + 2 * k2_v[i][k] + 2 * k3_v[i][k] + k4_v[i][k]);
+      }
+      if (!b.p.every(isFiniteNumber) || !b.v.every(isFiniteNumber)) {
+        throw Error('Numerical instability');
+      }
+    }
+
+    return state;
+  }
+
+  function dispatchSingleStep(state, dt, method, options = {}) {
+    if (method === 'yoshida' || method === 'yoshida4') {
+      return yoshida4(state, dt, options);
+    }
+    if (method === 'rk4') {
+      return rk4(state, dt, options);
+    }
+    if (method === 'euler' || method === 'semi-implicit-euler') {
+      return semiImplicitEuler(state, dt);
+    }
+    // Default: verlet
+    return verlet(state, dt, options);
+  }
+
+  /**
+   * Step-Halving & Richardson Extrapolation
+   * Compares 1 coarse step of size dt against 2 fine steps of size dt/2.
+   *
+   * Truncation error estimate:
+   * E = |y_fine - y_coarse| / (2^p - 1)
+   * where p is the order of the method (p=2 for Verlet, p=4 for Yoshida and RK4).
+   *
+   * Richardson extrapolated state:
+   * y_extrap = y_fine + (y_fine - y_coarse) / (2^p - 1)
+   */
+  function stepHalving(state, dt, options = {}) {
+    validateDt(dt);
+    const method = options.method || 'verlet';
+    const order = options.order || (method === 'yoshida' || method === 'yoshida4' || method === 'rk4' ? 4 : (method === 'euler' ? 1 : 2));
+    const divisor = Math.pow(2, order) - 1;
+
+    // 1. Coarse step (1 step with dt)
+    const coarseState = safeClone(state);
+    dispatchSingleStep(coarseState, dt, method, options);
+
+    // 2. Fine steps (2 steps with dt/2)
+    const fineState = safeClone(state);
+    const halfDt = dt / 2;
+    dispatchSingleStep(fineState, halfDt, method, options);
+    dispatchSingleStep(fineState, halfDt, method, options);
+
+    // 3. Compute local error norm and Richardson extrapolation
+    let maxPosErr = 0;
+    let maxVelErr = 0;
+    const extrapolatedState = safeClone(fineState);
+
+    for (let i = 0; i < fineState.bodies.length; i++) {
+      const fb = fineState.bodies[i];
+      const cb = coarseState.bodies[i];
+      const eb = extrapolatedState.bodies[i];
+
+      if (fb.fixed) {
+        eb.v = [0, 0, 0];
+        continue;
+      }
+
+      let dPosSq = 0;
+      let dVelSq = 0;
+      for (let k = 0; k < 3; k++) {
+        const diffP = (fb.p[k] - cb.p[k]) / divisor;
+        const diffV = (fb.v[k] - cb.v[k]) / divisor;
+        eb.p[k] += diffP;
+        eb.v[k] += diffV;
+        dPosSq += diffP * diffP;
+        dVelSq += diffV * diffV;
+      }
+      const posErr = Math.sqrt(dPosSq);
+      const velErr = Math.sqrt(dVelSq);
+      if (posErr > maxPosErr) maxPosErr = posErr;
+      if (velErr > maxVelErr) maxVelErr = velErr;
+    }
+
+    const error = Math.max(maxPosErr, maxVelErr);
+
+    return {
+      state: fineState,
+      extrapolated: extrapolatedState,
+      coarse: coarseState,
+      error,
+      errorPos: maxPosErr,
+      errorVel: maxVelErr,
+      order,
+      dt,
+      method
+    };
+  }
+
+  /**
+   * Adaptive step size integrator using step-halving error control.
+   */
+  function adaptiveStep(state, dt, options = {}) {
+    validateDt(dt);
+    const tol = isFiniteNumber(options.tolerance) && options.tolerance > 0 ? options.tolerance : 1e-5;
+    const minDt = isFiniteNumber(options.minDt) && options.minDt > 0 ? options.minDt : 1e-5;
+    const method = options.method || 'verlet';
+    const order = options.order || (method === 'yoshida' || method === 'yoshida4' || method === 'rk4' ? 4 : 2);
+
+    let t = 0;
+    let curH = Math.min(dt, 1 / 120);
+
+    while (t < dt - 1e-12) {
+      const remaining = dt - t;
+      let h = Math.min(curH, remaining);
+      if (h < minDt) h = minDt;
+
+      const halving = stepHalving(state, h, { method, order, ...options });
+      const err = halving.error;
+
+      if (err <= tol || h <= minDt) {
+        // Accept step (use extrapolated solution for higher accuracy if requested)
+        const chosen = options.extrapolate ? halving.extrapolated : halving.state;
+        for (let i = 0; i < state.bodies.length; i++) {
+          state.bodies[i].p = [...chosen.bodies[i].p];
+          state.bodies[i].v = [...chosen.bodies[i].v];
+        }
+        t += h;
+        // Adjust step size up for next step: h_new = h * safety * (tol / err)^(1/(order+1))
+        const factor = err > 1e-15 ? Math.max(0.2, Math.min(2.0, 0.9 * Math.pow(tol / err, 1 / (order + 1)))) : 2.0;
+        curH = Math.max(minDt, h * factor);
+      } else {
+        // Reject and shrink step size
+        const factor = Math.max(0.1, Math.min(0.5, 0.9 * Math.pow(tol / err, 1 / (order + 1))));
+        curH = Math.max(minDt, h * factor);
+      }
+    }
+
+    return state;
+  }
+
+  /**
+   * RK Error Curves & Convergence Analysis Benchmark
+   * Evaluates empirical convergence slopes for Euler, Verlet, Yoshida, and RK4
+   * on a harmonic oscillator with known exact analytical solution.
+   */
+  function rkErrorCurves(options = {}) {
+    const m = isFiniteNumber(options.m) ? options.m : 1.0;
+    const k = isFiniteNumber(options.k) ? options.k : 16.0;
+    const omega = Math.sqrt(k / m);
+    const x0 = isFiniteNumber(options.x0) ? options.x0 : 1.0;
+    const v0 = isFiniteNumber(options.v0) ? options.v0 : 0.0;
+    const T = (2 * Math.PI) / omega; // 1 full oscillator period
+
+    function exactSolution(t) {
+      return {
+        x: x0 * Math.cos(omega * t) + (v0 / omega) * Math.sin(omega * t),
+        v: -x0 * omega * Math.sin(omega * t) + v0 * Math.cos(omega * t)
+      };
+    }
+
+    function createOscillatorState() {
+      return {
+        gravity: 0,
+        bounce: 1,
+        bodies: [
+          { id: 'anchor', p: [0, 0, 0], v: [0, 0, 0], m: 1.0, r: 0.2, fixed: true, color: '#dfb36f' },
+          { id: 'mass', p: [x0, 0, 0], v: [v0, 0, 0], m, r: 0.3, fixed: false, color: '#75e4c1' }
+        ],
+        springs: [
+          { a: 0, b: 1, length: 0, k, damping: 0 }
+        ]
+      };
+    }
+
+    function runTrajectory(method, h) {
+      const s = createOscillatorState();
+      let t = 0;
+      let maxErr = 0;
+
+      while (t < T - 1e-12) {
+        const dt = Math.min(h, T - t);
+        dispatchSingleStep(s, dt, method, { damping: false });
+        t += dt;
+
+        const ex = exactSolution(t);
+        const actualX = s.bodies[1].p[0];
+        const actualV = s.bodies[1].v[0];
+        const err = Math.hypot(actualX - ex.x, (actualV - ex.v) / omega);
+        if (err > maxErr) maxErr = err;
+      }
+      return maxErr;
+    }
+
+    const testStepSizes = options.stepSizes || [0.08, 0.04, 0.02, 0.01, 0.005];
+    const methods = ['euler', 'verlet', 'yoshida', 'rk4'];
+    const results = {};
+
+    for (const meth of methods) {
+      const errors = testStepSizes.map(h => runTrajectory(meth, h));
+
+      // Linear regression on log(h) vs log(error)
+      const logH = testStepSizes.map(h => Math.log(h));
+      const logE = errors.map(e => Math.log(Math.max(1e-16, e)));
+      const N = logH.length;
+      const sumH = logH.reduce((a, b) => a + b, 0);
+      const sumE = logE.reduce((a, b) => a + b, 0);
+      const sumHE = logH.reduce((s, h, i) => s + h * logE[i], 0);
+      const sumHH = logH.reduce((s, h) => s + h * h, 0);
+      const slope = (N * sumHE - sumH * sumE) / (N * sumHH - sumH * sumH);
+
+      const expectedOrder = meth === 'euler' ? 1 : (meth === 'verlet' ? 2 : 4);
+      const tolerance = meth === 'euler' ? 0.15 : (meth === 'verlet' ? 0.15 : 0.25);
+      const orderVerified = Math.abs(slope - expectedOrder) < tolerance;
+
+      results[meth] = {
+        stepSizes: testStepSizes,
+        errors,
+        slope,
+        expectedOrder,
+        orderVerified
+      };
+    }
+
+    // Step-Halving Convergence Ratio Verification over interval
+    const intervalDt = 0.4;
+    function runInterval(method, h) {
+      const s = createOscillatorState();
+      let t = 0;
+      while (t < intervalDt - 1e-12) {
+        const dt = Math.min(h, intervalDt - t);
+        dispatchSingleStep(s, dt, method, { damping: false });
+        t += dt;
+      }
+      return { x: s.bodies[1].p[0], v: s.bodies[1].v[0] };
+    }
+
+    // Order 2 (Verlet): h, h/2, h/4 -> ratio diff(h, h/2) / diff(h/2, h/4) -> ~4.0
+    const v1 = runInterval('verlet', 0.04);
+    const v2 = runInterval('verlet', 0.02);
+    const v3 = runInterval('verlet', 0.01);
+    const diffV12 = Math.hypot(v1.x - v2.x, (v1.v - v2.v) / omega);
+    const diffV23 = Math.hypot(v2.x - v3.x, (v2.v - v3.v) / omega);
+    const verletHalvingRatio = diffV23 > 1e-14 ? diffV12 / diffV23 : 4.0;
+
+    // Order 4 (Yoshida & RK4): h, h/2, h/4 -> ratio diff(h, h/2) / diff(h/2, h/4) -> ~16.0
+    const y1 = runInterval('yoshida', 0.04);
+    const y2 = runInterval('yoshida', 0.02);
+    const y3 = runInterval('yoshida', 0.01);
+    const diffY12 = Math.hypot(y1.x - y2.x, (y1.v - y2.v) / omega);
+    const diffY23 = Math.hypot(y2.x - y3.x, (y2.v - y3.v) / omega);
+    const yoshidaHalvingRatio = diffY23 > 1e-14 ? diffY12 / diffY23 : 16.0;
+
+    const r1 = runInterval('rk4', 0.04);
+    const r2 = runInterval('rk4', 0.02);
+    const r3 = runInterval('rk4', 0.01);
+    const diffR12 = Math.hypot(r1.x - r2.x, (r1.v - r2.v) / omega);
+    const diffR23 = Math.hypot(r2.x - r3.x, (r2.v - r3.v) / omega);
+    const rk4HalvingRatio = diffR23 > 1e-14 ? diffR12 / diffR23 : 16.0;
+
+    return {
+      methods: results,
+      stepHalving: {
+        order2: {
+          method: 'verlet',
+          ratio: verletHalvingRatio,
+          expectedRatio: 4.0,
+          verified: Math.abs(verletHalvingRatio - 4.0) < 0.25
+        },
+        order4Yoshida: {
+          method: 'yoshida',
+          ratio: yoshidaHalvingRatio,
+          expectedRatio: 16.0,
+          verified: Math.abs(yoshidaHalvingRatio - 16.0) < 0.8
+        },
+        order4RK4: {
+          method: 'rk4',
+          ratio: rk4HalvingRatio,
+          expectedRatio: 16.0,
+          verified: Math.abs(rk4HalvingRatio - 16.0) < 0.8
+        }
+      }
+    };
+  }
+
+  /**
+   * Work-Energy & Momentum Physical Invariant Audit
+   * Validates Hamiltonian conservation on conservative systems and
+   * monotonic energy dissipation on damped systems.
+   */
+  function workEnergyAudit(stateBefore, stateAfter, options = {}) {
+    function computeEnergy(s) {
+      let kinetic = 0;
+      let gravity = 0;
+      let elastic = 0;
+      let px = 0, py = 0, pz = 0;
+
+      for (const b of s.bodies) {
+        if (!b.fixed) {
+          kinetic += 0.5 * b.m * dot(b.v, b.v);
+          px += b.m * b.v[0];
+          py += b.m * b.v[1];
+          pz += b.m * b.v[2];
+        }
+        gravity += b.m * (s.gravity ?? 0) * (b.p[1] + 2);
+      }
+
+      for (const j of s.springs ?? []) {
+        const a = s.bodies[j.a];
+        const b = s.bodies[j.b];
+        const d = Math.hypot(b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]);
+        elastic += 0.5 * (j.k ?? 0) * Math.pow(d - (j.length ?? d), 2);
+      }
+
+      const total = kinetic + gravity + elastic;
+      return {
+        kinetic,
+        gravity,
+        elastic,
+        total,
+        momentum: [px, py, pz],
+        momentumNorm: Math.hypot(px, py, pz)
+      };
+    }
+
+    const e0 = computeEnergy(stateBefore);
+    const e1 = computeEnergy(stateAfter);
+    const deltaE = e1.total - e0.total;
+    const hasDamping = (stateBefore.springs ?? []).some(j => (j.damping ?? 0) > 0);
+
+    const isConservative = !hasDamping && Math.abs(e0.total) > 1e-9;
+    const relativeEnergyDrift = isConservative ? Math.abs(deltaE) / e0.total : 0;
+
+    // Linear momentum conservation for isolated systems (zero gravity and all bodies free)
+    const isIsolated = (stateBefore.gravity === 0) && stateBefore.bodies.every(b => !b.fixed);
+    const deltaP = Math.hypot(
+      e1.momentum[0] - e0.momentum[0],
+      e1.momentum[1] - e0.momentum[1],
+      e1.momentum[2] - e0.momentum[2]
+    );
+
+    return {
+      initialEnergy: e0,
+      finalEnergy: e1,
+      deltaEnergy: deltaE,
+      relativeEnergyDrift,
+      hasDamping,
+      isDissipative: hasDamping ? (deltaE <= 1e-11) : null,
+      isIsolated,
+      momentumConserved: isIsolated ? (deltaP < 1e-11) : null,
+      deltaMomentum: deltaP
+    };
+  }
+
+  /**
+   * Universal step interface supporting method selection and contact resolution
+   */
+  function step(state, dt = 1 / 240, options = {}) {
+    validateDt(dt);
+    const method = options.method || 'verlet';
+
+    if (method === 'adaptive') {
+      return adaptiveStep(state, dt, options);
+    }
+    if (method === 'step-halving') {
+      const res = stepHalving(state, dt, options);
+      return options.extrapolate ? res.extrapolated : res.state;
+    }
+
+    return dispatchSingleStep(state, dt, method, options);
+  }
+
+  return {
+    computeAccelerations,
+    semiImplicitEuler,
+    verlet,
+    yoshida4,
+    rk4,
+    stepHalving,
+    adaptiveStep,
+    rkErrorCurves,
+    workEnergyAudit,
+    step,
+    safeClone
+  };
+})();
+
+if (typeof module === 'object') module.exports = RealityIntegrators;
+else globalThis.RealityIntegrators = RealityIntegrators;
