@@ -64,9 +64,13 @@
       "headSha": "8b9abdca0b05b648e5022741667c7148410c123d",
       "mergeCommit": "0e25711",
       "product": "dimension",
-      "verdict": "VERIFIED",
+      "verdict": "VERIFIED_WITH_RETROSPECTIVE_REMEDIATION",
       "reviewer": "chatgpt-codex-connector[bot]",
-      "completedAt": "2026-12-23T19:42:08Z"
+      "completedAt": "2026-12-23T19:42:08Z",
+      "retrospectiveAudit": {
+        "finding": "Interleaved vertex/normal 6-float records assigned directly to Float32BufferAttribute(vertices, 3), doubling vertex count and corrupting normals/lighting.",
+        "remediation": "De-interleaved into separate position and normal BufferAttributes with itemSize 3; verified by falsification test #19 in dimension/renderer.test.cjs."
+      }
     },
     {
       "round": 7,
@@ -75,9 +79,13 @@
       "headSha": "1cd22edd2b812d10e0079047b59aa943ab65588f",
       "mergeCommit": "e065f9b",
       "product": "reality",
-      "verdict": "VERIFIED",
+      "verdict": "VERIFIED_WITH_RETROSPECTIVE_REMEDIATION",
       "reviewer": "chatgpt-codex-connector[bot]",
-      "completedAt": "2026-12-23T21:37:55Z"
+      "completedAt": "2026-12-23T21:37:55Z",
+      "retrospectiveAudit": {
+        "finding": "Stiff springs (k=500, m=0.01) caused catastrophic numerical explosion without substepping; damped step-halving Richardson order overstated error order by assuming order 4 instead of order 1 for damped symplectic updates.",
+        "remediation": "Added Courant substepping (up to 64 substeps for omega*dt > 1.0) and Courant guard; routed damped step-halving to RK4 or order 1; verified by falsification tests #12 and #13 in reality/integrators.test.cjs."
+      }
     },
     {
       "round": 8,
@@ -93,12 +101,29 @@
   ],
   "activePRs": [],
   "pendingExternalAudits": [],
-  "defects": [],
+  "defects": [
+    {
+      "id": "dimension-three-interleaved-buffer-geometry-corruption",
+      "severity": "P1",
+      "round": 6,
+      "prNumber": 6,
+      "status": "RESOLVED",
+      "remediationBranch": "zephyr/remediation-audit-and-fixes"
+    },
+    {
+      "id": "reality-integrator-stiffness-explosion-and-damped-richardson-understatement",
+      "severity": "P1",
+      "round": 7,
+      "prNumber": 7,
+      "status": "RESOLVED",
+      "remediationBranch": "zephyr/remediation-audit-and-fixes"
+    }
+  ],
   "rotation": {
     "foundry": 2,
     "dimension": 2,
     "reality": 2,
     "motionscope": 2
   },
-  "evidence": "Round 1, 2, 3, 4, 5, 6, 7 & 8 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified, Reality spatial schema migration/finite-state guards/dissipative quasi-implicit damping verified, Foundry raw STL topology parser and directed half-edge winding verification verified, Dimension modular Three.js renderer adapter, PBR mapping, 18/18 falsification tests, and offline pixel diffing verified, Reality symplectic Velocity Verlet, Yoshida 4th-order composition, classical RK4, step-halving order 2 and 4 verification, RK error curves benchmark, and mutation test suite verified, MotionScope recording schema migration, defensive bounds, prototype pollution defense, XSS rejection, 6-decimal layout-shift precision preservation, storage chunking round-trip, 13 falsification checks, and 6/6 mutations killed."
+  "evidence": "Rounds 1-8 verified with retrospective quality audit: full CI suite passing (core, browser, windows, gate), installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified, Reality spatial schema migration/finite-state guards/dissipative quasi-implicit damping verified, Foundry raw STL topology parser and directed half-edge winding verification verified, Dimension modular Three.js renderer adapter with de-interleaved position/normal buffers (falsification #19) and offline pixel diffing verified, Reality symplectic Velocity Verlet, Yoshida 4th-order composition, classical RK4, Courant condition adaptive substepping, damped Richardson extrapolation order correction (falsifications #12 and #13), and mutation test suite verified, MotionScope recording schema migration, defensive bounds, prototype pollution defense, XSS rejection, 6-decimal layout-shift precision preservation, storage chunking round-trip, 13 falsification checks, and 6/6 mutations killed; automated merge gate hardened against metadata bypass and usage limit failures (scripts/test-review-gate.cjs)."
 }

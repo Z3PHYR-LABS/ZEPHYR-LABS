@@ -541,17 +541,12 @@
 
       // Ambient light matching base reflection
       this.ambientLight = new THREE.AmbientLight(0x22283a, 0.6);
-      this.scene.add(this.ambientLight);
-
       // Standard geometries cache
       this.geometries = new Map();
       const shapes = DimensionCore ? DimensionCore.shapes : ['cube', 'sphere', 'torus'];
       for (const name of shapes) {
         const m = DimensionCore.mesh(name);
-        const geom = new THREE.BufferGeometry();
-        geom.setAttribute('position', new THREE.BufferAttribute(m.vertices, 3));
-        geom.setIndex(new THREE.BufferAttribute(m.indices, 1));
-        this.geometries.set(name, geom);
+        this.geometries.set(name, this._createBufferGeometry(m));
       }
 
       this.importedGeometries = new Map();
@@ -569,15 +564,37 @@
       }
     }
 
+    _createBufferGeometry(m) {
+      const THREE = this.THREE;
+      const geom = new THREE.BufferGeometry();
+      const raw = m.vertices;
+      const vertexCount = Math.floor(raw.length / 6);
+      const positions = new Float32Array(vertexCount * 3);
+      const normals = new Float32Array(vertexCount * 3);
+
+      for (let i = 0; i < vertexCount; i++) {
+        const srcOffset = i * 6;
+        const dstOffset = i * 3;
+        positions[dstOffset] = raw[srcOffset];
+        positions[dstOffset + 1] = raw[srcOffset + 1];
+        positions[dstOffset + 2] = raw[srcOffset + 2];
+        normals[dstOffset] = raw[srcOffset + 3];
+        normals[dstOffset + 1] = raw[srcOffset + 4];
+        normals[dstOffset + 2] = raw[srcOffset + 5];
+      }
+
+      geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      geom.setIndex(new THREE.BufferAttribute(new Uint16Array(m.indices), 1));
+      return geom;
+    }
+
     _getGeometry(o) {
       if (o.shape !== 'imported') return this.geometries.get(o.shape);
       let geom = this.importedGeometries.get(o.mesh);
       if (geom) return geom;
 
-      const THREE = this.THREE;
-      geom = new THREE.BufferGeometry();
-      geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(o.mesh.vertices), 3));
-      geom.setIndex(new THREE.BufferAttribute(new Uint16Array(o.mesh.indices), 1));
+      geom = this._createBufferGeometry(o.mesh);
       this.importedGeometries.set(o.mesh, geom);
       return geom;
     }

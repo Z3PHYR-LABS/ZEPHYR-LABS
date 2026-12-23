@@ -319,4 +319,108 @@ console.log('--- Reality Numerical Integrators & Error Curves Falsification Test
   assert.ok(chain.bodies.every(b => b.v.every(Number.isFinite)), 'All chain velocities finite after 480 steps');
 }
 
-console.log('Passed all 11 Reality numerical integrators & error curves falsification checks.');
+// 12. FALSIFICATION: Spring stiffness stability guard against explosive integration
+{
+  const s = SpatialCore.preset('oscillator');
+  s.springs[0].k = 500;
+  s.bodies[1].m = 0.01;
+  SpatialCore.validate(s);
+
+  // Direct single step with dt = 0.1 must throw unstable timestep/stiffness error
+  assert.throws(
+    () => RealityIntegrators.yoshida4(SpatialCore.safeClone(s), 0.1),
+    /Unstable timestep\/stiffness combination/i,
+    'Direct yoshida4 must reject dt=0.1 with omega=223.6 rad/s'
+  );
+  assert.throws(
+    () => RealityIntegrators.verlet(SpatialCore.safeClone(s), 0.1),
+    /Unstable timestep\/stiffness combination/i,
+    'Direct verlet must reject dt=0.1 with omega=223.6 rad/s'
+  );
+  assert.throws(
+    () => RealityIntegrators.rk4(SpatialCore.safeClone(s), 0.1),
+    /Unstable timestep\/stiffness combination/i,
+    'Direct rk4 must reject dt=0.1 with omega=223.6 rad/s'
+  );
+
+  // Calling step with substepping disabled must explicitly fail
+  assert.throws(
+    () => RealityIntegrators.step(SpatialCore.safeClone(s), 0.1, { method: 'yoshida4', substepping: false }),
+    /Unstable timestep\/stiffness combination/i,
+    'Calling step with substepping: false must fail explicitly'
+  );
+
+  // Calling step with automatic substepping must succeed and keep trajectory strictly bounded
+  const sStepped = SpatialCore.safeClone(s);
+  RealityIntegrators.step(sStepped, 0.1, { method: 'yoshida4' });
+  const x = sStepped.bodies[1].p[0];
+  const v = sStepped.bodies[1].v[0];
+  assert.ok(Math.abs(x) <= 1.05, `Substepped oscillator position must remain bounded <= 1.05m, got ${x}`);
+  assert.ok(Math.abs(v) <= 250, `Substepped velocity must remain bounded <= 250 m/s, got ${v}`);
+}
+
+// 13. FALSIFICATION: Account for damping in Richardson extrapolation and verify exact analytical decay
+{
+  // Anchor at [0,0,0], free mass m=1.0 at [1,0,0], v=[1,0,0], spring k=0, damping c=2.0
+  const decayState = {
+    gravity: 0,
+    bounce: 1,
+    bodies: [
+      { id: 'anchor', p: [0, 0, 0], v: [0, 0, 0], m: 1.0, r: 0.2, fixed: true, color: '#dfb36f' },
+      { id: 'mass', p: [1, 0, 0], v: [1, 0, 0], m: 1.0, r: 0.3, fixed: false, color: '#75e4c1' }
+    ],
+    springs: [
+      { a: 0, b: 1, length: 1, k: 0, damping: 2 }
+    ]
+  };
+
+  const dt = 0.01;
+  const exactV = Math.exp(-2 * dt); // e^(-0.02) ~ 0.98019867
+
+  // Case A: Yoshida on damped system drops to order 1 convergence
+  const halvingYoshida = RealityIntegrators.stepHalving(decayState, dt, { method: 'yoshida4' });
+  assert.equal(halvingYoshida.order, 1, 'Yoshida on damped system must select order 1 for Richardson extrapolation');
+  const fineV = halvingYoshida.state.bodies[1].v[0];
+  const trueError = Math.abs(fineV - exactV);
+  // Reported error must match true truncation error within 20%
+  assert.ok(
+    Math.abs(halvingYoshida.error - trueError) / trueError < 0.2,
+    `Reported error ${halvingYoshida.error} must agree with true truncation error ${trueError}`
+  );
+
+  // Case B: Damped system routed to RK4 achieves 4th-order accuracy
+  const halvingRK4 = RealityIntegrators.stepHalving(decayState, dt, { method: 'yoshida4', routeDampedToRK4: true });
+  assert.equal(halvingRK4.order, 4, 'Routed damped system to RK4 must have order 4');
+  const fineVRK4 = halvingRK4.state.bodies[1].v[0];
+  const trueErrorRK4 = Math.abs(fineVRK4 - exactV);
+  assert.ok(trueErrorRK4 < 1e-11, `RK4 true error must be < 1e-11, got ${trueErrorRK4}`);
+  assert.ok(halvingRK4.error < 1e-11, `RK4 reported error must be < 1e-11, got ${halvingRK4.error}`);
+
+  // Successive halving convergence test integrating to 0.1 s:
+  function runDecayToT(T, h) {
+    const s = {
+      gravity: 0,
+      bounce: 1,
+      bodies: [
+        { id: 'anchor', p: [0, 0, 0], v: [0, 0, 0], m: 1.0, r: 0.2, fixed: true, color: '#dfb36f' },
+        { id: 'mass', p: [1, 0, 0], v: [1, 0, 0], m: 1.0, r: 0.3, fixed: false, color: '#75e4c1' }
+      ],
+      springs: [
+        { a: 0, b: 1, length: 1, k: 0, damping: 2 }
+      ]
+    };
+    const steps = Math.round(T / h);
+    for (let i = 0; i < steps; i++) {
+      RealityIntegrators.yoshida4(s, h, { strictStability: false });
+    }
+    return Math.abs(s.bodies[1].v[0] - Math.exp(-2 * T));
+  }
+
+  const errH01 = runDecayToT(0.1, 0.01);
+  const errH005 = runDecayToT(0.1, 0.005);
+  const ratio = errH01 / errH005;
+  // For order 1 global error, ratio err(2h)/err(h) approaches 2 (between 1.8 and 2.1)
+  assert.ok(ratio >= 1.8 && ratio <= 2.1, `Damped Yoshida global error ratio must approach 2 (order 1), got ${ratio.toFixed(3)}`);
+}
+
+console.log('Passed all 13 Reality numerical integrators & error curves falsification checks.');

@@ -9,3 +9,10 @@ Report reproducible P0/P1 defects with file, line, exact input, expected/actual 
 - MotionScope: installed MV3 lifecycle, activeTab/storage/scripting, no typed values/PII or extension network, visible rAF percentiles and hidden gaps, 60/90/120/144 Hz fixtures and VRR caveats; LoAF correlation not causality, no compositor FPS claims.
 - All: golden migrations, mutation tests, strict CSP and Electron sandbox/contextIsolation true, nodeIntegration false. Runtime allowlist MIT Apache-2.0 BSD-2/3 ISC CC0 zlib; audit transitive WASM/assets, pin integrity, notices/SBOM. No GPL AGPL SSPL CC-BY-NC or unapproved licenses.
 Post one exact-SHA standard PR comment with ZEPHYR_AI_VERDICT_V3 marker and protocol 3.4 JSON findings; no self-approval. Owner comments are same-account attestations, not independently authenticated AI identity. No stable release with missing gates or audits.
+## Merge Gate Verification Rules
+Automated merge gate (`scripts/verify-review-gate.cjs`) must run and pass before any PR merge:
+- Exact head SHA matching: review metadata `commit_sha` must strictly equal PR `headSha`. Stale reviews never authorize new commits.
+- Authenticated review state: `<!-- codex-review-state:v1 ... -->` must have `status: "completed"` AND `has_unresolved_findings: false`. Comment phrases like "Didn't find any major issues" do NOT constitute approval if metadata has unresolved findings.
+- Zero unresolved P0/P1 findings: any inline review comment with P0/P1 Badges or unresolved severity blocks merge immediately.
+- Usage limits fail closed: any notice of Codex usage limit exhaustion blocks verified merge until fresh authenticated review completes.
+- CI required: all CI checks must pass (`ciPassed === true`). Missing or contradictory evidence fails closed. Builder ledger entries cannot substitute for authenticated review evidence.

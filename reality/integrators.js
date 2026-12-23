@@ -147,14 +147,49 @@ const RealityIntegrators = (function makeIntegrators() {
     }
   }
 
+  function computeCourantRate(state, dt) {
+    const bs = state.bodies;
+    const n = bs.length;
+    let maxRate = 0;
+    for (let i = 0; i < n; i++) {
+      const b = bs[i];
+      if (b.fixed || !isFiniteNumber(b.m) || b.m <= 0) continue;
+      let kTotal = 0;
+      let cTotal = 0;
+      for (const j of state.springs ?? []) {
+        if (!j || !Number.isInteger(j.a) || !Number.isInteger(j.b)) continue;
+        if (j.a === i || j.b === i) {
+          if (isFiniteNumber(j.k) && j.k > 0) kTotal += j.k;
+          if (isFiniteNumber(j.damping) && j.damping > 0) cTotal += j.damping;
+        }
+      }
+      const rate = (cTotal / b.m) * dt + Math.sqrt(kTotal / b.m) * dt;
+      if (rate > maxRate) maxRate = rate;
+    }
+    return maxRate;
+  }
+
+  function assertStability(state, dt, options = {}) {
+    if (options.strictStability === false) return;
+    const rate = computeCourantRate(state, dt);
+    if (rate > 2.0) {
+      throw Error(`Unstable timestep/stiffness combination: Courant rate ${rate.toFixed(2)} exceeds stability limit 2.0. Reduce dt or use RealityIntegrators.step() with substepping.`);
+    }
+  }
+
+  function hasViscousDamping(state) {
+    return (state.springs ?? []).some(j => isFiniteNumber(j.damping) && j.damping > 0);
+  }
+
   /**
    * Semi-Implicit Euler (Order 1 Symplectic)
    * v(t + dt) = v(t) + a(q(t)) * dt
    * q(t + dt) = q(t) + v(t + dt) * dt
    */
-  function semiImplicitEuler(state, dt) {
+  function semiImplicitEuler(state, dt, options = {}) {
     validateDt(dt);
-    const acc = computeAccelerations(state, { dt, quasiImplicit: true });
+    assertStability(state, dt, options);
+    const acc = computeAccelerations(state, { dt, quasiImplicit: true, ...options });
     for (let i = 0; i < state.bodies.length; i++) {
       const b = state.bodies[i];
       if (b.fixed) {
@@ -179,6 +214,7 @@ const RealityIntegrators = (function makeIntegrators() {
    */
   function verlet(state, dt, options = {}) {
     validateDt(dt);
+    assertStability(state, dt, options);
     const bs = state.bodies;
     const n = bs.length;
 
@@ -227,6 +263,7 @@ const RealityIntegrators = (function makeIntegrators() {
    */
   function yoshida4(state, dt, options = {}) {
     validateDt(dt);
+    assertStability(state, dt, options);
     for (let stage = 0; stage < 3; stage++) {
       const subDt = YOSHIDA_WEIGHTS[stage] * dt;
       // Verlet sub-step
@@ -271,6 +308,7 @@ const RealityIntegrators = (function makeIntegrators() {
    */
   function rk4(state, dt, options = {}) {
     validateDt(dt);
+    assertStability(state, dt, options);
     const bs = state.bodies;
     const n = bs.length;
 
@@ -365,7 +403,7 @@ const RealityIntegrators = (function makeIntegrators() {
       return rk4(state, dt, options);
     }
     if (method === 'euler' || method === 'semi-implicit-euler') {
-      return semiImplicitEuler(state, dt);
+      return semiImplicitEuler(state, dt, options);
     }
     // Default: verlet
     return verlet(state, dt, options);
@@ -379,24 +417,48 @@ const RealityIntegrators = (function makeIntegrators() {
    * E = |y_fine - y_coarse| / (2^p - 1)
    * where p is the order of the method (p=2 for Verlet, p=4 for Yoshida and RK4).
    *
+   * For systems with velocity-dependent viscous damping, Verlet and Yoshida
+   * updates drop to 1st-order convergence (p=1), whereas classical RK4 preserves p=4.
+   *
    * Richardson extrapolated state:
    * y_extrap = y_fine + (y_fine - y_coarse) / (2^p - 1)
    */
   function stepHalving(state, dt, options = {}) {
     validateDt(dt);
-    const method = options.method || 'verlet';
-    const order = options.order || (method === 'yoshida' || method === 'yoshida4' || method === 'rk4' ? 4 : (method === 'euler' ? 1 : 2));
+    const dampingPresent = hasViscousDamping(state);
+    let method = options.method || 'verlet';
+
+    if (dampingPresent && options.routeDampedToRK4 === true && (method === 'verlet' || method === 'yoshida' || method === 'yoshida4')) {
+      method = 'rk4';
+    }
+
+    let order;
+    if (options.order !== undefined) {
+      order = options.order;
+    } else if (method === 'rk4') {
+      order = 4;
+    } else if (dampingPresent) {
+      // Damped springs with Verlet/Yoshida have 1st-order velocity convergence
+      order = 1;
+    } else if (method === 'yoshida' || method === 'yoshida4') {
+      order = 4;
+    } else if (method === 'euler' || method === 'semi-implicit-euler') {
+      order = 1;
+    } else {
+      order = 2;
+    }
+
     const divisor = Math.pow(2, order) - 1;
 
     // 1. Coarse step (1 step with dt)
     const coarseState = safeClone(state);
-    dispatchSingleStep(coarseState, dt, method, options);
+    dispatchSingleStep(coarseState, dt, method, { ...options, strictStability: false });
 
     // 2. Fine steps (2 steps with dt/2)
     const fineState = safeClone(state);
     const halfDt = dt / 2;
-    dispatchSingleStep(fineState, halfDt, method, options);
-    dispatchSingleStep(fineState, halfDt, method, options);
+    dispatchSingleStep(fineState, halfDt, method, { ...options, strictStability: false });
+    dispatchSingleStep(fineState, halfDt, method, { ...options, strictStability: false });
 
     // 3. Compute local error norm and Richardson extrapolation
     let maxPosErr = 0;
@@ -700,7 +762,7 @@ const RealityIntegrators = (function makeIntegrators() {
   }
 
   /**
-   * Universal step interface supporting method selection and contact resolution
+   * Universal step interface supporting method selection, stiffness stability, and contact resolution
    */
   function step(state, dt = 1 / 240, options = {}) {
     validateDt(dt);
@@ -714,11 +776,25 @@ const RealityIntegrators = (function makeIntegrators() {
       return options.extrapolate ? res.extrapolated : res.state;
     }
 
+    const rate = computeCourantRate(state, dt);
+    if (rate > 1.0) {
+      if (options.substepping === false) {
+        throw Error(`Unstable timestep/stiffness combination: Courant rate ${rate.toFixed(2)} exceeds stability limit 1.0.`);
+      }
+      const substeps = Math.min(64, Math.max(1, Math.ceil(rate)));
+      const subDt = dt / substeps;
+      for (let s = 0; s < substeps; s++) {
+        dispatchSingleStep(state, subDt, method, { ...options, strictStability: false });
+      }
+      return state;
+    }
+
     return dispatchSingleStep(state, dt, method, options);
   }
 
   return {
     computeAccelerations,
+    computeCourantRate,
     semiImplicitEuler,
     verlet,
     yoshida4,
