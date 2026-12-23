@@ -128,7 +128,7 @@
         "Golden recordings and oversized/malicious rejection",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "foundry-3",
