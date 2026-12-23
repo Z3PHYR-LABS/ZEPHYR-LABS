@@ -1,0 +1,215 @@
+'use strict';
+const { chromium } = require('playwright');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { pathToFileURL } = require('node:url');
+const assert = require('node:assert/strict');
+
+const ROOT = path.resolve(__dirname, '..');
+const ALLOWED_DIRS = new Set(['reality', 'foundry', 'dimension']);
+const ALLOWED_FILES = new Set([
+  'index.html', 'core.js', 'app.js', 'style.css',
+  'spatial.html', 'spatial.js', 'spatial-renderer.js', 'spatial-core.js',
+  'assembly.js', 'assembly-renderer.js', 'enclosure-mesh.js', 'layout.js'
+]);
+const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
+
+function createStaticServer() {
+  return http.createServer(async (req, res) => {
+    try {
+      const parts = (req.url || '/').split('?')[0].split('/').filter(Boolean);
+      if (parts.length !== 2 || !ALLOWED_DIRS.has(parts[0]) || !ALLOWED_FILES.has(parts[1])) {
+        res.writeHead(404);
+        return res.end();
+      }
+      const data = await fs.readFile(path.join(ROOT, ...parts));
+      res.writeHead(200, { 'Content-Type': MIME[parts[1].split('.').pop()] || 'application/octet-stream' });
+      res.end(data);
+    } catch {
+      res.writeHead(500);
+      res.end();
+    }
+  });
+}
+
+async function sampleCanvasColorVariance(page, selector) {
+  const loc = page.locator(selector);
+  const box = await loc.boundingBox();
+  if (!box || box.width < 150 || box.height < 120) {
+    return { ok: false, reason: `canvas missing or too small: ${JSON.stringify(box)}` };
+  }
+  const pngBuffer = await loc.screenshot();
+  const base64 = pngBuffer.toString('base64');
+  return page.evaluate(async ({ b64, width, height }) => {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const probe = document.createElement('canvas');
+    probe.width = 64;
+    probe.height = 64;
+    const ctx = probe.getContext('2d');
+    ctx.drawImage(bmp, 0, 0, 64, 64);
+    bmp.close();
+    const pixels = ctx.getImageData(0, 0, 64, 64).data;
+    const colors = new Set();
+    let nonZeroAlpha = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i + 3] > 0) nonZeroAlpha++;
+      colors.add(((pixels[i] >> 3) << 10) | ((pixels[i + 1] >> 3) << 5) | (pixels[i + 2] >> 3));
+    }
+    return {
+      ok: nonZeroAlpha > 0 && colors.size >= 4,
+      width: Math.round(width),
+      height: Math.round(height),
+      distinctBuckets: colors.size,
+      pngBytes: bytes.length
+    };
+  }, { b64: base64, width: box.width, height: box.height });
+}
+
+async function verifyViewportAndOfflineZeroExternal(browser, baseUrl, routePath, canvasSelector, screenshotPrefix) {
+  const viewports = [
+    { width: 1440, height: 900, label: '1440x900' },
+    { width: 1280, height: 720, label: '1280x720' }
+  ];
+  for (const vp of viewports) {
+    const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
+    const page = await context.newPage();
+    const errors = [];
+    const externalRequests = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+    page.on('request', req => {
+      const u = req.url();
+      if (!u.startsWith(baseUrl) && !u.startsWith('data:') && !u.startsWith('blob:')) {
+        externalRequests.push(u);
+      }
+    });
+
+    await page.goto(baseUrl + routePath, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(350);
+
+    const layout = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth
+    }));
+    assert(
+      layout.scrollWidth <= layout.innerWidth + 1,
+      `${routePath} at ${vp.label} overflows horizontally (${layout.scrollWidth} > ${layout.innerWidth})`
+    );
+
+    const visual = await sampleCanvasColorVariance(page, canvasSelector);
+    assert(visual.ok, `${routePath} at ${vp.label} canvas check failed: ${JSON.stringify(visual)}`);
+    assert.deepEqual(externalRequests, [], `${routePath} made external requests: ${externalRequests.join(', ')}`);
+    assert.deepEqual(errors, [], `${routePath} page/console errors: ${errors.join('; ')}`);
+
+    await page.screenshot({ path: path.join(ROOT, 'screenshots', `${screenshotPrefix}-${vp.label}.png`) });
+    await context.close();
+  }
+}
+
+async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+
+  await page.goto(baseUrl + '/dimension/index.html', { waitUntil: 'networkidle' });
+  await page.waitForFunction(() => parseFloat(document.querySelector('#position').textContent) > 0.05);
+
+  // Verify schema rejects XSS breakout in object IDs before export
+  const xssRejected = await page.evaluate(() => {
+    const bad = window.DimensionCore.defaults();
+    bad.objects[0].id = '</script><img src=x onerror=alert(1)>';
+    try {
+      window.DimensionCore.validate(bad);
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  assert.equal(xssRejected, true, 'DimensionCore.validate must reject XSS breakout in object IDs');
+
+  // Export time-mode standalone HTML
+  const [timeDownload] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
+  const timeHtml = await fs.readFile(await timeDownload.path(), 'utf8');
+  assert(!/https?:\/\//i.test(timeHtml), 'Standalone HTML export must contain zero external HTTP(S) URLs');
+  assert(!/<\/script>[\s\S]*<\/script>/i.test(timeHtml), 'Standalone HTML export must contain only one script closing tag');
+
+  // Export scroll-mode standalone HTML
+  await page.selectOption('#mode', 'scroll');
+  const [scrollDownload] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
+  const scrollHtml = await fs.readFile(await scrollDownload.path(), 'utf8');
+  assert(scrollHtml.includes('240vh'), 'Scroll export must include scroll container height');
+  assert(!/https?:\/\//i.test(scrollHtml), 'Scroll standalone HTML export must contain zero external HTTP(S) URLs');
+  assert.deepEqual(errors, [], `Dimension export errors: ${errors.join('; ')}`);
+  await ctx.close();
+
+  // Open exported standalone HTML in strictly offline Playwright context (setOffline(true))
+  const timeFile = path.join(tmpDir, 'dimension-time-export.html');
+  const scrollFile = path.join(tmpDir, 'dimension-scroll-export.html');
+  await fs.writeFile(timeFile, timeHtml, 'utf8');
+  await fs.writeFile(scrollFile, scrollHtml, 'utf8');
+
+  const offlineCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  await offlineCtx.setOffline(true);
+  const offlinePage = await offlineCtx.newPage();
+  const offlineErrors = [];
+  const offlineRequests = [];
+  offlinePage.on('pageerror', e => offlineErrors.push(String(e)));
+  offlinePage.on('console', msg => { if (msg.type() === 'error') offlineErrors.push(msg.text()); });
+  offlinePage.on('request', req => {
+    if (/^https?:/i.test(req.url())) offlineRequests.push(req.url());
+  });
+
+  await offlinePage.goto(pathToFileURL(timeFile).href, { waitUntil: 'load' });
+  await offlinePage.waitForTimeout(300);
+  const frame1 = await sampleCanvasColorVariance(offlinePage, 'canvas');
+  assert(frame1.ok, `Offline exported time HTML rendered blank canvas: ${JSON.stringify(frame1)}`);
+  await offlinePage.screenshot({ path: path.join(ROOT, 'screenshots', 'dimension-offline-export.png') });
+
+  // Verify prefers-reduced-motion works cleanly offline with zero errors
+  await offlinePage.emulateMedia({ reducedMotion: 'reduce' });
+  await offlinePage.goto(pathToFileURL(scrollFile).href, { waitUntil: 'load' });
+  await offlinePage.waitForTimeout(250);
+  const reducedFrame = await sampleCanvasColorVariance(offlinePage, 'canvas');
+  assert(reducedFrame.ok, `Offline reduced-motion export failed to render: ${JSON.stringify(reducedFrame)}`);
+  assert.deepEqual(offlineRequests, [], `Offline export attempted network requests: ${offlineRequests.join(', ')}`);
+  assert.deepEqual(offlineErrors, [], `Offline export errors: ${offlineErrors.join('; ')}`);
+  await offlineCtx.close();
+}
+
+async function main() {
+  const server = createStaticServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'zephyr-offline-export-'));
+  await fs.mkdir(path.join(ROOT, 'screenshots'), { recursive: true });
+
+  let browser;
+  try {
+    browser = await chromium.launch({
+      args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+    });
+
+    await verifyDimensionOfflineExport(browser, baseUrl, tmpDir);
+    await verifyViewportAndOfflineZeroExternal(browser, baseUrl, '/foundry/index.html', '#assembly-view', 'foundry');
+    await verifyViewportAndOfflineZeroExternal(browser, baseUrl, '/dimension/index.html', '#view', 'dimension');
+    await verifyViewportAndOfflineZeroExternal(browser, baseUrl, '/reality/index.html', '#view', 'reality');
+    await verifyViewportAndOfflineZeroExternal(browser, baseUrl, '/reality/spatial.html', '#view', 'reality-spatial');
+
+    console.log('PASS offline-export: Dimension standalone offline HTML (time + scroll + reduced-motion + XSS rejection) and 1440x900 / 1280x720 zero-external-request visual checks passed');
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+}
+
+main().catch(err => {
+  console.error(err);
+  process.exitCode = 1;
+});

@@ -1,5 +1,6 @@
 node_modules/
 desktop/work/
+screenshots/
 *.zip
 *.exe
 .DS_Store

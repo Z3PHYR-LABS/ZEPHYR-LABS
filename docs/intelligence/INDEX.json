@@ -1,1 +1,19 @@
-{"schemaVersion":1,"cards":[],"status":"Bootstrap; no new research claimed"}
+{
+  "schemaVersion": 1,
+  "cards": [
+    {
+      "id": "KB-0001",
+      "product": "motionscope",
+      "taskId": "motionscope-1",
+      "title": "Real Installed Chromium Manifest V3 Extension Verification",
+      "path": "docs/intelligence/cards/KB-0001-mv3-installed-extension-testing.md",
+      "sources": [
+        "https://developer.chrome.com/docs/extensions/reference/permissions-list",
+        "https://playwright.dev/docs/chrome-extensions",
+        "https://web.dev/articles/cls"
+      ],
+      "verifiedAt": "2026-12-23"
+    }
+  ],
+  "status": "Active compound intelligence index"
+}
