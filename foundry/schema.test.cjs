@@ -90,7 +90,10 @@ console.log('--- Foundry Schema & Falsification Tests ---');
     const p = FoundryCore.defaults();
     p.parts = [{ id: 'led_test', type: 'led', pin, resistance: 330 }];
     const res = FoundryCore.inspect(p);
-    assert.ok(res.errors.length > 0, `Pin ${pin} must be rejected for output component LED`);
+    assert.ok(
+      res.errors.some(e => e.includes('input-only pin on ESP32')),
+      `Pin ${pin} must specifically report input-only error for output component LED`
+    );
   }
 }
 
@@ -141,9 +144,26 @@ console.log('--- Foundry Schema & Falsification Tests ---');
 
 // 11. Prototype pollution defense
 {
-  const evilPayload = JSON.parse('{"__proto__":{"polluted":true},"schema":1,"board":"esp32-devkit-classic","boardWidth":28,"boardLength":52,"clearance":6,"wall":2,"height":22,"parts":[]}');
+  const evilPayload = {
+    schema: 1,
+    board: 'esp32-devkit-classic',
+    boardWidth: 28,
+    boardLength: 52,
+    clearance: 6,
+    wall: 2,
+    height: 22,
+    parts: [],
+    mechanical: { port: true, constructor: 'polluted' }
+  };
+  Object.defineProperty(evilPayload.mechanical, '__proto__', {
+    value: { polluted: true },
+    enumerable: true,
+    configurable: true
+  });
   const normalized = FoundryCore.normalize(evilPayload);
   assert.equal(Object.prototype.polluted, undefined, 'Object.prototype must not be polluted');
+  assert.equal(Object.hasOwn(normalized.mechanical, 'constructor'), false, 'constructor key must be stripped from subobjects');
+  assert.equal(Object.hasOwn(normalized.mechanical, '__proto__'), false, '__proto__ key must be stripped from subobjects');
 }
 
 console.log('Passed 11 schema falsification checks.');
