@@ -319,4 +319,203 @@ console.log('--- Reality Numerical Integrators & Error Curves Falsification Test
   assert.ok(chain.bodies.every(b => b.v.every(Number.isFinite)), 'All chain velocities finite after 480 steps');
 }
 
-console.log('Passed all 11 Reality numerical integrators & error curves falsification checks.');
+// 12. FALSIFICATION: Spring stiffness stability guard against explosive integration
+{
+  const s = SpatialCore.preset('oscillator');
+  s.springs[0].k = 500;
+  s.bodies[1].m = 0.01;
+  SpatialCore.validate(s);
+
+  // Direct single step with dt = 0.1 must throw unstable timestep/stiffness error
+  assert.throws(
+    () => RealityIntegrators.yoshida4(SpatialCore.safeClone(s), 0.1),
+    /Unstable timestep\/stiffness combination/i,
+    'Direct yoshida4 must reject dt=0.1 with omega=223.6 rad/s'
+  );
+  assert.throws(
+    () => RealityIntegrators.verlet(SpatialCore.safeClone(s), 0.1),
+    /Unstable timestep\/stiffness combination/i,
+    'Direct verlet must reject dt=0.1 with omega=223.6 rad/s'
+  );
+  assert.throws(
+    () => RealityIntegrators.rk4(SpatialCore.safeClone(s), 0.1),
+    /Unstable timestep\/stiffness combination/i,
+    'Direct rk4 must reject dt=0.1 with omega=223.6 rad/s'
+  );
+
+  // Calling step with substepping disabled must explicitly fail
+  assert.throws(
+    () => RealityIntegrators.step(SpatialCore.safeClone(s), 0.1, { method: 'yoshida4', substepping: false }),
+    /Unstable timestep\/stiffness combination/i,
+    'Calling step with substepping: false must fail explicitly'
+  );
+
+  // Calling step with automatic substepping must succeed and keep trajectory strictly bounded
+  const sStepped = SpatialCore.safeClone(s);
+  RealityIntegrators.step(sStepped, 0.1, { method: 'yoshida4' });
+  const x = sStepped.bodies[1].p[0];
+  const v = sStepped.bodies[1].v[0];
+  assert.ok(Math.abs(x) <= 1.05, `Substepped oscillator position must remain bounded <= 1.05m, got ${x}`);
+  assert.ok(Math.abs(v) <= 250, `Substepped velocity must remain bounded <= 250 m/s, got ${v}`);
+}
+
+// 13. FALSIFICATION: Account for damping in Richardson extrapolation and verify exact analytical decay
+{
+  // Anchor at [0,0,0], free mass m=1.0 at [1,0,0], v=[1,0,0], spring k=0, damping c=2.0
+  const decayState = {
+    gravity: 0,
+    bounce: 1,
+    bodies: [
+      { id: 'anchor', p: [0, 0, 0], v: [0, 0, 0], m: 1.0, r: 0.2, fixed: true, color: '#dfb36f' },
+      { id: 'mass', p: [1, 0, 0], v: [1, 0, 0], m: 1.0, r: 0.3, fixed: false, color: '#75e4c1' }
+    ],
+    springs: [
+      { a: 0, b: 1, length: 1, k: 0, damping: 2 }
+    ]
+  };
+
+  const dt = 0.01;
+  const exactV = Math.exp(-2 * dt); // e^(-0.02) ~ 0.98019867
+
+  // Case A: Yoshida on damped system drops to order 1 convergence
+  const halvingYoshida = RealityIntegrators.stepHalving(decayState, dt, { method: 'yoshida4' });
+  assert.equal(halvingYoshida.order, 1, 'Yoshida on damped system must select order 1 for Richardson extrapolation');
+  const fineV = halvingYoshida.state.bodies[1].v[0];
+  const trueError = Math.abs(fineV - exactV);
+  // Reported error must match true truncation error within 20%
+  assert.ok(
+    Math.abs(halvingYoshida.error - trueError) / trueError < 0.2,
+    `Reported error ${halvingYoshida.error} must agree with true truncation error ${trueError}`
+  );
+
+  // Case B: Damped system routed to RK4 achieves 4th-order accuracy
+  const halvingRK4 = RealityIntegrators.stepHalving(decayState, dt, { method: 'yoshida4', routeDampedToRK4: true });
+  assert.equal(halvingRK4.order, 4, 'Routed damped system to RK4 must have order 4');
+  const fineVRK4 = halvingRK4.state.bodies[1].v[0];
+  const trueErrorRK4 = Math.abs(fineVRK4 - exactV);
+  assert.ok(trueErrorRK4 < 1e-11, `RK4 true error must be < 1e-11, got ${trueErrorRK4}`);
+  assert.ok(halvingRK4.error < 1e-11, `RK4 reported error must be < 1e-11, got ${halvingRK4.error}`);
+
+  // Successive halving convergence test integrating to 0.1 s:
+  function runDecayToT(T, h) {
+    const s = {
+      gravity: 0,
+      bounce: 1,
+      bodies: [
+        { id: 'anchor', p: [0, 0, 0], v: [0, 0, 0], m: 1.0, r: 0.2, fixed: true, color: '#dfb36f' },
+        { id: 'mass', p: [1, 0, 0], v: [1, 0, 0], m: 1.0, r: 0.3, fixed: false, color: '#75e4c1' }
+      ],
+      springs: [
+        { a: 0, b: 1, length: 1, k: 0, damping: 2 }
+      ]
+    };
+    const steps = Math.round(T / h);
+    for (let i = 0; i < steps; i++) {
+      RealityIntegrators.yoshida4(s, h, { strictStability: false });
+    }
+    return Math.abs(s.bodies[1].v[0] - Math.exp(-2 * T));
+  }
+
+  const errH01 = runDecayToT(0.1, 0.01);
+  const errH005 = runDecayToT(0.1, 0.005);
+  const ratio = errH01 / errH005;
+  // For order 1 global error, ratio err(2h)/err(h) approaches 2 (between 1.8 and 2.1)
+  assert.ok(ratio >= 1.8 && ratio <= 2.1, `Damped Yoshida global error ratio must approach 2 (order 1), got ${ratio.toFixed(3)}`);
+}
+
+// 14. FALSIFICATION: Method-aware Yoshida4 stability limit rejects omega*dt = 1.8
+{
+  const s = SpatialCore.preset('oscillator');
+  s.springs[0].k = 324; // omega = 18 rad/s -> omega*dt = 1.8 at dt=0.1 (> 1.4 limit for yoshida4, < 2.0)
+  s.bodies[1].m = 1.0;
+
+  assert.throws(
+    () => RealityIntegrators.yoshida4(SpatialCore.safeClone(s), 0.1),
+    /Unstable timestep\/stiffness combination/i,
+    'Direct yoshida4 must reject omega*dt = 1.8 (> 1.4 stability limit)'
+  );
+
+  const sSub = SpatialCore.safeClone(s);
+  for (let i = 0; i < 20; i++) {
+    RealityIntegrators.step(sSub, 0.1, { method: 'yoshida4' });
+  }
+  assert.ok(Math.abs(sSub.bodies[1].p[0]) <= 1.05, `Substepped yoshida4 must remain bounded <= 1.05m, got ${sSub.bodies[1].p[0]}`);
+  assert.ok(Math.abs(sSub.bodies[1].v[0]) <= 20, `Substepped yoshida4 velocity must remain bounded <= 20 m/s, got ${sSub.bodies[1].v[0]}`);
+}
+
+// 15. FALSIFICATION: Gershgorin Courant bound covers coupled two free equal masses
+{
+  const twoFree = {
+    gravity: 0,
+    bounce: 1,
+    bodies: [
+      { id: 'a', p: [-0.5, 0, 0], v: [0, 0, 0], m: 0.01, r: 0.1, fixed: false },
+      { id: 'b', p: [0.5, 0, 0], v: [0, 0, 0], m: 0.01, r: 0.1, fixed: false }
+    ],
+    springs: [{ a: 0, b: 1, length: 0.5, k: 500, damping: 0 }]
+  };
+  const expectedMinRate = Math.sqrt((2 * 500) / 0.01) * 0.005; // ~1.5811
+  const computedRate = RealityIntegrators.computeCourantRate(twoFree, 0.005);
+  assert.ok(computedRate >= expectedMinRate - 1e-9, `Coupled two-body Courant rate ${computedRate} must be >= ${expectedMinRate}`);
+  assert.throws(
+    () => RealityIntegrators.yoshida4(SpatialCore.safeClone(twoFree), 0.005),
+    /Unstable timestep\/stiffness combination/i,
+    'Direct yoshida4 must reject coupled two-free-body omega*dt ~ 1.581'
+  );
+}
+
+// 16. FALSIFICATION: Extreme stiffness exceeding maxSubsteps fails explicitly instead of exploding
+{
+  const extreme = SpatialCore.preset('oscillator');
+  extreme.springs[0].k = 20000;
+  extreme.bodies[1].m = 0.001; // omega ~ 4472 rad/s, dt=0.1 -> rate ~ 447.2 (> 256 * 1.4 = 358.4)
+
+  assert.throws(
+    () => RealityIntegrators.step(SpatialCore.safeClone(extreme), 0.1, { method: 'yoshida4' }),
+    /Unstable timestep\/stiffness combination/i,
+    'Extreme stiffness exceeding default maxSubsteps (256) must fail explicitly'
+  );
+
+  const moderateExtreme = SpatialCore.preset('oscillator');
+  moderateExtreme.springs[0].k = 5000;
+  moderateExtreme.bodies[1].m = 0.001; // rate ~ 223.6 (> 64 * 1.4 = 89.6)
+  assert.throws(
+    () => RealityIntegrators.step(SpatialCore.safeClone(moderateExtreme), 0.1, { method: 'yoshida4', maxSubsteps: 64 }),
+    /Unstable timestep\/stiffness combination/i,
+    'Stiffness exceeding explicit maxSubsteps (64) must fail explicitly'
+  );
+}
+
+// 17. FALSIFICATION: adaptiveStep uses resolved damping order (1 for Yoshida4, 4 when routed to RK4)
+{
+  const decay = {
+    gravity: 0,
+    bounce: 1,
+    bodies: [
+      { id: 'a', p: [0, 0, 0], v: [0, 0, 0], m: 1.0, r: 0.2, fixed: true },
+      { id: 'b', p: [1, 0, 0], v: [1, 0, 0], m: 1.0, r: 0.3, fixed: false }
+    ],
+    springs: [{ a: 0, b: 1, length: 1.0, k: 0, damping: 2.0 }]
+  };
+  const exact = Math.exp(-0.2);
+
+  // Order-1 local error scales as O(h^2), so global error O(h) scales as O(sqrt(tol)) ~ 3.162x per 10x tol
+  const sYoshida5 = SpatialCore.safeClone(decay);
+  RealityIntegrators.adaptiveStep(sYoshida5, 0.1, { method: 'yoshida4', tolerance: 1e-5 });
+  const errYoshida5 = Math.abs(sYoshida5.bodies[1].v[0] - exact);
+  assert.ok(errYoshida5 < 4e-4, `Damped adaptiveStep with yoshida4 (tol=1e-5) must stay within 4e-4 (was 1.086e-3 before fix), got ${errYoshida5}`);
+
+  const sYoshida6 = SpatialCore.safeClone(decay);
+  RealityIntegrators.adaptiveStep(sYoshida6, 0.1, { method: 'yoshida4', tolerance: 1e-6 });
+  const errYoshida6 = Math.abs(sYoshida6.bodies[1].v[0] - exact);
+  assert.ok(errYoshida6 < 1.5e-4, `Damped adaptiveStep with yoshida4 (tol=1e-6) must stay within 1.5e-4, got ${errYoshida6}`);
+  const tolRatio = errYoshida5 / errYoshida6;
+  assert.ok(tolRatio >= 2.5 && tolRatio <= 3.8, `Order-1 adaptive error ratio for 10x tighter tol should approach sqrt(10) ~ 3.16, got ${tolRatio.toFixed(3)}`);
+
+  const sRK4 = SpatialCore.safeClone(decay);
+  RealityIntegrators.adaptiveStep(sRK4, 0.1, { method: 'yoshida4', routeDampedToRK4: true, tolerance: 1e-5 });
+  const errRK4 = Math.abs(sRK4.bodies[1].v[0] - exact);
+  assert.ok(errRK4 < 1e-8, `Damped adaptiveStep routed to RK4 (tol=1e-5, initial h=1/120) must stay within 1e-8 of exact decay, got ${errRK4}`);
+}
+
+console.log('Passed all 17 Reality numerical integrators & error curves falsification checks.');

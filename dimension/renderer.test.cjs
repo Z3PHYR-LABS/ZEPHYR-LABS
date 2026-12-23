@@ -427,7 +427,14 @@ function createMockThreeInstance() {
   }
 
   class BufferAttribute {
-    constructor(array, itemSize) { this.array = array; this.itemSize = itemSize; }
+    constructor(array, itemSize) {
+      this.array = array;
+      this.itemSize = itemSize;
+      this.count = array ? Math.floor(array.length / itemSize) : 0;
+    }
+    getX(i) { return this.array[i * this.itemSize]; }
+    getY(i) { return this.array[i * this.itemSize + 1]; }
+    getZ(i) { return this.array[i * this.itemSize + 2]; }
   }
 
   class BufferGeometry {
@@ -436,6 +443,7 @@ function createMockThreeInstance() {
       this.index = null;
     }
     setAttribute(name, attr) { this.attributes[name] = attr; return this; }
+    getAttribute(name) { return this.attributes[name]; }
     setIndex(attr) { this.index = attr; return this; }
     dispose() { disposed.geometries++; }
   }
@@ -533,6 +541,10 @@ test('ThreeRendererAdapter: translates Dimension camera and lighting parameters 
   assert.ok(Math.abs(camera.position.x - expectedX) < 1e-4, 'orbit camera X');
   assert.ok(Math.abs(camera.position.y - expectedY) < 1e-4, 'orbit camera Y');
   assert.ok(Math.abs(camera.position.z - expectedZ) < 1e-4, 'orbit camera Z');
+
+  assert.ok(adapter.scene.children.includes(adapter.keyLight), 'keyLight must be added to scene');
+  assert.ok(adapter.scene.children.includes(adapter.fillLight), 'fillLight must be added to scene');
+  assert.ok(adapter.scene.children.includes(adapter.ambientLight), 'ambientLight must be added to scene');
 });
 
 test('ThreeRendererAdapter: maps materials and clamp roughness >= 0.08', () => {
@@ -600,6 +612,77 @@ test('FALSIFICATION: ThreeRendererAdapter evicts and disposes imported geometrie
 
   assert.equal(adapter.importedGeometries.size, 0, 'No imported geometries must be retained after removal');
   assert.equal(disposed.geometries, 25, 'All 25 transient imported geometries must be explicitly disposed');
+});
+
+test('FALSIFICATION: ThreeRendererAdapter decodes interleaved [x,y,z,nx,ny,nz] records into separate position and normal attributes', () => {
+  const { THREE } = createMockThreeInstance();
+  const { canvas } = createMockWebGLCanvas(400, 300);
+  const adapter = new ThreeRendererAdapter(canvas, { three: THREE });
+
+  const cubeGeom = adapter.geometries.get('cube');
+  assert.ok(cubeGeom, 'Cube geometry must be cached in adapter');
+
+  const posAttr = cubeGeom.getAttribute('position');
+  const normAttr = cubeGeom.getAttribute('normal');
+
+  assert.ok(posAttr, 'Position attribute must exist');
+  assert.ok(normAttr, 'Normal attribute must exist');
+  assert.equal(posAttr.itemSize, 3, 'Position attribute must have itemSize 3');
+  assert.equal(normAttr.itemSize, 3, 'Normal attribute must have itemSize 3');
+
+  // Cube has 6 faces * 4 vertices = 24 vertices total (NOT 48!)
+  assert.equal(posAttr.count, 24, 'Cube geometry must decode exactly 24 position vertices, not 48');
+  assert.equal(normAttr.count, 24, 'Cube geometry must decode exactly 24 normal vectors, not 48');
+
+  // Check that positions are true vertex coordinates, not normals
+  const p1 = [posAttr.getX(1), posAttr.getY(1), posAttr.getZ(1)];
+  const n0 = [normAttr.getX(0), normAttr.getY(0), normAttr.getZ(0)];
+
+  // For the first face (face normal [1,0,0]):
+  // First vertex is [1, -1, -1] and second is [1, 1, -1]
+  assert.deepEqual(p1, [1, 1, -1], 'Second vertex position must be [1, 1, -1], not normal [1, 0, 0]');
+  assert.deepEqual(n0, [1, 0, 0], 'First vertex normal must match face normal [1, 0, 0]');
+
+  // Check unit normal vectors across all 24 vertices
+  for (let i = 0; i < normAttr.count; i++) {
+    const len = Math.hypot(normAttr.getX(i), normAttr.getY(i), normAttr.getZ(i));
+    assert.ok(Math.abs(len - 1.0) < 1e-5, `Normal at vertex ${i} must be a unit vector, got length ${len}`);
+  }
+
+  // Also test the imported-geometry path with an interleaved 6-float quad mesh
+  const importedMesh = {
+    vertices: [
+      -1, -1, 0, 0, 0, 1,
+       1, -1, 0, 0, 0, 1,
+       1,  1, 0, 0, 0, 1,
+      -1,  1, 0, 0, 0, 1
+    ],
+    indices: [0, 1, 2, 0, 2, 3]
+  };
+  adapter.render({
+    schema: 1, duration: 6, mode: 'time', background: '#10101d',
+    camera: { yaw: 0, pitch: 0, distance: 8 },
+    objects: [{ id: 'imp_quad', shape: 'imported', mesh: importedMesh, color: '#00ff88', scale: 1, from: [0,0,0,0,0,0], to: [0,0,0,0,0,0], easing: 'smooth' }]
+  }, 0);
+
+  const meshes = adapter.getMeshes();
+  assert.equal(meshes.length, 1, 'Imported mesh must be rendered');
+  const impGeom = meshes[0].geometry;
+  const impPos = impGeom.getAttribute('position');
+  const impNorm = impGeom.getAttribute('normal');
+  assert.equal(impPos.count, 4, 'Imported quad must decode exactly 4 position vertices');
+  assert.equal(impNorm.count, 4, 'Imported quad must decode exactly 4 normal vectors');
+  assert.deepEqual([impPos.getX(1), impPos.getY(1), impPos.getZ(1)], [1, -1, 0], 'Imported vertex 1 position');
+  assert.deepEqual([impNorm.getX(0), impNorm.getY(0), impNorm.getZ(0)], [0, 0, 1], 'Imported vertex 0 normal');
+  assert.deepEqual(Array.from(impGeom.index.array), [0, 1, 2, 0, 2, 3], 'Imported triangle indices preserved');
+
+  // Invalid interleaved record length (not divisible by 6) must throw
+  assert.throws(
+    () => adapter._createBufferGeometry({ vertices: [0, 0, 0, 1], indices: [0, 0, 0] }),
+    /Invalid interleaved mesh data/i
+  );
+
+  adapter.dispose();
 });
 
 // -------------------------------------------------------------
