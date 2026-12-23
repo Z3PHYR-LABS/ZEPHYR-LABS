@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "baseline": "ceffb36cd3fd4231bd0b61617cd874ca08f51b52",
+  "rounds": [],
+  "activePRs": [],
+  "pendingExternalAudits": [],
+  "defects": [],
+  "rotation": {
+    "foundry": 0,
+    "dimension": 0,
+    "reality": 0,
+    "motionscope": 0
+  },
+  "evidence": "README and workflow inspection only; fresh tests pending"
+}
