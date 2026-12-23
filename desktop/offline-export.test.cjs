@@ -11,7 +11,7 @@ const ROOT = path.resolve(__dirname, '..');
 const ALLOWED_DIRS = new Set(['reality', 'foundry', 'dimension']);
 const ALLOWED_FILES = new Set([
   'index.html', 'core.js', 'app.js', 'style.css',
-  'spatial.html', 'spatial.js', 'spatial-renderer.js', 'spatial-core.js',
+  'spatial.html', 'spatial.js', 'spatial-renderer.js', 'spatial-core.js', 'integrators.js',
   'assembly.js', 'assembly-renderer.js', 'enclosure-mesh.js', 'layout.js', 'renderer.js'
 ]);
 const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
@@ -192,7 +192,8 @@ async function main() {
   let browser;
   try {
     browser = await chromium.launch({
-      args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+      executablePath: process.env.CHROMIUM_PATH || (require('node:fs').existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined),
+      args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox']
     });
 
     await verifyDimensionOfflineExport(browser, baseUrl, tmpDir);

@@ -430,7 +430,14 @@ const SpatialCore = (function spatialCore() {
     step,
     energy,
     linkPose,
-    body
+    body,
+    get Integrators() {
+      if (typeof RealityIntegrators !== 'undefined') return RealityIntegrators;
+      if (typeof require === 'function') {
+        try { return require('./integrators.js'); } catch {}
+      }
+      return null;
+    }
   };
 })();
 

@@ -111,7 +111,7 @@
         "Step-halving order 2 and 4 on oscillator; RK error curves",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "motionscope-2",
