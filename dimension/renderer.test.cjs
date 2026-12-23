@@ -572,6 +572,36 @@ test('ThreeRendererAdapter: disposes all geometries, materials and renderers cle
   assert.equal(disposed.renderers, 1, 'renderer disposed');
 });
 
+test('FALSIFICATION: ThreeRendererAdapter evicts and disposes imported geometries when removed from scene over 25 cycles', () => {
+  const { THREE, disposed } = createMockThreeInstance();
+  const { canvas } = createMockWebGLCanvas(400, 300);
+
+  const adapter = new ThreeRendererAdapter(canvas, { three: THREE });
+
+  for (let cycle = 0; cycle < 25; cycle++) {
+    const dummyMesh = {
+      vertices: [0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 1, 0],
+      indices: [0, 1, 2]
+    };
+    const sceneWithImport = {
+      schema: 1, duration: 6, mode: 'time', background: '#10101d',
+      camera: { yaw: 0, pitch: 0, distance: 8 },
+      objects: [{ id: `imp_${cycle}`, shape: 'imported', mesh: dummyMesh, color: '#ff0000', scale: 1, from: [0,0,0,0,0,0], to: [0,0,0,0,0,0], easing: 'smooth' }]
+    };
+    adapter.render(sceneWithImport, 0);
+
+    const emptyScene = {
+      schema: 1, duration: 6, mode: 'time', background: '#10101d',
+      camera: { yaw: 0, pitch: 0, distance: 8 },
+      objects: []
+    };
+    adapter.render(emptyScene, 0);
+  }
+
+  assert.equal(adapter.importedGeometries.size, 0, 'No imported geometries must be retained after removal');
+  assert.equal(disposed.geometries, 25, 'All 25 transient imported geometries must be explicitly disposed');
+});
+
 // -------------------------------------------------------------
 // 5. Unified createRendererAdapter Factory & Parity
 // -------------------------------------------------------------

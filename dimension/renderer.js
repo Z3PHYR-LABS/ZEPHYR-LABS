@@ -627,6 +627,15 @@
         }
       }
 
+      // Evict stale imported geometries when they leave the active scene
+      const activeMeshes = new Set(scene.objects.filter(o => o.shape === 'imported').map(o => o.mesh));
+      for (const [meshDef, geom] of this.importedGeometries) {
+        if (!activeMeshes.has(meshDef)) {
+          if (geom.dispose) geom.dispose();
+          this.importedGeometries.delete(meshDef);
+        }
+      }
+
       // Synchronize meshes
       for (const o of scene.objects) {
         let mesh = this.meshMap.get(o.id);
