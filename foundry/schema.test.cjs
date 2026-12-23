@@ -83,7 +83,7 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   assert.ok(FoundryCore.inspect(pLongId).errors.some(e => e.includes('ID')), 'Overly long ID rejected');
 }
 
-// 7. Input-only GPIO rejection on output components
+// 7. Input-only GPIO rejection on output components & buttons without internal pull-ups
 {
   const inputOnlyPins = [34, 35, 36, 39];
   for (const pin of inputOnlyPins) {
@@ -93,6 +93,14 @@ console.log('--- Foundry Schema & Falsification Tests ---');
     assert.ok(
       res.errors.some(e => e.includes('input-only pin on ESP32')),
       `Pin ${pin} must specifically report input-only error for output component LED`
+    );
+
+    const pBtn = FoundryCore.defaults();
+    pBtn.parts = [{ id: 'button1', type: 'button', pin }];
+    const resBtn = FoundryCore.inspect(pBtn);
+    assert.ok(
+      resBtn.errors.some(e => e.includes('internal pull-up')),
+      `Pin ${pin} must report lack of internal pull-up error for button without external pull-up circuit`
     );
   }
 }

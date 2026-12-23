@@ -18,7 +18,7 @@ Foundry projects define physical enclosure dimensions (`boardWidth`, `boardLengt
    - `height`: [12, 70] mm
    Reject `NaN`, `Infinity`, strings, negatives, and out-of-range values.
 4. Enforce ESP32 hardware safety rules:
-   - Input-only GPIOs (34, 35, 36, 39) rejected for output components (`led`).
+   - Input-only GPIOs (34, 35, 36, 39) rejected for output components (`led`) and for circuits requiring internal pull-up resistors (`button` without external pull-up).
    - Strapping GPIOs (0, 2, 5, 12, 15) trigger boot-mode sensitivity warnings.
    - Resistor bounds [220, 10000] Ω integer.
    - I2C address bounds [8, 119] integer with uniqueness checks.

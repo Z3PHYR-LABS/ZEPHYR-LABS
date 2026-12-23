@@ -136,10 +136,13 @@ const FoundryCore = (function makeFoundry() {
         if (inputOnlyPins.includes(x.pin)) {
           if (types[x.type].output) {
             errors.push(x.id + ": GPIO " + x.pin + " is an input-only pin on ESP32 and cannot drive an output.");
+          } else if (x.type === "button") {
+            errors.push(x.id + ": GPIO " + x.pin + " lacks internal pull-up resistors on ESP32 and cannot be used for buttons requiring INPUT_PULLUP.");
           }
         } else if (!pins.includes(x.pin)) {
           errors.push(x.id + ": GPIO not in supported output/input pool.");
-        } else if (used.has(x.pin)) {
+        }
+        if (used.has(x.pin)) {
           errors.push(x.id + ": GPIO " + x.pin + " is already assigned.");
         }
         used.add(x.pin);

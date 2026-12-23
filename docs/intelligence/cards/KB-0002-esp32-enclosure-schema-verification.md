@@ -37,7 +37,7 @@
   - `height`: [12, 70] mm
   - Reject `NaN`, `Infinity`, strings, negatives, and out-of-range values.
 - **Hardware Rules:**
-  - Input-only GPIOs (34, 35, 36, 39) rejected for output components (`led`).
+  - Input-only GPIOs (34, 35, 36, 39) rejected for output components (`led`) and for inputs requiring internal pull-ups (`button` with `INPUT_PULLUP`).
   - Strapping GPIOs (0, 2, 5, 12, 15) trigger informative boot-state warnings.
   - Series resistor bounded to [220, 10000] Ω integer.
   - 7-bit I²C addresses bounded to [8, 119] integer with uniqueness checks.
