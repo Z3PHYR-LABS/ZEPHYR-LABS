@@ -78,16 +78,20 @@
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
       "completedAt": "2026-12-23T21:37:55Z"
-    }
-  ],
-  "activePRs": [
+    },
     {
       "round": 8,
       "taskId": "motionscope-2",
+      "prNumber": 8,
+      "headSha": "5e57e2f423d2d1630a4380b84ce3329a8e0d92fd",
+      "mergeCommit": "e3c452f",
       "product": "motionscope",
-      "branch": "zephyr/round-008-motionscope-schema",
-      "status": "in_progress"
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "completedAt": "2026-12-23T21:48:16Z"
     }
+  ],
+  "activePRs": [],
   "pendingExternalAudits": [],
   "defects": [],
   "rotation": {
@@ -96,5 +100,5 @@
     "reality": 2,
     "motionscope": 2
   },
-  "evidence": "Round 1, 2, 3, 4, 5, 6 & 7 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified, Reality spatial schema migration/finite-state guards/dissipative quasi-implicit damping verified, Foundry raw STL topology parser and directed half-edge winding verification verified, Dimension modular Three.js renderer adapter, PBR mapping, 18/18 falsification tests, and offline pixel diffing verified, Reality symplectic Velocity Verlet, Yoshida 4th-order composition, classical RK4, step-halving order 2 and 4 verification, RK error curves benchmark, and mutation test suite verified. Round 8 motionscope-2 recording schema migration, defensive bounds, prototype pollution defense, XSS rejection, 6-decimal layout-shift precision preservation, and storage chunking verified (13 falsification checks, 6/6 mutations killed)."
+  "evidence": "Round 1, 2, 3, 4, 5, 6, 7 & 8 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified, Reality spatial schema migration/finite-state guards/dissipative quasi-implicit damping verified, Foundry raw STL topology parser and directed half-edge winding verification verified, Dimension modular Three.js renderer adapter, PBR mapping, 18/18 falsification tests, and offline pixel diffing verified, Reality symplectic Velocity Verlet, Yoshida 4th-order composition, classical RK4, step-halving order 2 and 4 verification, RK error curves benchmark, and mutation test suite verified, MotionScope recording schema migration, defensive bounds, prototype pollution defense, XSS rejection, 6-decimal layout-shift precision preservation, storage chunking round-trip, 13 falsification checks, and 6/6 mutations killed."
 }
