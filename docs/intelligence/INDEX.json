@@ -38,6 +38,20 @@
         "https://cheatsheetseries.owasp.org/cheatsheets/Prototype_Pollution_Prevention_Cheat_Sheet.html"
       ],
       "verifiedAt": "2026-12-23"
+    },
+    {
+      "id": "KB-0004",
+      "product": "reality",
+      "taskId": "reality-1",
+      "title": "Reality Physics Schema, Finite-State Rejection & Safe Migration",
+      "path": "docs/intelligence/cards/KB-0004-reality-physics-schema-and-finite-state-guards.md",
+      "sources": [
+        "https://link.springer.com/book/10.1007/3-540-30666-8",
+        "https://www.cs.cmu.edu/~baraff/papers/sig98.pdf",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Prototype_Pollution_Prevention_Cheat_Sheet.html",
+        "https://csrc.nist.gov/publications/detail/sp/800-95/final"
+      ],
+      "verifiedAt": "2026-12-23"
     }
   ],
   "status": "Active compound intelligence index"
