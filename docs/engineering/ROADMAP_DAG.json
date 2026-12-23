@@ -94,7 +94,7 @@
         "Compare Three.js adapter with existing renderer, offline pixels",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "reality-2",

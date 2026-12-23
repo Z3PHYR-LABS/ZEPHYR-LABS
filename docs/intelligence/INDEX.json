@@ -66,6 +66,20 @@
         "https://doi.org/10.1108/13552549610109054"
       ],
       "verifiedAt": "2026-12-23"
+    },
+    {
+      "id": "KB-0006",
+      "product": "dimension",
+      "taskId": "dimension-2",
+      "title": "Dimension Modular Three.js Renderer Adapter, PBR Mapping & Headless Pixel Diffing",
+      "path": "docs/intelligence/cards/KB-0006-dimension-modular-threejs-renderer-adapter.md",
+      "sources": [
+        "https://threejs.org/docs/#api/en/materials/MeshStandardMaterial",
+        "https://threejs.org/docs/#api/en/renderers/WebGLRenderer",
+        "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#metallic-roughness-material",
+        "https://doi.org/10.1109/TIP.2003.819861"
+      ],
+      "verifiedAt": "2026-12-23"
     }
   ],
   "status": "Active compound intelligence index"

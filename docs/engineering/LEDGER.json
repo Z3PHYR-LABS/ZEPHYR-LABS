@@ -33,6 +33,8 @@
       "product": "dimension",
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
+      "completedAt": "2026-12-23T18:21:52Z"
+    },
     {
       "round": 4,
       "taskId": "reality-1",
@@ -43,14 +45,25 @@
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
       "completedAt": "2026-12-23T19:09:46Z"
+    },
+    {
+      "round": 5,
+      "taskId": "foundry-2",
+      "prNumber": 5,
+      "headSha": "aa067ca2ec7d49cda2ee8ea778dcb6be6e5da5aa",
+      "mergeCommit": "9448c65",
+      "product": "foundry",
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "completedAt": "2026-12-23T19:21:40Z"
     }
   ],
   "activePRs": [
     {
-      "round": 5,
-      "taskId": "foundry-2",
-      "product": "foundry",
-      "branch": "zephyr/round-005-foundry-mesh",
+      "round": 6,
+      "taskId": "dimension-2",
+      "product": "dimension",
+      "branch": "zephyr/round-006-dimension-renderer",
       "status": "in_progress"
     }
   ],
@@ -58,9 +71,9 @@
   "defects": [],
   "rotation": {
     "foundry": 2,
-    "dimension": 1,
+    "dimension": 2,
     "reality": 1,
     "motionscope": 1
   },
-  "evidence": "Round 1, 2, 3 & 4 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified, Reality spatial schema migration/finite-state guards/dissipative quasi-implicit damping verified. Round 5 foundry-2 raw STL topology parser in progress."
+  "evidence": "Round 1, 2, 3, 4 & 5 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified, Dimension scene schema migration/bounds/safeClone verified, Reality spatial schema migration/finite-state guards/dissipative quasi-implicit damping verified, Foundry raw STL topology parser and directed half-edge winding verification verified. Round 6 dimension-2 Three.js renderer adapter and offline pixel comparison in progress."
 }
