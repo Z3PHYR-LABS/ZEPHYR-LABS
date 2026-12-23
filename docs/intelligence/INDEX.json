@@ -25,6 +25,19 @@
         "https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/peripherals/gpio.html"
       ],
       "verifiedAt": "2026-12-23"
+    },
+    {
+      "id": "KB-0003",
+      "product": "dimension",
+      "taskId": "dimension-1",
+      "title": "Dimension Scene Schema Normalization, Bounded Imports & Safe Migration",
+      "path": "docs/intelligence/cards/KB-0003-dimension-scene-schema-and-bounded-imports.md",
+      "sources": [
+        "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html",
+        "https://registry.khronos.org/webgl/specs/latest/1.0/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Prototype_Pollution_Prevention_Cheat_Sheet.html"
+      ],
+      "verifiedAt": "2026-12-23"
     }
   ],
   "status": "Active compound intelligence index"

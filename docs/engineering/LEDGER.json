@@ -12,14 +12,25 @@
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
       "completedAt": "2026-12-23T17:57:44Z"
+    },
+    {
+      "round": 2,
+      "taskId": "foundry-1",
+      "prNumber": 2,
+      "headSha": "1cf21cc9fcf8f753a5ec225be2862eb17cc50f62",
+      "mergeCommit": "7a0139a",
+      "product": "foundry",
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "completedAt": "2026-12-23T18:11:34Z"
     }
   ],
   "activePRs": [
     {
-      "round": 2,
-      "taskId": "foundry-1",
-      "product": "foundry",
-      "branch": "zephyr/round-002-foundry-schema",
+      "round": 3,
+      "taskId": "dimension-1",
+      "product": "dimension",
+      "branch": "zephyr/round-003-dimension-schema",
       "status": "pending_review"
     }
   ],
@@ -27,9 +38,9 @@
   "defects": [],
   "rotation": {
     "foundry": 1,
-    "dimension": 0,
+    "dimension": 1,
     "reality": 0,
     "motionscope": 1
   },
-  "evidence": "Round 1 verified: full CI suite passing (core, browser, windows), clean Codex review, installed MV3 extension test verified. Round 2 foundry-1 schema tests passing 11/11."
+  "evidence": "Round 1 & 2 verified: full CI suite passing (core, browser, windows), clean Codex reviews on exact heads, installed MV3 extension test verified, Foundry ESP32 schema migration/bounds/pin rules verified. Round 3 dimension-1 schema tests passing 12/12."
 }

@@ -38,9 +38,77 @@ const DimensionFactory=(function makeDimension(){
  }
  return {material,validMaterial,validMesh,parseGLB};
 })();
- function defaults(){return {schema:1,duration:6,mode:"time",background:"#10101d",camera:{yaw:.35,pitch:.25,distance:8},objects:[{id:"orb",shape:"torus",color:"#a78bfa",scale:1.25,from:[-1.5,0,0,0,0,0],to:[1.5,0,0,0,6.28,1],easing:"smooth"},{id:"core",shape:"sphere",color:"#5eead4",scale:.65,from:[0,.25,0,0,0,0],to:[0,-.25,0,0,3.14,0],easing:"smooth"}]};}
- const num=(v,a,b)=>typeof v==="number"&&Number.isFinite(v)&&v>=a&&v<=b,hex=x=>typeof x==="string"&&/^#[0-9a-f]{6}$/i.test(x);
- function validate(s){if(!s||s.schema!==1||!num(s.duration,1,30)||!["time","scroll"].includes(s.mode)||!hex(s.background)||!s.camera||!num(s.camera.yaw,-6.29,6.29)||!num(s.camera.pitch,-1.5,1.5)||!num(s.camera.distance,3,30)||!Array.isArray(s.objects)||s.objects.length>24)throw Error("Invalid scene.");const ids=new Set();for(const o of s.objects){if(!o||typeof o.id!=="string"||!/^[a-z0-9_-]{1,32}$/i.test(o.id)||ids.has(o.id)||!(shapes.includes(o.shape)||o.shape==="imported"&&assets.validMesh(o.mesh))||!assets.validMaterial(o)||!hex(o.color)||!num(o.scale,.1,3)||!timeline.modes.includes(o.easing)||!timeline.validateKeys(o)||![o.from,o.to].every(a=>Array.isArray(a)&&a.length===6&&a.every(v=>num(v,-20,20))))throw Error("Invalid object.");ids.add(o.id);}if(s.objects.reduce((n,o)=>n+(o.shape==="imported"?o.mesh.vertices.length:0),0)>720000)throw Error("Scene geometry budget reached.");return JSON.parse(JSON.stringify(s));}
+  const num=(v,a,b)=>typeof v==="number"&&Number.isFinite(v)&&v>=a&&v<=b,hex=x=>typeof x==="string"&&/^#[0-9a-f]{6}$/i.test(x);
+  const validScale=s=>(typeof s==="number"&&num(s,.1,3))||(Array.isArray(s)&&s.length===3&&s.every(v=>num(v,.1,3)));
+
+  function safeClone(obj) {
+    if (obj === null || typeof obj !== 'object') return obj;
+    if (Array.isArray(obj)) return obj.map(safeClone);
+    const out = Object.create(null);
+    for (const key of Object.keys(obj)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+      out[key] = safeClone(obj[key]);
+    }
+    return Object.assign({}, out);
+  }
+
+  function defaults(){return {schema:1,duration:6,mode:"time",background:"#10101d",camera:{yaw:.35,pitch:.25,distance:8},objects:[{id:"orb",shape:"torus",color:"#a78bfa",scale:1.25,from:[-1.5,0,0,0,0,0],to:[1.5,0,0,0,6.28,1],easing:"smooth"},{id:"core",shape:"sphere",color:"#5eead4",scale:.65,from:[0,.25,0,0,0,0],to:[0,-.25,0,0,3.14,0],easing:"smooth"}]};}
+
+  function migrate(s) {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return defaults();
+    const cloned = safeClone(s);
+    const base = defaults();
+    const schema = cloned.schema === undefined || cloned.schema === 0 ? 1 : cloned.schema;
+    if (schema > 1) throw Error("Unsupported schema version " + schema);
+    const migrated = {
+      schema,
+      duration: typeof cloned.duration === 'number' && Number.isFinite(cloned.duration) ? cloned.duration : base.duration,
+      mode: typeof cloned.mode === 'string' && ['time', 'scroll'].includes(cloned.mode) ? cloned.mode : base.mode,
+      background: typeof cloned.background === 'string' && hex(cloned.background) ? cloned.background : base.background,
+      camera: (cloned.camera && typeof cloned.camera === 'object') ? {
+        yaw: typeof cloned.camera.yaw === 'number' && Number.isFinite(cloned.camera.yaw) ? cloned.camera.yaw : base.camera.yaw,
+        pitch: typeof cloned.camera.pitch === 'number' && Number.isFinite(cloned.camera.pitch) ? cloned.camera.pitch : base.camera.pitch,
+        distance: typeof cloned.camera.distance === 'number' && Number.isFinite(cloned.camera.distance) ? cloned.camera.distance : base.camera.distance
+      } : base.camera,
+      objects: Array.isArray(cloned.objects) && cloned.objects.length > 0 ? cloned.objects.map((o, idx) => {
+        if (!o || typeof o !== 'object') return null;
+        const id = typeof o.id === 'string' && /^[a-z0-9_-]{1,32}$/i.test(o.id) ? o.id : ('obj_' + (idx + 1));
+        const shape = shapes.includes(o.shape) || o.shape === 'imported' ? o.shape : 'cube';
+        const color = typeof o.color === 'string' && hex(o.color) ? o.color : '#a78bfa';
+        const scale = (Array.isArray(o.scale) && o.scale.length === 3 && o.scale.every(v => num(v, 0.1, 3)))
+          ? o.scale.slice()
+          : (typeof o.scale === 'number' && num(o.scale, 0.1, 3) ? o.scale : 1);
+        const from = Array.isArray(o.from) && o.from.length === 6 && o.from.every(v => num(v, -20, 20)) ? o.from.slice() : [0, 0, 0, 0, 0, 0];
+        const to = Array.isArray(o.to) && o.to.length === 6 && o.to.every(v => num(v, -20, 20)) ? o.to.slice() : [0, 0, 0, 0, 0, 0];
+        const easing = timeline.modes.includes(o.easing) ? o.easing : 'smooth';
+        const item = { id, shape, color, scale, from, to, easing };
+        if (o.keys && Array.isArray(o.keys)) {
+          item.keys = o.keys.filter(k => k && Number.isInteger(k.tick) && k.tick > 0 && k.tick < 1000 && timeline.modes.includes(k.easing) && Array.isArray(k.pose) && k.pose.length === 6 && k.pose.every(v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 20)).map(k => ({ tick: k.tick, pose: k.pose.slice(), easing: k.easing }));
+        }
+        if (o.metalness !== undefined) item.metalness = o.metalness;
+        if (o.roughness !== undefined) item.roughness = o.roughness;
+        if (o.emission !== undefined) item.emission = o.emission;
+        if (shape === 'imported' && o.mesh) item.mesh = o.mesh;
+        return item;
+      }).filter(Boolean) : base.objects.map(safeClone)
+    };
+    return migrated;
+  }
+
+  function normalize(s) {
+    return migrate(s);
+  }
+
+  function validate(s){
+    if(!s||s.schema!==1||!num(s.duration,1,30)||!["time","scroll"].includes(s.mode)||!hex(s.background)||!s.camera||!num(s.camera.yaw,-6.29,6.29)||!num(s.camera.pitch,-1.5,1.5)||!num(s.camera.distance,3,30)||!Array.isArray(s.objects)||s.objects.length>24)throw Error("Invalid scene.");
+    const ids=new Set();
+    for(const o of s.objects){
+      if(!o||typeof o.id!=="string"||!/^[a-z0-9_-]{1,32}$/i.test(o.id)||ids.has(o.id)||!(shapes.includes(o.shape)||o.shape==="imported"&&assets.validMesh(o.mesh))||!assets.validMaterial(o)||!hex(o.color)||!validScale(o.scale)||!timeline.modes.includes(o.easing)||!timeline.validateKeys(o)||![o.from,o.to].every(a=>Array.isArray(a)&&a.length===6&&a.every(v=>num(v,-20,20))))throw Error("Invalid object.");
+      ids.add(o.id);
+    }
+    if(s.objects.reduce((n,o)=>n+(o.shape==="imported"?o.mesh.vertices.length:0),0)>720000)throw Error("Scene geometry budget reached.");
+    return safeClone(s);
+  }
  function pose(o,t){return timeline.sample(o,t);}
  function mesh(shape){const vertices=[],indices=[];const v=(x,y,z,nx,ny,nz)=>vertices.push(x,y,z,nx,ny,nz);if(shape==="cube"){const faces=[[[1,0,0],[0,1,0],[0,0,1]],[[-1,0,0],[0,1,0],[0,0,-1]],[[0,1,0],[0,0,1],[1,0,0]],[[0,-1,0],[0,0,1],[-1,0,0]],[[0,0,1],[1,0,0],[0,1,0]],[[0,0,-1],[-1,0,0],[0,1,0]]];for(const [n,a,b] of faces){const i=vertices.length/6;for(const [u,w] of [[-1,-1],[1,-1],[1,1],[-1,1]])v(...n.map((x,j)=>x+u*a[j]+w*b[j]),...n);indices.push(i,i+1,i+2,i,i+2,i+3);}}else{const rows=24,cols=40;for(let i=0;i<=rows;i++)for(let j=0;j<=cols;j++){const u=j/cols*Math.PI*2,t=i/rows*(shape==="sphere"?Math.PI:Math.PI*2);if(shape==="sphere"){const n=[Math.sin(t)*Math.cos(u),Math.cos(t),Math.sin(t)*Math.sin(u)];v(...n,...n);}else{const n=[Math.cos(t)*Math.cos(u),Math.sin(t),Math.cos(t)*Math.sin(u)];v((.8+.3*Math.cos(t))*Math.cos(u),.3*Math.sin(t),(.8+.3*Math.cos(t))*Math.sin(u),...n);}}for(let i=0;i<rows;i++)for(let j=0;j<cols;j++){const a=i*(cols+1)+j,b=a+cols+1;indices.push(a,b,a+1,a+1,b,b+1);}}return {vertices:new Float32Array(vertices),indices:new Uint16Array(indices)};}
  function renderer(canvas){const gl=canvas.getContext("webgl",{antialias:true,alpha:false});if(!gl)throw Error("WebGL is unavailable on this device.");const vs="attribute vec3 aPos,aNormal; uniform vec3 uPos,uRot,uColor; uniform vec3 uScale; uniform float uYaw,uPitch,uDist,uAspect; varying vec3 vN,vWorld; varying float vDepth; mat3 rx(float a){float c=cos(a),s=sin(a);return mat3(1.,0.,0.,0.,c,s,0.,-s,c);} mat3 ry(float a){float c=cos(a),s=sin(a);return mat3(c,0.,-s,0.,1.,0.,s,0.,c);} mat3 rz(float a){float c=cos(a),s=sin(a);return mat3(c,s,0.,-s,c,0.,0.,0.,1.);} void main(){mat3 model=rz(uRot.z)*ry(uRot.y)*rx(uRot.x); vec3 w=model*(aPos*uScale)+uPos; vN=model*(aNormal/max(uScale,vec3(.001))); vWorld=w; vec3 p=rx(-uPitch)*ry(-uYaw)*w; p.z-=uDist; vDepth=-p.z; float f=2.1; gl_Position=vec4(p.x*f/uAspect,p.y*f,-1.002*p.z-0.2002,-p.z);}";
@@ -49,5 +117,5 @@ const DimensionFactory=(function makeDimension(){
  const imported=new Map();function getBuffer(o){if(o.shape!=="imported")return buffers[o.shape];let b=imported.get(o.mesh);if(b)return b;const vb=gl.createBuffer(),ib=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(o.mesh.vertices),gl.STATIC_DRAW);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(o.mesh.indices),gl.STATIC_DRAW);b={vb,ib,count:o.mesh.indices.length};imported.set(o.mesh,b);return b;}const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
  return function draw(s,t){if(gl.isContextLost())return;const r=canvas.getBoundingClientRect(),d=Math.min(globalThis.devicePixelRatio||1,2),w=Math.max(1,Math.round(r.width*d)),h=Math.max(1,Math.round(r.height*d));if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}gl.viewport(0,0,w,h);gl.clearColor(...rgb(s.background),1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniform1f(loc.uAspect,w/h);gl.uniform1f(loc.uYaw,s.camera.yaw);gl.uniform1f(loc.uPitch,s.camera.pitch);gl.uniform1f(loc.uDist,s.camera.distance);const {yaw,pitch,distance}=s.camera;gl.uniform3fv(loc.uEye,[Math.sin(yaw)*Math.cos(pitch)*distance,-Math.sin(pitch)*distance,Math.cos(yaw)*Math.cos(pitch)*distance]);const active=new Set(s.objects.filter(o=>o.shape==="imported").map(o=>o.mesh));for(const [m,b] of imported)if(!active.has(m)){gl.deleteBuffer(b.vb);gl.deleteBuffer(b.ib);imported.delete(m)}for(const o of s.objects){const b=getBuffer(o),p=pose(o,t),m=assets.material(o);gl.uniform1f(loc.uMetal,m.metalness);gl.uniform1f(loc.uRough,m.roughness);gl.uniform1f(loc.uEmission,m.emission);gl.bindBuffer(gl.ARRAY_BUFFER,b.vb);gl.vertexAttribPointer(pos,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(normal,3,gl.FLOAT,false,24,12);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,b.ib);gl.uniform3fv(loc.uPos,p.slice(0,3));gl.uniform3fv(loc.uRot,p.slice(3));gl.uniform3fv(loc.uColor,rgb(o.color));gl.uniform3fv(loc.uScale,Array.isArray(o.scale)?o.scale:[o.scale,o.scale,o.scale]);gl.drawElements(gl.TRIANGLES,b.count,gl.UNSIGNED_SHORT,0);}};
  }
- return {shapes,defaults,validate,pose,mesh,renderer,timeline,assets};
+ return {shapes,defaults,validate,migrate,normalize,pose,mesh,renderer,timeline,assets};
 });const DimensionCore=DimensionFactory();if(typeof module==="object")module.exports=DimensionCore;else{globalThis.DimensionCore=DimensionCore;globalThis.DimensionFactorySource=DimensionFactory.toString();}
