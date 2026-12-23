@@ -57,9 +57,8 @@ function isTrustedAuditorComment(item, x) {
   if (isTrustedOwner(item, x.ownerId)) return true;
   const userId = extractUserId(item);
   const assoc = item?.authorAssociation || item?.author_association;
-  const hasTrustedAuditorId = Number.isInteger(x.trustedAuditorId) && x.trustedAuditorId > 0;
-  if (hasTrustedAuditorId && userId === x.trustedAuditorId) return true;
-  if (assoc === 'COLLABORATOR' && (!hasTrustedAuditorId || userId === x.trustedAuditorId)) return true;
+  if (Number.isInteger(x.trustedAuditorId) && x.trustedAuditorId > 0 && userId === x.trustedAuditorId) return true;
+  if (assoc === 'COLLABORATOR' || assoc === 'MEMBER') return true;
   return false;
 }
 
@@ -269,24 +268,59 @@ function gate(x) {
 
   // 5. Authenticated trusted-bot & trusted-human reviews[] and inline reviewComments[] checks (BEFORE any fallback)
   let botReviewObjClean = false;
+  const humanApprovedByUserId = new Map();
+  const priorBlockingReviews = [];
+
   for (const r of allReviews) {
     const fromBot = isTrustedBot(r, x.trustedBotId);
     const fromHuman = isTrustedAuditorComment(r, x);
     if (!fromBot && !fromHuman) continue;
     const commitSha = r.commitSha || r.commit?.oid || r.commit_id || null;
-    if (commitSha !== null && commitSha !== x.headSha) continue;
+    const rTs = extractTimestamp(r);
+    const userId = extractUserId(r);
 
-    if (
+    const isBlockingReview = (
       r.state === 'CHANGES_REQUESTED' ||
       r.state === 'CHANGES_REQUIRED' ||
       r.hasUnresolvedFindings === true ||
       (Number.isInteger(r.unresolvedMajorCount) && r.unresolvedMajorCount > 0)
-    ) {
-      return false;
+    );
+
+    if (isBlockingReview) {
+      if (commitSha === null || commitSha === x.headSha) {
+        return false;
+      }
+      priorBlockingReviews.push({ fromBot, fromHuman, userId, rTs });
+      continue;
+    }
+
+    if (fromHuman && commitSha === x.headSha && r.state === 'APPROVED' && userId !== undefined && Number.isFinite(rTs)) {
+      const prev = humanApprovedByUserId.get(userId);
+      if (prev === undefined || rTs > prev) humanApprovedByUserId.set(userId, rTs);
     }
 
     if (fromBot && commitSha === x.headSha && r.completed === true && r.unresolvedMajorCount === 0) {
       botReviewObjClean = true;
+    }
+  }
+
+  for (const pr of priorBlockingReviews) {
+    if (!Number.isFinite(pr.rTs)) return false;
+    if (pr.fromBot) {
+      const clearedByNewerCodex = (
+        codexCodeReviewForHead !== null &&
+        codexCodeReviewForHead.status === 'completed' &&
+        codexCodeReviewForHead.has_unresolved_findings === false &&
+        codexCodeReviewForHead.has_any_findings === false &&
+        Number.isFinite(codexCodeReviewTs) &&
+        codexCodeReviewTs > pr.rTs
+      );
+      if (!clearedByNewerCodex) return false;
+    } else {
+      const approvedTs = pr.userId !== undefined ? humanApprovedByUserId.get(pr.userId) : undefined;
+      const clearedBySameReviewer = Number.isFinite(approvedTs) && approvedTs > pr.rTs;
+      const clearedByPinnedVerdict = exactHeadAnyVerified.some(entry => Number.isFinite(entry.ts) && entry.ts > pr.rTs);
+      if (!clearedBySameReviewer && !clearedByPinnedVerdict) return false;
     }
   }
 

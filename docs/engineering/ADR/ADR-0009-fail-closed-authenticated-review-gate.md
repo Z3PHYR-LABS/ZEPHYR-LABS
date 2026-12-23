@@ -30,10 +30,10 @@ The retrospective quality audit of merged PRs #1–#8 discovered two critical me
    - Immediate rejection on Codex usage-limit notices unless a strictly newer authenticated clean completion on exact `headSha` exists with valid timestamps.
    - Immediate rejection on malformed `codex-review-state:v1` or `ZEPHYR_AI_VERDICT_V3` JSON, exact-head `CHANGES_REQUIRED`, unresolved `independentAuditFindings`, or unresolved blocking inline comments (`P0`/`P1`/`BLOCKER`/`MAJOR`).
    - Prior-SHA inline P0/P1 findings remain blocking unless chronology is strictly established (`rcTs` finite) AND: for trusted-bot findings, exact-head authenticated Codex metadata confirms `status: "completed"`, `has_unresolved_findings: false`, `has_any_findings: false`, and `codexCodeReviewTs > rcTs`; for trusted-human/auditor findings, the thread is resolved (`isResolved === true`) or a strictly newer exact-head `VERIFIED` verdict from the pinned owner/`trustedAuditorId` exists.
-   - Exact-head or unattributed unresolved inline P0/P1 findings and `CHANGES_REQUESTED` reviews from EITHER the trusted bot OR trusted human reviewers (owner/collaborator/auditor) always fail closed.
+   - Exact-head or unattributed unresolved inline P0/P1 findings and `CHANGES_REQUESTED` reviews from EITHER the trusted bot OR trusted human reviewers (owner, `trustedAuditorId`, or any `COLLABORATOR`/`MEMBER` even when `trustedAuditorId` is pinned) always fail closed. Prior-commit `CHANGES_REQUESTED` reviews require a strictly newer exact-head `APPROVED` review from the same reviewer or a pinned `VERIFIED` verdict (or newer clean Codex metadata for bot reviews).
    - Multiple exact-head `codex-review-state:v1` comments require deterministic finite timestamps; same-timestamp contradictory metadata fails closed. Prose `codex-review-receipt:v1` comments never clear usage-limit exhaustion.
    - Builder ledger fields (`ledger`, `ledgerVerdict`, `claimedVerified`) are never consulted for authorization.
-2. `scripts/test-review-gate.cjs` (34 regression and falsification tests) runs inside both `npm test` and `.github/workflows/zephyr-ci-and-smoke.yml`.
+2. `scripts/test-review-gate.cjs` (39 regression and falsification tests) runs inside both `npm test` and `.github/workflows/zephyr-ci-and-smoke.yml`.
 3. Inputs passed to `scripts/verify-review-gate.cjs` must be fetched from authenticated GitHub REST API endpoints (`issues/<n>/comments`, `pulls/<n>/reviews`, `pulls/<n>/comments`) so numeric `user.id` and `user.type` are preserved.
 
 ## Consequences

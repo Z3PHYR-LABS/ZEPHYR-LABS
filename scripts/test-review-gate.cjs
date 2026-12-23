@@ -801,4 +801,127 @@ check('Prose codex-review-receipt:v1 comment cannot override Codex usage limit',
   assert.equal(gate(payload), false);
 });
 
+// 21. Codex PR #9 Cycle-2 P1 (5039432857): Preserve collaborator blockers when trustedAuditorId is pinned
+check('PR #9 cycle-2 P1: collaborator 77 unresolved inline P1 blocked WITHOUT trustedAuditorId', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-23T21:00:00Z')],
+    reviews: [],
+    reviewComments: [
+      {
+        user: { login: 'collab-77', id: 77, type: 'User' },
+        author_association: 'COLLABORATOR',
+        original_commit_id: HEAD_PR8,
+        commit_id: HEAD_PR8,
+        created_at: '2026-12-23T21:05:00Z',
+        body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Collaborator blocker**'
+      }
+    ]
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('PR #9 cycle-2 P1: collaborator 77 unresolved inline P1 STILL blocked WITH trustedAuditorId: 88', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    trustedAuditorId: 88,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-23T21:00:00Z')],
+    reviews: [],
+    reviewComments: [
+      {
+        user: { login: 'collab-77', id: 77, type: 'User' },
+        author_association: 'COLLABORATOR',
+        original_commit_id: HEAD_PR8,
+        commit_id: HEAD_PR8,
+        created_at: '2026-12-23T21:05:00Z',
+        body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> Collaborator blocker**'
+      }
+    ]
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('PR #9 cycle-2 P1: collaborator 77 exact-head CHANGES_REQUESTED STILL blocked WITH trustedAuditorId: 88', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    trustedAuditorId: 88,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-23T21:00:00Z')],
+    reviews: [
+      {
+        user: { login: 'collab-77', id: 77, type: 'User' },
+        author_association: 'COLLABORATOR',
+        commit_id: HEAD_PR8,
+        state: 'CHANGES_REQUESTED',
+        submitted_at: '2026-12-23T21:05:00Z'
+      }
+    ],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+// 22. Prior-commit human CHANGES_REQUESTED review handling
+check('Prior-commit collaborator 77 CHANGES_REQUESTED blocks clean Codex metadata', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-23T21:00:00Z')],
+    reviews: [
+      {
+        user: { login: 'collab-77', id: 77, type: 'User' },
+        author_association: 'COLLABORATOR',
+        commit_id: PRIOR_PR8,
+        state: 'CHANGES_REQUESTED',
+        submitted_at: '2026-12-23T20:00:00Z'
+      }
+    ],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('Prior-commit collaborator 77 CHANGES_REQUESTED cleared by strictly newer exact-head APPROVED review from collaborator 77', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 9,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-23T21:00:00Z')],
+    reviews: [
+      {
+        user: { login: 'collab-77', id: 77, type: 'User' },
+        author_association: 'COLLABORATOR',
+        commit_id: PRIOR_PR8,
+        state: 'CHANGES_REQUESTED',
+        submitted_at: '2026-12-23T20:00:00Z'
+      },
+      {
+        user: { login: 'collab-77', id: 77, type: 'User' },
+        author_association: 'COLLABORATOR',
+        commit_id: HEAD_PR8,
+        state: 'APPROVED',
+        submitted_at: '2026-12-23T21:30:00Z'
+      }
+    ],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), true);
+});
+
 console.log(`All ${passed} gate regression tests passed cleanly.`);
