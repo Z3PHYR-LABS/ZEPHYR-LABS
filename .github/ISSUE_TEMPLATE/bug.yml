@@ -1,0 +1,28 @@
+name: Bug report
+description: Report a reproducible problem in a Zephyr tool
+body:
+  - type: dropdown
+    id: project
+    attributes:
+      label: Project
+      options:
+        - Foundry
+        - Dimension
+        - Reality
+        - MotionScope
+        - Desktop packaging
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit or build version
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include OS/browser, expected behavior, actual behavior and minimal example. Do not include credentials or private data.
+    validations:
+      required: true

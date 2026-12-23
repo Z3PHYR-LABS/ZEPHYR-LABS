@@ -27,6 +27,7 @@ jobs:
         with:
           node-version: '22'
       - run: node reality/test.cjs
+      - run: node reality/spatial.test.cjs
       - run: node foundry/test.cjs
       - run: node foundry/assembly.test.cjs
       - run: node foundry/enclosure.test.cjs

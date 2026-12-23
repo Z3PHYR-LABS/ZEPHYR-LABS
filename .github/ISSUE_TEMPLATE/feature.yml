@@ -1,0 +1,17 @@
+name: Feature proposal
+description: Propose a useful creation workflow
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to create?
+      description: Explain the real workflow and what currently blocks it.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: What would a successful solution do?
+      description: Include a concrete example or acceptance test.
+    validations:
+      required: true
