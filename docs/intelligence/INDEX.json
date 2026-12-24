@@ -298,6 +298,20 @@
         "https://registry.khronos.org/webgl/specs/latest/1.0/"
       ],
       "verifiedAt": "2026-12-24"
+    },
+    {
+      "id": "KB-0023",
+      "product": "reality",
+      "taskId": "reality-6",
+      "title": "Reality Ghost Overlays, Work-Energy Conservation Balance, and Multi-Threaded Parameter Sweeps",
+      "path": "docs/intelligence/cards/KB-0023-reality-ghost-overlays-work-energy-and-worker-sweeps.md",
+      "sources": [
+        "https://doi.org/10.1007/978-3-540-56670-0",
+        "https://html.spec.whatwg.org/multipage/workers.html",
+        "https://www.cs.cmu.edu/~baraff/papers/sig98.pdf",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
+      ],
+      "verifiedAt": "2026-12-24"
     }
   ],
   "status": "Active compound intelligence index"
