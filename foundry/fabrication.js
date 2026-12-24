@@ -990,6 +990,35 @@ if __name__ == "__main__":
     if (!project || typeof project !== 'object') {
       throw new Error('Invalid project: expected valid project object');
     }
+
+    // Enforce electrical validation gate before manufacturing export
+    let core = null;
+    if (typeof globalThis !== 'undefined' && globalThis.FoundryCore) {
+      core = globalThis.FoundryCore;
+    } else if (typeof require === 'function') {
+      try {
+        core = require('./core.js');
+      } catch {
+        try {
+          core = require('../core.js');
+        } catch {}
+      }
+    }
+    if (core && typeof core.inspect === 'function') {
+      const inspectResult = core.inspect(project);
+      if (inspectResult.errors && inspectResult.errors.length > 0) {
+        throw new Error('Electrical validation failed: ' + inspectResult.errors.join(' '));
+      }
+    } else if (Array.isArray(project.parts)) {
+      for (const p of project.parts) {
+        if (p && p.type === 'led') {
+          if (!Number.isInteger(p.resistance) || p.resistance < 220 || p.resistance > 10000) {
+            throw new Error(`Electrical validation failed: ${p.id || 'LED'}: choose a 220–10000 Ω series resistor.`);
+          }
+        }
+      }
+    }
+
     const bw = isFiniteNumber(project.boardWidth) ? project.boardWidth : 28;
     const bl = isFiniteNumber(project.boardLength) ? project.boardLength : 52;
     const parts = Array.isArray(project.parts) ? project.parts : [];

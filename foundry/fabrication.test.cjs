@@ -519,3 +519,21 @@ test('KiCad PCB: Computes absolute pad coordinates and rejects copper overlaps a
   assert(r1U1Clearance > 2.0, `R1 pad 1 to U1 pad 1 clearance must be > 2.0mm (actual: ${r1U1Clearance.toFixed(3)}mm)`);
 });
 
+test('KiCad PCB: Strictly rejects projects that fail electrical inspection (e.g. led1.resistance = 1)', () => {
+  const project = FoundryCore.defaults();
+  const led = project.parts.find(p => p.id === 'led1');
+  assert(led, 'Default project must contain led1');
+  led.resistance = 1;
+
+  // Verify FoundryCore.inspect rejects this value
+  const report = FoundryCore.inspect(project);
+  assert(report.errors.length > 0, 'FoundryCore.inspect must fail for led1.resistance = 1');
+  assert(report.errors.some(e => e.includes('resistor')), 'Error must mention series resistor');
+
+  // Verify exportKiCad strictly throws error and blocks PCB export
+  assert.throws(
+    () => FoundryFabrication.exportKiCad(project),
+    /Electrical validation failed|resistor/i,
+    'exportKiCad must reject project failing electrical checks'
+  );
+});
