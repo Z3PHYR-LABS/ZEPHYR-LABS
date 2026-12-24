@@ -14,7 +14,7 @@
     "rotationParity": "EQUAL_OR_TARGETING_PARITY",
     "verificationRate": "85.2%",
     "unresolvedP0P1Defects": 2,
-    "epistemicGatedMerges": 25
+    "epistemicGatedMerges": 23
   },
   "rounds": [
     {

@@ -47,30 +47,28 @@ function isShallowRepo(cwd) {
 }
 
 function listMergedPrCommits(baselineSha, cwd) {
-  if (!SHA40_RE.test(baselineSha || '')) return [];
-  try {
-    const out = execFileSync(
-      'git',
-      ['log', '--first-parent', '--format=%H\t%s', `${baselineSha}..HEAD`],
-      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
-    );
-    const merged = [];
-    for (const line of out.split('\n')) {
-      if (!line.trim()) continue;
-      const tabIdx = line.indexOf('\t');
-      if (tabIdx <= 0) continue;
-      const sha = line.slice(0, tabIdx).trim();
-      const subject = line.slice(tabIdx + 1).trim();
-      if (/^chore\((metadata|ledger)\):/i.test(subject)) continue;
-      const m = subject.match(/\(#(\d+)\)\s*$/);
-      if (m && SHA40_RE.test(sha)) {
-        merged.push({ sha, prNumber: Number(m[1]), subject });
-      }
-    }
-    return merged;
-  } catch {
-    return [];
+  if (!SHA40_RE.test(baselineSha || '')) {
+    throw new Error(`Invalid baseline SHA for post-merge reconciliation: ${baselineSha}`);
   }
+  const out = execFileSync(
+    'git',
+    ['log', '--first-parent', '--format=%H\t%s', `${baselineSha}..HEAD`],
+    { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  const merged = [];
+  for (const line of out.split('\n')) {
+    if (!line.trim()) continue;
+    const tabIdx = line.indexOf('\t');
+    if (tabIdx <= 0) continue;
+    const sha = line.slice(0, tabIdx).trim();
+    const subject = line.slice(tabIdx + 1).trim();
+    if (/^chore\((metadata|ledger)\):/i.test(subject)) continue;
+    const m = subject.match(/\(#(\d+)\)\s*$/);
+    if (m && SHA40_RE.test(sha)) {
+      merged.push({ sha, prNumber: Number(m[1]), subject });
+    }
+  }
+  return merged;
 }
 
 function validateAccounting({
@@ -318,29 +316,42 @@ function validateAccounting({
   // Post-merge reconciliation check: every squash-merged PR commit in git history since baseline
   // must be accounted for in either LEDGER.json rounds or governanceMerges with matching mergeCommit.
   let mergedPrsReconciled = 0;
-  if (canCheckGit && typeof mergedPrsFn === 'function' && SHA40_RE.test(ledger.baseline || '')) {
-    const roundByPr = new Map();
-    for (const r of rounds) {
-      if (Number.isInteger(r.prNumber) && r.prNumber > 0) {
-        roundByPr.set(r.prNumber, r.mergeCommit);
+  if (canCheckGit && typeof mergedPrsFn === 'function') {
+    if (!SHA40_RE.test(ledger.baseline || '') || !gitCheckFn(ledger.baseline, repoDir)) {
+      gitHistoryVerification = 'FAILED';
+      errors.push(`Post-merge reconciliation failed: LEDGER.json baseline ${ledger.baseline} is missing, invalid, or absent from git history`);
+    } else {
+      const roundByPr = new Map();
+      for (const r of rounds) {
+        if (Number.isInteger(r.prNumber) && r.prNumber > 0) {
+          roundByPr.set(r.prNumber, r.mergeCommit);
+        }
       }
-    }
-    const mergedPrs = mergedPrsFn(ledger.baseline, repoDir);
-    for (const mp of mergedPrs) {
-      if (roundByPr.has(mp.prNumber)) {
-        if (roundByPr.get(mp.prNumber) !== mp.sha) {
-          errors.push(`Post-merge reconciliation mismatch: PR #${mp.prNumber} git mergeCommit ${mp.sha} != LEDGER.json rounds mergeCommit ${roundByPr.get(mp.prNumber)}`);
-        } else {
-          mergedPrsReconciled += 1;
+      let mergedPrs = null;
+      try {
+        mergedPrs = mergedPrsFn(ledger.baseline, repoDir);
+      } catch (err) {
+        gitHistoryVerification = 'FAILED';
+        errors.push(`Post-merge reconciliation failed while listing merged PR commits: ${err.message}`);
+      }
+      if (Array.isArray(mergedPrs)) {
+        for (const mp of mergedPrs) {
+          if (roundByPr.has(mp.prNumber)) {
+            if (roundByPr.get(mp.prNumber) !== mp.sha) {
+              errors.push(`Post-merge reconciliation mismatch: PR #${mp.prNumber} git mergeCommit ${mp.sha} != LEDGER.json rounds mergeCommit ${roundByPr.get(mp.prNumber)}`);
+            } else {
+              mergedPrsReconciled += 1;
+            }
+          } else if (governanceByPr.has(mp.prNumber)) {
+            if (governanceByPr.get(mp.prNumber) !== mp.sha) {
+              errors.push(`Post-merge reconciliation mismatch: governance PR #${mp.prNumber} git mergeCommit ${mp.sha} != LEDGER.json governanceMerges mergeCommit ${governanceByPr.get(mp.prNumber)}`);
+            } else {
+              mergedPrsReconciled += 1;
+            }
+          } else {
+            errors.push(`Post-merge reconciliation drift: merged PR #${mp.prNumber} (${mp.sha}) "${mp.subject}" is missing from LEDGER.json rounds or governanceMerges`);
+          }
         }
-      } else if (governanceByPr.has(mp.prNumber)) {
-        if (governanceByPr.get(mp.prNumber) !== mp.sha) {
-          errors.push(`Post-merge reconciliation mismatch: governance PR #${mp.prNumber} git mergeCommit ${mp.sha} != LEDGER.json governanceMerges mergeCommit ${governanceByPr.get(mp.prNumber)}`);
-        } else {
-          mergedPrsReconciled += 1;
-        }
-      } else {
-        errors.push(`Post-merge reconciliation drift: merged PR #${mp.prNumber} (${mp.sha}) "${mp.subject}" is missing from LEDGER.json rounds or governanceMerges`);
       }
     }
   }

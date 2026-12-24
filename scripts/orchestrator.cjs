@@ -736,7 +736,7 @@ function fetchLiveSnapshot() {
 const REQUIRED_CI_CHECKS = ['core', 'accounting', 'browser', 'unit', 'monitor'];
 
 function checkGateForPr(prNumber, options = {}) {
-  const pr = runGhJson(['pr', 'view', String(prNumber), '--json', 'number,headRefOid,state']);
+  const pr = runGhJson(['pr', 'view', String(prNumber), '--json', 'number,headRefOid,state,isDraft']);
   const headSha = pr.headRefOid;
   const comments = runGhApiPaginatedArray(`repos/Z3PHYR-LABS/ZEPHYR-LABS/issues/${prNumber}/comments`);
   const reviews = runGhApiPaginatedArray(`repos/Z3PHYR-LABS/ZEPHYR-LABS/pulls/${prNumber}/reviews`);
@@ -744,7 +744,7 @@ function checkGateForPr(prNumber, options = {}) {
   const checkRuns = runGhApiPaginatedCheckRuns(`repos/Z3PHYR-LABS/ZEPHYR-LABS/commits/${headSha}/check-runs`);
 
   // True live-head recheck AFTER collecting all comments, reviews, and check-runs
-  const livePr = runGhJson(['pr', 'view', String(prNumber), '--json', 'number,headRefOid,state']);
+  const livePr = runGhJson(['pr', 'view', String(prNumber), '--json', 'number,headRefOid,state,isDraft']);
   const currentHeadSha = livePr.headRefOid;
 
   const nonSkippedChecks = checkRuns.filter(c => String(c.conclusion || '').toLowerCase() !== 'skipped');
@@ -778,6 +778,7 @@ function checkGateForPr(prNumber, options = {}) {
   return {
     prNumber: Number(prNumber),
     prState: livePr.state || pr.state || 'UNKNOWN',
+    isDraft: Boolean(livePr.isDraft ?? pr.isDraft),
     headSha,
     currentHeadSha,
     ciPassed,
@@ -789,8 +790,8 @@ function checkGateForPr(prNumber, options = {}) {
 
 /**
  * Deterministic gated merge executor (HD-2026-12-25-05).
- * Refuses to execute gh pr merge unless verify-review-gate.cjs passes on exact live headSha
- * with all required CI checks completed/success and both separate exact-head auditor artifacts.
+ * Refuses to execute gh pr merge unless PR is OPEN & non-draft and verify-review-gate.cjs passes
+ * on exact live headSha with all required CI checks completed/success and both separate auditor artifacts.
  */
 function executeGatedMerge(prNumber, options = {}) {
   if (!Number.isInteger(prNumber) || prNumber <= 0) {
@@ -812,6 +813,8 @@ function executeGatedMerge(prNumber, options = {}) {
 
   if (
     !gateResult ||
+    (gateResult.prState !== undefined && gateResult.prState !== 'OPEN') ||
+    gateResult.isDraft === true ||
     gateResult.gatePassed !== true ||
     gateResult.ciPassed !== true ||
     !gateResult.headSha ||
@@ -844,10 +847,9 @@ function executeGatedMerge(prNumber, options = {}) {
   };
 }
 
-function syncCoordinationState(state, snapshot) {
+function syncCoordinationState(state, snapshot, options = {}) {
   const next = JSON.parse(JSON.stringify(state));
   next.mainSha = snapshot.mainSha || null;
-  next.lastStateDigest = computeStateDigest(snapshot);
   next.providers.codex.quotaExhausted = Boolean(snapshot.codexLimitDetected);
   next.openPrSummary = (Array.isArray(snapshot.openPrs) ? snapshot.openPrs : []).map(p => ({
     number: p.number,
@@ -861,6 +863,12 @@ function syncCoordinationState(state, snapshot) {
       next.auditedShas[pr.number] = pr.headSha;
     }
   }
+  // Only persist lastStateDigest when no actionable work remains (prevents NOOP deadlock per AUD-PR30-008 / ARB-PR32-P1-01)
+  const previewState = { ...next, lastStateDigest: null };
+  const previewPlan = planNextAction(snapshot, previewState, {
+    allowTriadArbiterAttestation: options.allowTriadArbiterAttestation !== false
+  });
+  next.lastStateDigest = previewPlan.action === 'NOOP' ? previewPlan.digest : null;
   return next;
 }
 

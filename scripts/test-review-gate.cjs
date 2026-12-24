@@ -1380,5 +1380,29 @@ check('Post-merge reconciliation: mismatched mergeCommit SHA in git history fail
   assert(res.errors.some(e => e.includes('Post-merge reconciliation mismatch') && e.includes('PR #29')));
 });
 
+check('Post-merge reconciliation: missing/corrupt baseline or git log failure fails closed (AUD-PR32-002)', () => {
+  const { ledger, dag, metrics } = loadAccountingFixtures();
+  const badBaseLedger = { ...ledger, baseline: '0'.repeat(40) };
+  const r1 = validateAccounting({
+    ledger: badBaseLedger, dag, metrics,
+    checkGitHistory: true, requireFullHistory: true,
+    shallowCheckFn: () => false,
+    gitCheckFn: sha => sha !== '0'.repeat(40),
+    headCheckFn: () => true
+  });
+  assert.equal(r1.ok, false);
+  assert.equal(r1.gitHistoryVerification, 'FAILED');
+
+  const noBaseLedger = { ...ledger, baseline: undefined };
+  const r2 = validateAccounting({
+    ledger: noBaseLedger, dag, metrics,
+    checkGitHistory: true, requireFullHistory: true,
+    shallowCheckFn: () => false, gitCheckFn: () => true, headCheckFn: () => true
+  });
+  assert.equal(r2.ok, false);
+  assert.equal(r2.gitHistoryVerification, 'FAILED');
+});
+
 console.log(`All ${passed} gate regression tests passed cleanly.`);
+
 

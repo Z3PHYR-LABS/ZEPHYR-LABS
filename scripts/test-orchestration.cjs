@@ -805,6 +805,37 @@ test('HD-2026-12-25-05: syncCoordinationState persists live mainSha, open PRs, a
   assert.equal(next.openPrSummary.length, 2);
 });
 
+// 38. Falsification (AUD-PR32-001 / ARB-PR32-P1-01): syncCoordinationState does NOT strand actionable PRs in NOOP
+test('Falsification: syncCoordinationState clears lastStateDigest when actionable work exists so planNextAction does not NOOP', () => {
+  const snapshot = {
+    mainSha: HEAD_SHA,
+    codexLimitDetected: true,
+    openPrs: [{ number: 31, headSha: NEXT_SHA, ciState: 'passed', auditorStatus: 'none', arbiterVerdict: 'none' }],
+    nextEligibleTask: null
+  };
+  const synced = orch.syncCoordinationState(orch.createInitialState(), snapshot);
+  assert.equal(synced.lastStateDigest, null);
+  const nextPlan = orch.planNextAction(snapshot, synced, { allowTriadArbiterAttestation: true });
+  assert.equal(nextPlan.action, 'AUDIT_PR');
+});
+
+// 39. Falsification (AUD-PR32-004): executeGatedMerge blocks non-OPEN and draft PRs
+test('Falsification: executeGatedMerge blocks CLOSED, MERGED, and draft PRs', () => {
+  const closedRes = orch.executeGatedMerge(32, {
+    dryRun: true,
+    allowTriadArbiterAttestation: true,
+    gateCheckFn: () => ({ prNumber: 32, prState: 'CLOSED', isDraft: false, headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true })
+  });
+  const draftRes = orch.executeGatedMerge(32, {
+    dryRun: true,
+    allowTriadArbiterAttestation: true,
+    gateCheckFn: () => ({ prNumber: 32, prState: 'OPEN', isDraft: true, headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true })
+  });
+  assert.equal(closedRes.blocked, true);
+  assert.equal(draftRes.blocked, true);
+});
+
 console.log(`\nOrchestration validation summary: ${passed} passed, ${process.exitCode ? 'FAILURES DETECTED' : '0 failed'}.`);
+
 
 

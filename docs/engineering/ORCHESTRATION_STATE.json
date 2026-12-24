@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-24T23:30:45.280Z",
-  "lastStateDigest": "81479128dd17d0b151d4bddf69ab97c4166c1c0cd8bd01261c8667a8002b783e",
+  "updatedAt": "2026-12-24T23:35:44.209Z",
+  "lastStateDigest": null,
   "providers": {
     "codex": {
       "id": "codex",
@@ -58,10 +58,10 @@
   "openPrSummary": [
     {
       "number": 32,
-      "headSha": "a619d607c89f2d8790366cb074a6ed155d7b24e1",
-      "ciState": "passed",
-      "auditorStatus": "none",
-      "arbiterVerdict": "none"
+      "headSha": "ed5715de7596458fe153ae1a228e9ef388ccab63",
+      "ciState": "pending",
+      "auditorStatus": "findings_raised",
+      "arbiterVerdict": "CHANGES_REQUIRED"
     },
     {
       "number": 31,
@@ -73,7 +73,7 @@
     {
       "number": 27,
       "headSha": "7cc22e31cfcc47eafd7ec9120a05c1a530587fc2",
-      "ciState": "pending",
+      "ciState": "failed",
       "auditorStatus": "none",
       "arbiterVerdict": "none"
     }
