@@ -79,8 +79,14 @@ const mutations = [
   {
     target: 'app',
     name: 'Reset work-energy tracker using initial scene instead of current scene on parameter edits',
-    find: 'if (tracker) tracker.reset(currentScene);',
-    replace: 'if (tracker) tracker.reset(initialScene);'
+    find: 'if (tracker) tracker.reset(curScene);',
+    replace: 'if (tracker) tracker.reset(curInitial);'
+  },
+  {
+    target: 'app',
+    name: 'Bind static scene references instead of dynamic getter functions in initApp',
+    find: 'bindParameterInputs(document, () => scene, () => initial, () => workEnergyTracker);',
+    replace: 'bindParameterInputs(document, scene, initial, workEnergyTracker);'
   }
 ];
 

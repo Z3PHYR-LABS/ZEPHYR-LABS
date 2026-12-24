@@ -191,7 +191,7 @@
     };
   }
 
-  function bindParameterInputs(doc, currentScene, initialScene, tracker) {
+  function bindParameterInputs(doc, getScene, getInitial, getTracker) {
     const $ = id => doc.getElementById(id);
     for (const [id, key, out] of [
       ['gravity', 'gravity', 'gval'],
@@ -204,25 +204,28 @@
         input.oninput = () => {
           const val = Number(input.value);
           if (Number.isFinite(val)) {
-            currentScene[key] = val;
-            if (initialScene) initialScene[key] = val;
+            const curScene = typeof getScene === 'function' ? getScene() : getScene;
+            const curInitial = typeof getInitial === 'function' ? getInitial() : getInitial;
+            const tracker = typeof getTracker === 'function' ? getTracker() : getTracker;
+            if (curScene) curScene[key] = val;
+            if (curInitial) curInitial[key] = val;
             if (output) output.textContent = val.toFixed(2);
-            if (tracker) tracker.reset(currentScene);
+            if (tracker) tracker.reset(curScene);
           }
         };
       }
     }
   }
 
-  function initApp() {
-    const document = root.document;
-    if (!document) return;
+  function initApp(docOverride) {
+    const document = docOverride || (root && root.document);
+    if (!document) return null;
     const $ = id => document.getElementById(id);
 
-  const viewCanvas = $('view');
-  const ctx = viewCanvas.getContext('2d');
-  const graphCanvas = $('graph');
-  const gc = graphCanvas.getContext('2d');
+    const viewCanvas = $('view');
+    const ctx = viewCanvas && typeof viewCanvas.getContext === 'function' ? viewCanvas.getContext('2d') : null;
+    const graphCanvas = $('graph');
+    const gc = graphCanvas && typeof graphCanvas.getContext === 'function' ? graphCanvas.getContext('2d') : null;
 
   let scene = C.preset('pendulum');
   let initial = C.validate(scene);
@@ -296,6 +299,7 @@
     t = 0;
     acc = 0;
     stepCount = 0;
+    accumulatedStepWork = 0;
 
     if (ghostTrail) ghostTrail.clear();
     if (workEnergyTracker) workEnergyTracker.reset(initial);
@@ -305,7 +309,7 @@
   }
 
   // --- Input Event Bindings ---
-  bindParameterInputs(document, scene, initial, workEnergyTracker);
+  bindParameterInputs(document, () => scene, () => initial, () => workEnergyTracker);
 
   const presetSelect = $('preset');
   if (presetSelect) {
@@ -416,59 +420,63 @@
     };
   }
 
-  viewCanvas.onpointerdown = e => {
-    const p = getCanvasPoint(e);
-    if (placing) {
-      if (scene.bodies.length >= 80) {
-        setStatus('Body limit reached.');
+  if (viewCanvas) {
+    viewCanvas.onpointerdown = e => {
+      const p = getCanvasPoint(e);
+      if (placing) {
+        if (scene.bodies.length >= 80) {
+          setStatus('Body limit reached.');
+          return;
+        }
+        const m = Math.max(0.1, Math.min(20, Number($('mass')?.value) || 1));
+        let id;
+        do {
+          id = 'body-' + (++serial);
+        } while (scene.bodies.some(b => b.id === id));
+
+        scene.bodies.push({
+          id,
+          x: p.x,
+          y: p.y,
+          vx: 0,
+          vy: 0,
+          m,
+          r: 0.18,
+          fixed: false
+        });
+        initial = C.validate(scene);
+        if (workEnergyTracker) workEnergyTracker.reset(initial);
+        placing = false;
+        setStatus('Body added.');
         return;
       }
-      const m = Math.max(0.1, Math.min(20, Number($('mass')?.value) || 1));
-      let id;
-      do {
-        id = 'body-' + (++serial);
-      } while (scene.bodies.some(b => b.id === id));
 
-      scene.bodies.push({
-        id,
-        x: p.x,
-        y: p.y,
-        vx: 0,
-        vy: 0,
-        m,
-        r: 0.18,
-        fixed: false
-      });
-      initial = C.validate(scene);
-      if (workEnergyTracker) workEnergyTracker.reset(initial);
-      placing = false;
-      setStatus('Body added.');
-      return;
-    }
+      drag = scene.bodies.find(b => Math.hypot(b.x - p.x, b.y - p.y) < b.r + 0.15);
+      if (drag && typeof viewCanvas.setPointerCapture === 'function') {
+        viewCanvas.setPointerCapture(e.pointerId);
+      }
+    };
 
-    drag = scene.bodies.find(b => Math.hypot(b.x - p.x, b.y - p.y) < b.r + 0.15);
-    if (drag) {
-      viewCanvas.setPointerCapture(e.pointerId);
-    }
-  };
+    viewCanvas.onpointermove = e => {
+      if (!drag) return;
+      const p = getCanvasPoint(e);
+      drag.x = Math.max(0.1, Math.min(11.9, p.x));
+      drag.y = Math.max(0.1, Math.min(7.9, p.y));
+      drag.vx = 0;
+      drag.vy = 0;
+    };
 
-  viewCanvas.onpointermove = e => {
-    if (!drag) return;
-    const p = getCanvasPoint(e);
-    drag.x = Math.max(0.1, Math.min(11.9, p.x));
-    drag.y = Math.max(0.1, Math.min(7.9, p.y));
-    drag.vx = 0;
-    drag.vy = 0;
-  };
+    viewCanvas.onpointerup = viewCanvas.onpointercancel = () => {
+      if (drag) {
+        drag = null;
+        initial = C.validate(scene);
+        if (ghostTrail) ghostTrail.clear();
+        if (workEnergyTracker) workEnergyTracker.reset(initial);
+      }
+    };
+  }
 
-  viewCanvas.onpointerup = viewCanvas.onpointercancel = () => {
-    if (drag) {
-      drag = null;
-      initial = C.validate(scene);
-      if (ghostTrail) ghostTrail.clear();
-      if (workEnergyTracker) workEnergyTracker.reset(initial);
-    }
-  };
+  let accumulatedStepWork = 0;
 
   // --- Physics Advance & Energy Record ---
   function advance() {
@@ -483,6 +491,7 @@
 
       t += dt;
       stepCount++;
+      accumulatedStepWork += stepWork;
 
       // Capture ghost frame
       if (ghostTrail) {
@@ -491,7 +500,8 @@
 
       // Record work-energy history every 24 steps = 0.1s
       if (stepCount % 24 === 0 && workEnergyTracker) {
-        workEnergyTracker.record(scene, t, stepWork);
+        workEnergyTracker.record(scene, t, accumulatedStepWork);
+        accumulatedStepWork = 0;
       }
     } catch (e) {
       running = false;
@@ -502,8 +512,9 @@
 
   // --- Canvas Rendering & HUD ---
   function draw() {
-    const w = viewCanvas.width;
-    const h = viewCanvas.height;
+    if (!ctx || !viewCanvas) return;
+    const w = viewCanvas.width || 600;
+    const h = viewCanvas.height || 400;
     const k = w / 12;
 
     ctx.clearRect(0, 0, w, h);
@@ -596,9 +607,11 @@
       if (driftEl) driftEl.textContent = (audit.relativeDrift * 100).toFixed(2) + '%';
 
       // Render Work-Energy Plot on Graph Canvas
-      workEnergyTracker.renderPlot(gc, graphCanvas.width, graphCanvas.height, {
-        mode: graphMode
-      });
+      if (gc && graphCanvas) {
+        workEnergyTracker.renderPlot(gc, graphCanvas.width || 900, graphCanvas.height || 120, {
+          mode: graphMode
+        });
+      }
     }
   }
 
@@ -613,7 +626,9 @@
     }
     last = now;
     draw();
-    requestAnimationFrame(loop);
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(loop);
+    }
   }
 
   // Scene Import & Export
@@ -646,7 +661,20 @@
 
   // Initial startup
   syncControls();
-  requestAnimationFrame(loop);
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(loop);
+  }
+
+  return {
+    getScene: () => scene,
+    getInitial: () => initial,
+    getTracker: () => workEnergyTracker,
+    getGhostTrail: () => ghostTrail,
+    resetScene,
+    syncControls,
+    advance,
+    draw
+  };
   }
 
   if (typeof root !== 'undefined' && root.document) {

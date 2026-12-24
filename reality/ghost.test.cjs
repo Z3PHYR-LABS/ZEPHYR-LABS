@@ -615,4 +615,90 @@ test('RealityApp UI Controller: parameter change rebases work-energy tracking on
   assert.notEqual(bodyInitial.y, bodyCurrent.y, 'Initial scene must retain t=0 positions for restoration');
 });
 
+test('RealityApp integration: preset selection rebinds parameter handlers dynamically, asserting restitution becomes 0.5 and tracker has zero balance error', () => {
+  const elements = new Map();
+  function getOrCreate(id, initialProps = {}) {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        value: initialProps.value || '',
+        textContent: '',
+        checked: true,
+        disabled: false,
+        classList: {
+          add() {},
+          remove() {},
+          toggle() {}
+        },
+        onclick: null,
+        onchange: null,
+        oninput: null
+      });
+    }
+    return elements.get(id);
+  }
+
+  const mockDoc = {
+    getElementById: id => getOrCreate(id)
+  };
+
+  // Pre-seed controls
+  const presetSelect = getOrCreate('preset', { value: 'pendulum' });
+  const bounceInput = getOrCreate('bounce', { value: '1.0' });
+  getOrCreate('bval');
+  getOrCreate('gravity', { value: '9.8' });
+  getOrCreate('gval');
+  getOrCreate('attraction', { value: '0' });
+  getOrCreate('aval');
+  getOrCreate('sweep-param', { value: 'gravity' });
+  getOrCreate('sweep-min', { value: '0' });
+  getOrCreate('sweep-max', { value: '20' });
+  getOrCreate('sweep-samples', { value: '10' });
+
+  // Initialize app with mock DOM
+  const app = RealityApp.initApp(mockDoc);
+  assert(app !== null, 'initApp must initialize');
+
+  // Initial scene is pendulum (default)
+  const initialPendulum = app.getScene();
+  const initialPendulumEnergy = RealityGhost.computeSceneEnergy(initialPendulum).total;
+  assert(initialPendulumEnergy > 100, `Pendulum baseline energy should be > 100 J, got ${initialPendulumEnergy}`);
+
+  // 1. User selects 'collision' preset
+  presetSelect.value = 'collision';
+  presetSelect.onchange();
+
+  const collisionScene = app.getScene();
+  assert.equal(collisionScene.bounce, 1, 'Collision preset default restitution is 1.0');
+  const collisionEnergy = RealityGhost.computeSceneEnergy(collisionScene).total;
+  assert(Math.abs(collisionEnergy - 15) < 1e-4, `Collision preset baseline should be 15 J, got ${collisionEnergy}`);
+
+  // 2. User sets restitution to 0.5 via bounce slider
+  bounceInput.value = '0.5';
+  bounceInput.oninput();
+
+  // 3. Assert active scene restitution becomes exactly 0.5 (not left at 1.0 on abandoned scene)
+  assert.equal(app.getScene().bounce, 0.5, 'Active scene restitution must be updated to 0.5');
+  assert.equal(app.getInitial().bounce, 0.5, 'Initial scene restitution must be updated to 0.5');
+  assert.notEqual(app.getScene(), initialPendulum, 'Active scene must not be the abandoned startup pendulum scene');
+
+  // 4. Assert tracker has zero balance error immediately after the edit (re-anchored to 15 J, not 117.72 J)
+  const tracker = app.getTracker();
+  const auditImmediate = tracker.audit(app.getScene());
+  assert.equal(Math.abs(auditImmediate.balanceError) < 1e-6, true, `Balance error must be 0 immediately after edit, got ${auditImmediate.balanceError}`);
+  assert.equal(auditImmediate.relativeDrift < 1e-4, true, `Relative drift must be 0 immediately after edit, got ${auditImmediate.relativeDrift}`);
+  assert.equal(auditImmediate.initialEnergy, collisionEnergy, `Tracker baseline must match collision scene energy (15 J), got ${auditImmediate.initialEnergy}`);
+
+  // 5. Advance 480 steps (2 seconds at 240 Hz)
+  for (let i = 0; i < 480; i++) {
+    app.advance();
+  }
+
+  // 6. Assert active scene still has restitution 0.5 and work-energy balance holds without false 87.26% drift
+  assert.equal(app.getScene().bounce, 0.5, 'Active scene must retain restitution 0.5 after simulation advance');
+  const auditAfter = tracker.audit(app.getScene());
+  assert.equal(auditAfter.workEnergyTheoremHolds, true, `Work-energy theorem must hold across collisions: relativeDrift=${auditAfter.relativeDrift}`);
+  assert(auditAfter.relativeDrift < 0.05, `Relative drift must not report 87% drift, got ${auditAfter.relativeDrift * 100}%`);
+});
+
 
