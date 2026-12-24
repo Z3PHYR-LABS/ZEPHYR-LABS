@@ -564,6 +564,112 @@ function runGhJson(args) {
   return JSON.parse(out);
 }
 
+function flattenPaginatedArray(pages) {
+  if (!Array.isArray(pages)) return [];
+  return pages.flat();
+}
+
+function flattenPaginatedCheckRuns(pages) {
+  if (!Array.isArray(pages)) return [];
+  return pages.flatMap(p => (Array.isArray(p?.check_runs) ? p.check_runs : []));
+}
+
+function runGhApiPaginatedArray(endpoint) {
+  const pages = runGhJson(['api', '--paginate', '--slurp', endpoint]);
+  return flattenPaginatedArray(pages);
+}
+
+function runGhApiPaginatedCheckRuns(endpoint) {
+  const pages = runGhJson(['api', '--paginate', '--slurp', endpoint]);
+  return flattenPaginatedCheckRuns(pages);
+}
+
+function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) {
+  const trustedBotId = authOptions.trustedBotId ?? 199175422;
+  const ownerId = authOptions.ownerId ?? 372746122;
+  const trustedAuditorId = authOptions.trustedAuditorId;
+  const authCtx = { ownerId, trustedAuditorId };
+
+  const list = Array.isArray(comments) ? comments : [];
+  let hasCodexLimit = false;
+  let auditorStatus = 'none';
+  let arbiterVerdict = 'none';
+
+  for (const c of list) {
+    if (!c || typeof c !== 'object') continue;
+    const body = typeof c.body === 'string' ? c.body : '';
+
+    if (verifyReviewGate.isTrustedBot(c, trustedBotId) && /codex usage limits/i.test(body)) {
+      hasCodexLimit = true;
+    }
+
+    const isAuthorizedAuditor = (
+      verifyReviewGate.isPinnedAuditor(c, authCtx) ||
+      verifyReviewGate.isTrustedOwner(c, ownerId)
+    );
+    if (!isAuthorizedAuditor) continue;
+
+    const auditMarkerCount = (body.match(/<!-- ZEPHYR_AUDIT_REPORT_V1 -->/g) || []).length;
+    const verdictMarkerCount = (body.match(/<!-- ZEPHYR_AI_VERDICT_V3 -->/g) || []).length;
+    if (auditMarkerCount === 0 && verdictMarkerCount === 0) continue;
+
+    // Reject multi-marker or mixed-marker comments
+    if (auditMarkerCount > 1 || verdictMarkerCount > 1 || (auditMarkerCount > 0 && verdictMarkerCount > 0)) {
+      continue;
+    }
+
+    if (auditMarkerCount === 1) {
+      const m = body.match(/<!-- ZEPHYR_AUDIT_REPORT_V1 -->\s*```json\s*([\s\S]*?)```/);
+      if (m) {
+        try {
+          const r = JSON.parse(m[1]);
+          if (
+            r &&
+            typeof r === 'object' &&
+            r.prNumber === prNumber &&
+            r.reviewedHeadSha === headSha &&
+            r.auditorIdentity === 'zephyr-adversarial-auditor'
+          ) {
+            auditorStatus = r.status || 'unknown';
+          }
+        } catch {
+          // Ignore malformed
+        }
+      }
+    } else if (verdictMarkerCount === 1) {
+      const m = body.match(/<!-- ZEPHYR_AI_VERDICT_V3 -->\s*```json\s*([\s\S]*?)```/);
+      if (m) {
+        try {
+          const v = JSON.parse(m[1]);
+          if (
+            v &&
+            typeof v === 'object' &&
+            v.prNumber === prNumber &&
+            v.reviewedHeadSha === headSha &&
+            v.reviewerIdentity === 'zephyr-final-arbiter'
+          ) {
+            arbiterVerdict = v.verdict || 'unknown';
+          }
+        } catch {
+          // Ignore malformed
+        }
+      }
+    }
+  }
+
+  return { hasCodexLimit, auditorStatus, arbiterVerdict };
+}
+
+function applyPlanStateUpdate(state, plan) {
+  if (plan.action === 'NOOP') {
+    state.metrics.noopPollsSkipped += 1;
+    state.lastStateDigest = plan.digest;
+  } else if (plan.invokeAi) {
+    state.metrics.aiInvocationsTriggered += 1;
+  }
+  return state;
+}
+
 function fetchLiveSnapshot() {
   const mainSha = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
   const rawPrs = runGhJson([
@@ -579,44 +685,12 @@ function fetchLiveSnapshot() {
     const anyPending = nonSkipped.some(c => String(c.status || '').toUpperCase() !== 'COMPLETED');
     const ciState = anyFailed ? 'failed' : (anyPending || nonSkipped.length === 0 ? 'pending' : 'passed');
 
-    const comments = runGhJson(['api', '--paginate', `repos/Z3PHYR-LABS/ZEPHYR-LABS/issues/${pr.number}/comments`]);
-    const hasCodexLimit = comments.some(c =>
-      (c?.user?.login === 'chatgpt-codex-connector[bot]') &&
-      /codex usage limits/i.test(c.body || '')
-    );
-    if (hasCodexLimit) codexLimitDetected = true;
-
-    let auditorStatus = 'none';
-    let arbiterVerdict = 'none';
-    for (const c of comments) {
-      const body = c.body || '';
-      if (body.includes('<!-- ZEPHYR_AUDIT_REPORT_V1 -->') && !body.includes('<!-- ZEPHYR_AI_VERDICT_V3 -->')) {
-        const m = body.match(/<!-- ZEPHYR_AUDIT_REPORT_V1 -->\s*```json\s*([\s\S]*?)```/);
-        if (m) {
-          try {
-            const r = JSON.parse(m[1]);
-            if (r.reviewedHeadSha === pr.headRefOid && r.auditorIdentity === 'zephyr-adversarial-auditor') {
-              auditorStatus = r.status || 'unknown';
-            }
-          } catch {
-            // Ignore malformed
-          }
-        }
-      }
-      if (body.includes('<!-- ZEPHYR_AI_VERDICT_V3 -->') && !body.includes('<!-- ZEPHYR_AUDIT_REPORT_V1 -->')) {
-        const m = body.match(/<!-- ZEPHYR_AI_VERDICT_V3 -->\s*```json\s*([\s\S]*?)```/);
-        if (m) {
-          try {
-            const v = JSON.parse(m[1]);
-            if (v.reviewedHeadSha === pr.headRefOid && v.reviewerIdentity === 'zephyr-final-arbiter') {
-              arbiterVerdict = v.verdict || 'unknown';
-            }
-          } catch {
-            // Ignore malformed
-          }
-        }
-      }
-    }
+    const comments = runGhApiPaginatedArray(`repos/Z3PHYR-LABS/ZEPHYR-LABS/issues/${pr.number}/comments`);
+    const parsed = parsePrCommentsSnapshot(comments, pr.number, pr.headRefOid, {
+      trustedBotId: 199175422,
+      ownerId: 372746122
+    });
+    if (parsed.hasCodexLimit) codexLimitDetected = true;
 
     return {
       number: pr.number,
@@ -625,9 +699,9 @@ function fetchLiveSnapshot() {
       headSha: pr.headRefOid,
       isDraft: pr.isDraft,
       ciState,
-      codexQuotaExhausted: hasCodexLimit,
-      auditorStatus,
-      arbiterVerdict
+      codexQuotaExhausted: parsed.hasCodexLimit,
+      auditorStatus: parsed.auditorStatus,
+      arbiterVerdict: parsed.arbiterVerdict
     };
   });
 
@@ -662,11 +736,14 @@ function fetchLiveSnapshot() {
 function checkGateForPr(prNumber, options = {}) {
   const pr = runGhJson(['pr', 'view', String(prNumber), '--json', 'number,headRefOid']);
   const headSha = pr.headRefOid;
-  const comments = runGhJson(['api', '--paginate', `repos/Z3PHYR-LABS/ZEPHYR-LABS/issues/${prNumber}/comments`]);
-  const reviews = runGhJson(['api', '--paginate', `repos/Z3PHYR-LABS/ZEPHYR-LABS/pulls/${prNumber}/reviews`]);
-  const reviewComments = runGhJson(['api', '--paginate', `repos/Z3PHYR-LABS/ZEPHYR-LABS/pulls/${prNumber}/comments`]);
-  const checkRunsResp = runGhJson(['api', '--paginate', `repos/Z3PHYR-LABS/ZEPHYR-LABS/commits/${headSha}/check-runs`]);
-  const checkRuns = Array.isArray(checkRunsResp.check_runs) ? checkRunsResp.check_runs : [];
+  const comments = runGhApiPaginatedArray(`repos/Z3PHYR-LABS/ZEPHYR-LABS/issues/${prNumber}/comments`);
+  const reviews = runGhApiPaginatedArray(`repos/Z3PHYR-LABS/ZEPHYR-LABS/pulls/${prNumber}/reviews`);
+  const reviewComments = runGhApiPaginatedArray(`repos/Z3PHYR-LABS/ZEPHYR-LABS/pulls/${prNumber}/comments`);
+  const checkRuns = runGhApiPaginatedCheckRuns(`repos/Z3PHYR-LABS/ZEPHYR-LABS/commits/${headSha}/check-runs`);
+
+  // True live-head recheck AFTER collecting all comments, reviews, and check-runs
+  const livePr = runGhJson(['pr', 'view', String(prNumber), '--json', 'number,headRefOid']);
+  const currentHeadSha = livePr.headRefOid;
 
   const nonSkippedChecks = checkRuns.filter(c => String(c.conclusion || '').toLowerCase() !== 'skipped');
   const ciChecks = nonSkippedChecks.map(c => ({
@@ -681,7 +758,7 @@ function checkGateForPr(prNumber, options = {}) {
     prNumber: Number(prNumber),
     headSha,
     prHeadSha: headSha,
-    currentHeadSha: headSha,
+    currentHeadSha,
     ciPassed,
     ciHeadSha: headSha,
     requiredCiChecks: ['core', 'accounting', 'browser'],
@@ -696,7 +773,7 @@ function checkGateForPr(prNumber, options = {}) {
   };
 
   const passed = verifyReviewGate(payload);
-  return { prNumber: Number(prNumber), headSha, ciPassed, checkCount: ciChecks.length, gatePassed: passed };
+  return { prNumber: Number(prNumber), headSha, currentHeadSha, ciPassed, checkCount: ciChecks.length, gatePassed: passed };
 }
 
 function main() {
@@ -724,7 +801,21 @@ function main() {
     return;
   }
 
-  if (cmd === 'status' || cmd === 'plan') {
+  if (cmd === 'status') {
+    // Strictly read-only: never mutates ORCHESTRATION_STATE.json or lastStateDigest
+    const state = loadState();
+    const snapshot = fetchLiveSnapshot();
+    const previewState = JSON.parse(JSON.stringify(state));
+    previewState.providers.codex.quotaExhausted = snapshot.codexLimitDetected;
+    const plan = planNextAction(snapshot, previewState, {
+      allowTriadArbiterAttestation: allowTriad,
+      force
+    });
+    console.log(JSON.stringify({ cmd, readOnly: true, snapshot, plan, metrics: state.metrics }, null, 2));
+    return;
+  }
+
+  if (cmd === 'plan') {
     const lock = acquireRunLock();
     if (!lock.acquired) {
       console.log(JSON.stringify({ action: 'DUPLICATE_BLOCKED', invokeAi: false, lock }, null, 2));
@@ -741,12 +832,7 @@ function main() {
         force
       });
 
-      if (plan.action === 'NOOP') {
-        state.metrics.noopPollsSkipped += 1;
-      } else if (plan.invokeAi) {
-        state.metrics.aiInvocationsTriggered += 1;
-      }
-      state.lastStateDigest = plan.digest;
+      applyPlanStateUpdate(state, plan);
       saveState(state);
 
       console.log(JSON.stringify({ cmd, snapshot, plan, metrics: state.metrics }, null, 2));
@@ -774,6 +860,10 @@ module.exports = {
   resumeRoundState,
   planNextAction,
   estimateQuotaSavings,
+  flattenPaginatedArray,
+  flattenPaginatedCheckRuns,
+  parsePrCommentsSnapshot,
+  applyPlanStateUpdate,
   checkGateForPr
 };
 

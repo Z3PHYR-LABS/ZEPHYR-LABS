@@ -462,4 +462,269 @@ test('estimateQuotaSavings proves measurable >80% reduction vs legacy 20m heavy 
   assert.ok(savings.liteTriggerReductionPct > 80);
 });
 
+// 25. Falsification (AUD-PR30-001 / ARB-INIT-P1-01): Invalid/missing prNumber fails closed and prNumber: null cannot drop blocking report
+test('Falsification: invalid prNumber on payload or prNumber:null on blocking report fails closed', () => {
+  const cleanCodex = {
+    id: 901,
+    user: { login: 'chatgpt-codex-connector[bot]', id: BOT_ID, type: 'Bot' },
+    created_at: '2026-12-24T19:50:00Z',
+    body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD_SHA}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`
+  };
+  // Top-level payload with missing/null/non-integer prNumber fails closed
+  assert.equal(gate(makeBasePayload({ prNumber: null, comments: [cleanCodex] })), false);
+  assert.equal(gate(makeBasePayload({ prNumber: 0, comments: [cleanCodex] })), false);
+  assert.equal(gate(makeBasePayload({ prNumber: '27', comments: [cleanCodex] })), false);
+
+  // Blocking Agent B report with prNumber: null must NOT be silently skipped
+  const nullPrReport = makeAgentBReportComment(
+    { reportId: 'AUD-NULL-PR', prNumber: null, status: 'findings_raised', findings: [{ id: 'AUD-1', severity: 'P1' }] },
+    { id: 3001, created_at: '2026-12-24T19:55:00Z' }
+  );
+  assert.equal(gate(makeBasePayload({ comments: [cleanCodex, nullPrReport] })), false);
+
+  // Blocking verdict with prNumber: null must NOT be silently skipped
+  const nullPrVerdict = makeAgentCVerdictComment(
+    { verdictId: 'ARB-NULL-PR', prNumber: null, verdict: 'CHANGES_REQUIRED', findings: [{ id: 'ARB-1', severity: 'P1' }] },
+    { id: 3002, created_at: '2026-12-24T19:56:00Z' }
+  );
+  assert.equal(gate(makeBasePayload({ comments: [cleanCodex, nullPrVerdict] })), false);
+});
+
+// 26. Falsification (AUD-PR30-002): Missing or empty reportId / verdictId fails closed
+test('Falsification: missing or blank reportId / verdictId in Triad artifacts fails closed', () => {
+  const noReportId = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment({ reportId: '' }),
+      makeAgentCVerdictComment()
+    ]
+  });
+  const missingReportId = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment({ reportId: undefined }),
+      makeAgentCVerdictComment()
+    ]
+  });
+  const noVerdictId = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment(),
+      makeAgentCVerdictComment({ verdictId: '   ' })
+    ]
+  });
+  const missingVerdictId = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment(),
+      makeAgentCVerdictComment({ verdictId: undefined })
+    ]
+  });
+  assert.equal(gate(noReportId), false);
+  assert.equal(gate(missingReportId), false);
+  assert.equal(gate(noVerdictId), false);
+  assert.equal(gate(missingVerdictId), false);
+});
+
+// 27. Falsification (AUD-PR30-003): Multi-marker comment hiding trailing findings_raised or CHANGES_REQUIRED fails closed
+test('Falsification: multi-marker comment hiding trailing findings_raised or CHANGES_REQUIRED fails closed', () => {
+  const cleanB = makeAgentBReportComment({ reportId: 'AUD-MULTI-1', status: 'clean' });
+  const blockingB = makeAgentBReportComment({
+    reportId: 'AUD-MULTI-2',
+    status: 'findings_raised',
+    findings: [{ id: 'AUD-P1', severity: 'P1' }]
+  });
+  const multiAuditComment = {
+    ...cleanB,
+    id: 4001,
+    body: `${cleanB.body}\n\n${blockingB.body}`
+  };
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [makeCodexLimitComment(), multiAuditComment, makeAgentCVerdictComment()]
+  })), false);
+
+  const verifiedC = makeAgentCVerdictComment({ verdictId: 'ARB-MULTI-1', verdict: 'VERIFIED' });
+  const blockingC = makeAgentCVerdictComment({
+    verdictId: 'ARB-MULTI-2',
+    verdict: 'CHANGES_REQUIRED',
+    findings: [{ id: 'ARB-P1', severity: 'P1' }]
+  });
+  const multiVerdictComment = {
+    ...verifiedC,
+    id: 4002,
+    body: `${verifiedC.body}\n\n${blockingC.body}`
+  };
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [makeCodexLimitComment(), makeAgentBReportComment(), multiVerdictComment]
+  })), false);
+});
+
+// 28. Falsification (AUD-PR30-004 / ARB-INIT-P1-02): Lone Agent C CANNOT clear prior blocker when Path C is disabled or Agent B is missing
+test('Falsification: lone Agent C verdict cannot clear prior blocking verdict when Path C is off or Agent B is absent', () => {
+  const cleanCodexOld = {
+    id: 901,
+    user: { login: 'chatgpt-codex-connector[bot]', id: BOT_ID, type: 'Bot' },
+    created_at: '2026-12-24T19:40:00Z',
+    body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD_SHA}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`
+  };
+  const priorBlockingVerdict = makeAgentCVerdictComment(
+    { verdictId: 'ARB-PRIOR-BLK', reviewedHeadSha: PRIOR_SHA, verdict: 'CHANGES_REQUIRED', findings: [{ id: 'P1-X', severity: 'P1' }] },
+    { id: 4100, created_at: '2026-12-24T19:45:00Z' }
+  );
+  const loneNewerAgentC = makeAgentCVerdictComment(
+    { verdictId: 'ARB-LONE-CLEAR', reviewedHeadSha: HEAD_SHA, verdict: 'VERIFIED', findings: [] },
+    { id: 4101, created_at: '2026-12-24T19:55:00Z' }
+  );
+
+  // Path C disabled: lone Agent C must NOT clear priorBlockingVerdict
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: false,
+    comments: [cleanCodexOld, priorBlockingVerdict, loneNewerAgentC]
+  })), false);
+
+  // Path C enabled but Agent B missing: lone Agent C must NOT clear priorBlockingVerdict
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [cleanCodexOld, priorBlockingVerdict, loneNewerAgentC]
+  })), false);
+
+  // Path C enabled with older Agent B (19:44Z < 19:45Z): must STILL fail closed
+  const olderAgentB = makeAgentBReportComment(
+    { reportId: 'AUD-OLD-CLEAR' },
+    { id: 4102, created_at: '2026-12-24T19:44:00Z' }
+  );
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [cleanCodexOld, priorBlockingVerdict, olderAgentB, loneNewerAgentC]
+  })), false);
+
+  // Path C enabled with BOTH Agent B (19:50Z > 19:45Z) and Agent C (19:55Z > 19:45Z): passes
+  const newerAgentB = makeAgentBReportComment(
+    { reportId: 'AUD-NEW-CLEAR' },
+    { id: 4103, created_at: '2026-12-24T19:50:00Z' }
+  );
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [cleanCodexOld, priorBlockingVerdict, newerAgentB, loneNewerAgentC]
+  })), true);
+});
+
+// 29. Falsification (AUD-PR30-005): Older or untimestamped Codex review cannot clear newer prior-SHA Agent B blocking report
+test('Falsification: older or untimestamped Codex review cannot clear newer Agent B blocking report', () => {
+  const newerPriorAgentB = makeAgentBReportComment(
+    { reportId: 'AUD-NEWER-PRIOR', reviewedHeadSha: PRIOR_SHA, status: 'findings_raised', findings: [{ id: 'AUD-1', severity: 'P1' }] },
+    { id: 4200, created_at: '2026-12-24T19:55:00Z' }
+  );
+  const olderCleanCodex = {
+    id: 4201,
+    user: { login: 'chatgpt-codex-connector[bot]', id: BOT_ID, type: 'Bot' },
+    created_at: '2026-12-24T19:50:00Z',
+    body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD_SHA}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`
+  };
+  const untimestampedCodex = {
+    id: 4202,
+    user: { login: 'chatgpt-codex-connector[bot]', id: BOT_ID, type: 'Bot' },
+    body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD_SHA}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`
+  };
+  const strictlyNewerCodex = {
+    id: 4203,
+    user: { login: 'chatgpt-codex-connector[bot]', id: BOT_ID, type: 'Bot' },
+    created_at: '2026-12-24T19:59:00Z',
+    body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD_SHA}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`
+  };
+
+  assert.equal(gate(makeBasePayload({ comments: [olderCleanCodex, newerPriorAgentB] })), false);
+  assert.equal(gate(makeBasePayload({ comments: [untimestampedCodex, newerPriorAgentB] })), false);
+  assert.equal(gate(makeBasePayload({ comments: [strictlyNewerCodex, newerPriorAgentB] })), true);
+});
+
+// 30. Falsification (AUD-PR30-006 / ARB-INIT-P1-03): Untrusted external user spoofing comments in snapshot parser rejected
+test('Falsification: orchestrator snapshot parser authenticates authors, prNumber, and rejects multi-marker comments', () => {
+  assert.equal(typeof orch.parsePrCommentsSnapshot, 'function', 'parsePrCommentsSnapshot helper must be exported');
+
+  const spoofedCodexLimit = {
+    id: 5001,
+    user: { login: 'random-external-user', id: 999999, type: 'User' },
+    author_association: 'NONE',
+    body: 'You have reached your Codex usage limits for code reviews.'
+  };
+  const spoofedAgentB = makeAgentBReportComment(
+    { reportId: 'SPOOF-B', prNumber: 27, status: 'clean' },
+    { id: 5002, user: { login: 'external-attacker', id: 888888, type: 'User' }, author_association: 'NONE' }
+  );
+  const spoofedAgentC = makeAgentCVerdictComment(
+    { verdictId: 'SPOOF-C', prNumber: 27, verdict: 'VERIFIED' },
+    { id: 5003, user: { login: 'external-attacker', id: 888888, type: 'User' }, author_association: 'NONE' }
+  );
+  const wrongPrAgentB = makeAgentBReportComment({ reportId: 'WRONG-PR', prNumber: 99, status: 'clean' }, { id: 5004 });
+  const multiMarkerAgentB = {
+    ...makeAgentBReportComment({ reportId: 'MULTI-1', prNumber: 27, status: 'clean' }, { id: 5005 }),
+    body: `${makeAgentBReportComment({ reportId: 'MULTI-1', status: 'clean' }).body}\n${makeAgentBReportComment({ reportId: 'MULTI-2', status: 'findings_raised' }).body}`
+  };
+
+  const resSpoof = orch.parsePrCommentsSnapshot(
+    [spoofedCodexLimit, spoofedAgentB, spoofedAgentC, wrongPrAgentB, multiMarkerAgentB],
+    27,
+    HEAD_SHA
+  );
+  assert.equal(resSpoof.hasCodexLimit, false);
+  assert.equal(resSpoof.auditorStatus, 'none');
+  assert.equal(resSpoof.arbiterVerdict, 'none');
+
+  const resValid = orch.parsePrCommentsSnapshot(
+    [makeCodexLimitComment(), makeAgentBReportComment(), makeAgentCVerdictComment()],
+    27,
+    HEAD_SHA
+  );
+  assert.equal(resValid.hasCodexLimit, true);
+  assert.equal(resValid.auditorStatus, 'clean');
+  assert.equal(resValid.arbiterVerdict, 'VERIFIED');
+});
+
+// 31. Falsification (AUD-PR30-007 / ARB-INIT-P1-04): Paginated --slurp flattening for arrays and check-runs
+test('Falsification: paginated --slurp flattening handles multi-page arrays and check-runs cleanly', () => {
+  assert.equal(typeof orch.flattenPaginatedArray, 'function', 'flattenPaginatedArray helper must be exported');
+  assert.equal(typeof orch.flattenPaginatedCheckRuns, 'function', 'flattenPaginatedCheckRuns helper must be exported');
+
+  const slurpedComments = [
+    [{ id: 1 }, { id: 2 }],
+    [{ id: 3 }]
+  ];
+  assert.deepEqual(orch.flattenPaginatedArray(slurpedComments), [{ id: 1 }, { id: 2 }, { id: 3 }]);
+
+  const slurpedCheckRuns = [
+    { total_count: 3, check_runs: [{ name: 'core' }, { name: 'accounting' }] },
+    { total_count: 3, check_runs: [{ name: 'browser' }] }
+  ];
+  assert.deepEqual(orch.flattenPaginatedCheckRuns(slurpedCheckRuns), [
+    { name: 'core' },
+    { name: 'accounting' },
+    { name: 'browser' }
+  ]);
+});
+
+// 32. Falsification (AUD-PR30-008): status is strictly read-only and plan only persists lastStateDigest on NOOP
+test('Falsification: applyPlanStateUpdate only persists lastStateDigest on NOOP and never mutates on read-only status', () => {
+  assert.equal(typeof orch.applyPlanStateUpdate, 'function', 'applyPlanStateUpdate helper must be exported');
+
+  const state = orch.createInitialState();
+  state.lastStateDigest = 'prior-digest';
+  const actionablePlan = { action: 'AUDIT_PR', invokeAi: true, digest: 'new-digest' };
+  orch.applyPlanStateUpdate(state, actionablePlan);
+  assert.equal(state.lastStateDigest, 'prior-digest', 'Actionable plan must NOT prematurely overwrite lastStateDigest');
+  assert.equal(state.metrics.aiInvocationsTriggered, 1);
+
+  const noopPlan = { action: 'NOOP', invokeAi: false, digest: 'noop-digest' };
+  orch.applyPlanStateUpdate(state, noopPlan);
+  assert.equal(state.lastStateDigest, 'noop-digest', 'NOOP plan must persist lastStateDigest');
+  assert.equal(state.metrics.noopPollsSkipped, 1);
+});
+
 console.log(`\nOrchestration validation summary: ${passed} passed, ${process.exitCode ? 'FAILURES DETECTED' : '0 failed'}.`);
+

@@ -87,7 +87,10 @@ function hasBlockingVerdict(v) {
 function gate(x) {
   if (!x || typeof x !== 'object') return false;
 
-  // 1. Strict SHA, live-head recheck, and mandatory exact-head CI validation. Builder ledger fields are strictly ignored.
+  // 1. Strict SHA, positive integer prNumber, live-head recheck, and mandatory exact-head CI validation. Builder ledger fields are strictly ignored.
+  if (!Number.isInteger(x.prNumber) || x.prNumber <= 0) {
+    return false;
+  }
   if (!/^[a-f0-9]{40}$/.test(x.headSha) || x.ciPassed !== true) {
     return false;
   }
@@ -262,6 +265,7 @@ function gate(x) {
   function isValidTriadAuditorReport(r, headSha, comment, x) {
     if (!r || typeof r !== 'object') return false;
     if (r.schema !== 'ZEPHYR_AUDIT_REPORT_V1') return false;
+    if (typeof r.reportId !== 'string' || !r.reportId.trim()) return false;
     if (r.auditorIdentity !== 'zephyr-adversarial-auditor') return false;
     if (r.reviewedHeadSha !== headSha) return false;
     if (r.status !== 'clean') return false;
@@ -272,6 +276,7 @@ function gate(x) {
 
   function isValidTriadArbiterVerdict(v, headSha, comment, x) {
     if (!v || typeof v !== 'object') return false;
+    if (typeof v.verdictId !== 'string' || !v.verdictId.trim()) return false;
     if (v.reviewerIdentity !== 'zephyr-final-arbiter') return false;
     if (v.verdict !== 'VERIFIED') return false;
     if (v.reviewedHeadSha !== headSha) return false;
@@ -301,19 +306,19 @@ function gate(x) {
     const c = allComments[idx];
     if (!isTrustedAuditorComment(c, x)) continue;
     const body = typeof c.body === 'string' ? c.body : '';
-    const hasAuditMarker = body.includes('<!-- ZEPHYR_AUDIT_REPORT_V1 -->');
-    const hasVerdictMarker = body.includes('<!-- ZEPHYR_AI_VERDICT_V3 -->');
-    if (!hasAuditMarker && !hasVerdictMarker) continue;
+    const auditMarkerCount = (body.match(/<!-- ZEPHYR_AUDIT_REPORT_V1 -->/g) || []).length;
+    const verdictMarkerCount = (body.match(/<!-- ZEPHYR_AI_VERDICT_V3 -->/g) || []).length;
+    if (auditMarkerCount === 0 && verdictMarkerCount === 0) continue;
 
-    // Anti-stuffing / separation rule: Agent B's report and Agent C's verdict must NEVER share one PR comment
-    if (hasAuditMarker && hasVerdictMarker) {
+    // Anti-stuffing / separation rule: fail closed on multi-marker comments or mixed markers
+    if (auditMarkerCount > 1 || verdictMarkerCount > 1 || (auditMarkerCount > 0 && verdictMarkerCount > 0)) {
       return false;
     }
 
     const commentKey = getCommentKey(c, idx);
     const ts = extractTimestamp(c);
 
-    if (hasAuditMarker) {
+    if (auditMarkerCount === 1) {
       const m = body.match(/<!-- ZEPHYR_AUDIT_REPORT_V1 -->\s*```json\s*([\s\S]*?)```/);
       if (!m) return false; // Malformed audit report marker from trusted auditor/owner fails closed
       let r;
@@ -341,7 +346,10 @@ function gate(x) {
         (Array.isArray(r.findings) && r.findings.some(f => f && isBlockingFindingSeverity(f.severity)))
       );
 
-      if (r.prNumber === undefined && rHasBlocking) return false;
+      if (!Number.isInteger(r.prNumber) || r.prNumber <= 0) {
+        if (rHasBlocking) return false;
+        continue;
+      }
       if (r.prNumber !== x.prNumber) continue;
 
       if (r.reviewedHeadSha === x.headSha) {
@@ -381,9 +389,10 @@ function gate(x) {
       seenArbiterVerdictIds.add(vid);
     }
 
-    // Reject if prNumber is missing and verdict is CHANGES_REQUIRED
-    if (v.prNumber === undefined && hasBlockingVerdict(v)) {
-      return false;
+    // Reject if prNumber is missing/null/non-integer and verdict is blocking
+    if (!Number.isInteger(v.prNumber) || v.prNumber <= 0) {
+      if (hasBlockingVerdict(v)) return false;
+      continue;
     }
     if (v.prNumber !== x.prNumber) continue;
 
@@ -401,7 +410,6 @@ function gate(x) {
       } else if (v.verdict === 'VERIFIED' && v.reviewerIdentity === 'zephyr-final-arbiter') {
         if (isPinnedAuditor(c, x) && Number.isFinite(ts) && isValidTriadArbiterVerdict(v, x.headSha, c, x)) {
           exactHeadTriadArbiterVerified.push({ v, ts, commentKey });
-          exactHeadAnyVerified.push({ v, ts, commentKey });
         }
       }
     } else if (hasBlockingVerdict(v)) {
@@ -443,15 +451,28 @@ function gate(x) {
     priorAuditorReportsClearedByTriad
   );
 
+  const triadClearanceTs = triadFailoverAuthorized
+    ? Math.min(
+        Math.max(...exactHeadAuditorClean.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity))),
+        Math.max(...exactHeadTriadArbiterVerified.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity)))
+      )
+    : -Infinity;
+
   if (priorBlockingAuditorReports.length > 0 && !triadFailoverAuthorized) {
-    // Unresolved prior Agent B blocking report cannot be silently ignored by Codex alone
+    // Unresolved prior Agent B blocking report cannot be cleared by older or untimestamped Codex review
     const cleanCodexReady = (
       codexCodeReviewForHead !== null &&
       codexCodeReviewForHead.status === 'completed' &&
       codexCodeReviewForHead.has_unresolved_findings === false &&
-      codexCodeReviewForHead.has_any_findings === false
+      codexCodeReviewForHead.has_any_findings === false &&
+      Number.isFinite(codexCodeReviewTs)
     );
     if (!cleanCodexReady) return false;
+    for (const pbr of priorBlockingAuditorReports) {
+      if (!Number.isFinite(pbr.ts) || codexCodeReviewTs <= pbr.ts) {
+        return false;
+      }
+    }
   }
 
   if (hasUsageLimitHit) {
@@ -462,15 +483,8 @@ function gate(x) {
       codexCodeReviewForHead.has_any_findings === false
     ) ? codexCodeReviewTs : NaN;
 
-    const maxTriadTs = triadFailoverAuthorized
-      ? Math.min(
-          Math.max(...exactHeadAuditorClean.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity))),
-          Math.max(...exactHeadTriadArbiterVerified.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity)))
-        )
-      : -Infinity;
-
     const clearedByCodex = Number.isFinite(latestLimitTs) && Number.isFinite(cleanStateTs) && cleanStateTs > latestLimitTs;
-    const clearedByTriad = Number.isFinite(latestLimitTs) && Number.isFinite(maxTriadTs) && maxTriadTs > latestLimitTs;
+    const clearedByTriad = Number.isFinite(latestLimitTs) && Number.isFinite(triadClearanceTs) && triadClearanceTs > latestLimitTs;
 
     if (!clearedByCodex && !clearedByTriad) {
       return false;
@@ -487,6 +501,7 @@ function gate(x) {
     );
     const maxClearanceTs = Math.max(
       cleanCodexReady && Number.isFinite(codexCodeReviewTs) ? codexCodeReviewTs : -Infinity,
+      triadClearanceTs,
       ...exactHeadAnyVerified.map(entry => (Number.isFinite(entry.ts) ? entry.ts : -Infinity))
     );
     for (const pb of priorBlockingVerdicts) {
@@ -564,7 +579,8 @@ function gate(x) {
       const approvedTs = pr.userId !== undefined ? humanApprovedByUserId.get(pr.userId) : undefined;
       const clearedBySameReviewer = Number.isFinite(approvedTs) && approvedTs > pr.rTs;
       const clearedByPinnedVerdict = exactHeadAnyVerified.some(entry => Number.isFinite(entry.ts) && entry.ts > pr.rTs);
-      if (!clearedBySameReviewer && !clearedByPinnedVerdict) return false;
+      const clearedByTriad = triadFailoverAuthorized && Number.isFinite(triadClearanceTs) && triadClearanceTs > pr.rTs;
+      if (!clearedBySameReviewer && !clearedByPinnedVerdict && !clearedByTriad) return false;
     }
   }
 
@@ -620,7 +636,8 @@ function gate(x) {
       const clearedByNewerAuditorVerdict = exactHeadAnyVerified.some(
         entry => Number.isFinite(entry.ts) && entry.ts > rcTs
       );
-      if (!clearedByNewerAuditorVerdict) {
+      const clearedByTriad = triadFailoverAuthorized && Number.isFinite(triadClearanceTs) && triadClearanceTs > rcTs;
+      if (!clearedByNewerAuditorVerdict && !clearedByTriad) {
         return false;
       }
     }
@@ -657,6 +674,7 @@ gate.TRUSTED_BOT_LOGINS = TRUSTED_BOT_LOGINS;
 gate.isTrustedBot = isTrustedBot;
 gate.isTrustedOwner = isTrustedOwner;
 gate.isTrustedAuditorComment = isTrustedAuditorComment;
+gate.isPinnedAuditor = isPinnedAuditor;
 
 module.exports = gate;
 
