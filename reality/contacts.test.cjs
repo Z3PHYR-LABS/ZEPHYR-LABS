@@ -713,6 +713,48 @@ test('Multi-Contact Restitution Stability: Restitution biases computed before ap
   assert.ok(energyStep2 <= energyStep1 + 1e-4, `Step 2 energy ${energyStep2} J must not exceed Step 1 energy ${energyStep1} J`);
 });
 
+test('Timestep Validation: Non-positive and non-finite dt cannot corrupt simulation state', () => {
+  const initialPos = [0, 0.49, 0];
+  const initialVel = [0, 0, 0];
+
+  const sphere = createColliderBody({
+    id: 'sphere',
+    shape: { type: 'sphere', radius: 0.5 },
+    p: initialPos.slice(),
+    v: initialVel.slice()
+  });
+
+  const scene = {
+    bodies: [sphere],
+    planes: [{ normal: [0, 1, 0], offset: 0 }]
+  };
+
+  // Case 1: dt === 0 must be a safe no-op that preserves state
+  stepRigidScene(scene, 0);
+  assert.deepEqual(sphere.p, initialPos, 'dt = 0 must leave position unchanged');
+  assert.deepEqual(sphere.v, initialVel, 'dt = 0 must leave velocity unchanged');
+  assert.ok(sphere.p.every(Number.isFinite), 'dt = 0 position must be finite');
+  assert.ok(sphere.v.every(Number.isFinite), 'dt = 0 velocity must be finite');
+
+  // Case 2: Negative, NaN, Infinite, and invalid dt must throw and not corrupt state
+  const invalidDts = [-1, NaN, Infinity, -Infinity, null, undefined, 'invalid'];
+  for (const badDt of invalidDts) {
+    assert.throws(
+      () => stepRigidScene(scene, badDt),
+      /Time step dt must be a positive finite number/i,
+      `dt = ${badDt} must throw validation error`
+    );
+    assert.deepEqual(sphere.p, initialPos, `dt = ${badDt} must leave position unchanged`);
+    assert.deepEqual(sphere.v, initialVel, `dt = ${badDt} must leave velocity unchanged`);
+  }
+
+  // Case 3: Subsequent valid step executes normally and updates state
+  stepRigidScene(scene, 1 / 120);
+  assert.ok(sphere.p.every(Number.isFinite), 'Post-recovery position must be finite');
+  assert.ok(sphere.v.every(Number.isFinite), 'Post-recovery velocity must be finite');
+});
+
+
 
 
 

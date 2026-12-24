@@ -67,6 +67,11 @@ const mutations = [
     name: 'Prematurely apply warm-start impulse before completing multi-contact bias evaluation',
     find: 'c.accumTangent2 *= s;\n        }',
     replace: 'c.accumTangent2 *= s;\n        }\n        if (bB) applyImpulse(bB, Vec3.scale(n, c.accumNormal), c.rB);'
+  },
+  {
+    name: 'Bypass timestep non-positive and non-finite validation in stepRigidScene',
+    find: 'if (!isFiniteNumber(dt) || dt < 0) {',
+    replace: 'if (false && (!isFiniteNumber(dt) || dt < 0)) {'
   }
 ];
 

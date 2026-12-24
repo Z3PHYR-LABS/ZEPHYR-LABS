@@ -815,6 +815,13 @@
       throw new Error(`Scene bodies exceed limit of ${MAX_BODIES}.`);
     }
 
+    if (!isFiniteNumber(dt) || dt < 0) {
+      throw new Error('Time step dt must be a positive finite number.');
+    }
+    if (dt === 0) {
+      return scene; // Zero timestep is an explicit, safe no-op leaving state unchanged
+    }
+
     const iterations = Number.isInteger(options.iterations) && options.iterations > 0 ? options.iterations : 15;
     const restitutionThreshold = isFiniteNumber(options.restitutionThreshold) ? options.restitutionThreshold : 0.25;
     const baumgarte = isFiniteNumber(options.baumgarte) ? clamp(options.baumgarte, 0, 1) : 0.2;
