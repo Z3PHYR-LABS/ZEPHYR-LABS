@@ -443,6 +443,30 @@ test("Aperture validation: Plug through front +Z cutout passes when matching ape
   assert.ok(closedRep.findings.some(f => f.a === "usb-connector-closed" && f.message.includes("Connector insertion blocked by enclosure wall")), "Must flag breach when mechanical port is disabled");
 });
 
+test("Falsification: Preserve part-level keep-outs during auto-placement and reject certification of unplaceable plug", () => {
+  const project = {
+    boardWidth: 28,
+    boardLength: 52,
+    clearance: 14,
+    wall: 2,
+    height: 25,
+    mechanical: { port: false },
+    parts: [
+      {
+        id: "c",
+        type: "i2c",
+        placement: { inside: true, w: 4, l: 4, h: 4 },
+        keepouts: [{ type: "plug", offset: [0, 0, 10], size: [8, 4, 100] }]
+      }
+    ]
+  };
+
+  const packed = FoundryLayout.pack(project);
+  assert.strictEqual(packed.unplaced.includes("c"), true, "Part with 100mm plug in closed enclosure cannot be placed");
+  assert.strictEqual(packed.report.pass, false, "Pack report must not certify layout when plug breaches closed wall");
+  assert.ok(packed.report.findings.some(f => f.message.includes("Connector insertion blocked by enclosure wall")), "Must retain connector obstruction finding");
+});
+
 // 12. Security: Prototype pollution & non-finite parameter defense
 test("Security: Prototype pollution and invalid non-finite geometry rejection", () => {
   const evilProject = {

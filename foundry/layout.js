@@ -37,6 +37,9 @@ const FoundryLayout = (function layoutFactory() {
 
   const get = x => {
     const pl = (x && typeof x === "object" && x.placement && typeof x.placement === "object") ? x.placement : {};
+    const keepouts = (Array.isArray(pl.keepouts) && pl.keepouts.length > 0)
+      ? pl.keepouts
+      : (Array.isArray(x?.keepouts) && x.keepouts.length > 0 ? x.keepouts : (pl.keepouts || []));
     return {
       inside: false,
       x: 0,
@@ -47,8 +50,8 @@ const FoundryLayout = (function layoutFactory() {
       h: sizes[x?.type]?.[2] ?? 10,
       turn: false,
       rotation: [0, 0, 0],
-      keepouts: [],
-      ...pl
+      ...pl,
+      keepouts
     };
   };
 
@@ -187,7 +190,7 @@ const FoundryLayout = (function layoutFactory() {
 
     return obb(x.id, [v.x, v.y + v.h / 2, v.z], [v.w / 2, v.h / 2, v.l / 2], rot, {
       type: x.type,
-      keepouts: v.keepouts || x.keepouts || []
+      keepouts: (Array.isArray(v.keepouts) && v.keepouts.length > 0) ? v.keepouts : (x.keepouts || v.keepouts || [])
     });
   }
 
@@ -437,7 +440,9 @@ const FoundryLayout = (function layoutFactory() {
   // --- Parametric Keep-Out Zones ---
   function getKeepouts(item, componentOBB, d) {
     const keepouts = [];
-    const itemKeepouts = (item.placement?.keepouts || item.keepouts || []);
+    const itemKeepouts = (Array.isArray(item.placement?.keepouts) && item.placement.keepouts.length > 0)
+      ? item.placement.keepouts
+      : (Array.isArray(item.keepouts) && item.keepouts.length > 0 ? item.keepouts : (item.placement?.keepouts || item.keepouts || []));
 
     // 1. User-specified or part-specific keepouts
     for (const ko of itemKeepouts) {
@@ -777,13 +782,15 @@ const FoundryLayout = (function layoutFactory() {
           z: best.z,
           y: best.y,
           turn: best.turn,
-          rotation: [0, best.yaw, 0]
+          rotation: [0, best.yaw, 0],
+          keepouts: (Array.isArray(q.keepouts) && q.keepouts.length > 0) ? q.keepouts : (item.keepouts || [])
         };
         placedBoxes.push(best.b);
         placedKeepouts.push(...best.keepouts);
       } else {
         unplaced.push(item.id);
         placedBoxes.push(component(item));
+        placedKeepouts.push(...getKeepouts(item, component(item), d));
       }
     }
 
