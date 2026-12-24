@@ -1285,15 +1285,15 @@ ${mcuPads.join('\n')}
     (pad "2" thru_hole circle (at 3.81 0) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net ${item.resNetId} "${item.resNetName}"))
   )`);
 
-        // LED Footprint
+        // LED Footprint (KiCad convention: Pad 1 is Cathode/K -> GND, Pad 2 is Anode/A -> Resistor output)
         footprints.push(`
   (footprint "LED_THT:LED_D3.0mm" (layer "F.Cu")
     (at 19.0 ${y.toFixed(2)})
     (descr "3mm Through-Hole LED ${p.id}")
     (fp_text reference "D${refIdx}" (at 0 -2.5) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "${p.id}" (at 0 2.5) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
-    (pad "1" thru_hole rect (at -1.27 0) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net ${item.resNetId} "${item.resNetName}"))
-    (pad "2" thru_hole circle (at 1.27 0) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net 1 "GND"))
+    (pad "1" thru_hole rect (at -1.27 0) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net 1 "GND"))
+    (pad "2" thru_hole circle (at 1.27 0) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net ${item.resNetId} "${item.resNetName}"))
   )`);
       } else if (pItem.type === 'button') {
         const item = pItem.item;

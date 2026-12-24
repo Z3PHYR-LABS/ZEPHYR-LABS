@@ -386,15 +386,21 @@ test('KiCad PCB: LED circuit strictly routes through series current-limiting res
   assert(kicad.includes('(net 3 "GPIO18_LED1")'), 'Resistor R1 pad 1 must connect to MCU net GPIO18_LED1');
   assert(kicad.includes('(net 4 "NET_R_LED1_TO_LED")'), 'Resistor R1 pad 2 must connect to intermediate net NET_R_LED1_TO_LED');
 
-  // LED D1 footprint and connections
+  // LED D1 footprint and connections (KiCad convention: Pad 1 = Cathode/GND, Pad 2 = Anode/Resistor)
   assert(kicad.includes('(fp_text reference "D1"'), 'Must place LED D1');
-  // LED pad 1 (anode) must connect to intermediate net NET_R_LED1_TO_LED
-  const ledAnodeLine = kicad.split('\n').find(l => l.includes('(pad "1" thru_hole rect') && l.includes('NET_R_LED1_TO_LED'));
-  assert(Boolean(ledAnodeLine), 'LED anode must connect to intermediate net from resistor');
+  const d1Match = kicad.match(/\(footprint\s+"LED_THT:LED_D3.0mm"[^]*?\n\s{2}\)/);
+  assert(d1Match, 'D1 footprint must be present');
+  const d1Block = d1Match[0];
+  const d1Pad1 = d1Block.split('\n').find(l => l.includes('(pad "1" thru_hole rect'));
+  const d1Pad2 = d1Block.split('\n').find(l => l.includes('(pad "2" thru_hole circle'));
+  assert(Boolean(d1Pad1), 'LED cathode pad 1 must be present with rect orientation');
+  assert(d1Pad1.includes('(net 1 "GND")'), 'LED cathode pad 1 must connect to GND (net 1)');
+  assert(Boolean(d1Pad2), 'LED anode pad 2 must be present with circle shape');
+  assert(d1Pad2.includes('NET_R_LED1_TO_LED'), 'LED anode pad 2 must connect to intermediate net from resistor');
 
-  // Verify that LED anode does NOT directly connect to GPIO18_LED1
-  const directConnectLine = kicad.split('\n').find(l => l.includes('(pad "1" thru_hole rect') && l.includes('GPIO18_LED1'));
-  assert.equal(directConnectLine, undefined, 'LED anode must NOT connect directly to GPIO net without series resistor');
+  // Verify that LED pads do NOT directly connect to GPIO18_LED1
+  const directConnectLine = d1Block.split('\n').find(l => l.includes('GPIO18_LED1'));
+  assert.equal(directConnectLine, undefined, 'LED pads must NOT connect directly to GPIO net without series resistor');
 });
 
 test('Binary glTF 2.0 (GLB): generates valid GLB validated by DimensionGLTF parser', () => {
@@ -911,5 +917,40 @@ test('KiCad PCB: Matches exact 30-pin DOIT ESP32 DevKit V1 physical header posit
   assert(pad10Line && pad10Line.includes('GPIO27_LED_D27'), 'GPIO27 part must connect to Pin 10');
   assert(pad11Line && !pad11Line.includes('GPIO27'), 'Pin 11 (D14) must NOT connect to GPIO27');
 });
+
+test('KiCad PCB: Strict LED polarity convention — Cathode Pad 1 connects to GND and Anode Pad 2 connects to series resistor output', () => {
+  const project = FoundryCore.defaults();
+  project.parts = [
+    { id: 'status_led', type: 'led', pin: 25, resistance: 470 },
+    { id: 'fault_led', type: 'led', pin: 26, resistance: 1000 }
+  ];
+  const kicad = FoundryFabrication.exportKiCad(project);
+
+  // Extract all LED footprints
+  const ledFootprints = kicad.split(/\(footprint\s+"LED_THT:LED_D3.0mm"/).slice(1);
+  assert.equal(ledFootprints.length, 2, 'Must export exactly 2 LED footprints');
+
+  for (let i = 0; i < ledFootprints.length; i++) {
+    const block = ledFootprints[i];
+    const refMatch = block.match(/\(fp_text\s+reference\s+"([^"]+)"/);
+    const ref = refMatch ? refMatch[1] : `D${i + 1}`;
+
+    const pad1Line = block.split('\n').find(l => l.includes('(pad "1" '));
+    const pad2Line = block.split('\n').find(l => l.includes('(pad "2" '));
+
+    assert(pad1Line, `${ref} Pad 1 (cathode) must be present`);
+    assert(pad2Line, `${ref} Pad 2 (anode) must be present`);
+
+    // Cathode (Pad 1) must be rect shape and connect to net 1 "GND"
+    assert(pad1Line.includes('rect'), `${ref} cathode pad 1 must have rectangular shape`);
+    assert(pad1Line.includes('(net 1 "GND")'), `${ref} cathode pad 1 must connect to net 1 "GND" (actual: ${pad1Line})`);
+
+    // Anode (Pad 2) must be circle shape and connect to intermediate resistor net
+    assert(pad2Line.includes('circle'), `${ref} anode pad 2 must have circle shape`);
+    assert(pad2Line.includes(`NET_R_`), `${ref} anode pad 2 must connect to intermediate series resistor net (actual: ${pad2Line})`);
+    assert(!pad2Line.includes('"GND"'), `${ref} anode pad 2 must NOT connect to GND`);
+  }
+});
+
 
 
