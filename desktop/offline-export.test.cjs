@@ -11,7 +11,7 @@ const ROOT = path.resolve(__dirname, '..');
 const ALLOWED_DIRS = new Set(['reality', 'foundry', 'dimension']);
 const ALLOWED_FILES = new Set([
   'index.html', 'core.js', 'app.js', 'style.css',
-  'spatial.html', 'spatial.js', 'spatial-renderer.js', 'spatial-core.js', 'integrators.js',
+  'spatial.html', 'spatial.js', 'spatial-renderer.js', 'spatial-core.js', 'integrators.js', 'rotation.js', 'contacts.js',
   'assembly.js', 'assembly-renderer.js', 'enclosure-mesh.js', 'layout.js', 'csg.js', 'renderer.js', 'gltf.js', 'curves.js'
 ]);
 const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };

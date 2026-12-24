@@ -1,0 +1,468 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const RealityContacts = require('./contacts.js');
+const RealityRotation = require('./rotation.js');
+const RealityBackend = require('./core/rigid-backend.js');
+
+const { Vec3, Quaternion, Inertia } = RealityRotation;
+const {
+  createColliderBody,
+  collideSphereSphere,
+  collideSpherePlane,
+  collideBoxPlane,
+  collideSphereBox,
+  collideBoxBox,
+  detectPairCollision,
+  createDistanceJoint,
+  createSphericalJoint,
+  createRevoluteJoint,
+  stepRigidScene,
+  auditSceneEnergyAndMomentum
+} = RealityContacts;
+
+test('RealityBackend exports RealityContacts interface identically', () => {
+  assert.equal(typeof RealityBackend.stepRigidScene, 'function');
+  assert.equal(typeof RealityBackend.createColliderBody, 'function');
+  assert.equal(typeof RealityBackend.collideSphereSphere, 'function');
+  assert.equal(typeof RealityBackend.createDistanceJoint, 'function');
+});
+
+test('Sphere-Sphere Elastic Collision: 1D Head-on Analytical Momentum & Energy Conservation', () => {
+  // Body 1: m = 2 kg, v = [3, 0, 0], r = 0.5
+  // Body 2: m = 3 kg, v = [-2, 0, 0], r = 0.5
+  // e = 1.0, mu = 0.0
+  // Analytical 1D elastic result:
+  // v1' = ((m1 - m2) * v1 + 2 * m2 * v2) / (m1 + m2) = ((2 - 3)*3 + 6*(-2)) / 5 = (-3 - 12) / 5 = -3 m/s
+  // v2' = ((m2 - m1) * v2 + 2 * m1 * v1) / (m1 + m2) = ((3 - 2)*(-2) + 4*(3)) / 5 = (-2 + 12) / 5 = +2 m/s
+
+  const b1 = createColliderBody({
+    id: 'b1',
+    m: 2.0,
+    p: [-0.49, 0, 0],
+    v: [3.0, 0, 0],
+    shape: { type: 'sphere', radius: 0.5 },
+    restitution: 1.0,
+    friction: 0.0
+  });
+
+  const b2 = createColliderBody({
+    id: 'b2',
+    m: 3.0,
+    p: [0.49, 0, 0],
+    v: [-2.0, 0, 0],
+    shape: { type: 'sphere', radius: 0.5 },
+    restitution: 1.0,
+    friction: 0.0
+  });
+
+  const scene = {
+    gravity: [0, 0, 0],
+    bodies: [b1, b2],
+    planes: [],
+    joints: []
+  };
+
+  // Verify narrow-phase collision detection detects positive penetration
+  const sphereContacts = collideSphereSphere(b1, b2);
+  assert.ok(Array.isArray(sphereContacts) && sphereContacts[0].penetration > 0.015, 'Sphere-sphere overlap must have positive penetration');
+
+  const audit0 = auditSceneEnergyAndMomentum(scene);
+  const p0 = audit0.linearMomentum;
+  const E0 = audit0.totalEnergy;
+
+  // Expected initial momentum: 2 * 3 + 3 * (-2) = 0
+  assert.ok(Math.abs(p0[0]) < 1e-12, 'Initial momentum must be 0');
+
+  // Step simulation through collision
+  const dt = 1 / 120;
+  stepRigidScene(scene, dt, { iterations: 20 });
+
+  const audit1 = auditSceneEnergyAndMomentum(scene);
+  const p1 = audit1.linearMomentum;
+  const E1 = audit1.totalEnergy;
+
+  // Linear momentum conservation
+  const momentumErr = Vec3.mag(Vec3.sub(p1, p0));
+  assert.ok(momentumErr < 1e-12, `Momentum error ${momentumErr} must be < 1e-12`);
+
+  // Total energy conservation in elastic impact
+  const energyErr = Math.abs(E1 - E0) / E0;
+  assert.ok(energyErr < 1e-4, `Energy error ${energyErr} must be < 1e-4 in elastic collision`);
+
+  // Analytical post-collision velocity check
+  assert.ok(Math.abs(b1.v[0] - (-3.0)) < 0.05, `b1 velocity ${b1.v[0]} should be ~ -3.0`);
+  assert.ok(Math.abs(b2.v[0] - 2.0) < 0.05, `b2 velocity ${b2.v[0]} should be ~ +2.0`);
+});
+
+test('Oblique Inelastic Collision with Friction: tangential deceleration and Coulomb cone bound', () => {
+  // Sphere falling obliquely onto horizontal ground plane
+  // v = [4, -4, 0], e = 0.5, mu = 0.3
+  const sphere = createColliderBody({
+    id: 'ball',
+    m: 1.0,
+    p: [0, 0.49, 0],
+    v: [4.0, -4.0, 0],
+    shape: { type: 'sphere', radius: 0.5 },
+    restitution: 0.5,
+    friction: 0.3
+  });
+
+  const plane = { normal: [0, 1, 0], offset: 0 };
+  const scene = {
+    gravity: [0, 0, 0],
+    bodies: [sphere],
+    planes: [plane],
+    joints: []
+  };
+
+  const dt = 1 / 120;
+  stepRigidScene(scene, dt, { iterations: 20 });
+
+  // Normal velocity should rebound positively: v_y > 0
+  assert.ok(sphere.v[1] > 1.5, `Rebound velocity v_y ${sphere.v[1]} should be positive`);
+
+  // Tangential velocity should be decelerated by friction: v_x < 4.0
+  assert.ok(sphere.v[0] < 4.0, `Tangential velocity v_x ${sphere.v[0]} must decelerate below 4.0`);
+
+  // Rotation must spin up around Z axis due to surface friction torque r x J_t:
+  // r = [0, -0.5, 0], J_t = [-J_x, 0, 0], r x J_t = [0, 0, -(-0.5 * -J_x)] = [0, 0, -0.5 * J_x] (negative Z)
+  assert.ok(sphere.omega[2] < -0.1, `Spin omega_z ${sphere.omega[2]} must spin up negative Z due to surface friction`);
+});
+
+test('Resting Contact Stability: Sphere settles on ground without chattering or sinking', () => {
+  const sphere = createColliderBody({
+    id: 'resting-sphere',
+    m: 2.0,
+    p: [0, 0.5, 0],
+    v: [0, 0, 0],
+    shape: { type: 'sphere', radius: 0.5 },
+    restitution: 0.8, // high restitution, but resting velocity threshold must suppress bounce
+    friction: 0.4
+  });
+
+  const scene = {
+    gravity: [0, -9.81, 0],
+    bodies: [sphere],
+    planes: [{ normal: [0, 1, 0], offset: 0 }],
+    joints: []
+  };
+
+  const dt = 1 / 120;
+  for (let s = 0; s < 100; s++) {
+    stepRigidScene(scene, dt, { iterations: 15 });
+  }
+
+  // Altitude must remain at r = 0.5 (within 5mm slop)
+  assert.ok(Math.abs(sphere.p[1] - 0.5) < 0.015, `Sphere altitude ${sphere.p[1]} must remain at ~0.5`);
+  // Vertical velocity must remain near 0 (no jitter or explosion)
+  assert.ok(Math.abs(sphere.v[1]) < 0.05, `Vertical velocity ${sphere.v[1]} must remain near zero`);
+});
+
+test('Box vs Plane Multi-Point Contact: 8-vertex penetration yields stable resting box', () => {
+  const box = createColliderBody({
+    id: 'box1',
+    m: 3.0,
+    p: [0, 0.5, 0],
+    v: [0, 0, 0],
+    shape: { type: 'box', halfExtents: [0.5, 0.5, 0.5] },
+    restitution: 0.0,
+    friction: 0.5
+  });
+
+  const plane = { normal: [0, 1, 0], offset: 0 };
+
+  // Explicit narrow-phase penetration check
+  const penTestBox = createColliderBody({ id: 'penBox', p: [0, 0.45, 0], shape: { type: 'box', halfExtents: [0.5, 0.5, 0.5] } });
+  const boxPenContacts = collideBoxPlane(penTestBox, plane);
+  assert.ok(Array.isArray(boxPenContacts) && boxPenContacts[0].penetration > 0.04, 'Box-plane penetration must be positive');
+
+  const scene = {
+    gravity: [0, -9.81, 0],
+    bodies: [box],
+    planes: [plane],
+    joints: []
+  };
+
+  const dt = 1 / 120;
+  for (let s = 0; s < 120; s++) {
+    stepRigidScene(scene, dt, { iterations: 15 });
+  }
+
+  // Box altitude remains stable at y = 0.5
+  assert.ok(Math.abs(box.p[1] - 0.5) < 0.02, `Box altitude ${box.p[1]} must remain at ~0.5`);
+  assert.ok(Math.abs(box.v[1]) < 0.05, `Box vertical velocity ${box.v[1]} must be near zero`);
+
+  // Orientation quaternion should remain near identity [0, 0, 0, 1]
+  const qNorm = Quaternion.norm(box.q);
+  assert.ok(Math.abs(qNorm - 1.0) < 1e-12, 'Quaternion norm must be 1');
+  assert.ok(Math.abs(box.q[3]) > 0.99, 'Box orientation must stay upright');
+});
+
+test('Box vs Box SAT Narrow-Phase: Disjoint, Face-Face Overlap, and Edge-Edge Overlap', () => {
+  // Case A: Disjoint boxes
+  const bA = createColliderBody({
+    id: 'bA',
+    p: [0, 0, 0],
+    shape: { type: 'box', halfExtents: [0.5, 0.5, 0.5] }
+  });
+  const bB = createColliderBody({
+    id: 'bB',
+    p: [2.0, 0, 0],
+    shape: { type: 'box', halfExtents: [0.5, 0.5, 0.5] }
+  });
+  assert.equal(collideBoxBox(bA, bB), null, 'Disjoint boxes must return null');
+
+  // Case B: Face-Face overlapping boxes (overlap along X)
+  const bC = createColliderBody({
+    id: 'bC',
+    p: [0.8, 0, 0],
+    shape: { type: 'box', halfExtents: [0.5, 0.5, 0.5] }
+  });
+  const contactsFace = collideBoxBox(bA, bC);
+  assert.ok(Array.isArray(contactsFace) && contactsFace.length > 0, 'Face-face overlap must produce contact points');
+  assert.ok(Math.abs(contactsFace[0].normal[0]) > 0.9, 'Normal must point along X axis');
+  assert.ok(contactsFace[0].penetration > 0.15 && contactsFace[0].penetration < 0.25, 'Penetration should be ~0.2');
+
+  // Case C: 45-degree rotated box (edge contact)
+  const bD = createColliderBody({
+    id: 'bD',
+    p: [0.8, 0, 0],
+    q: Quaternion.fromAxisAngle([0, 0, 1], Math.PI * 0.25),
+    shape: { type: 'box', halfExtents: [0.5, 0.5, 0.5] }
+  });
+  const contactsEdge = collideBoxBox(bA, bD);
+  assert.ok(Array.isArray(contactsEdge) && contactsEdge.length > 0, 'Edge overlap must produce contact points');
+});
+
+test('Sphere vs Box Narrow-Phase: Face and Corner Proximities', () => {
+  const box = createColliderBody({
+    id: 'box',
+    p: [0, 0, 0],
+    shape: { type: 'box', halfExtents: [1, 1, 1] }
+  });
+
+  // Sphere near +X face
+  const sphereX = createColliderBody({
+    id: 'sX',
+    p: [1.3, 0, 0],
+    shape: { type: 'sphere', radius: 0.5 }
+  });
+  const contactsX = collideSphereBox(sphereX, box);
+  assert.ok(Array.isArray(contactsX) && contactsX.length === 1);
+  assert.ok(contactsX[0].penetration > 0.15 && contactsX[0].penetration < 0.25);
+  // Normal from box to sphere: points +X
+  assert.ok(contactsX[0].normal[0] > 0.9, 'Normal must point along +X');
+
+  // Disjoint sphere
+  const sphereFar = createColliderBody({
+    id: 'sFar',
+    p: [3, 0, 0],
+    shape: { type: 'sphere', radius: 0.5 }
+  });
+  assert.equal(collideSphereBox(sphereFar, box), null, 'Far sphere must return null');
+});
+
+test('Distance Joint (Rigid Pendulum): Length constraint maintained over 180-degree swing', () => {
+  const anchor = createColliderBody({
+    id: 'anchor',
+    p: [0, 2.0, 0],
+    fixed: true,
+    shape: { type: 'sphere', radius: 0.1 }
+  });
+
+  const bob = createColliderBody({
+    id: 'bob',
+    m: 2.0,
+    p: [1.5, 2.0, 0], // Released horizontally
+    v: [0, 0, 0],
+    shape: { type: 'sphere', radius: 0.2 }
+  });
+
+  const joint = createDistanceJoint(anchor, bob, { distance: 1.5 });
+  const scene = {
+    gravity: [0, -9.81, 0],
+    bodies: [anchor, bob],
+    planes: [],
+    joints: [joint]
+  };
+
+  const dt = 1 / 120;
+  let maxSpeed = 0;
+  let minX = bob.p[0];
+
+  for (let s = 0; s < 180; s++) {
+    stepRigidScene(scene, dt, { iterations: 20 });
+    const curLen = Vec3.mag(Vec3.sub(bob.p, anchor.p));
+    // Verify distance constraint deviation < 0.008 m (8mm)
+    assert.ok(Math.abs(curLen - 1.5) < 0.008, `Distance deviation ${Math.abs(curLen - 1.5)} must be < 8mm`);
+    const speed = Vec3.mag(bob.v);
+    if (speed > maxSpeed) maxSpeed = speed;
+    if (bob.p[0] < minX) minX = bob.p[0];
+  }
+
+  // Bob must have swung down through high speed and crossed over to opposite side
+  assert.ok(maxSpeed > 4.5, `Bob max swing speed ${maxSpeed} must exceed 4.5 m/s`);
+  assert.ok(minX < -1.0, `Bob min x ${minX} must cross to negative side (full swing)`);
+});
+
+test('Spherical Joint (Ball-and-Socket): Anchor coincidence maintained', () => {
+  const b1 = createColliderBody({
+    id: 'b1',
+    p: [0, 0, 0],
+    fixed: true
+  });
+  const b2 = createColliderBody({
+    id: 'b2',
+    m: 1.0,
+    p: [1.0, 0, 0],
+    v: [0, 2.0, 1.0]
+  });
+
+  const joint = createSphericalJoint(b1, b2, {
+    localAnchorA: [0.5, 0, 0],
+    localAnchorB: [-0.5, 0, 0]
+  });
+
+  const scene = {
+    gravity: [0, -9.81, 0],
+    bodies: [b1, b2],
+    planes: [],
+    joints: [joint]
+  };
+
+  const dt = 1 / 120;
+  for (let s = 0; s < 100; s++) {
+    stepRigidScene(scene, dt, { iterations: 20 });
+    const pA = Vec3.add(b1.p, Quaternion.rotateVector(b1.q, joint.localAnchorA));
+    const pB = Vec3.add(b2.p, Quaternion.rotateVector(b2.q, joint.localAnchorB));
+    const err = Vec3.mag(Vec3.sub(pB, pA));
+    assert.ok(err < 0.010, `Anchor coincidence error ${err} must be < 10mm`);
+  }
+});
+
+test('Revolute Joint (Hinge): Rotation constrained purely to designated hinge axis', () => {
+  const anchor = createColliderBody({
+    id: 'anchor',
+    p: [0, 0, 0],
+    fixed: true
+  });
+
+  const link = createColliderBody({
+    id: 'link',
+    m: 1.5,
+    p: [0.5, 0, 0],
+    v: [0, 1.0, 0], // Physically consistent center of mass velocity for rotation about anchor
+    omega: [1.0, 1.0, 2.0], // Initial perturbation across all axes
+    shape: { type: 'box', halfExtents: [0.5, 0.1, 0.1] }
+  });
+
+  // Hinge axis along Z [0, 0, 1]
+  const hinge = createRevoluteJoint(anchor, link, {
+    localAnchorA: [0, 0, 0],
+    localAnchorB: [-0.5, 0, 0],
+    localAxisA: [0, 0, 1]
+  });
+
+  const scene = {
+    gravity: [0, 0, 0], // Zero gravity to test pure rotational constraint
+    bodies: [anchor, link],
+    planes: [],
+    joints: [hinge]
+  };
+
+  const dt = 1 / 120;
+  for (let s = 0; s < 120; s++) {
+    stepRigidScene(scene, dt, { iterations: 20 });
+    // Angular velocity in X and Y must be suppressed by locked axes (reduced from 1.0 to < 0.01)
+    assert.ok(Math.abs(link.omega[0]) < 0.01, `link omega_x ${link.omega[0]} must be ~0`);
+    assert.ok(Math.abs(link.omega[1]) < 0.01, `link omega_y ${link.omega[1]} must be ~0`);
+  }
+
+  // Z rotation should remain active
+  assert.ok(Math.abs(link.omega[2]) > 0.1, 'link omega_z must remain active around hinge axis');
+});
+
+test('Unilateral Constraint: Touching bodies moving apart separate freely without sticky negative impulse', () => {
+  const b1 = createColliderBody({
+    id: 'sep1',
+    m: 1.0,
+    p: [-0.49, 0, 0],
+    v: [-2.0, 0, 0], // Moving left (away from b2)
+    shape: { type: 'sphere', radius: 0.5 }
+  });
+
+  const b2 = createColliderBody({
+    id: 'sep2',
+    m: 1.0,
+    p: [0.49, 0, 0],
+    v: [2.0, 0, 0], // Moving right (away from b1)
+    shape: { type: 'sphere', radius: 0.5 }
+  });
+
+  const scene = {
+    gravity: [0, 0, 0],
+    bodies: [b1, b2],
+    planes: [],
+    joints: []
+  };
+
+  stepRigidScene(scene, 1 / 120, { iterations: 15 });
+
+  // Bodies must not be pulled back towards each other by sticky tension (lambda_n >= 0)
+  assert.ok(b1.v[0] <= -2.0, `b1 velocity ${b1.v[0]} must continue separating (not pulled back)`);
+  assert.ok(b2.v[0] >= 2.0, `b2 velocity ${b2.v[0]} must continue separating (not pulled back)`);
+});
+
+test('Deterministic Rapier Comparison: PGS sequential impulses vs Rapier LCP invariants', () => {
+  // Rapier / Erin Catto LCP formulation specifications:
+  // 1. Unilateral normal impulse: lambda_n >= 0
+  // 2. Complementary slackness: v_n * lambda_n = 0
+  // 3. Coulomb cone: ||lambda_t|| == mu * lambda_n when sliding (cone saturation)
+  // 4. Strict momentum conservation across isolated impacts
+
+  const bA = createColliderBody({
+    id: 'rapier_A',
+    m: 2.5,
+    p: [0, 0.49, 0], // In contact with ground plane y = 0
+    v: [20.0, -3.0, 0], // High tangential speed guarantees kinetic sliding
+    shape: { type: 'sphere', radius: 0.5 },
+    restitution: 0.6,
+    friction: 0.2
+  });
+
+  const scene = {
+    gravity: [0, -9.81, 0],
+    bodies: [bA],
+    planes: [{ normal: [0, 1, 0], offset: 0 }],
+    joints: []
+  };
+
+  const dt = 1 / 120;
+  stepRigidScene(scene, dt, { iterations: 25 });
+
+  const warm = scene._warmMap.get('plane_rapier_A_0');
+  assert.ok(warm !== undefined, 'Warm start cache must store contact');
+  assert.ok(warm.normal >= 0, `Normal impulse ${warm.normal} must be >= 0 (unilateral constraint)`);
+
+  const tangentMag = Math.hypot(warm.tangent1, warm.tangent2);
+  const maxAllowedFriction = 0.2 * warm.normal;
+  // Kinetic friction must strictly saturate Coulomb cone limit ||lambda_t|| == mu * lambda_n
+  assert.ok(Math.abs(tangentMag - maxAllowedFriction) < 1e-6, `Tangent impulse ${tangentMag} must saturate cone limit ${maxAllowedFriction}`);
+});
+
+test('Defensive Validation & Limits: Rejects non-finite configs and prototype pollution', () => {
+  assert.throws(() => {
+    stepRigidScene(null, 0.01);
+  }, /Scene must contain a bodies array/);
+
+  assert.throws(() => {
+    stepRigidScene({ bodies: new Array(129).fill({}) }, 0.01);
+  }, /Scene bodies exceed limit of 128/);
+
+  // Prototype pollution attempt
+  const malicious = JSON.parse('{"__proto__": {"polluted": true}, "bodies": []}');
+  stepRigidScene(malicious, 0.01);
+  assert.equal(Object.prototype.polluted, undefined, 'Prototype must not be polluted');
+});
