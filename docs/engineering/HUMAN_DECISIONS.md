@@ -85,5 +85,20 @@ Durable governance amendment strengthening orchestration, review gates, continui
    - Complete all 28 original core milestones (Phases 0–4) before starting the 6 deferred cross-platform release milestones (Phase 5, `HD-2026-12-24-01`).
    - Preserve all 4 products, free open-source commitments, zero-cost infrastructure, and builder/auditor independence.
 
+## HD-2026-12-24-04 — Codex Review Quota Exhaustion Escalation (Round 26 / PR #27) (Escalation, 2026-12-24)
+- **Context & Scope:** During Round 26 feature verification for milestone `foundry-7` on PR #27 (`zephyr/round-026-foundry-challenge`), all technical deliverables and test suites were completed with 100% pass rates (62/62 gate regression tests, 27/27 sensor-node tests, 13/13 mutants killed, all product suites passing).
+- **Remediation Status:** All prior Codex review findings across Cycles 1–5 were fully resolved and verified with falsification tests:
+  1. Enclosed button actuation under solid lid -> Modeled physical aperture cutout with `hasSolidFaceAt` mesh verification.
+  2. Bridge span subdivision bypass -> Regional connected-component clustering via Disjoint-Set union-find.
+  3. Declarative metadata alone -> Through-aperture mesh generation in `EnclosureMesh.build`.
+  4. Undersized aperture forms -> Normalized dimension extraction and 4.0 mm finger access minimum enforcement.
+  5. Multi-format CAD parity -> Synchronized matching rectilinear square cutouts in OpenSCAD and CadQuery.
+  6. Out-of-envelope boundary -> Clamped aperture partitions to `[0, w]` and `[0, l]` with lid mesh boundary guards.
+  7. Gate wrapper pagination, check preservation, and PR identity -> Implemented `--paginate --slurp`, preserved non-skipped checks, and passed `prNumber`.
+- **Quota Exhaustion:** On commit `31dc63d098ebb79ccdd4c5028ef240785c0e0c58`, `chatgpt-codex-connector[bot]` posted: `You have reached your Codex usage limits for code reviews.` with status `failed`.
+- **Fail-Closed Gate Enforcement:** In strict accordance with `HD-2026-12-24-03` and `scripts/verify-review-gate.cjs`, the automated review gate strictly failed closed (`Result: BLOCKED (not authorized)`). The removed 3-hour preview fallback is not invoked.
+- **Operating Disposition:** PR #27 remains on isolated preview branch `zephyr/round-026-foundry-challenge` with 100% green exact-head CI. Work will be merged to `main` only after fresh authenticated clean review completes upon quota reset or owner attestation.
+
+
 
 
