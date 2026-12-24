@@ -242,7 +242,15 @@
       "completedAt": "2026-12-24T05:32:54Z"
     }
   ],
-  "activePRs": [],
+  "activePRs": [
+    {
+      "round": 17,
+      "taskId": "motionscope-4",
+      "product": "motionscope",
+      "branch": "zephyr/round-017-motionscope-metrics",
+      "status": "IN_REVIEW"
+    }
+  ],
   "pendingExternalAudits": [],
   "defects": [
     {
@@ -437,6 +445,14 @@
       "remediationHeadSha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
       "remediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
       "remediationBranch": "zephyr/round-016-reality-contacts"
+    },
+    {
+      "id": "motionscope-cadence-harmonic-clustering-vrr-false-positive",
+      "severity": "P1",
+      "round": 17,
+      "prNumber": 17,
+      "status": "REMEDIATED_AWAITING_REVIEW",
+      "remediationBranch": "zephyr/round-017-motionscope-metrics"
     }
   ],
   "rotation": {

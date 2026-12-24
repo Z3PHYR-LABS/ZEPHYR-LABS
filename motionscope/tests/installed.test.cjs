@@ -270,6 +270,24 @@ async function main() {
     const parsedExport = JSON.parse(exportedJson);
     assert.equal(parsedExport.frames.length, storedReport.frames.length);
 
+    // Verify CSV export download works
+    const [csvDownload] = await Promise.all([
+      reportPage.waitForEvent('download'),
+      reportPage.click('#exportCsv')
+    ]);
+    assert.equal(csvDownload.suggestedFilename(), 'motionscope-frames.csv');
+    const exportedCsv = await fsp.readFile(await csvDownload.path(), 'utf8');
+    assert(exportedCsv.includes('frame_index,timestamp_ms,interval_dt_ms'));
+
+    // Verify NDJSON export download works
+    const [ndjsonDownload] = await Promise.all([
+      reportPage.waitForEvent('download'),
+      reportPage.click('#exportNdjson')
+    ]);
+    assert.equal(ndjsonDownload.suggestedFilename(), 'motionscope-report.ndjson');
+    const exportedNdjson = await fsp.readFile(await ndjsonDownload.path(), 'utf8');
+    assert(exportedNdjson.includes('"type":"metadata"'));
+
     // Verify 1440x900 and 1280x720 screenshots and no horizontal clipping
     for (const vp of [{ width: 1440, height: 900 }, { width: 1280, height: 720 }]) {
       await reportPage.setViewportSize(vp);

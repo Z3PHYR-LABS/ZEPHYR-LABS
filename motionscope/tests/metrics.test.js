@@ -1,8 +1,338 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {percentile,summarize,validateReport} from '../extension/metrics.js';
-const sample=(frames=[],events=[],support={})=>({schemaVersion:1,durationMs:10000,frames:frames.map((dt,i)=>({time:i*100,dt})),events,animations:[],support});
-test('percentile interpolation',()=>{assert.equal(percentile([40,10,20,30],.5),25);assert.equal(percentile([],0.5),null)});
-test('average rate and configurable slow intervals',()=>{const r=sample([10,20,30,40]);const m=summarize(r,25);assert.equal(m.fps,40);assert.equal(m.slow,2);assert.equal(m.slowPercent,50);assert.equal(m.p95,38.5);assert.equal(summarize(r,40).slow,0)});
-test('empty capture is not a zero FPS reading',()=>{const m=summarize(sample());assert.equal(m.fps,null);assert.equal(m.cls,null);assert.equal(m.slowPercent,null)});
-test('CLS windows and recent input exclusion',()=>{const r=sample([], [{kind:'layout-shift',time:100,value:.1},{kind:'layout-shift',time:500,value:.2},{kind:'layout-shift',time:600,value:.9,hadRecentInput:true},{kind:'layout-shift',time:2000,value:.25}],{'layout-shift':true});assert.ok(Math.abs(summarize(r).cls-.3)<1e-9)});
-test('CLS five second session maximum',()=>{const r=sample([],Array.from({length:8},(_,i)=>({kind:'layout-shift',time:i*900,value:.1})),{'layout-shift':true});assert.ok(Math.abs(summarize(r).cls-.6)<1e-9)});
-test('invalid schema or measurement rejected',()=>{assert.throws(()=>validateReport({}));assert.throws(()=>validateReport(sample([NaN])));assert.throws(()=>validateReport(sample([-1])))});
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  percentile,
+  percentiles,
+  detectCadence,
+  segmentVisibleIntervals,
+  correlateLongTasks,
+  exportFramesCSV,
+  exportSummaryCSV,
+  exportNDJSON,
+  parseNDJSON,
+  summarize,
+  validateReport,
+  format,
+  SUPPORTED_CADENCES
+} from '../extension/metrics.js';
+
+const sample = (frames = [], events = [], support = {}, extra = {}) => ({
+  schemaVersion: 1,
+  durationMs: extra.durationMs || 10000,
+  page: extra.page || 'https://example.com/app',
+  recordedAt: '2026-12-24T00:00:00.000Z',
+  viewport: { width: 1440, height: 900, dpr: 2 },
+  frames: frames.map((dt, i) => ({ time: i * 100, dt })),
+  events,
+  animations: extra.animations || [],
+  support,
+  ...extra
+});
+
+// Original suite regression tests
+test('percentile interpolation', () => {
+  assert.equal(percentile([40, 10, 20, 30], 0.5), 25);
+  assert.equal(percentile([], 0.5), null);
+});
+
+test('average rate and configurable slow intervals', () => {
+  const r = sample([10, 20, 30, 40]);
+  const m = summarize(r, 25);
+  assert.equal(m.fps, 40);
+  assert.equal(m.slow, 2);
+  assert.equal(m.slowPercent, 50);
+  assert.equal(m.p95, 38.5);
+  assert.equal(summarize(r, 40).slow, 0);
+});
+
+test('empty capture is not a zero FPS reading', () => {
+  const m = summarize(sample());
+  assert.equal(m.fps, null);
+  assert.equal(m.cls, null);
+  assert.equal(m.slowPercent, null);
+});
+
+test('CLS windows and recent input exclusion', () => {
+  const r = sample([], [
+    { kind: 'layout-shift', time: 100, value: 0.1 },
+    { kind: 'layout-shift', time: 500, value: 0.2 },
+    { kind: 'layout-shift', time: 600, value: 0.9, hadRecentInput: true },
+    { kind: 'layout-shift', time: 2000, value: 0.25 }
+  ], { 'layout-shift': true });
+  assert.ok(Math.abs(summarize(r).cls - 0.3) < 1e-9);
+});
+
+test('CLS five second session maximum', () => {
+  const r = sample([], Array.from({ length: 8 }, (_, i) => ({
+    kind: 'layout-shift',
+    time: i * 900,
+    value: 0.1
+  })), { 'layout-shift': true });
+  assert.ok(Math.abs(summarize(r).cls - 0.6) < 1e-9);
+});
+
+test('invalid schema or measurement rejected', () => {
+  assert.throws(() => validateReport({}));
+  assert.throws(() => validateReport(sample([NaN])));
+  assert.throws(() => validateReport(sample([-1])));
+});
+
+// Falsification & Advanced Metric Tests
+
+test('Falsification: hidden tab interval must not depress visible rAF rate or inflate slow frames', () => {
+  // 60 frames at 16.67ms (visible span 1: ~1000ms), followed by 8-second hidden gap,
+  // then 60 frames at 16.67ms (visible span 2: ~1000ms).
+  const visibleFrames1 = Array.from({ length: 60 }, (_, i) => ({
+    time: Math.round(i * 16.6667),
+    dt: 16.67
+  }));
+  const hiddenGapTime = 1000;
+  const resumeTime = 9000;
+  const visibleFrames2 = Array.from({ length: 60 }, (_, i) => ({
+    time: Math.round(resumeTime + i * 16.6667),
+    dt: 16.67
+  }));
+  const events = [
+    { kind: 'visibility', time: hiddenGapTime, state: 'hidden' },
+    { kind: 'visibility', time: resumeTime, state: 'visible' }
+  ];
+  const r = {
+    schemaVersion: 1,
+    durationMs: 10000,
+    page: 'https://example.com/test',
+    recordedAt: '2026-12-24T00:00:00.000Z',
+    viewport: { width: 1440, height: 900, dpr: 1 },
+    frames: [...visibleFrames1, ...visibleFrames2],
+    events,
+    animations: [],
+    support: { 'layout-shift': true, longtask: true }
+  };
+
+  const segments = segmentVisibleIntervals(r);
+  assert.equal(segments.hiddenGaps.length, 1, 'Must identify exactly 1 hidden gap');
+  assert.ok(segments.hiddenGaps[0].durationMs >= 7900, 'Hidden gap duration should be ~8000ms');
+  assert.equal(segments.visibleSegments.length, 2, 'Must isolate two contiguous visible segments');
+
+  const m = summarize(r, 25);
+  // Total visible active duration is ~2000 ms, across 120 frames.
+  // Visible rAF rate should be ~60 Hz (58 - 62), NOT 120 / 10000 = 12 Hz!
+  assert.ok(m.fps >= 58 && m.fps <= 62, `Visible rAF rate was ${m.fps}, expected ~60 Hz`);
+  assert.equal(m.slow, 0, 'No frames took > 25ms');
+  assert.equal(m.hiddenGapsCount, 1, 'Must report hidden gaps count');
+  assert.ok(m.hiddenDurationMs >= 7900, 'Must record hidden duration');
+});
+
+test('Falsification: 60/90/120/144 Hz display cadence detection and multi-vsync dropped frame quantification', () => {
+  // Test 144 Hz fixture (~6.94 ms per vsync)
+  const f144 = Array.from({ length: 144 }, () => 6.94);
+  f144[30] = 14.2; // 1 dropped vsync (2 vsync intervals: ~13.89ms)
+  f144[70] = 21.0; // 2 dropped vsyncs (3 vsync intervals: ~20.83ms)
+  const r144 = sample(f144);
+  const cad144 = detectCadence(r144.frames);
+  assert.equal(cad144.cadenceHz, 144, 'Should detect 144 Hz cadence');
+  assert.ok(Math.abs(cad144.nominalIntervalMs - 6.944) < 0.05);
+
+  const m144 = summarize(r144, 25);
+  assert.equal(m144.detectedCadenceHz, 144);
+  // Note: f144[30] is 14.2ms. Under legacy fixed 25ms threshold, it would NOT be marked slow!
+  // But under 144 Hz cadence, 14.2ms is a dropped vsync!
+  assert.ok(m144.droppedFrames >= 3, `Expected at least 3 dropped frames at 144Hz, got ${m144.droppedFrames}`);
+
+  // Test 120 Hz fixture (~8.33 ms per vsync)
+  const f120 = Array.from({ length: 120 }, () => 8.33);
+  f120[50] = 17.0; // 1 dropped vsync (2 vsyncs = 16.67ms)
+  const cad120 = detectCadence(f120);
+  assert.equal(cad120.cadenceHz, 120, 'Should detect 120 Hz cadence');
+
+  // Test 90 Hz fixture (~11.11 ms per vsync)
+  const f90 = Array.from({ length: 90 }, () => 11.11);
+  const cad90 = detectCadence(f90);
+  assert.equal(cad90.cadenceHz, 90, 'Should detect 90 Hz cadence');
+
+  // Test 60 Hz fixture (~16.67 ms per vsync)
+  const f60 = Array.from({ length: 60 }, () => 16.67);
+  f60[20] = 33.4; // 1 dropped vsync
+  const cad60 = detectCadence(f60);
+  assert.equal(cad60.cadenceHz, 60, 'Should detect 60 Hz cadence');
+  const m60 = summarize(sample(f60), 25);
+  assert.equal(m60.detectedCadenceHz, 60);
+  assert.equal(m60.droppedFrames, 1);
+});
+
+test('Falsification: Variable Refresh Rate (VRR) / ProMotion detection and diagnostic caveat', () => {
+  // VRR profile: intervals vary continuously between 8.3ms and 16.6ms without discrete vsync locking
+  const vrrFrames = [];
+  for (let i = 0; i < 120; i++) {
+    vrrFrames.push(8.33 + (i % 9) * 0.95);
+  }
+  const r = sample(vrrFrames);
+  const cad = detectCadence(r.frames);
+  assert.equal(cad.isLikelyVRR, true, 'Should detect VRR characteristics');
+  assert.ok(cad.vrrCaveat.includes('Variable Refresh Rate'), 'Must include VRR caveat text');
+
+  const m = summarize(r, 25);
+  assert.equal(m.isLikelyVRR, true);
+  assert.ok(m.vrrCaveat.length > 10);
+});
+
+test('Falsification: LoAF & Longtask correlation with strict non-causality attribution', () => {
+  // Frame at time=2080 with dt=80ms (interval [2000, 2080])
+  // Overlapping longtask: time=2010, duration=60ms (interval [2010, 2070])
+  // Overlapping LoAF: time=2010, duration=60ms
+  const frames = [
+    { time: 1000, dt: 16.67 },
+    { time: 2080, dt: 80.0 }, // slow frame
+    { time: 2097, dt: 16.67 }
+  ];
+  const events = [
+    { kind: 'longtask', time: 2010, duration: 60 },
+    { kind: 'loaf', time: 2010, duration: 60, scripts: ['https://cdn.example.com/vendor.js:12:4'] }
+  ];
+  const correlations = correlateLongTasks(frames, events, { threshold: 25 });
+  assert.equal(correlations.length, 1, 'Must correlate exactly 1 slow frame');
+  assert.equal(correlations[0].frameIndex, 1);
+  assert.equal(correlations[0].correlatedEvents.length, 2);
+  assert.ok(correlations[0].disclaimer.includes('correlation not causality'), 'Must explicitly state correlation not causality');
+
+  const r = {
+    schemaVersion: 1,
+    durationMs: 3000,
+    page: 'https://example.com',
+    recordedAt: '2026-12-24T00:00:00Z',
+    viewport: { width: 1440, height: 900, dpr: 1 },
+    frames,
+    events,
+    animations: [],
+    support: { longtask: true, loaf: true }
+  };
+  const m = summarize(r, 25);
+  assert.equal(m.correlatedSlowFramesCount, 1);
+  assert.ok(m.causalityDisclaimer.includes('compositor'));
+});
+
+test('Falsification: RFC 4180 CSV export with formula injection sanitization', () => {
+  const r = sample([16.67, 33.33], [
+    { kind: 'event-timing', time: 50, name: '=CMD|"/C calc"!A0', duration: 40, inputDelay: 10 },
+    { kind: 'pointer', time: 80, target: '+@SUM(1+1)' }
+  ], {}, { page: 'https://example.com/app?q=test' });
+
+  const csv = exportFramesCSV(r);
+  assert.ok(csv.includes('frame_index,timestamp_ms,interval_dt_ms'), 'CSV header present');
+  assert.ok(csv.includes('0,0,16.67') || csv.includes('0,0,16.7'));
+
+  const summary = summarize(r, 25);
+  const maliciousPageName = '-MALICIOUS_PAGE_TITLE';
+  const summaryCsv = exportSummaryCSV(summary, { page: maliciousPageName });
+  // Verify formula injection protection: characters =, +, -, @ at the beginning of fields must be apostrophe-prefixed
+  assert.ok(summaryCsv.includes("'-MALICIOUS_PAGE_TITLE") || summaryCsv.includes("\"'-MALICIOUS_PAGE_TITLE\""), 'Page title with leading minus must be sanitized');
+});
+
+test('Falsification: lossless streaming NDJSON round-trip parsing', () => {
+  const original = sample([16.67, 8.33, 11.11, 24.5], [
+    { kind: 'longtask', time: 200, duration: 55 },
+    { kind: 'layout-shift', time: 300, value: 0.04, hadRecentInput: false }
+  ], { 'layout-shift': true, longtask: true });
+
+  const ndjson = exportNDJSON(original);
+  assert.ok(typeof ndjson === 'string');
+  const lines = ndjson.trim().split('\n');
+  assert.ok(lines.length >= 7, 'Metadata + 4 frames + 2 events');
+
+  const reconstructed = parseNDJSON(ndjson);
+  assert.equal(reconstructed.schemaVersion, original.schemaVersion);
+  assert.equal(reconstructed.frames.length, original.frames.length);
+  assert.equal(reconstructed.events.length, original.events.length);
+  assert.deepEqual(reconstructed.viewport, original.viewport);
+  for (let i = 0; i < original.frames.length; i++) {
+    assert.equal(reconstructed.frames[i].dt, original.frames[i].dt);
+    assert.equal(reconstructed.frames[i].time, original.frames[i].time);
+  }
+});
+
+test('multi-percentile helper and robustness on edge cases', () => {
+  const data = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+  const ps = percentiles(data, [0.5, 0.75, 0.9, 0.95, 0.99]);
+  assert.equal(ps.p50, 55);
+  assert.equal(ps.p75, 77.5);
+  assert.equal(ps.p90, 91);
+  assert.equal(ps.p95, 95.5);
+  assert.equal(ps.p99, 99.1);
+
+  // Edge cases
+  assert.equal(percentile([5], 0.5), 5);
+  assert.equal(percentile([5], 0), 5);
+  assert.equal(percentile([5], 1), 5);
+  assert.equal(percentile([1, 2], -0.1), null);
+  assert.equal(percentile([1, 2], 1.1), null);
+  assert.equal(percentile([1, NaN, 2], 0.5), 1.5);
+});
+
+test('bounded execution without call stack overflow on large traces', () => {
+  // Test schema-bounded maximum frame collection
+  const largeFrames = new Array(18000).fill(16.67);
+  const r = sample(largeFrames);
+  const m = summarize(r, 25);
+  assert.equal(m.frames, 18000);
+  assert.equal(m.slow, 0);
+  assert.equal(m.max, 16.67);
+
+  // Direct percentile computation on arbitrarily large dataset without stack overflow
+  const hugeArray = new Array(80000).fill(16.67);
+  assert.equal(percentile(hugeArray, 0.95), 16.67);
+});
+
+test('supported cadences constant completeness', () => {
+  assert.ok(SUPPORTED_CADENCES.includes(60));
+  assert.ok(SUPPORTED_CADENCES.includes(90));
+  assert.ok(SUPPORTED_CADENCES.includes(120));
+  assert.ok(SUPPORTED_CADENCES.includes(144));
+  assert.ok(SUPPORTED_CADENCES.includes(240));
+});
+
+test('format utility edge cases', () => {
+  assert.equal(format(null), '—');
+  assert.equal(format(undefined), '—');
+  assert.equal(format(NaN), '—');
+  assert.equal(format(Infinity), '—');
+  assert.equal(format(12.3456, 2), '12.35');
+});
+
+test('Falsification: harmonic cluster cadence detection on 120Hz display with sustained dropped frames', () => {
+  // 49 intervals of 8.333 ms (1 vsync) and 51 intervals of 16.667 ms (2 vsyncs / 1 dropped vsync each).
+  // Total 100 intervals.
+  // The median interval is 16.667 ms (since 51 > 49).
+  // A naive median approach selects 60 Hz, yielding droppedFrames: 0 and misdiagnosing as VRR.
+  // Harmonic clustering must correctly identify 120 Hz, count 51 dropped frames, and not flag VRR.
+  const intervals = [
+    ...Array.from({ length: 49 }, () => 8.333),
+    ...Array.from({ length: 51 }, () => 16.667)
+  ];
+  let currTime = 0;
+  const frames = intervals.map(dt => {
+    currTime += dt;
+    return { time: Math.round(currTime * 1000) / 1000, dt };
+  });
+
+  const cad = detectCadence(frames);
+  assert.equal(cad.cadenceHz, 120, `Cadence should be 120 Hz, got ${cad.cadenceHz}`);
+  assert.equal(cad.isLikelyVRR, false, 'Discrete harmonics must not be classified as VRR');
+
+  const r = {
+    schemaVersion: 1,
+    durationMs: Math.round(currTime),
+    page: 'https://example.com/test',
+    recordedAt: '2026-12-24T00:00:00.000Z',
+    viewport: { width: 1440, height: 900, dpr: 2 },
+    frames,
+    events: [],
+    animations: [],
+    support: {}
+  };
+
+  const m = summarize(r, 25);
+  assert.equal(m.detectedCadenceHz, 120, `Summarize must detect 120 Hz, got ${m.detectedCadenceHz}`);
+  assert.equal(m.droppedFrames, 51, `Expected 51 dropped frames, got ${m.droppedFrames}`);
+  assert.equal(m.isLikelyVRR, false, 'Discrete harmonic pattern must not be flagged as VRR');
+  assert.equal(m.vrrCaveat, '', 'VRR caveat should be empty');
+});
+
