@@ -478,4 +478,26 @@ console.log('--- Reality 3D Rigid-Body Rotational Dynamics Falsification Suite -
   assert.throws(() => step({ bodies: [extremeBody] }, 0.1, { maxSubsteps: 256 }), /exceeding maximum limit/);
 }
 
-console.log('Passed all 20 Reality 3D rotational dynamics falsification checks cleanly.');
+// Check 21: Long-duration torque-free energy-boundedness regression and midpoint convergence rejection
+{
+  // 1. Long-duration 10,000-step torque-free energy conservation on asymmetric body
+  const body = createRigidBody({ principalMoments: [2, 3, 4], omega: [1, 2, 3] });
+  const E0 = computeRotationalEnergy(body); // E0 = 25.0
+
+  for (let s = 0; s < 10000; s++) {
+    step({ bodies: [body] }, 0.1);
+  }
+
+  const E1 = computeRotationalEnergy(body);
+  const relEnergyErr = Math.abs(E1 - E0) / E0;
+  assert(relEnergyErr < 0.00015, `Long-duration energy error ${relEnergyErr} exceeds 0.00015 threshold (E0=${E0}, E1=${E1})`);
+
+  // 2. Midpoint non-convergence rejection when timestep exceeds stability limit
+  const fastAsymmetricBody = createRigidBody({ principalMoments: [1, 2, 3], omega: [50, 50, 50] });
+  assert.throws(
+    () => stepVerlet(fastAsymmetricBody, 50.0),
+    /(failed to converge|Rotational instability)/
+  );
+}
+
+console.log('Passed all 21 Reality 3D rotational dynamics falsification checks cleanly.');

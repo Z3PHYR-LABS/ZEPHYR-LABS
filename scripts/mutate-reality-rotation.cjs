@@ -64,6 +64,11 @@ const mutations = [
     name: 'Bypass damping stiffness in substep stability calculation',
     find: 'if (lambdaDamp > maxRate) maxRate = lambdaDamp;',
     replace: 'if (false) maxRate = lambdaDamp;'
+  },
+  {
+    name: 'Truncate Lie-group midpoint solve convergence tolerance',
+    find: 'const MIDPOINT_TOLERANCE = 1e-12;',
+    replace: 'const MIDPOINT_TOLERANCE = 1e-2;'
   }
 ];
 

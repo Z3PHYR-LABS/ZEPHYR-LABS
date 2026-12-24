@@ -654,11 +654,25 @@
       throw new Error(`Rotational instability: angular velocity ${speed0.toFixed(2)} rad/s exceeds limit of ${MAX_ANGULAR_SPEED}.`);
     }
 
-    // 3 fixed-point iterations for time-symmetric Lie-group midpoint:
-    for (let it = 0; it < 3; it++) {
+    // Converge time-symmetric Lie-group midpoint iteration to residual tolerance:
+    const MIDPOINT_TOLERANCE = 1e-12;
+    const MAX_MIDPOINT_ITERATIONS = 30;
+    let converged = false;
+    for (let it = 0; it < MAX_MIDPOINT_ITERATIONS; it++) {
       const q_mid = Quaternion.normalize(Quaternion.multiply(Quaternion.exp(Vec3.scale(omega_half, 0.25 * dt)), body.q));
       const invI_mid = Inertia.transformTensor(body.invI_body, q_mid);
-      omega_half = Inertia.transformVector(invI_mid, L_half);
+      const next_omega = Inertia.transformVector(invI_mid, L_half);
+      const diff = Vec3.mag(Vec3.sub(next_omega, omega_half));
+      const scale = Math.max(Vec3.mag(next_omega), 1.0);
+      omega_half = next_omega;
+      if (diff / scale < MIDPOINT_TOLERANCE) {
+        converged = true;
+        break;
+      }
+    }
+
+    if (!converged) {
+      throw new Error(`Rotational midpoint solve failed to converge within ${MAX_MIDPOINT_ITERATIONS} iterations (dt=${dt}). Timestep may exceed stability limit.`);
     }
 
     // 3. Full orientation update using converged symmetric midpoint angular velocity:
