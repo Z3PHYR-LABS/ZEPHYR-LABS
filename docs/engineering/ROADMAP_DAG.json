@@ -6,8 +6,8 @@
       "track": "core-features",
       "phases": [0, 1, 2, 3, 4],
       "totalMilestones": 28,
-      "completedMilestones": 18,
-      "completionPercent": 64.3,
+      "completedMilestones": 20,
+      "completionPercent": 71.4,
       "note": "Tracked independently from deferred cross-platform release readiness; never reset or diluted by Phase 5 tasks."
     },
     "crossPlatformReleaseReadiness": {
@@ -351,7 +351,7 @@
         "Feature-detected LoAF, ScrollTimeline, DPR; no PII/network",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "foundry-6",

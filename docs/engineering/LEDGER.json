@@ -308,6 +308,23 @@
         "has_unresolved_findings": false
       },
       "completedAt": "2026-12-24T09:44:59Z"
+    },
+    {
+      "round": 21,
+      "taskId": "motionscope-5",
+      "prNumber": 21,
+      "headSha": "b74605ce98e82758c503ac630a5334437581f8e0",
+      "mergeCommit": "f008bc4",
+      "product": "motionscope",
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "reviewState": {
+        "commit_sha": "b74605ce98e82758c503ac630a5334437581f8e0",
+        "status": "completed",
+        "has_any_findings": false,
+        "has_unresolved_findings": false
+      },
+      "completedAt": "2026-12-24T10:45:12Z"
     }
   ],
   "activePRs": [],
@@ -515,25 +532,45 @@
       "remediationHeadSha": "fc3e4a7ee924ec296b1d17a582bc7871e38b3a19",
       "remediationMergeCommit": "5d4048a",
       "remediationBranch": "zephyr/round-017-motionscope-metrics"
+    },
+    {
+      "id": "motionscope-loaf-invoker-pii-leakage",
+      "severity": "P1",
+      "round": 21,
+      "prNumber": 21,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "b74605ce98e82758c503ac630a5334437581f8e0",
+      "remediationMergeCommit": "f008bc4",
+      "remediationBranch": "zephyr/round-021-motionscope-signals"
+    },
+    {
+      "id": "motionscope-view-timeline-progress-range-rejection",
+      "severity": "P1",
+      "round": 21,
+      "prNumber": 21,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "b74605ce98e82758c503ac630a5334437581f8e0",
+      "remediationMergeCommit": "f008bc4",
+      "remediationBranch": "zephyr/round-021-motionscope-signals"
     }
   ],
   "rotation": {
     "foundry": 5,
     "dimension": 5,
     "reality": 5,
-    "motionscope": 4
+    "motionscope": 5
   },
   "currentState": {
-    "lastCompletedRound": 20,
-    "nextRound": 21,
-    "nextEligibleCoreMilestone": "motionscope-5",
+    "lastCompletedRound": 21,
+    "nextRound": 22,
+    "nextEligibleCoreMilestone": "foundry-6",
     "deferredReleasePhaseStatus": "BLOCKED_UNTIL_CORE_28_COMPLETE"
   },
   "progressAccounting": {
     "originalFeatureRoadmap": {
       "totalMilestones": 28,
-      "completedMilestones": 19,
-      "completionPercent": 67.9
+      "completedMilestones": 20,
+      "completionPercent": 71.4
     },
     "crossPlatformReleaseReadiness": {
       "phase": 5,
