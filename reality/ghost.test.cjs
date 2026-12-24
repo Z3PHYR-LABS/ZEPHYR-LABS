@@ -785,4 +785,81 @@ test('RealityApp integration: mid-interval parameter edit clears pending interva
   assert(auditAt264.relativeDrift < 0.05, `Relative drift must not report false 300% drift, got ${auditAt264.relativeDrift * 100}%`);
 });
 
+test('RealityApp integration: HUD audit includes pending interval work mid-interval asserting correct values at step 252 without waiting for sampling boundary', () => {
+  const elements = new Map();
+  function getOrCreate(id, initialProps = {}) {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        value: initialProps.value || '',
+        textContent: '',
+        checked: true,
+        disabled: false,
+        classList: {
+          add() {},
+          remove() {},
+          toggle() {}
+        },
+        onclick: null,
+        onchange: null,
+        oninput: null
+      });
+    }
+    return elements.get(id);
+  }
+
+  const mockDoc = {
+    getElementById: id => getOrCreate(id)
+  };
+
+  const presetSelect = getOrCreate('preset', { value: 'pendulum' });
+  const bounceInput = getOrCreate('bounce', { value: '1.0' });
+  const dissEl = getOrCreate('we-diss');
+  const balEl = getOrCreate('we-bal');
+  const driftEl = getOrCreate('we-drift');
+  const stepBtn = getOrCreate('step');
+  const playBtn = getOrCreate('play');
+
+  getOrCreate('bval');
+  getOrCreate('gravity', { value: '9.8' });
+  getOrCreate('gval');
+  getOrCreate('attraction', { value: '0' });
+  getOrCreate('aval');
+  getOrCreate('sweep-param', { value: 'gravity' });
+  getOrCreate('sweep-min', { value: '0' });
+  getOrCreate('sweep-max', { value: '20' });
+  getOrCreate('sweep-samples', { value: '10' });
+
+  const app = RealityApp.initApp(mockDoc);
+  assert(app !== null, 'initApp must initialize');
+
+  // 1. Select Collision preset
+  presetSelect.value = 'collision';
+  presetSelect.onchange();
+
+  // 2. Set restitution to 0.5
+  bounceInput.value = '0.5';
+  bounceInput.oninput();
+
+  // 3. Invoke Step button 252 times (pausing execution at step 252 between sampling boundaries)
+  for (let i = 0; i < 252; i++) {
+    stepBtn.onclick();
+  }
+
+  // 4. Assert HUD readouts at step 252 reflect pending dissipated work (-11.25 J), correct balance (15.00 J), and 0.00% drift
+  assert.equal(dissEl.textContent, '-11.25 J', `Dissipated readout must include pending work (-11.25 J), got ${dissEl.textContent}`);
+  assert.equal(balEl.textContent, '15.00 J', `Balance readout must be 15.00 J, got ${balEl.textContent}`);
+  assert.equal(driftEl.textContent, '0.00%', `Drift readout must be 0.00%, got ${driftEl.textContent}`);
+
+  // 5. Advance 12 more steps through the step 264 sampling boundary
+  for (let i = 0; i < 12; i++) {
+    stepBtn.onclick();
+  }
+
+  // 6. Assert HUD readouts at step 264 do NOT double-count work: still -11.25 J dissipated, 15.00 J balance, 0.00% drift
+  assert.equal(dissEl.textContent, '-11.25 J', `Dissipated readout at sampling boundary must remain -11.25 J without double counting, got ${dissEl.textContent}`);
+  assert.equal(balEl.textContent, '15.00 J', `Balance readout at sampling boundary must remain 15.00 J, got ${balEl.textContent}`);
+  assert.equal(driftEl.textContent, '0.00%', `Drift readout at sampling boundary must remain 0.00%, got ${driftEl.textContent}`);
+});
+
 

@@ -93,6 +93,12 @@ const mutations = [
     name: 'Retain pending interval work upon tracker rebase in initApp',
     find: '() => { accumulatedStepWork = 0; }',
     replace: '() => { /* do not clear accumulatedStepWork */ }'
+  },
+  {
+    target: 'app',
+    name: 'Omit accumulatedStepWork in live HUD audit in draw()',
+    find: 'const audit = workEnergyTracker.audit(scene, accumulatedStepWork);',
+    replace: 'const audit = workEnergyTracker.audit(scene);'
   }
 ];
 

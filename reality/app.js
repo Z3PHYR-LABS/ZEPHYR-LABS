@@ -521,12 +521,12 @@
 
   // --- Canvas Rendering & HUD ---
   function draw() {
-    if (!ctx || !viewCanvas) return;
-    const w = viewCanvas.width || 600;
-    const h = viewCanvas.height || 400;
-    const k = w / 12;
+    if (ctx && viewCanvas) {
+      const w = viewCanvas.width || 600;
+      const h = viewCanvas.height || 400;
+      const k = w / 12;
 
-    ctx.clearRect(0, 0, w, h);
+      ctx.clearRect(0, 0, w, h);
 
     // Background grid
     ctx.strokeStyle = '#1d2f38';
@@ -591,6 +591,7 @@
       ctx.font = '12px monospace';
       ctx.fillText(b.id, x + 8, y - 10);
     }
+  }
 
     // Update Energy Metrics
     const E = C.energy(scene);
@@ -606,7 +607,7 @@
 
     // Work-Energy Invariant Readouts
     if (workEnergyTracker) {
-      const audit = workEnergyTracker.audit(scene);
+      const audit = workEnergyTracker.audit(scene, accumulatedStepWork);
       const dissEl = $('we-diss');
       const balEl = $('we-bal');
       const driftEl = $('we-drift');

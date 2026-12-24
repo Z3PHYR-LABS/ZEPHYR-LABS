@@ -569,18 +569,20 @@
       return recordPoint;
     }
 
-    function audit(currentScene) {
+    function audit(currentScene, pendingWork = 0) {
+      const extraWork = isFiniteNumber(pendingWork) ? pendingWork : 0;
+      const totalDissipated = accumulatedWork + extraWork;
       const currentEnergy = currentScene ? computeSceneEnergy(currentScene).total : (history.length ? history[history.length - 1].total : 0);
-      const balance = currentEnergy - accumulatedWork;
+      const balance = currentEnergy - totalDissipated;
       const denom = Math.abs(initialEnergy) > 1e-6 ? Math.abs(initialEnergy) : 1.0;
       const balanceError = Math.abs(balance - initialEnergy);
       const relativeDrift = balanceError / denom;
-      const isConservative = Math.abs(accumulatedWork) < 1e-9;
+      const isConservative = Math.abs(totalDissipated) < 1e-9;
 
       return {
         initialEnergy,
         currentEnergy,
-        totalWorkDissipated: accumulatedWork,
+        totalWorkDissipated: totalDissipated,
         balance,
         balanceError,
         relativeDrift,
