@@ -8,4 +8,7 @@ const tasks=read('docs/engineering/ROADMAP_DAG.json').tasks;
 assert(tasks.length>=24);const ids=new Set(tasks.map(t=>t.id));assert.equal(ids.size,tasks.length);
 const done=new Set();while(done.size<tasks.length){const n=done.size;for(const t of tasks)if(t.dependsOn.every(d=>ids.has(d)&&done.has(d)))done.add(t.id);assert(done.size>n,'DAG cycle or missing dependency')}
 for(const p of ['package-lock.json','motionscope/package-lock.json'])if(fs.existsSync(p)){for(const [name,v] of Object.entries(read(p).packages||{})){if(!name||v.dev)continue;assert(allowed.has(v.license),'Unverified runtime license: '+name);assert(v.integrity,'Missing integrity: '+name)}}
-console.log('Structural checks passed; bundled asset/transitive provenance and security require separate audit.');
+const {validateAccounting}=require('./verify-progress-accounting.cjs');
+const acct=validateAccounting({ledger:read('docs/engineering/LEDGER.json'),dag:read('docs/engineering/ROADMAP_DAG.json'),metrics:read('docs/engineering/METRICS.json'),checkGitHistory:true,requireFullHistory:false,repoDir:process.cwd()});
+assert(acct.ok,'Progress accounting check failed: '+acct.errors.join('; '));
+console.log('Structural checks passed (accounting gitHistoryVerification='+acct.gitHistoryVerification+'); bundled asset/transitive provenance and security require separate audit.');

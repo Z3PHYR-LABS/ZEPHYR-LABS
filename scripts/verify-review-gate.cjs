@@ -87,9 +87,50 @@ function hasBlockingVerdict(v) {
 function gate(x) {
   if (!x || typeof x !== 'object') return false;
 
-  // 1. Strict SHA and CI validation. Builder ledger fields are strictly ignored.
+  // 1. Strict SHA, live-head recheck, and mandatory exact-head CI validation. Builder ledger fields are strictly ignored.
   if (!/^[a-f0-9]{40}$/.test(x.headSha) || x.ciPassed !== true) {
     return false;
+  }
+
+  // Recheck live PR head SHA if supplied (prevents merging on a stale snapshot)
+  if (x.prHeadSha !== undefined && x.prHeadSha !== x.headSha) {
+    return false;
+  }
+  if (x.currentHeadSha !== undefined && x.currentHeadSha !== x.headSha) {
+    return false;
+  }
+
+  // Mandatory exact-head CI evidence verification (omitted, empty, incomplete, or mismatched CI evidence fails closed)
+  const ciSha = x.ciHeadSha ?? x.ciCommitSha;
+  if (ciSha !== x.headSha) {
+    return false;
+  }
+  if (x.ciHeadSha !== undefined && x.ciCommitSha !== undefined && x.ciHeadSha !== x.ciCommitSha) {
+    return false;
+  }
+  if (!Array.isArray(x.requiredCiChecks) || x.requiredCiChecks.length === 0) {
+    return false;
+  }
+  const requiredNames = new Set();
+  for (const reqName of x.requiredCiChecks) {
+    if (typeof reqName !== 'string' || !reqName.trim()) return false;
+    requiredNames.add(reqName.trim());
+  }
+  if (!Array.isArray(x.ciChecks) || x.ciChecks.length === 0) {
+    return false;
+  }
+  const passedCheckNames = new Set();
+  for (const chk of x.ciChecks) {
+    if (!chk || typeof chk !== 'object') return false;
+    if (typeof chk.name !== 'string' || !chk.name.trim()) return false;
+    const chkSha = chk.headSha ?? chk.head_sha ?? chk.commitSha ?? chk.commit_sha;
+    if (chkSha !== x.headSha) return false;
+    if (typeof chk.status !== 'string' || chk.status.toLowerCase() !== 'completed') return false;
+    if (typeof chk.conclusion !== 'string' || chk.conclusion.toLowerCase() !== 'success') return false;
+    passedCheckNames.add(chk.name.trim());
+  }
+  for (const reqName of requiredNames) {
+    if (!passedCheckNames.has(reqName)) return false;
   }
 
   const allComments = Array.isArray(x.comments) ? x.comments : [];
@@ -384,16 +425,9 @@ function gate(x) {
     return true;
   }
 
-  // Path C: 3-hour preview fallback (only when NO Codex review state exists on headSha)
-  return (
-    codexCodeReviewForHead === null &&
-    x.preview === true &&
-    x.allApplicableChecksPassed === true &&
-    x.noKnownBlockers === true &&
-    typeof x.reviewUnavailableHours === 'number' &&
-    x.reviewUnavailableHours >= 3 &&
-    (x.pendingExternalAudits || []).some(a => a && a.headSha === x.headSha && a.prNumber === x.prNumber && a.reason)
-  );
+  // Fail closed: no 3-hour preview fallback to main (HD-2026-12-24-03).
+  // Unreviewed implementations must remain on isolated preview branches until authenticated review completes.
+  return false;
 }
 
 gate.TRUSTED_BOT_LOGINS = TRUSTED_BOT_LOGINS;
