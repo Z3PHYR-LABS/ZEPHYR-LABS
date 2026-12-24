@@ -434,11 +434,12 @@ export function migrate(raw) {
 /**
  * Splits a full MotionScope report into partitioned chunks bounded by byte size for MV3 storage.
  */
-export function chunkReport(report, maxChunkBytes = 1048576) {
+export function chunkReport(report, maxChunkBytes = 500000) {
   validate(report);
-  const frameBatch = 2500;
-  const eventBatch = 500;
-  const animBatch = 200;
+  const targetBytes = typeof maxChunkBytes === 'number' && maxChunkBytes > 0 ? maxChunkBytes : 500000;
+  const frameBatch = Math.max(50, Math.min(2500, Math.floor(targetBytes / 40)));
+  const eventBatch = Math.max(10, Math.min(500, Math.floor(targetBytes / 100)));
+  const animBatch = Math.max(5, Math.min(200, Math.floor(targetBytes / 150)));
 
   const totalFrames = report.frames.length;
   const totalEvents = report.events.length;

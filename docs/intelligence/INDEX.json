@@ -146,6 +146,19 @@
         "https://www.cs.cmu.edu/~baraff/sigcourse/notesd1.pdf"
       ],
       "verifiedAt": "2026-12-24"
+    },
+    {
+      "id": "KB-0012",
+      "product": "motionscope",
+      "taskId": "motionscope-3",
+      "title": "MotionScope MV3 Chunked Storage Engine, Journaled Suspension Recovery, and Quota Bounds",
+      "path": "docs/intelligence/cards/KB-0012-motionscope-mv3-suspension-and-bounded-chunk-storage.md",
+      "sources": [
+        "https://developer.chrome.com/docs/extensions/develop/migrate/to-service-workers",
+        "https://developer.chrome.com/docs/extensions/reference/api/storage",
+        "https://www.sciencedirect.com/book/9781558601901/transaction-processing"
+      ],
+      "verifiedAt": "2026-12-24"
     }
   ],
   "status": "Active compound intelligence index"
