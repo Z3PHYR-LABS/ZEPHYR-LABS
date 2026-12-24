@@ -1144,24 +1144,24 @@ if __name__ == "__main__":
 
     // 1. ESP32 DevKit Classic 30-Pin Footprint (U1)
     const devkitPins = [
-      // Left side: Pin 1..15, x = -11.43, y = -17.78 + (pin - 1) * 2.54
-      { pin: 1, side: 'left', name: '3V3', gpio: null, fixedNet: 2, fixedNetName: '+3.3V', rect: true },
-      { pin: 2, side: 'left', name: 'EN', gpio: null },
-      { pin: 3, side: 'left', name: 'VP', gpio: 36 },
-      { pin: 4, side: 'left', name: 'VN', gpio: 39 },
-      { pin: 5, side: 'left', name: 'D34', gpio: 34 },
-      { pin: 6, side: 'left', name: 'D35', gpio: 35 },
-      { pin: 7, side: 'left', name: 'D32', gpio: 32 },
-      { pin: 8, side: 'left', name: 'D33', gpio: 33 },
-      { pin: 9, side: 'left', name: 'D25', gpio: 25 },
-      { pin: 10, side: 'left', name: 'D26', gpio: 26 },
-      { pin: 11, side: 'left', name: 'D27', gpio: 27 },
-      { pin: 12, side: 'left', name: 'D14', gpio: 14 },
-      { pin: 13, side: 'left', name: 'D12', gpio: 12 },
+      // Left side: Pin 1..15, x = -11.43, y = -17.78 + (pin - 1) * 2.54 (antenna/top to USB/bottom)
+      { pin: 1, side: 'left', name: 'EN', gpio: null, rect: true },
+      { pin: 2, side: 'left', name: 'VP', gpio: 36 },
+      { pin: 3, side: 'left', name: 'VN', gpio: 39 },
+      { pin: 4, side: 'left', name: 'D34', gpio: 34 },
+      { pin: 5, side: 'left', name: 'D35', gpio: 35 },
+      { pin: 6, side: 'left', name: 'D32', gpio: 32 },
+      { pin: 7, side: 'left', name: 'D33', gpio: 33 },
+      { pin: 8, side: 'left', name: 'D25', gpio: 25 },
+      { pin: 9, side: 'left', name: 'D26', gpio: 26 },
+      { pin: 10, side: 'left', name: 'D27', gpio: 27 },
+      { pin: 11, side: 'left', name: 'D14', gpio: 14 },
+      { pin: 12, side: 'left', name: 'D12', gpio: 12 },
+      { pin: 13, side: 'left', name: 'D13', gpio: 13 },
       { pin: 14, side: 'left', name: 'GND', gpio: null, fixedNet: 1, fixedNetName: 'GND' },
-      { pin: 15, side: 'left', name: 'D13', gpio: 13 },
+      { pin: 15, side: 'left', name: 'VIN', gpio: null },
 
-      // Right side: Pin 16..30, x = +11.43, y = -17.78 + (pin - 16) * 2.54
+      // Right side: Pin 16..30, x = +11.43, y = -17.78 + (pin - 16) * 2.54 (antenna/top to USB/bottom)
       { pin: 16, side: 'right', name: 'D23', gpio: 23 },
       { pin: 17, side: 'right', name: 'D22', gpio: 22 }, // SCL
       { pin: 18, side: 'right', name: 'TX0', gpio: 1 },
@@ -1170,13 +1170,13 @@ if __name__ == "__main__":
       { pin: 21, side: 'right', name: 'D19', gpio: 19 },
       { pin: 22, side: 'right', name: 'D18', gpio: 18 },
       { pin: 23, side: 'right', name: 'D5', gpio: 5 },
-      { pin: 24, side: 'right', name: 'D17', gpio: 17 },
-      { pin: 25, side: 'right', name: 'D16', gpio: 16 },
+      { pin: 24, side: 'right', name: 'D17', gpio: 17 }, // TX2
+      { pin: 25, side: 'right', name: 'D16', gpio: 16 }, // RX2
       { pin: 26, side: 'right', name: 'D4', gpio: 4 },
       { pin: 27, side: 'right', name: 'D2', gpio: 2 },
       { pin: 28, side: 'right', name: 'D15', gpio: 15 },
-      { pin: 29, side: 'right', name: 'D0', gpio: 0 },
-      { pin: 30, side: 'right', name: 'GND', gpio: null, fixedNet: 1, fixedNetName: 'GND' }
+      { pin: 29, side: 'right', name: 'GND', gpio: null, fixedNet: 1, fixedNetName: 'GND' },
+      { pin: 30, side: 'right', name: '3V3', gpio: null, fixedNet: 2, fixedNetName: '+3.3V' }
     ];
 
     const mcuPads = [];

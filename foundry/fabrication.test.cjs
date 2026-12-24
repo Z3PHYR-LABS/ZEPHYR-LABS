@@ -511,7 +511,7 @@ test('KiCad PCB: Computes absolute pad coordinates and rejects copper overlaps a
 
   assert(minClearance >= 0.5, `Minimum copper clearance between different nets must be >= 0.5mm (actual: ${minClearance.toFixed(3)}mm)`);
 
-  // Explicit regression: verify R1 pad 1 (GPIO18_LED1) does not overlap U1 pad 1 (+3.3V)
+  // Explicit regression: verify R1 pad 1 (GPIO18_LED1) does not overlap U1 pad 1 (EN)
   const r1Pad1 = pads.find(p => p.fp.includes('Resistor') && p.pad === '1');
   const u1Pad1 = pads.find(p => p.fp.includes('ESP32') && p.pad === '1');
   assert(r1Pad1, 'R1 pad 1 must be present');
@@ -788,4 +788,128 @@ test('KiCad PCB: 7-button project rejects layout on standard board and passes cl
   }
   assert(minClearance >= 0.5, `Expanded board must maintain >= 0.5mm clearance (actual: ${minClearance.toFixed(3)}mm)`);
 });
+
+test('KiCad PCB: Matches exact 30-pin DOIT ESP32 DevKit V1 physical header positions, power pins, and GPIO nets', () => {
+  const project = FoundryCore.defaults();
+  const kicad = FoundryFabrication.exportKiCad(project);
+
+  // Extract U1 footprint block
+  const u1Match = kicad.match(/\(footprint\s+"Zephyr:ESP32-DevKit-Classic"[^]*?\n\s{2}\)/);
+  assert(u1Match, 'U1 footprint must be present in exported KiCad PCB');
+  const u1Block = u1Match[0];
+
+  // Parse all 30 pads from U1
+  const padLines = u1Block.split('\n').filter(l => l.includes('(pad '));
+  assert.equal(padLines.length, 30, 'U1 footprint must contain exactly 30 through-hole pads');
+
+  const u1Pads = new Map();
+  for (const line of padLines) {
+    const m = line.match(/\(pad\s+"(\d+)"\s+(thru_hole)\s+(rect|circle)\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)\s+\(drill\s+([-\d.]+)\)[^)]*\)(?:\s+\(net\s+(\d+)\s+"([^"]*)")?/);
+    assert(m, `Pad line must match KiCad S-expression syntax: ${line}`);
+    const pin = parseInt(m[1], 10);
+    const shape = m[3];
+    const x = parseFloat(m[4]);
+    const y = parseFloat(m[5]);
+    const sizeX = parseFloat(m[6]);
+    const sizeY = parseFloat(m[7]);
+    const drill = parseFloat(m[8]);
+    const netId = m[9] ? parseInt(m[9], 10) : 0;
+    const netName = m[10] || '';
+    u1Pads.set(pin, { pin, shape, x, y, sizeX, sizeY, drill, netId, netName });
+  }
+
+  // Exact reference layout for 30-pin DOIT ESP32 DevKit V1:
+  // Left header (pins 1..15, top to bottom: antenna to USB)
+  // Right header (pins 16..30, top to bottom: antenna to USB)
+  const referencePins = [
+    // Pin 1..15 (Left, X = -11.43)
+    { pin: 1, side: 'left', name: 'EN', expNet: '', shape: 'rect' },
+    { pin: 2, side: 'left', name: 'VP', expNet: '', shape: 'circle' },
+    { pin: 3, side: 'left', name: 'VN', expNet: '', shape: 'circle' },
+    { pin: 4, side: 'left', name: 'D34', expNet: '', shape: 'circle' },
+    { pin: 5, side: 'left', name: 'D35', expNet: '', shape: 'circle' },
+    { pin: 6, side: 'left', name: 'D32', expNet: '', shape: 'circle' },
+    { pin: 7, side: 'left', name: 'D33', expNet: '', shape: 'circle' },
+    { pin: 8, side: 'left', name: 'D25', expNet: '', shape: 'circle' },
+    { pin: 9, side: 'left', name: 'D26', expNet: '', shape: 'circle' },
+    { pin: 10, side: 'left', name: 'D27', expNet: '', shape: 'circle' },
+    { pin: 11, side: 'left', name: 'D14', expNet: '', shape: 'circle' },
+    { pin: 12, side: 'left', name: 'D12', expNet: '', shape: 'circle' },
+    { pin: 13, side: 'left', name: 'D13', expNet: '', shape: 'circle' },
+    { pin: 14, side: 'left', name: 'GND', expNet: 'GND', shape: 'circle' },
+    { pin: 15, side: 'left', name: 'VIN', expNet: '', shape: 'circle' },
+
+    // Pin 16..30 (Right, X = +11.43)
+    { pin: 16, side: 'right', name: 'D23', expNet: '', shape: 'circle' },
+    { pin: 17, side: 'right', name: 'D22', expNet: 'GPIO22_SCL', shape: 'circle' },
+    { pin: 18, side: 'right', name: 'TX0', expNet: '', shape: 'circle' },
+    { pin: 19, side: 'right', name: 'RX0', expNet: '', shape: 'circle' },
+    { pin: 20, side: 'right', name: 'D21', expNet: 'GPIO21_SDA', shape: 'circle' },
+    { pin: 21, side: 'right', name: 'D19', expNet: 'GPIO19_BUTTON1', shape: 'circle' },
+    { pin: 22, side: 'right', name: 'D18', expNet: 'GPIO18_LED1', shape: 'circle' },
+    { pin: 23, side: 'right', name: 'D5', expNet: '', shape: 'circle' },
+    { pin: 24, side: 'right', name: 'D17', expNet: '', shape: 'circle' },
+    { pin: 25, side: 'right', name: 'D16', expNet: '', shape: 'circle' },
+    { pin: 26, side: 'right', name: 'D4', expNet: '', shape: 'circle' },
+    { pin: 27, side: 'right', name: 'D2', expNet: '', shape: 'circle' },
+    { pin: 28, side: 'right', name: 'D15', expNet: '', shape: 'circle' },
+    { pin: 29, side: 'right', name: 'GND', expNet: 'GND', shape: 'circle' },
+    { pin: 30, side: 'right', name: '3V3', expNet: '+3.3V', shape: 'circle' }
+  ];
+
+  for (const ref of referencePins) {
+    const pad = u1Pads.get(ref.pin);
+    assert(pad, `Pad ${ref.pin} (${ref.name}) must exist on U1`);
+
+    const expectedX = ref.side === 'left' ? -11.43 : 11.43;
+    const idxInCol = ref.pin <= 15 ? ref.pin - 1 : ref.pin - 16;
+    const expectedY = -17.78 + idxInCol * 2.54;
+
+    assert(Math.abs(pad.x - expectedX) < 1e-3, `Pad ${ref.pin} X coordinate must be ${expectedX} (actual: ${pad.x})`);
+    assert(Math.abs(pad.y - expectedY) < 1e-3, `Pad ${ref.pin} Y coordinate must be ${expectedY.toFixed(2)} (actual: ${pad.y})`);
+    assert.equal(pad.shape, ref.shape, `Pad ${ref.pin} shape must be ${ref.shape}`);
+    assert.equal(pad.drill, 1.0, `Pad ${ref.pin} drill must be 1.0mm`);
+    assert.equal(pad.sizeX, 1.7, `Pad ${ref.pin} sizeX must be 1.7mm`);
+    assert.equal(pad.sizeY, 1.7, `Pad ${ref.pin} sizeY must be 1.7mm`);
+
+    if (ref.expNet) {
+      assert.equal(pad.netName, ref.expNet, `Pad ${ref.pin} (${ref.name}) must connect to net "${ref.expNet}" (actual: "${pad.netName}")`);
+    } else {
+      assert.equal(pad.netName, '', `Pad ${ref.pin} (${ref.name}) must be unconnected (actual net: "${pad.netName}")`);
+    }
+  }
+
+  // Explicit falsification invariants against previous hybrid pinout bugs:
+  // 1. Pin 1 must be EN (not 3V3, not +3.3V)
+  const pin1 = u1Pads.get(1);
+  assert.equal(pin1.netName, '', 'Pin 1 (EN) must NOT be connected to +3.3V or any power rail');
+  assert.equal(pin1.shape, 'rect', 'Pin 1 must have rectangular shape as pin-1 orientation marker');
+
+  // 2. Pin 14 must be GND
+  const pin14 = u1Pads.get(14);
+  assert.equal(pin14.netName, 'GND', 'Pin 14 must be GND');
+
+  // 3. Pin 15 must be VIN (unconnected in default 3.3V project, NOT D13)
+  const pin15 = u1Pads.get(15);
+  assert.equal(pin15.netName, '', 'Pin 15 must be VIN (not D13)');
+
+  // 4. Pin 29 must be GND (not D0)
+  const pin29 = u1Pads.get(29);
+  assert.equal(pin29.netName, 'GND', 'Pin 29 must be GND');
+
+  // 5. Pin 30 must be +3.3V (not GND)
+  const pin30 = u1Pads.get(30);
+  assert.equal(pin30.netName, '+3.3V', 'Pin 30 must be +3.3V (not GND)');
+
+  // 6. Test project with LED on GPIO 27: connects to Pin 10 (D27), never Pin 11
+  const pWithD27 = FoundryCore.defaults();
+  pWithD27.parts = [{ id: 'led_d27', type: 'led', pin: 27, resistance: 330 }];
+  const kicadD27 = FoundryFabrication.exportKiCad(pWithD27);
+  const u1D27Match = kicadD27.match(/\(footprint\s+"Zephyr:ESP32-DevKit-Classic"[^]*?\n\s{2}\)/);
+  const pad10Line = u1D27Match[0].split('\n').find(l => l.includes('(pad "10" '));
+  const pad11Line = u1D27Match[0].split('\n').find(l => l.includes('(pad "11" '));
+  assert(pad10Line && pad10Line.includes('GPIO27_LED_D27'), 'GPIO27 part must connect to Pin 10');
+  assert(pad11Line && !pad11Line.includes('GPIO27'), 'Pin 11 (D14) must NOT connect to GPIO27');
+});
+
 
