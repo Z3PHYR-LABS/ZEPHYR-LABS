@@ -244,6 +244,8 @@ async function saveReport(rawReport, options = {}) {
 
   const sessionId = options.sessionId || generateSessionId();
 
+  await recoverInterruptedSession(engine);
+
   await engine.set({
     [JOURNAL_KEY]: {
       status: 'writing',

@@ -272,7 +272,9 @@ export async function saveReport(rawReport, options = {}) {
 
   const sessionId = options.sessionId || generateSessionId();
 
-  // 3. Write-Ahead Journaling: record pending write in storage
+  // 3. Write-Ahead Journaling: recover any pending interrupted session before acquiring journal
+  await recoverInterruptedSession(engine);
+
   await engine.set({
     [JOURNAL_KEY]: {
       status: 'writing',

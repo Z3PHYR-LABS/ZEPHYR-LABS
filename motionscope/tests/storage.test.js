@@ -316,3 +316,29 @@ test('Write-ahead journal invariant: journal must be in writing status during ch
   assert.equal(verifiedWritingDuringChunkSet, true, 'Journal must be set to status: writing before chunk write');
 });
 
+test('falsification: interrupted write followed by new saveReport must recover and clean up previous journal', async () => {
+  const storage = createMemoryStorage();
+  const report1 = createSyntheticReport(300, 10);
+  const report2 = createSyntheticReport(300, 10);
+
+  // Simulate an interrupted save: chunks were written, journal says 'writing', but manifest was not committed
+  const interruptedSessionId = 'interrupted_sess';
+  await storage.set({
+    [JOURNAL_KEY]: {
+      status: 'writing',
+      sessionId: interruptedSessionId,
+      totalChunks: 2
+    },
+    [`${CHUNK_PREFIX}${interruptedSessionId}:0`]: { chunkIndex: 0, frames: [] },
+    [`${CHUNK_PREFIX}${interruptedSessionId}:1`]: { chunkIndex: 1, frames: [] }
+  });
+
+  // Now, user performs a new saveReport
+  await saveReport(report2, { engine: storage, sessionId: 'next_sess' });
+
+  // Verify that the orphaned chunks from interrupted_sess were purged, not abandoned
+  const all = await storage.get(null);
+  assert.equal(all[`${CHUNK_PREFIX}${interruptedSessionId}:0`], undefined, 'Orphaned chunk 0 from interrupted session must be removed');
+  assert.equal(all[`${CHUNK_PREFIX}${interruptedSessionId}:1`], undefined, 'Orphaned chunk 1 from interrupted session must be removed');
+});
+
