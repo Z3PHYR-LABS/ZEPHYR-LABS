@@ -291,16 +291,26 @@
         "has_unresolved_findings": false
       },
       "completedAt": "2026-12-24T08:31:47Z"
-    }
-  "activePRs": [
+    },
     {
       "round": 20,
       "taskId": "reality-5",
+      "prNumber": 20,
+      "headSha": "44fca83c7040b4df0ea6807d39f3191769200d19",
+      "mergeCommit": "c9d549b",
       "product": "reality",
-      "branch": "zephyr/round-020-reality-ast",
-      "status": "IN_REVIEW"
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "reviewState": {
+        "commit_sha": "44fca83c7040b4df0ea6807d39f3191769200d19",
+        "status": "completed",
+        "has_any_findings": true,
+        "has_unresolved_findings": false
+      },
+      "completedAt": "2026-12-24T09:44:59Z"
     }
   ],
+  "activePRs": [],
   "pendingExternalAudits": [],
   "defects": [
     {
@@ -510,20 +520,20 @@
   "rotation": {
     "foundry": 5,
     "dimension": 5,
-    "reality": 4,
+    "reality": 5,
     "motionscope": 4
   },
   "currentState": {
-    "lastCompletedRound": 19,
-    "nextRound": 20,
-    "nextEligibleCoreMilestone": "reality-5",
+    "lastCompletedRound": 20,
+    "nextRound": 21,
+    "nextEligibleCoreMilestone": "motionscope-5",
     "deferredReleasePhaseStatus": "BLOCKED_UNTIL_CORE_28_COMPLETE"
   },
   "progressAccounting": {
     "originalFeatureRoadmap": {
       "totalMilestones": 28,
-      "completedMilestones": 18,
-      "completionPercent": 64.3
+      "completedMilestones": 19,
+      "completionPercent": 67.9
     },
     "crossPlatformReleaseReadiness": {
       "phase": 5,

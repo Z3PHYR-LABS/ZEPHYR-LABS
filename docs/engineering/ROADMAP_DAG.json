@@ -334,7 +334,7 @@
         "Reject eval and dimensional mismatch; bounded AST",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "motionscope-5",
