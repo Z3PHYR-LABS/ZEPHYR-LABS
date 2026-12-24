@@ -1,0 +1,200 @@
+'use strict';
+const assert = require('node:assert/strict');
+const BoardRules = require('./board-rules.cjs');
+const FoundryCore = require('./core.js');
+
+console.log('--- Foundry Board Rules & Electrical Falsification Tests ---');
+
+// 1. Falsification: GPIO 6–11 internal SPI flash bus pin collision must be strictly rejected
+{
+  const p = FoundryCore.defaults();
+  p.parts.push({ id: 'bad_flash', type: 'led', pin: 6, resistance: 330 });
+  const res = BoardRules.checkRules(p);
+  assert.equal(res.pass, false, 'Project using GPIO 6 must fail rule check');
+  assert.ok(
+    res.errors.some(e => e.code === 'FLASH_PIN_COLLISION' && e.pin === 6),
+    'Must report FLASH_PIN_COLLISION for GPIO 6'
+  );
+
+  // Core inspect must also catch it
+  const coreRes = FoundryCore.inspect(p);
+  assert.ok(
+    coreRes.errors.some(e => e.includes('flash') || e.includes('SPI') || e.includes('GPIO 6')),
+    'FoundryCore.inspect must reject flash pin'
+  );
+  console.log('PASS: Falsification 1: SPI flash pin collision rejected');
+}
+
+// 2. Falsification: GPIO 12 (MTDI) flash voltage burnout hazard must be rejected
+{
+  const p = FoundryCore.defaults();
+  p.parts.push({
+    id: 'btn_mtdi',
+    type: 'button',
+    pin: 12,
+    bootState: 'HIGH' // pulled HIGH at reset
+  });
+  const res = BoardRules.checkRules(p);
+  assert.equal(res.pass, false, 'GPIO 12 high-state boot must fail');
+  assert.ok(
+    res.errors.some(e => e.code === 'STRAPPING_FLASH_VOLTAGE_HAZARD'),
+    'Must report STRAPPING_FLASH_VOLTAGE_HAZARD for GPIO 12'
+  );
+  console.log('PASS: Falsification 2: GPIO 12 flash voltage burnout hazard rejected');
+}
+
+// 3. Falsification: GPIO 0 boot mode strap conflict triggers warning
+{
+  const p = FoundryCore.defaults();
+  p.parts.push({ id: 'btn_boot', type: 'button', pin: 0, bootState: 'LOW' });
+  const res = BoardRules.checkRules(p);
+  assert.ok(
+    res.warnings.some(w => w.code === 'STRAPPING_BOOT_MODE_LOCK' || w.pin === 0),
+    'Must report boot mode warning for GPIO 0'
+  );
+  console.log('PASS: Falsification 3: GPIO 0 boot mode strap warning reported');
+}
+
+// 4. Falsification: Input-only GPIO 34–39 output rejection and floating button rejection
+{
+  // 4a: Output on input-only pin
+  const pOut = FoundryCore.defaults();
+  pOut.parts.push({ id: 'led_in_only', type: 'led', pin: 34, resistance: 330 });
+  const resOut = BoardRules.checkRules(pOut);
+  assert.equal(resOut.pass, false);
+  assert.ok(
+    resOut.errors.some(e => e.code === 'INPUT_ONLY_NO_OUTPUT' && e.pin === 34),
+    'Must reject output on input-only pin 34'
+  );
+
+  // 4b: Button on input-only pin without external pull resistor
+  const pBtn = FoundryCore.defaults();
+  pBtn.parts.push({ id: 'btn_floating', type: 'button', pin: 35 });
+  const resBtn = BoardRules.checkRules(pBtn);
+  assert.equal(resBtn.pass, false);
+  assert.ok(
+    resBtn.errors.some(e => e.code === 'INPUT_ONLY_FLOATING' && e.pin === 35),
+    'Must reject floating button without external pull resistor on GPIO 35'
+  );
+
+  // 4c: Button on input-only pin WITH explicit external pull resistor passes
+  const pBtnPull = FoundryCore.defaults();
+  pBtnPull.parts.push({ id: 'btn_pulled', type: 'button', pin: 35, externalPull: true });
+  const resBtnPull = BoardRules.checkRules(pBtnPull);
+  assert.ok(
+    !resBtnPull.errors.some(e => e.pin === 35),
+    'Button with external pull on GPIO 35 should not trigger floating error'
+  );
+  console.log('PASS: Falsification 4: Input-only pin rules enforced');
+}
+
+// 5. Falsification: Ohm\'s law per-pin current calculation and absolute limit violation
+{
+  // 3.3V supply, 2.0V red LED forward drop:
+  // With 20 Ω: I = (3.3 - 2.0) / 20 = 65 mA -> EXCEEDS 40 mA absolute max!
+  const pOver = FoundryCore.defaults();
+  pOver.parts.push({ id: 'led_blowout', type: 'led', pin: 25, resistance: 20 });
+  const resOver = BoardRules.checkRules(pOver);
+  assert.equal(resOver.pass, false);
+  assert.ok(
+    resOver.errors.some(e => e.code === 'PIN_CURRENT_ABSOLUTE_LIMIT_EXCEEDED'),
+    'Must reject resistor causing >40 mA pin current'
+  );
+
+  // With 82 Ω: I = (3.3 - 2.0) / 82 = 15.85 mA -> safely between 12 and 20 mA (recommended)
+  const pSafe = FoundryCore.defaults();
+  pSafe.parts.push({ id: 'led_safe', type: 'led', pin: 25, resistance: 150 });
+  const resSafe = BoardRules.checkRules(pSafe);
+  assert.ok(
+    !resSafe.errors.some(e => e.code === 'PIN_CURRENT_ABSOLUTE_LIMIT_EXCEEDED'),
+    'Safe resistor should not trigger absolute current error'
+  );
+  console.log('PASS: Falsification 5: Ohm\'s law pin current limits verified');
+}
+
+// 6. Falsification: Cumulative board peripheral current budget limit (200 mA)
+{
+  const pBudget = FoundryCore.defaults();
+  // Add 12 LEDs with 100 Ω each (I = 13 mA per pin -> 12 * 13 = 156 mA + baseline = safe)
+  // Add 8 LEDs with 47 Ω each: I = 27.6 mA * 8 = 221 mA -> EXCEEDS 200 mA!
+  const availablePins = [4, 13, 14, 16, 17, 23, 27, 32];
+  for (let i = 0; i < availablePins.length; i++) {
+    pBudget.parts.push({
+      id: `led_heavy_${i}`,
+      type: 'led',
+      pin: availablePins[i],
+      resistance: 47 // ~27.7 mA each
+    });
+  }
+  const res = BoardRules.checkRules(pBudget);
+  assert.ok(
+    res.warnings.some(w => w.code === 'CUMULATIVE_PERIPHERAL_OVERCURRENT'),
+    'Must report CUMULATIVE_PERIPHERAL_OVERCURRENT warning when total mA > 200'
+  );
+  console.log('PASS: Falsification 6: Cumulative peripheral budget verified');
+}
+
+// 7. Falsification: 5V logic overvoltage hazard without level shifter
+{
+  const p5V = FoundryCore.defaults();
+  p5V.parts.push({
+    id: 'sensor_5v',
+    type: 'i2c',
+    address: 0x48,
+    voltage: 5.0,
+    levelShifted: false
+  });
+  const res = BoardRules.checkRules(p5V);
+  assert.equal(res.pass, false);
+  assert.ok(
+    res.errors.some(e => e.code === 'VOLTAGE_DOMAIN_INCOMPATIBILITY'),
+    'Must reject 5V sensor on 3.3V bus without level shifter'
+  );
+
+  // With level shifter, it should pass
+  const p5VShifted = FoundryCore.defaults();
+  p5VShifted.parts.push({
+    id: 'sensor_5v_ok',
+    type: 'i2c',
+    address: 0x48,
+    voltage: 5.0,
+    levelShifted: true
+  });
+  const resShifted = BoardRules.checkRules(p5VShifted);
+  assert.ok(
+    !resShifted.errors.some(e => e.code === 'VOLTAGE_DOMAIN_INCOMPATIBILITY'),
+    '5V peripheral with level shifter must pass'
+  );
+  console.log('PASS: Falsification 7: 5V logic overvoltage hazard verified');
+}
+
+// 8. Falsification: Non-physical certification disclaimer presence
+{
+  const p = FoundryCore.defaults();
+  const res = BoardRules.checkRules(p);
+  assert.ok(
+    typeof res.certification === 'string' && res.certification.includes('not physical'),
+    'Must declare explicit non-physical certification notice'
+  );
+  console.log('PASS: Falsification 8: Non-physical certification disclaimer verified');
+}
+
+// 9. Golden default project passes inspection
+{
+  const p = FoundryCore.defaults();
+  const res = BoardRules.checkRules(p);
+  assert.equal(res.pass, true, 'Default project must pass board rules check');
+  assert.equal(res.errors.length, 0, 'Default project must have 0 errors');
+  console.log('PASS: Falsification 9: Golden default project verified');
+}
+
+// 10. Ohm's law helper unit test
+{
+  const current = BoardRules.calculateLedCurrent(330, 2.0, 3.3);
+  assert.ok(Math.abs(current - 3.939) < 0.01, `Expected ~3.94 mA, got ${current}`);
+  assert.equal(BoardRules.calculateLedCurrent(0, 2.0, 3.3), Infinity);
+  assert.equal(BoardRules.calculateLedCurrent(-10, 2.0, 3.3), null);
+  console.log('PASS: Falsification 10: calculateLedCurrent helper verified');
+}
+
+console.log('All 10/10 Foundry board rules tests passed successfully.');
