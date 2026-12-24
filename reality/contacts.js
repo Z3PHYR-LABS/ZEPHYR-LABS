@@ -763,6 +763,14 @@
         c.accumTangent1 = warm.tangent1;
         c.accumTangent2 = warm.tangent2;
 
+        const maxWarmFriction = c.friction * c.accumNormal;
+        const warmTanMag = Math.hypot(c.accumTangent1, c.accumTangent2);
+        if (warmTanMag > maxWarmFriction && warmTanMag > EPSILON) {
+          const s = maxWarmFriction / warmTanMag;
+          c.accumTangent1 *= s;
+          c.accumTangent2 *= s;
+        }
+
         const J_warm = Vec3.add(
           Vec3.scale(n, c.accumNormal),
           Vec3.add(Vec3.scale(t1, c.accumTangent1), Vec3.scale(t2, c.accumTangent2))
@@ -913,29 +921,33 @@
         const vB_c = bB ? Vec3.add(bB.v, Vec3.cross(bB.omega, c.rB)) : [0, 0, 0];
         const vRel = Vec3.sub(vB_c, vA_c);
 
-        // --- Friction 1 ---
+        // Combined 2D Friction Constraint: project combined tangent impulse onto radius-(mu * accumNormal) circular disk
         const vT1 = Vec3.dot(vRel, c.t1);
+        const vT2 = Vec3.dot(vRel, c.t2);
         const deltaLambdaT1 = -vT1 * c.effMassT1;
-        const maxFriction = c.friction * c.accumNormal;
-        const oldT1 = c.accumTangent1;
-        c.accumTangent1 = clamp(oldT1 + deltaLambdaT1, -maxFriction, maxFriction);
-        const appliedT1 = c.accumTangent1 - oldT1;
-        const JT1 = Vec3.scale(c.t1, appliedT1);
-        applyImpulse(bB, JT1, c.rB);
-        if (bA) applyImpulse(bA, Vec3.scale(JT1, -1), c.rA);
-
-        // --- Friction 2 ---
-        const vA_c2 = bA ? Vec3.add(bA.v, Vec3.cross(bA.omega, c.rA)) : [0, 0, 0];
-        const vB_c2 = bB ? Vec3.add(bB.v, Vec3.cross(bB.omega, c.rB)) : [0, 0, 0];
-        const vRel2 = Vec3.sub(vB_c2, vA_c2);
-        const vT2 = Vec3.dot(vRel2, c.t2);
         const deltaLambdaT2 = -vT2 * c.effMassT2;
-        const oldT2 = c.accumTangent2;
-        c.accumTangent2 = clamp(oldT2 + deltaLambdaT2, -maxFriction, maxFriction);
-        const appliedT2 = c.accumTangent2 - oldT2;
-        const JT2 = Vec3.scale(c.t2, appliedT2);
-        applyImpulse(bB, JT2, c.rB);
-        if (bA) applyImpulse(bA, Vec3.scale(JT2, -1), c.rA);
+
+        const maxFriction = c.friction * c.accumNormal;
+        const trialT1 = c.accumTangent1 + deltaLambdaT1;
+        const trialT2 = c.accumTangent2 + deltaLambdaT2;
+        const tangentMag = Math.hypot(trialT1, trialT2);
+
+        let newT1 = trialT1;
+        let newT2 = trialT2;
+        if (tangentMag > maxFriction && tangentMag > EPSILON) {
+          const scale = maxFriction / tangentMag;
+          newT1 = trialT1 * scale;
+          newT2 = trialT2 * scale;
+        }
+
+        const appliedT1 = newT1 - c.accumTangent1;
+        const appliedT2 = newT2 - c.accumTangent2;
+        c.accumTangent1 = newT1;
+        c.accumTangent2 = newT2;
+
+        const JT = Vec3.add(Vec3.scale(c.t1, appliedT1), Vec3.scale(c.t2, appliedT2));
+        applyImpulse(bB, JT, c.rB);
+        if (bA) applyImpulse(bA, Vec3.scale(JT, -1), c.rA);
 
         // --- Normal Impulse ---
         const vA_cN = bA ? Vec3.add(bA.v, Vec3.cross(bA.omega, c.rA)) : [0, 0, 0];

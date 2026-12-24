@@ -452,6 +452,32 @@ test('Deterministic Rapier Comparison: PGS sequential impulses vs Rapier LCP inv
   assert.ok(Math.abs(tangentMag - maxAllowedFriction) < 1e-6, `Tangent impulse ${tangentMag} must saturate cone limit ${maxAllowedFriction}`);
 });
 
+test('Coulomb Friction Cone: Diagonal sliding projects combined tangent impulse onto radius-mu*accumNormal disk', () => {
+  const b = createColliderBody({
+    id: 'diag_sphere',
+    p: [0, 0.49, 0],
+    v: [14.142135623730951, -3.0, 14.142135623730951],
+    restitution: 0.6,
+    friction: 0.2
+  });
+
+  const scene = {
+    gravity: [0, 0, 0],
+    bodies: [b],
+    planes: [{ normal: [0, 1, 0], offset: 0 }],
+    joints: []
+  };
+
+  stepRigidScene(scene, 1 / 120, { iterations: 25 });
+  const warm = scene._warmMap.get('plane_diag_sphere_0');
+  assert.ok(warm !== undefined, 'Warm start cache must store contact');
+
+  const tangentMag = Math.hypot(warm.tangent1, warm.tangent2);
+  const coneLimit = 0.2 * warm.normal;
+  // Combined tangent impulse must be bounded by the circular friction cone radius mu * accumNormal
+  assert.ok(Math.abs(tangentMag - coneLimit) < 1e-6, `Diagonal tangent magnitude ${tangentMag} must equal circular cone limit ${coneLimit}, not sqrt(2)*coneLimit`);
+});
+
 test('Defensive Validation & Limits: Rejects non-finite configs and prototype pollution', () => {
   assert.throws(() => {
     stepRigidScene(null, 0.01);
