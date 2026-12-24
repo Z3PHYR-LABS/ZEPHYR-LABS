@@ -1,14 +1,53 @@
 const DimensionFactory=(function makeDimension(){
- const shapes=["cube","sphere","torus"]; const timeline=(function timelineTools(){
- const modes=["linear","smooth","hold","ease-in","ease-out"];
+ const shapes=["cube","sphere","torus"];
+ const getCurves = () => {
+   if (typeof DimensionCurves !== 'undefined') return DimensionCurves;
+   if (typeof require === 'function') {
+     try { return require('./core/curves.js'); } catch (_) {}
+   }
+   return null;
+ };
+ const timeline=(function timelineTools(){
+ const modes=["linear","smooth","hold","ease-in","ease-out","slerp","squad","cubic"];
  const curve=(x,mode)=>mode==="hold"?(x<1?0:1):mode==="smooth"?x*x*(3-2*x):mode==="ease-in"?x*x:mode==="ease-out"?1-(1-x)*(1-x):x;
  const validPose=a=>Array.isArray(a)&&a.length===6&&a.every(v=>typeof v==="number"&&Number.isFinite(v)&&Math.abs(v)<=20);
  function validateKeys(o){if(o.keys===undefined)return true;if(!Array.isArray(o.keys)||o.keys.length>62)return false;let last=0;for(const k of o.keys){if(!k||!Number.isInteger(k.tick)||k.tick<=last||k.tick>=1000||!validPose(k.pose)||!modes.includes(k.easing))return false;last=k.tick;}return true}
  function frames(o){return [{tick:0,pose:o.from,easing:o.easing},...(o.keys||[]),{tick:1000,pose:o.to,easing:o.easing}]}
- function sample(o,t){const tick=Math.max(0,Math.min(1000,t*1000)),list=frames(o);for(let i=1;i<list.length;i++){const b=list[i],a=list[i-1];if(tick<=b.tick){const u=curve((tick-a.tick)/(b.tick-a.tick),a.easing);return a.pose.map((x,j)=>x+(b.pose[j]-x)*u)}}return o.to.slice()}
+ function sample(o,t,options={}){
+   const tick=Math.max(0,Math.min(1000,t*1000)),list=frames(o);
+   const C=getCurves();
+   const useEnhanced=options.useCurves||o.useCurves||['slerp','squad','cubic'].includes(o.easing)||(o.keys&&o.keys.some(k=>['slerp','squad','cubic'].includes(k.easing)));
+   if(useEnhanced&&C&&typeof C.evaluateTrajectory==='function'){
+     const keys=list.map(f=>({tick:f.tick,pose:f.pose,easing:f.easing}));
+     const traj=C.evaluateTrajectory(keys,tick/1000,{
+       rotationMode:o.easing==='squad'?'squad':'slerp',
+       positionMode:o.easing==='cubic'?'cubic':'linear',
+       endpoints:o.endpoints||options.endpoints||'clamped',
+       ...options
+     });
+     return traj.pose;
+   }
+   for(let i=1;i<list.length;i++){
+     const b=list[i],a=list[i-1];
+     if(tick<=b.tick){
+       if(C&&(a.easing==='slerp'||a.easing==='squad')){
+         const u=(tick-a.tick)/(b.tick-a.tick);
+         const pos=a.pose.slice(0,3).map((x,j)=>x+(b.pose[j]-x)*u);
+         const q0=C.fromEuler(a.pose[3],a.pose[4],a.pose[5]);
+         const q1=C.fromEuler(b.pose[3],b.pose[4],b.pose[5]);
+         const q=C.slerp(q0,q1,u,true);
+         const rot=C.toEuler(q);
+         return [...pos,...rot];
+       }
+       const u=curve((tick-a.tick)/(b.tick-a.tick),a.easing);
+       return a.pose.map((x,j)=>x+(b.pose[j]-x)*u);
+     }
+   }
+   return o.to.slice();
+ }
  function put(o,tick,pose,easing=o.easing){if(!Number.isInteger(tick)||tick<1||tick>999||!validPose(pose)||!modes.includes(easing))throw Error("Invalid keyframe");const keys=(o.keys||[]).filter(k=>k.tick!==tick);if(keys.length>=62)throw Error("Maximum 62 intermediate keyframes per object");keys.push({tick,pose:pose.slice(),easing});keys.sort((a,b)=>a.tick-b.tick);o.keys=keys;return o.keys.find(k=>k.tick===tick)}
  function remove(o,tick){o.keys=(o.keys||[]).filter(k=>k.tick!==tick)}
- return {modes,curve,validateKeys,frames,sample,put,remove};
+ return {modes,curve,validateKeys,frames,sample,put,remove,get curves(){return getCurves();}};
 })();
  const assets=(function assetTools(){
  const finite=(x,a,b)=>typeof x==="number"&&Number.isFinite(x)&&x>=a&&x<=b;
@@ -128,5 +167,5 @@ const DimensionFactory=(function makeDimension(){
  const imported=new Map();function getBuffer(o){if(o.shape!=="imported")return buffers[o.shape];let b=imported.get(o.mesh);if(b)return b;const vb=gl.createBuffer(),ib=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(o.mesh.vertices),gl.STATIC_DRAW);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(o.mesh.indices),gl.STATIC_DRAW);b={vb,ib,count:o.mesh.indices.length};imported.set(o.mesh,b);return b;}const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
  return function draw(s,t){if(gl.isContextLost())return;const r=canvas.getBoundingClientRect(),d=Math.min(globalThis.devicePixelRatio||1,2),w=Math.max(1,Math.round(r.width*d)),h=Math.max(1,Math.round(r.height*d));if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}gl.viewport(0,0,w,h);gl.clearColor(...rgb(s.background),1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniform1f(loc.uAspect,w/h);gl.uniform1f(loc.uYaw,s.camera.yaw);gl.uniform1f(loc.uPitch,s.camera.pitch);gl.uniform1f(loc.uDist,s.camera.distance);const {yaw,pitch,distance}=s.camera;gl.uniform3fv(loc.uEye,[Math.sin(yaw)*Math.cos(pitch)*distance,-Math.sin(pitch)*distance,Math.cos(yaw)*Math.cos(pitch)*distance]);const active=new Set(s.objects.filter(o=>o.shape==="imported").map(o=>o.mesh));for(const [m,b] of imported)if(!active.has(m)){gl.deleteBuffer(b.vb);gl.deleteBuffer(b.ib);imported.delete(m)}for(const o of s.objects){const b=getBuffer(o),p=pose(o,t),m=assets.material(o);gl.uniform1f(loc.uMetal,m.metalness);gl.uniform1f(loc.uRough,m.roughness);gl.uniform1f(loc.uEmission,m.emission);gl.bindBuffer(gl.ARRAY_BUFFER,b.vb);gl.vertexAttribPointer(pos,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(normal,3,gl.FLOAT,false,24,12);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,b.ib);gl.uniform3fv(loc.uPos,p.slice(0,3));gl.uniform3fv(loc.uRot,p.slice(3));gl.uniform3fv(loc.uColor,rgb(o.color));gl.uniform3fv(loc.uScale,Array.isArray(o.scale)?o.scale:[o.scale,o.scale,o.scale]);gl.drawElements(gl.TRIANGLES,b.count,gl.UNSIGNED_SHORT,0);}};
  }
- return {shapes,defaults,validate,migrate,normalize,pose,mesh,renderer,timeline,assets};
+ return {shapes,defaults,validate,migrate,normalize,pose,mesh,renderer,timeline,assets,get curves(){return getCurves();}};
 });const DimensionCore=DimensionFactory();if(typeof module==="object")module.exports=DimensionCore;else{globalThis.DimensionCore=DimensionCore;globalThis.DimensionFactorySource=DimensionFactory.toString();}
