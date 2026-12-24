@@ -1,0 +1,224 @@
+'use strict';
+const assert = require('node:assert/strict');
+const test = require('node:test');
+
+// Target module to falsify
+const {
+  compareReports,
+  exportComparisonCSV,
+  benchmarkRecorderOverhead,
+  calculateOverheadMetrics
+} = require('../compare.cjs');
+
+const { summarize, validateReport } = require('../metrics.cjs');
+
+function createMockReport(overrides = {}) {
+  const frames = overrides.frames || [
+    { time: 16.7, dt: 16.7 },
+    { time: 33.3, dt: 16.6 },
+    { time: 50.0, dt: 16.7 },
+    { time: 66.7, dt: 16.7 },
+    { time: 83.3, dt: 16.6 },
+    { time: 100.0, dt: 16.7 }
+  ];
+  return {
+    schemaVersion: 1,
+    page: overrides.page || 'https://example.com/app',
+    recordedAt: '2026-12-24T12:00:00Z',
+    durationMs: overrides.durationMs || 100.0,
+    viewport: { width: 1440, height: 900, dpr: 1 },
+    frames,
+    events: overrides.events || [],
+    animations: overrides.animations || [],
+    support: { longtask: true, 'layout-shift': true },
+    truncated: false,
+    endReason: 'user',
+    overhead: overrides.overhead || {
+      instrumentationMs: 0.15,
+      avgFrameOverheadMs: 0.025,
+      overheadPercent: 0.15,
+      sampleCount: 6
+    }
+  };
+}
+
+test('Falsification 1: compareReports computes accurate summary deltas and directional badges', () => {
+  // Baseline: slower, more dropped frames and slow intervals
+  const baseline = createMockReport({
+    frames: [
+      { time: 16.7, dt: 16.7 },
+      { time: 66.7, dt: 50.0 }, // slow & dropped
+      { time: 83.3, dt: 16.6 },
+      { time: 150.0, dt: 66.7 } // slow & dropped
+    ],
+    durationMs: 150
+  });
+
+  // Current: optimized, steady 60Hz
+  const current = createMockReport({
+    frames: [
+      { time: 16.7, dt: 16.7 },
+      { time: 33.3, dt: 16.6 },
+      { time: 50.0, dt: 16.7 },
+      { time: 66.7, dt: 16.7 },
+      { time: 83.3, dt: 16.6 },
+      { time: 100.0, dt: 16.7 },
+      { time: 116.7, dt: 16.7 },
+      { time: 133.3, dt: 16.6 },
+      { time: 150.0, dt: 16.7 }
+    ],
+    durationMs: 150
+  });
+
+  const comparison = compareReports(baseline, current, { threshold: 25 });
+  assert(comparison, 'Comparison result must be generated');
+  assert.equal(typeof comparison.deltas, 'object');
+
+  // Average rAF rate should increase (positive delta is improved)
+  assert(comparison.deltas.fps > 0, `Expected positive deltaFps, got ${comparison.deltas.fps}`);
+  assert.equal(comparison.badges.fps, 'improved');
+
+  // Slow intervals should decrease (negative delta is improved)
+  assert(comparison.deltas.slow < 0, `Expected negative deltaSlow, got ${comparison.deltas.slow}`);
+  assert.equal(comparison.badges.slow, 'improved');
+
+  // P95 should decrease
+  assert(comparison.deltas.p95 < 0, `Expected negative deltaP95, got ${comparison.deltas.p95}`);
+  assert.equal(comparison.badges.p95, 'improved');
+
+  // Dropped frames should decrease
+  assert(comparison.deltas.droppedFrames < 0, `Expected negative deltaDroppedFrames, got ${comparison.deltas.droppedFrames}`);
+  assert.equal(comparison.badges.droppedFrames, 'improved');
+
+  assert.equal(comparison.cadenceMismatch, false, 'Same 60Hz cadence should not report mismatch');
+});
+
+test('Falsification 2: compareReports detects and warns on display cadence mismatch (e.g. 60Hz vs 120Hz)', () => {
+  // 60 Hz recording (~16.7ms nominal)
+  const report60 = createMockReport({
+    frames: Array.from({ length: 60 }, (_, i) => ({ time: (i + 1) * 16.67, dt: 16.67 })),
+    durationMs: 1000
+  });
+
+  // 120 Hz recording (~8.33ms nominal)
+  const report120 = createMockReport({
+    frames: Array.from({ length: 120 }, (_, i) => ({ time: (i + 1) * 8.33, dt: 8.33 })),
+    durationMs: 1000
+  });
+
+  const comparison = compareReports(report60, report120);
+  assert.equal(comparison.cadenceMismatch, true, 'Must detect mismatch between 60Hz and 120Hz');
+  assert(comparison.cadenceWarning.includes('60 Hz') && comparison.cadenceWarning.includes('120 Hz'),
+    `Warning must state both cadences: ${comparison.cadenceWarning}`);
+});
+
+test('Falsification 3: getFramePair supports both time and progress alignment without synthetic resampling', () => {
+  const reportA = createMockReport({
+    frames: [
+      { time: 100, dt: 16.6 },
+      { time: 200, dt: 100.0 }, // spike at 200ms
+      { time: 300, dt: 16.7 }
+    ],
+    durationMs: 300
+  });
+
+  const reportB = createMockReport({
+    frames: [
+      { time: 200, dt: 16.7 },
+      { time: 400, dt: 16.6 },
+      { time: 600, dt: 16.7 }
+    ],
+    durationMs: 600
+  });
+
+  const comp = compareReports(reportA, reportB);
+
+  // Time alignment at t = 200ms
+  const pairTime = comp.getFramePair(200, 'time');
+  assert.equal(pairTime.baselineFrame.time, 200);
+  assert.equal(pairTime.baselineFrame.dt, 100.0);
+  assert.equal(pairTime.currentFrame.time, 200);
+  assert.equal(pairTime.currentFrame.dt, 16.7);
+  // Current was much faster than baseline: delta = 16.7 - 100.0 = -83.3
+  assert.equal(pairTime.status, 'improvement');
+
+  // Progress alignment: at progress = 0.5 (50%)
+  const pairProg = comp.getFramePair(0.5, 'progress');
+  assert(pairProg.baselineFrame, 'Must return baseline frame');
+  assert(pairProg.currentFrame, 'Must return current frame');
+  assert.equal(typeof pairProg.deltaDt, 'number');
+
+  // Verify non-exact timestamp nearest neighbor (t=450ms in reportB should match frame at 400ms, index 1)
+  const pairMid = comp.getFramePair(450, 'time');
+  assert.equal(pairMid.currentIndex, 1, 'Target 450ms in reportB must match index 1 (400ms)');
+});
+
+test('Falsification 4: exportComparisonCSV produces RFC 4180 output and protects against Formula Injection', () => {
+  const reportA = createMockReport({
+    page: 'https://example.com/baseline',
+    frames: [{ time: 16.7, dt: 16.7 }]
+  });
+  const reportB = createMockReport({
+    page: 'https://example.com/current',
+    frames: [{ time: 16.7, dt: 16.7 }]
+  });
+
+  const comp = compareReports(reportA, reportB);
+  const csv = exportComparisonCSV(comp, {
+    baselinePage: '=cmd|"/c calc"!A0',
+    currentPage: '+12345-inject'
+  });
+
+  assert(csv.includes('\r\n'), 'CSV must use RFC 4180 CRLF line endings');
+  assert(csv.includes('Baseline Page,"\'=cmd'), 'Formula injection attack must be neutralized with leading single quote');
+  assert(csv.includes("Current Page,'+12345-inject"), 'Current page formula token must also be escaped');
+  assert(csv.includes('Metric,Baseline,Current,Delta,Status'));
+});
+
+test('Falsification 5: calculateOverheadMetrics and benchmarkRecorderOverhead bound instrumentation cost', () => {
+  const overhead = calculateOverheadMetrics({
+    instrumentationMs: 12.5,
+    sampleCount: 600
+  }, 10000);
+
+  assert.equal(overhead.sampleCount, 600);
+  assert.equal(overhead.totalInstrumentationMs, 12.5);
+  // Avg frame overhead = 12.5 / 600 ≈ 0.021 ms
+  assert(overhead.avgFrameOverheadMs < 0.05, `Avg overhead should be < 0.05ms, got ${overhead.avgFrameOverheadMs}`);
+  assert.equal(overhead.status, 'negligible');
+
+  // Benchmark harness
+  const bench = benchmarkRecorderOverhead(200);
+  assert.equal(bench.iterations, 200);
+  assert(bench.avgCostMs < 0.2, `Harness benchmark average cost must be < 0.2ms, got ${bench.avgCostMs}`);
+  assert.equal(bench.pass, true);
+});
+
+test('Falsification 6: alignedSeries generates complete progression data for comparative canvas', () => {
+  const baseline = createMockReport({
+    frames: [
+      { time: 16.7, dt: 16.7 },
+      { time: 33.3, dt: 16.6 },
+      { time: 50.0, dt: 45.0 } // spike
+    ],
+    durationMs: 50.0
+  });
+  const current = createMockReport({
+    frames: [
+      { time: 16.7, dt: 16.7 },
+      { time: 33.3, dt: 16.6 },
+      { time: 50.0, dt: 16.7 } // fixed
+    ],
+    durationMs: 50.0
+  });
+
+  const comp = compareReports(baseline, current);
+  assert(Array.isArray(comp.alignedSeries), 'alignedSeries must be an array');
+  assert(comp.alignedSeries.length >= 3, `Expected >= 3 series points, got ${comp.alignedSeries.length}`);
+
+  const lastPoint = comp.alignedSeries[comp.alignedSeries.length - 1];
+  assert.equal(lastPoint.dtBaseline, 45.0);
+  assert.equal(lastPoint.dtCurrent, 16.7);
+  assert.equal(lastPoint.deltaDt, -28.3);
+  assert.equal(lastPoint.status, 'improvement');
+});

@@ -324,6 +324,26 @@ function validate(report) {
     throw new Error('Invalid truncated flag: must be a boolean.');
   }
 
+  // Overhead
+  if ('overhead' in report && report.overhead !== undefined) {
+    if (report.overhead === null || typeof report.overhead !== 'object' || Array.isArray(report.overhead)) {
+      throw new Error('Invalid overhead: must be an object.');
+    }
+    const { instrumentationMs, avgFrameOverheadMs, overheadPercent, sampleCount } = report.overhead;
+    if (instrumentationMs != null && (!Number.isFinite(instrumentationMs) || instrumentationMs < 0)) {
+      throw new Error(`Invalid overhead instrumentationMs: ${instrumentationMs}.`);
+    }
+    if (avgFrameOverheadMs != null && (!Number.isFinite(avgFrameOverheadMs) || avgFrameOverheadMs < 0)) {
+      throw new Error(`Invalid overhead avgFrameOverheadMs: ${avgFrameOverheadMs}.`);
+    }
+    if (overheadPercent != null && (!Number.isFinite(overheadPercent) || overheadPercent < 0)) {
+      throw new Error(`Invalid overhead overheadPercent: ${overheadPercent}.`);
+    }
+    if (sampleCount != null && (!Number.isFinite(sampleCount) || sampleCount < 0)) {
+      throw new Error(`Invalid overhead sampleCount: ${sampleCount}.`);
+    }
+  }
+
   if (report.endReason != null && (typeof report.endReason !== 'string' || !ALLOWED_END_REASONS.has(report.endReason))) {
     throw new Error(`Invalid endReason: '${report.endReason}'.`);
   }
@@ -495,6 +515,16 @@ function migrate(raw) {
     durationMs = frames[frames.length - 1].time;
   }
 
+  let overhead = null;
+  if (clean.overhead && typeof clean.overhead === 'object') {
+    overhead = {
+      instrumentationMs: Number.isFinite(clean.overhead.instrumentationMs) && clean.overhead.instrumentationMs >= 0 ? Math.round(clean.overhead.instrumentationMs * 1000) / 1000 : 0,
+      avgFrameOverheadMs: Number.isFinite(clean.overhead.avgFrameOverheadMs) && clean.overhead.avgFrameOverheadMs >= 0 ? Math.round(clean.overhead.avgFrameOverheadMs * 1000) / 1000 : 0,
+      overheadPercent: Number.isFinite(clean.overhead.overheadPercent) && clean.overhead.overheadPercent >= 0 ? Math.round(clean.overhead.overheadPercent * 100) / 100 : 0,
+      sampleCount: Number.isFinite(clean.overhead.sampleCount) && clean.overhead.sampleCount >= 0 ? Math.round(clean.overhead.sampleCount) : 0
+    };
+  }
+
   const result = {
     schemaVersion: SCHEMA_VERSION,
     recordedAt,
@@ -508,6 +538,10 @@ function migrate(raw) {
     truncated: Boolean(clean.truncated || (Array.isArray(clean.frames) && clean.frames.length > MAX_FRAMES)),
     endReason
   };
+
+  if (overhead) {
+    result.overhead = overhead;
+  }
 
   if (clean.synthetic) {
     result.synthetic = true;
@@ -565,6 +599,7 @@ function chunkReport(report, maxChunkBytes = 500000) {
     support: { ...report.support },
     truncated: report.truncated,
     endReason: report.endReason,
+    ...(report.overhead ? { overhead: { ...report.overhead } } : {}),
     ...(report.synthetic ? { synthetic: true } : {})
   };
 
@@ -618,6 +653,7 @@ function assembleReport(manifest, chunks) {
     support: { ...manifest.support },
     truncated: manifest.truncated,
     endReason: manifest.endReason,
+    ...(manifest.overhead ? { overhead: { ...manifest.overhead } } : {}),
     ...(manifest.synthetic ? { synthetic: true } : {})
   };
 
