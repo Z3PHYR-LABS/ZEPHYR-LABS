@@ -698,7 +698,7 @@
         }
 
         mesh.position.set(p[0], p[1], p[2]);
-        mesh.rotation.set(p[3], p[4], p[5], 'XYZ');
+        mesh.rotation.set(p[3], p[4], p[5], 'ZYX');
         if (Array.isArray(o.scale)) {
           mesh.scale.set(o.scale[0], o.scale[1], o.scale[2]);
         } else {

@@ -172,6 +172,19 @@
         "https://www.espressif.com/sites/default/files/documentation/esp32_hardware_design_guidelines_en.pdf"
       ],
       "verifiedAt": "2026-12-24"
+    },
+    {
+      "id": "KB-0014",
+      "product": "dimension",
+      "taskId": "dimension-4",
+      "title": "Dimension Quaternion Shortest-Path SLERP, Spherical Cubic Spline (Squad), and Cubic Endpoint Boundary Conditions",
+      "path": "docs/intelligence/cards/KB-0014-quaternion-shortest-path-and-cubic-spline-curves.md",
+      "sources": [
+        "https://doi.org/10.1145/325334.325242",
+        "https://www.cs.cmu.edu/~baraff/sigcourse/notesd1.pdf",
+        "https://doi.org/10.1016/0734-189X(74)90028-0"
+      ],
+      "verifiedAt": "2026-12-24"
     }
   ],
   "status": "Active compound intelligence index"

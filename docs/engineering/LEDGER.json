@@ -189,14 +189,31 @@
         "has_unresolved_findings": false
       },
       "completedAt": "2026-12-24T01:57:24Z"
+    },
+    {
+      "round": 14,
+      "taskId": "foundry-4",
+      "prNumber": 14,
+      "headSha": "d9332d1a0fdea55ea0fdd974ad24aac9b0c5da03",
+      "mergeCommit": "8ed472f5046ec18fdff3679c4b55079926902a65",
+      "product": "foundry",
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "reviewState": {
+        "commit_sha": "d9332d1a0fdea55ea0fdd974ad24aac9b0c5da03",
+        "status": "completed",
+        "has_any_findings": true,
+        "has_unresolved_findings": false
+      },
+      "completedAt": "2026-12-24T02:54:00Z"
     }
   ],
   "activePRs": [
     {
-      "round": 14,
-      "taskId": "foundry-4",
-      "product": "foundry",
-      "branch": "zephyr/round-014-foundry-placement"
+      "round": 15,
+      "taskId": "dimension-4",
+      "product": "dimension",
+      "branch": "zephyr/round-015-dimension-curves"
     }
   ],
   "pendingExternalAudits": [],
@@ -273,10 +290,30 @@
       "remediationHeadSha": "d3379d6973594465cbbe4b5e156ececa8ac493c5",
       "remediationMergeCommit": "2f3516ad73b4b77bc20f2dca8653f6a7b8e8429a",
       "remediationBranch": "zephyr/round-012-reality-rotation"
+    },
+    {
+      "id": "foundry-layout-plug-aperture-and-top-level-port-bypass",
+      "severity": "P1",
+      "round": 14,
+      "prNumber": 14,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "d9332d1a0fdea55ea0fdd974ad24aac9b0c5da03",
+      "remediationMergeCommit": "8ed472f5046ec18fdff3679c4b55079926902a65",
+      "remediationBranch": "zephyr/round-014-foundry-placement"
+    },
+    {
+      "id": "foundry-layout-part-level-keepout-overwritten-during-pack",
+      "severity": "P1",
+      "round": 14,
+      "prNumber": 14,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "d9332d1a0fdea55ea0fdd974ad24aac9b0c5da03",
+      "remediationMergeCommit": "8ed472f5046ec18fdff3679c4b55079926902a65",
+      "remediationBranch": "zephyr/round-014-foundry-placement"
     }
   ],
   "rotation": {
-    "foundry": 3,
+    "foundry": 4,
     "dimension": 3,
     "reality": 3,
     "motionscope": 3

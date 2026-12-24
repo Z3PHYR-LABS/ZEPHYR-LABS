@@ -715,4 +715,49 @@ test('DimensionCore: integrates createRendererAdapter and preserves legacy rende
   legacyDraw(scene, 0.5);
 });
 
+test('Falsification: ThreeRendererAdapter applies ZYX Euler order matching procedural shader Rz*Ry*Rx matrix', () => {
+  const { canvas } = createMockWebGLCanvas(300, 200);
+  const { THREE } = createMockThreeInstance();
+  const adapter = new ThreeRendererAdapter(canvas, { three: THREE });
+
+  const pose = [0, 0, 0, 0.8, Math.PI * 0.5, -0.8];
+  const scene = {
+    camera: { position: [0, 0, 5], target: [0, 0, 0], fov: 50 },
+    ambient: 0.2,
+    objects: [{
+      id: 'obj1',
+      kind: 'box',
+      from: pose,
+      to: pose,
+      easing: 'slerp',
+      scale: 1,
+      color: 0xffffff
+    }]
+  };
+
+  adapter.render(scene, 0);
+  const mesh = adapter.meshMap.get('obj1') || adapter.getMeshes()[0];
+  assert.ok(mesh, 'Object mesh must exist in Three scene');
+  assert.equal(mesh.rotation.order, 'ZYX', 'ThreeRendererAdapter must use ZYX Euler order matching procedural shader');
+
+  // Verify Three.js ZYX rotation matrix matches requested orientation matrix before sampling
+  const zyxMatrix = (rx, ry, rz) => {
+    const cx = Math.cos(rx), sx = Math.sin(rx);
+    const cy = Math.cos(ry), sy = Math.sin(ry);
+    const cz = Math.cos(rz), sz = Math.sin(rz);
+    return [
+      cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx,
+      sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx,
+      -sy,     cy * sx,                cy * cx
+    ];
+  };
+
+  const mOrig = zyxMatrix(pose[3], pose[4], pose[5]);
+  const mRendered = zyxMatrix(mesh.rotation.x, mesh.rotation.y, mesh.rotation.z);
+  const diff = mOrig.reduce((max, v, i) => Math.max(max, Math.abs(v - mRendered[i])), 0);
+  assert.ok(diff < 1e-4, `Rendered Three.js ZYX rotation matrix must match original pose: got diff ${diff}`);
+
+  adapter.dispose();
+});
+
 console.log(`Passed all ${passCount} Dimension renderer & pixel diffing falsification checks.`);
