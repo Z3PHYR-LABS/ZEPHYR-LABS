@@ -29,8 +29,8 @@ const mutations = [
   },
   {
     name: 'Bypass Sylvester positive-definiteness determinant guard',
-    find: 'if (det3 <= EPSILON) {',
-    replace: 'if (false && det3 <= EPSILON) {'
+    find: 'if (det3 <= 0 || (det3 / detScale) <= 1e-12) {',
+    replace: 'if (false) {'
   },
   {
     name: 'Bypass Sylvester subminor 2x2 check',
@@ -59,6 +59,11 @@ const mutations = [
       order = 1;`,
     replace: `} else if (dampingPresent) {
       order = 4;`
+  },
+  {
+    name: 'Bypass damping stiffness in substep stability calculation',
+    find: 'if (lambdaDamp > maxRate) maxRate = lambdaDamp;',
+    replace: 'if (false) maxRate = lambdaDamp;'
   }
 ];
 

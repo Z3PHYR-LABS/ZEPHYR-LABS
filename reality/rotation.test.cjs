@@ -448,4 +448,34 @@ console.log('--- Reality 3D Rigid-Body Rotational Dynamics Falsification Suite -
   assert(dampedRatio > 15.0, `Damped RK4 error ratio ${dampedRatio} must be ~16 (order 4)`);
 }
 
-console.log('Passed all 18 Reality 3D rotational dynamics falsification checks cleanly.');
+// Check 19: Scale-independent inertia tensor validation & inversion (small gram/centimeter bodies)
+{
+  const m = 0.001; // 1 gram
+  const r = 0.01;  // 1 cm
+  const I_small = Inertia.fromSphere(r, m); // I = 0.4 * 0.001 * 1e-4 = 4e-8
+  const body = createRigidBody({ m, I_body: I_small });
+
+  assert(Math.abs(body.I_body[0] - 4e-8) < 1e-15, `I_body[0]: ${body.I_body[0]}`);
+  assert(Math.abs(body.invI_body[0] - 2.5e7) < 1e-1, `invI_body[0]: ${body.invI_body[0]} must be ~2.5e7`);
+}
+
+// Check 20: Damping stiffness substep stability calculation & rejection of excessive substeps
+{
+  const body = createRigidBody({ principalMoments: [1, 1, 1], omega: [1, 0, 0], damping: 1000 });
+  const E0 = computeRotationalEnergy(body); // 0.5 * 1 * 1^2 = 0.5
+
+  step({ bodies: [body] }, 0.01);
+
+  // After 0.01s with lambda = 1000, omega(0.01) = exp(-10) ~ 4.54e-5
+  const expectedW = Math.exp(-10);
+  assert(Math.abs(body.omega[0] - expectedW) < 1e-6, `Omega: ${body.omega[0]} vs expected ${expectedW}`);
+  // Energy must have dissipated drastically and remain strictly bounded
+  const E1 = computeRotationalEnergy(body);
+  assert(E1 < E0 * 1e-8, `Energy did not dissipate: ${E1} vs ${E0}`);
+
+  // Rejection when required substeps exceed maxSubsteps
+  const extremeBody = createRigidBody({ principalMoments: [0.001, 0.001, 0.001], omega: [1, 0, 0], damping: 100000 });
+  assert.throws(() => step({ bodies: [extremeBody] }, 0.1, { maxSubsteps: 256 }), /exceeding maximum limit/);
+}
+
+console.log('Passed all 20 Reality 3D rotational dynamics falsification checks cleanly.');

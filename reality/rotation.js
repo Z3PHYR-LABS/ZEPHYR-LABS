@@ -404,30 +404,36 @@
 
     validateTensor(I) {
       if (!isFiniteMat3(I)) throw new Error('Inertia tensor must be a 9-element finite matrix.');
-      // Symmetry check
+      const Ixx = I[0], Iyy = I[4], Izz = I[8];
+      const Ixy = I[1], Ixz = I[2], Iyz = I[5];
+
+      const diagScale = Math.max(Math.abs(Ixx), Math.abs(Iyy), Math.abs(Izz));
+      if (diagScale <= 0 || !isFiniteNumber(diagScale)) {
+        throw new Error('Inertia tensor diagonal scale must be strictly positive.');
+      }
+
+      // Symmetry check (relative to diagonal scale)
       const d01 = Math.abs(I[1] - I[3]); // c0_r1 vs c1_r0
       const d02 = Math.abs(I[2] - I[6]); // c0_r2 vs c2_r0
       const d12 = Math.abs(I[5] - I[7]); // c1_r2 vs c2_r1
-      if (d01 > 1e-7 || d02 > 1e-7 || d12 > 1e-7) {
+      if (d01 / diagScale > 1e-7 || d02 / diagScale > 1e-7 || d12 / diagScale > 1e-7) {
         throw new Error('Inertia tensor must be symmetric.');
       }
-
-      // Sylvester's criterion for positive definiteness
-      const Ixx = I[0], Iyy = I[4], Izz = I[8];
-      const Ixy = I[1], Ixz = I[2], Iyz = I[5];
 
       if (Ixx <= 0 || Iyy <= 0 || Izz <= 0) {
         throw new Error('Diagonal entries of inertia tensor must be strictly positive.');
       }
 
+      // Sylvester's criterion for positive definiteness (scale-relative)
       const det2 = Ixx * Iyy - Ixy * Ixy;
       if (det2 <= 0) {
         throw new Error('Inertia tensor principal subminor 2x2 must be strictly positive.');
       }
 
       const det3 = Ixx * (Iyy * Izz - Iyz * Iyz) - Ixy * (Ixy * Izz - Ixz * Iyz) + Ixz * (Ixy * Iyz - Ixz * Iyy);
-      if (det3 <= EPSILON) {
-        throw new Error(`Inertia tensor determinant ${det3} must be strictly positive.`);
+      const detScale = diagScale * diagScale * diagScale;
+      if (det3 <= 0 || (det3 / detScale) <= 1e-12) {
+        throw new Error(`Inertia tensor determinant ${det3} must be strictly positive and well-conditioned.`);
       }
 
       return true;
@@ -452,7 +458,9 @@
       const c22 = a00 * a11 - a01 * a10;
 
       const det = a00 * c00 + a10 * c10 + a20 * c20;
-      if (Math.abs(det) < EPSILON) {
+      const diagScale = Math.max(Math.abs(a00), Math.abs(a11), Math.abs(a22));
+      const detScale = diagScale * diagScale * diagScale;
+      if (det <= 0 || (det / detScale) <= 1e-12) {
         throw new Error('Cannot invert singular inertia tensor.');
       }
 
@@ -896,16 +904,27 @@
     const torqueFn = options.torqueFn || null;
     let t = isFiniteNumber(state.time) ? state.time : 0;
 
-    // Detect Courant limit based on maximum body angular speed
-    let maxOmega = 0;
+    // Detect maximum dynamic rate considering both angular speed and damping decay rate (damping * maxInvI)
+    let maxRate = 0;
     for (const b of state.bodies) {
       const w = Vec3.mag(b.omega);
-      if (w > maxOmega) maxOmega = w;
+      if (w > maxRate) maxRate = w;
+      if (isFiniteNumber(b.damping) && b.damping > 0 && Array.isArray(b.invI_body)) {
+        const maxInvDiag = Math.max(b.invI_body[0], b.invI_body[4], b.invI_body[8]);
+        const lambdaDamp = b.damping * maxInvDiag;
+        if (lambdaDamp > maxRate) maxRate = lambdaDamp;
+      }
     }
 
-    const courantRate = maxOmega * dt;
-    const substeps = (options.substepping !== false && courantRate > 0.5) ?
-      Math.min(256, Math.max(1, Math.ceil(courantRate / 0.5))) : 1;
+    const courantRate = maxRate * dt;
+    const maxSubsteps = Number.isInteger(options.maxSubsteps) && options.maxSubsteps > 0 ? options.maxSubsteps : 256;
+    let substeps = 1;
+    if (options.substepping !== false && courantRate > 0.5) {
+      substeps = Math.max(1, Math.ceil(courantRate / 0.5));
+      if (substeps > maxSubsteps) {
+        throw new Error(`Rotational instability: damping stiffness or angular velocity requires ${substeps} substeps, exceeding maximum limit of ${maxSubsteps}. Reduce dt.`);
+      }
+    }
 
     const subDt = dt / substeps;
     const stepFn = method === 'verlet' ? stepVerlet :
