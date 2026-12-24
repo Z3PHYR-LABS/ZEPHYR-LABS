@@ -347,3 +347,181 @@ test('DimensionStory: DimensionCore integration and backward compatibility', () 
     story: { chapters: [{ id: 'bad' }] }
   }), /between 2 and 12/i);
 });
+
+test('DimensionStory: DimensionCore.renderer propagates prefers-reduced-motion to story camera sampling', () => {
+  const uniforms = new Map();
+  const gl = {
+    VERTEX_SHADER: 35633,
+    FRAGMENT_SHADER: 35632,
+    COMPILE_STATUS: 35713,
+    LINK_STATUS: 35714,
+    COLOR_BUFFER_BIT: 16384,
+    DEPTH_BUFFER_BIT: 256,
+    DEPTH_TEST: 2929,
+    ARRAY_BUFFER: 34962,
+    ELEMENT_ARRAY_BUFFER: 34963,
+    STATIC_DRAW: 35044,
+    FLOAT: 5126,
+    TRIANGLES: 4,
+    UNSIGNED_SHORT: 5123,
+
+    createShader: () => ({}),
+    shaderSource: () => {},
+    compileShader: () => {},
+    getShaderParameter: () => true,
+    getShaderInfoLog: () => '',
+    createProgram: () => ({}),
+    attachShader: () => {},
+    linkProgram: () => {},
+    getProgramParameter: () => true,
+    getProgramInfoLog: () => '',
+    useProgram: () => {},
+    enable: () => {},
+    isContextLost: () => false,
+
+    getUniformLocation: (prog, name) => ({ name }),
+    getAttribLocation: () => 0,
+    enableVertexAttribArray: () => {},
+    vertexAttribPointer: () => {},
+
+    createBuffer: () => ({}),
+    bindBuffer: () => {},
+    bufferData: () => {},
+    deleteBuffer: () => {},
+
+    viewport: () => {},
+    clearColor: () => {},
+    clear: () => {},
+    drawElements: () => {},
+
+    uniform1f: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, val); },
+    uniform3fv: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, Array.from(val)); }
+  };
+
+  const canvas = {
+    width: 800,
+    height: 600,
+    getBoundingClientRect: () => ({ width: 800, height: 600 }),
+    getContext: (type) => (type === 'webgl' ? gl : null)
+  };
+
+  const draw = DimensionCore.renderer(canvas);
+  const defaults = DimensionCore.defaults();
+  const story = DimensionStory.defaultStory(defaults);
+  const scene = { ...defaults, mode: 'scroll', story };
+
+  const originalMatchMedia = globalThis.matchMedia;
+  try {
+    globalThis.matchMedia = (query) => ({
+      matches: query.includes('prefers-reduced-motion: reduce'),
+      media: query
+    });
+
+    // Under prefers-reduced-motion: reduce, rendering at progress 0.1 and 0.2 must
+    // snap to stage 0 camera yaw (0.35) instead of continuously interpolating (~0.48, ~0.79)
+    draw(scene, 0.1);
+    const yaw01 = uniforms.get('uYaw');
+
+    draw(scene, 0.2);
+    const yaw02 = uniforms.get('uYaw');
+
+    assert.equal(yaw01, story.chapters[0].camera.yaw, `yaw at progress 0.1 must snap to stage 0 yaw (0.35), got ${yaw01}`);
+    assert.equal(yaw02, story.chapters[0].camera.yaw, `yaw at progress 0.2 must snap to stage 0 yaw (0.35), got ${yaw02}`);
+
+    // Verify explicit options.reducedMotion overrides
+    draw(scene, 0.1, { reducedMotion: false });
+    const yawUnsnapped = uniforms.get('uYaw');
+    assert.notEqual(yawUnsnapped, story.chapters[0].camera.yaw, 'explicit reducedMotion: false must allow continuous interpolation');
+  } finally {
+    globalThis.matchMedia = originalMatchMedia;
+  }
+});
+
+test('DimensionStory: ProceduralRendererAdapter propagates prefers-reduced-motion while scrolling', () => {
+  const { ProceduralRendererAdapter } = require('./renderer.js');
+  const uniforms = new Map();
+  const gl = {
+    VERTEX_SHADER: 35633,
+    FRAGMENT_SHADER: 35632,
+    COMPILE_STATUS: 35713,
+    LINK_STATUS: 35714,
+    COLOR_BUFFER_BIT: 16384,
+    DEPTH_BUFFER_BIT: 256,
+    DEPTH_TEST: 2929,
+    ARRAY_BUFFER: 34962,
+    ELEMENT_ARRAY_BUFFER: 34963,
+    STATIC_DRAW: 35044,
+    FLOAT: 5126,
+    TRIANGLES: 4,
+    UNSIGNED_SHORT: 5123,
+
+    createShader: () => ({}),
+    shaderSource: () => {},
+    compileShader: () => {},
+    getShaderParameter: () => true,
+    getShaderInfoLog: () => '',
+    createProgram: () => ({}),
+    attachShader: () => {},
+    linkProgram: () => {},
+    getProgramParameter: () => true,
+    getProgramInfoLog: () => '',
+    useProgram: () => {},
+    enable: () => {},
+    isContextLost: () => false,
+
+    getUniformLocation: (prog, name) => ({ name }),
+    getAttribLocation: () => 0,
+    enableVertexAttribArray: () => {},
+    vertexAttribPointer: () => {},
+
+    createBuffer: () => ({}),
+    bindBuffer: () => {},
+    bufferData: () => {},
+    deleteBuffer: () => {},
+
+    viewport: () => {},
+    clearColor: () => {},
+    clear: () => {},
+    drawElements: () => {},
+
+    uniform1f: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, val); },
+    uniform3fv: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, Array.from(val)); }
+  };
+
+  const canvas = {
+    width: 800,
+    height: 600,
+    getBoundingClientRect: () => ({ width: 800, height: 600 }),
+    getContext: (type) => (type === 'webgl' ? gl : null)
+  };
+
+  const adapter = new ProceduralRendererAdapter(canvas);
+  const defaults = DimensionCore.defaults();
+  const story = DimensionStory.defaultStory(defaults);
+  const scene = { ...defaults, mode: 'scroll', story };
+
+  const originalMatchMedia = globalThis.matchMedia;
+  try {
+    globalThis.matchMedia = (query) => ({
+      matches: query.includes('prefers-reduced-motion: reduce'),
+      media: query
+    });
+
+    adapter.render(scene, 0.1);
+    const yaw01 = uniforms.get('uYaw');
+
+    adapter.render(scene, 0.2);
+    const yaw02 = uniforms.get('uYaw');
+
+    assert.equal(yaw01, story.chapters[0].camera.yaw, 'ProceduralRendererAdapter must snap to stage 0 yaw at 0.1');
+    assert.equal(yaw02, story.chapters[0].camera.yaw, 'ProceduralRendererAdapter must snap to stage 0 yaw at 0.2');
+
+    adapter.render(scene, 0.1, { reducedMotion: false });
+    const unsnapped = uniforms.get('uYaw');
+    assert.notEqual(unsnapped, story.chapters[0].camera.yaw);
+  } finally {
+    globalThis.matchMedia = originalMatchMedia;
+  }
+});
+
+

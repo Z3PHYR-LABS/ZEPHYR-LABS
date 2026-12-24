@@ -373,10 +373,17 @@
       let cam = scene.camera;
       const storyEngine = getStory();
       if (scene.story && storyEngine) {
+        const reducedMotion = (options && typeof options.reducedMotion === 'boolean')
+          ? options.reducedMotion
+          : (scene.reducedMotion !== undefined
+            ? !!scene.reducedMotion
+            : (typeof globalThis !== 'undefined' && typeof globalThis.matchMedia === 'function'
+              ? !!globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches
+              : false));
         cam = storyEngine.sampleCamera(scene.story, progress, {
           viewportWidth: w,
           viewportHeight: h,
-          reducedMotion: options.reducedMotion
+          reducedMotion
         });
       }
       const effDist = cam.effectiveDistance || cam.distance;
@@ -656,10 +663,17 @@
       let cam = scene.camera;
       const storyEngine = getStory();
       if (scene.story && storyEngine) {
+        const reducedMotion = (options && typeof options.reducedMotion === 'boolean')
+          ? options.reducedMotion
+          : (scene.reducedMotion !== undefined
+            ? !!scene.reducedMotion
+            : (typeof globalThis !== 'undefined' && typeof globalThis.matchMedia === 'function'
+              ? !!globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches
+              : false));
         cam = storyEngine.sampleCamera(scene.story, progress, {
           viewportWidth: w,
           viewportHeight: h,
-          reducedMotion: options.reducedMotion
+          reducedMotion
         });
       }
       const effDist = cam.effectiveDistance || cam.distance;
