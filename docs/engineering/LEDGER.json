@@ -223,16 +223,26 @@
         "has_unresolved_findings": false
       },
       "completedAt": "2026-12-24T04:03:50Z"
-    }
-  ],
-  "activePRs": [
+    },
     {
       "round": 16,
       "taskId": "reality-4",
+      "prNumber": 16,
+      "headSha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
+      "mergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
       "product": "reality",
-      "branch": "zephyr/round-016-reality-contacts"
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "reviewState": {
+        "commit_sha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
+        "status": "completed",
+        "has_any_findings": true,
+        "has_unresolved_findings": false
+      },
+      "completedAt": "2026-12-24T05:32:54Z"
     }
   ],
+  "activePRs": [],
   "pendingExternalAudits": [],
   "defects": [
     {
@@ -367,12 +377,72 @@
       "remediationHeadSha": "d3ae7e5a07f25ee23d01e2bfa78f4ace59c20214",
       "remediationMergeCommit": "bf6b17de04ab9d707d0b78ff00fdcf725298476b",
       "remediationBranch": "zephyr/round-015-dimension-curves"
+    },
+    {
+      "id": "reality-square-friction-clamping-diagonal-sliding",
+      "severity": "P1",
+      "round": 16,
+      "prNumber": 16,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
+      "remediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
+      "remediationBranch": "zephyr/round-016-reality-contacts"
+    },
+    {
+      "id": "reality-joint-jacobi-anchor-velocity-anisotropic-divergence",
+      "severity": "P1",
+      "round": 16,
+      "prNumber": 16,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
+      "remediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
+      "remediationBranch": "zephyr/round-016-reality-contacts"
+    },
+    {
+      "id": "reality-body-identity-key-default-id-collision-suppression",
+      "severity": "P1",
+      "round": 16,
+      "prNumber": 16,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
+      "remediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
+      "remediationBranch": "zephyr/round-016-reality-contacts"
+    },
+    {
+      "id": "reality-sat-edge-edge-contact-lever-arm-collinear-torque-loss",
+      "severity": "P1",
+      "round": 16,
+      "prNumber": 16,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
+      "remediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
+      "remediationBranch": "zephyr/round-016-reality-contacts"
+    },
+    {
+      "id": "reality-warm-start-restitution-bias-velocity-contamination",
+      "severity": "P1",
+      "round": 16,
+      "prNumber": 16,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
+      "remediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
+      "remediationBranch": "zephyr/round-016-reality-contacts"
+    },
+    {
+      "id": "reality-step-rigid-scene-unvalidated-dt-nan-corruption",
+      "severity": "P1",
+      "round": 16,
+      "prNumber": 16,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
+      "remediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
+      "remediationBranch": "zephyr/round-016-reality-contacts"
     }
   ],
   "rotation": {
     "foundry": 4,
     "dimension": 4,
-    "reality": 3,
+    "reality": 4,
     "motionscope": 3
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009)."
