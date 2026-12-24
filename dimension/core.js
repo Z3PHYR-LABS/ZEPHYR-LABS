@@ -2,6 +2,7 @@ const DimensionFactory=(function makeDimension(){
  const shapes=["cube","sphere","torus"];
  const getCurves = () => {
    if (typeof DimensionCurves !== 'undefined') return DimensionCurves;
+   if (typeof globalThis !== 'undefined' && globalThis.DimensionCurves) return globalThis.DimensionCurves;
    if (typeof require === 'function') {
      try { return require('./core/curves.js'); } catch (_) {}
    }
@@ -16,31 +17,57 @@ const DimensionFactory=(function makeDimension(){
  function sample(o,t,options={}){
    const tick=Math.max(0,Math.min(1000,t*1000)),list=frames(o);
    const C=getCurves();
-   const useEnhanced=options.useCurves||o.useCurves||['slerp','squad','cubic'].includes(o.easing)||(o.keys&&o.keys.some(k=>['slerp','squad','cubic'].includes(k.easing)));
-   if(useEnhanced&&C&&typeof C.evaluateTrajectory==='function'){
-     const keys=list.map(f=>({tick:f.tick,pose:f.pose,easing:f.easing}));
-     const traj=C.evaluateTrajectory(keys,tick/1000,{
-       rotationMode:o.easing==='squad'?'squad':'slerp',
-       positionMode:o.easing==='cubic'?'cubic':'linear',
-       endpoints:o.endpoints||options.endpoints||'clamped',
-       ...options
-     });
-     return traj.pose;
+   if(options.trajectory||o.trajectory){
+     if(C&&typeof C.evaluateTrajectory==='function'){
+       const keys=list.map(f=>({tick:f.tick,pose:f.pose,easing:f.easing}));
+       const traj=C.evaluateTrajectory(keys,tick/1000,{
+         rotationMode:o.easing==='squad'?'squad':'slerp',
+         positionMode:o.easing==='cubic'?'cubic':'linear',
+         endpoints:o.endpoints||options.endpoints||'clamped',
+         ...options
+       });
+       return traj.pose;
+     }
    }
    for(let i=1;i<list.length;i++){
      const b=list[i],a=list[i-1];
      if(tick<=b.tick){
-       if(C&&(a.easing==='slerp'||a.easing==='squad')){
-         const u=(tick-a.tick)/(b.tick-a.tick);
+       const dt=b.tick-a.tick;
+       const u=dt<=0?0:(tick-a.tick)/dt;
+       const easing=a.easing||o.easing||'smooth';
+       if(easing==='hold'){
+         return (u<1?a.pose:b.pose).slice();
+       }
+       if(C&&(easing==='slerp'||easing==='squad')){
          const pos=a.pose.slice(0,3).map((x,j)=>x+(b.pose[j]-x)*u);
          const q0=C.fromEuler(a.pose[3],a.pose[4],a.pose[5]);
          const q1=C.fromEuler(b.pose[3],b.pose[4],b.pose[5]);
-         const q=C.slerp(q0,q1,u,true);
+         let q;
+         if(easing==='squad'&&list.length>=3){
+           const prev=i>1?list[i-2]:{pose:a.pose.map((v,j)=>v-(b.pose[j]-v))};
+           const next=i+1<list.length?list[i+1]:{pose:b.pose.map((v,j)=>v+(v-a.pose[j]))};
+           const qPrev=C.fromEuler(prev.pose[3],prev.pose[4],prev.pose[5]);
+           const qNext=C.fromEuler(next.pose[3],next.pose[4],next.pose[5]);
+           const a0=C.squadInnerPoint(qPrev,q0,q1);
+           const b1=C.squadInnerPoint(q0,q1,qNext);
+           q=C.squad(q0,a0,b1,q1,u);
+         }else{
+           q=C.slerp(q0,q1,u,true);
+         }
          const rot=C.toEuler(q);
          return [...pos,...rot];
        }
-       const u=curve((tick-a.tick)/(b.tick-a.tick),a.easing);
-       return a.pose.map((x,j)=>x+(b.pose[j]-x)*u);
+       if(C&&easing==='cubic'){
+         const prev=i>1?list[i-2].pose.slice(0,3):a.pose.slice(0,3).map((v,j)=>v-(b.pose[j]-v));
+         const next=i+1<list.length?list[i+1].pose.slice(0,3):b.pose.slice(0,3).map((v,j)=>v+(v-a.pose[j]));
+         const m0=b.pose.slice(0,3).map((v,j)=>(v-prev[j])*0.5);
+         const m1=next.map((v,j)=>(v-a.pose[j])*0.5);
+         const pos=C.hermite(a.pose.slice(0,3),m0,b.pose.slice(0,3),m1,u);
+         const rot=a.pose.slice(3).map((x,j)=>x+(b.pose[3+j]-x)*u);
+         return [...pos,...rot];
+       }
+       const cu=curve(u,easing);
+       return a.pose.map((x,j)=>x+(b.pose[j]-x)*cu);
      }
    }
    return o.to.slice();

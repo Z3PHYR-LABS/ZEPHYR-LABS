@@ -15,7 +15,7 @@
  * Strictly offline, MIT licensed, zero runtime dependencies.
  */
 
-const DimensionCurves = (function createDimensionCurves() {
+function createDimensionCurves() {
   const EPSILON = 1e-7;
   const NLERP_THRESHOLD = 1e-6;
 
@@ -150,10 +150,15 @@ const DimensionCurves = (function createDimensionCurves() {
       const clampedM13 = Math.max(-1, Math.min(1, m13));
       let rx, ry, rz;
 
-      if (Math.abs(clampedM13) >= 0.999999) {
-        // Gimbal lock singularity at pitch ±90°
-        ry = Math.sign(clampedM13) * (Math.PI * 0.5);
+      if (clampedM13 >= 0.999999) {
+        // Gimbal lock singularity at positive pitch +90°
+        ry = Math.PI * 0.5;
         rx = Math.atan2(2 * (x * y + z * w), 1 - 2 * (x * x + z * z));
+        rz = 0;
+      } else if (clampedM13 <= -0.999999) {
+        // Gimbal lock singularity at negative pitch -90°
+        ry = -Math.PI * 0.5;
+        rx = Math.atan2(-2 * (x * y + z * w), 1 - 2 * (x * x + z * z));
         rz = 0;
       } else {
         ry = Math.asin(clampedM13);
@@ -519,10 +524,17 @@ const DimensionCurves = (function createDimensionCurves() {
     evaluateTrajectory,
     safeClone
   };
-})();
+}
+
+const DimensionCurves = createDimensionCurves();
+const DimensionCurvesSource = createDimensionCurves.toString();
+
+if (typeof globalThis !== 'undefined') {
+  globalThis.DimensionCurves = DimensionCurves;
+  globalThis.DimensionCurvesSource = DimensionCurvesSource;
+}
 
 if (typeof module === 'object' && module.exports) {
+  DimensionCurves.DimensionCurvesSource = DimensionCurvesSource;
   module.exports = DimensionCurves;
-} else {
-  globalThis.DimensionCurves = DimensionCurves;
 }

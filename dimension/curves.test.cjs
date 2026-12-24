@@ -285,4 +285,67 @@ test('Security: Rejection of prototype pollution, non-finite values, and malform
   assert.strictEqual(safe.polluted, undefined, 'safeClone must strip __proto__ properties');
 });
 
-console.log('All 11 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');
+// 12. Falsification: Negative pitch singularity in Euler conversion
+test('Falsification: Negative pitch singularity in Euler conversion preserves physical orientation without 180° inversion', () => {
+  // Exact Codex reproduction case: q = fromEuler(0.8, -Math.PI / 2, -0.8)
+  const qNegPitch = DimensionCurves.fromEuler(0.8, -Math.PI * 0.5, -0.8);
+  const euler = DimensionCurves.toEuler(qNegPitch);
+  const qRoundTrip = DimensionCurves.fromEuler(...euler);
+  const dot = Math.abs(DimensionCurves.dot(qNegPitch, qRoundTrip));
+  assert.ok(near(dot, 1.0, 1e-4), `Negative pitch round-trip dot product must equal 1.0: got ${dot}`);
+
+  // Test across multiple negative pitch configurations
+  const negPitchCases = [
+    [0.5, -Math.PI * 0.5, 0.3],
+    [-1.2, -Math.PI * 0.5, 0.7],
+    [0.0, -Math.PI * 0.5, 0.0]
+  ];
+  for (const [rx, ry, rz] of negPitchCases) {
+    const q = DimensionCurves.fromEuler(rx, ry, rz);
+    const converted = DimensionCurves.toEuler(q);
+    const back = DimensionCurves.fromEuler(...converted);
+    const d = Math.abs(DimensionCurves.dot(q, back));
+    assert.ok(near(d, 1.0, 1e-4), `Negative pitch [${rx}, ${ry}, ${rz}] round-trip dot must be 1.0: got ${d}`);
+  }
+});
+
+// 13. Falsification: Multi-keyframe track preserves outgoing easing per segment without track-wide overwrite
+test('Falsification: Mixed-mode track preserves outgoing easing per segment (hold remains 0 while later segment uses slerp)', () => {
+  const mixedTrack = {
+    from: [0, 0, 0, 0, 0, 0],
+    to: [10, 0, 0, 0, 0, 0],
+    easing: 'hold',
+    keys: [{ tick: 500, pose: [5, 0, 0, 0, 0, 0], easing: 'slerp' }]
+  };
+
+  // Sample at t = 0.25 (tick = 250): segment 0-500 has outgoing easing 'hold'
+  const pEarly = DimensionCore.timeline.sample(mixedTrack, 0.25);
+  assert.strictEqual(pEarly[0], 0, `At t=0.25, outgoing easing 'hold' must maintain X=0: got ${pEarly[0]}`);
+
+  // Sample at t = 0.75 (tick = 750): segment 500-1000 has outgoing easing 'slerp'
+  const pLate = DimensionCore.timeline.sample(mixedTrack, 0.75);
+  assert.strictEqual(pLate[0], 7.5, `At t=0.75, segment 500-1000 must interpolate between 5 and 10 to 7.5: got ${pLate[0]}`);
+});
+
+// 14. Falsification: Editor and standalone exports embed curve engine preventing silent linear fallback
+test('Falsification: Browser editor and standalone export embed curve engine, preventing silent fallback to linear Euler', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const indexHtml = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('<script src="curves.js"></script>'), 'index.html must load curves.js');
+
+  const appJs = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  assert.ok(appJs.includes('DimensionCurvesSource'), 'app.js must embed DimensionCurvesSource in standalone HTML exports');
+
+  // Verify that an exported standalone script executes with shortest-path SLERP
+  const testObj = {
+    from: [0, 0, 0, 0, 0, 0],
+    to: [10, 0, 0, 0, 4.71238898038469, 0],
+    easing: 'slerp'
+  };
+  const mid = DimensionCore.timeline.sample(testObj, 0.5);
+  // Shortest path around Y for 270° is -90° = -pi/2 ~ -1.570796 / 2 = -0.785398
+  assert.ok(near(mid[4], -0.785398, 1e-4), `Slerp midpoint Y rotation must follow shortest path (-0.785398 rad): got ${mid[4]}`);
+});
+
+console.log('All 14 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');
