@@ -296,3 +296,43 @@ test('format utility edge cases', () => {
   assert.equal(format(Infinity), '—');
   assert.equal(format(12.3456, 2), '12.35');
 });
+
+test('Falsification: harmonic cluster cadence detection on 120Hz display with sustained dropped frames', () => {
+  // 49 intervals of 8.333 ms (1 vsync) and 51 intervals of 16.667 ms (2 vsyncs / 1 dropped vsync each).
+  // Total 100 intervals.
+  // The median interval is 16.667 ms (since 51 > 49).
+  // A naive median approach selects 60 Hz, yielding droppedFrames: 0 and misdiagnosing as VRR.
+  // Harmonic clustering must correctly identify 120 Hz, count 51 dropped frames, and not flag VRR.
+  const intervals = [
+    ...Array.from({ length: 49 }, () => 8.333),
+    ...Array.from({ length: 51 }, () => 16.667)
+  ];
+  let currTime = 0;
+  const frames = intervals.map(dt => {
+    currTime += dt;
+    return { time: Math.round(currTime * 1000) / 1000, dt };
+  });
+
+  const cad = detectCadence(frames);
+  assert.equal(cad.cadenceHz, 120, `Cadence should be 120 Hz, got ${cad.cadenceHz}`);
+  assert.equal(cad.isLikelyVRR, false, 'Discrete harmonics must not be classified as VRR');
+
+  const r = {
+    schemaVersion: 1,
+    durationMs: Math.round(currTime),
+    page: 'https://example.com/test',
+    recordedAt: '2026-12-24T00:00:00.000Z',
+    viewport: { width: 1440, height: 900, dpr: 2 },
+    frames,
+    events: [],
+    animations: [],
+    support: {}
+  };
+
+  const m = summarize(r, 25);
+  assert.equal(m.detectedCadenceHz, 120, `Summarize must detect 120 Hz, got ${m.detectedCadenceHz}`);
+  assert.equal(m.droppedFrames, 51, `Expected 51 dropped frames, got ${m.droppedFrames}`);
+  assert.equal(m.isLikelyVRR, false, 'Discrete harmonic pattern must not be flagged as VRR');
+  assert.equal(m.vrrCaveat, '', 'VRR caveat should be empty');
+});
+

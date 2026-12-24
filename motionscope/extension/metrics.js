@@ -97,15 +97,100 @@ export function detectCadence(framesOrIntervals, options = {}) {
 
   const med = percentile(intervals, 0.5);
 
+  // Group observed intervals into clusters to identify discrete harmonic peaks
+  const sorted = [...intervals].sort((a, b) => a - b);
+  const clusters = [];
+  let cur = [sorted[0]];
+  for (let i = 1; i < sorted.length; i++) {
+    const val = sorted[i];
+    const prev = sorted[i - 1];
+    if (val - prev <= Math.max(1.0, prev * 0.08)) {
+      cur.push(val);
+    } else {
+      clusters.push(cur);
+      cur = [val];
+    }
+  }
+  clusters.push(cur);
+
+  const clusterSummaries = clusters.map(c => ({
+    center: percentile(c, 0.5),
+    count: c.length,
+    weight: c.length / intervals.length
+  }));
+
+  // Filter significant clusters: at least 3% of intervals or at least 2 frames
+  const minCount = intervals.length >= 10 ? Math.max(2, Math.floor(intervals.length * 0.03)) : 1;
+  const sigClusters = clusterSummaries.filter(c => c.count >= minCount);
+  const activeClusters = sigClusters.length > 0 ? sigClusters : clusterSummaries;
+
+  // Fit fundamental cadence across supported cadences
+  // Criteria:
+  // 1. No significant cluster should have k = center / nominal < 0.72 (sub-harmonic faster than display)
+  // 2. Fundamental interval (m = 1) should be represented among clusters
+  // 3. Minimize weighted harmonic deviation: sum(weight * |k - round(k)|)
   let bestCadence = 60;
-  let minDiff = Infinity;
+  let lowestHarmonicError = Infinity;
+  let bestHasFundamental = false;
 
   for (const cad of SUPPORTED_CADENCES) {
     const nominal = CADENCE_INTERVALS[cad];
-    const diff = Math.abs(med - nominal);
-    if (diff < minDiff) {
-      minDiff = diff;
+
+    // Check for sub-harmonics significantly faster than candidate nominal interval
+    let hasSubHarmonic = false;
+    for (let j = 0; j < activeClusters.length; j++) {
+      if (activeClusters[j].center < nominal * 0.72) {
+        hasSubHarmonic = true;
+        break;
+      }
+    }
+    if (hasSubHarmonic) continue;
+
+    let hasFundamental = false;
+    let weightedDev = 0;
+
+    for (let j = 0; j < activeClusters.length; j++) {
+      const cl = activeClusters[j];
+      const k = cl.center / nominal;
+      const m = Math.round(k);
+      const dev = Math.abs(k - m);
+      weightedDev += cl.weight * dev;
+      if (m === 1 && dev <= 0.2) {
+        hasFundamental = true;
+      }
+    }
+
+    let isBetter = false;
+    if (hasFundamental && !bestHasFundamental) {
+      isBetter = true;
+    } else if (hasFundamental === bestHasFundamental) {
+      if (weightedDev < lowestHarmonicError - 0.02) {
+        isBetter = true;
+      } else if (Math.abs(weightedDev - lowestHarmonicError) <= 0.02) {
+        const diffCurrent = Math.abs(med - nominal);
+        const diffBest = Math.abs(med - CADENCE_INTERVALS[bestCadence]);
+        if (diffCurrent < diffBest) {
+          isBetter = true;
+        }
+      }
+    }
+
+    if (isBetter) {
+      lowestHarmonicError = weightedDev;
+      bestHasFundamental = hasFundamental;
       bestCadence = cad;
+    }
+  }
+
+  if (lowestHarmonicError === Infinity) {
+    let minDiff = Infinity;
+    for (const cad of SUPPORTED_CADENCES) {
+      const nominal = CADENCE_INTERVALS[cad];
+      const diff = Math.abs(med - nominal);
+      if (diff < minDiff) {
+        minDiff = diff;
+        bestCadence = cad;
+      }
     }
   }
 
@@ -132,10 +217,14 @@ export function detectCadence(framesOrIntervals, options = {}) {
     ? 'Variable Refresh Rate (VRR) / ProMotion display detected: frame intervals vary dynamically without fixed vsync locking. Frame intervals between 8.3ms and 16.7ms reflect adaptive display timing rather than dropped compositor frames.'
     : '';
 
+  const confidence = lowestHarmonicError !== Infinity
+    ? Math.max(0, Math.min(1, Math.round((1 - lowestHarmonicError / 0.5) * 1000) / 1000))
+    : Math.max(0, 1 - Math.abs(med - nominalIntervalMs) / nominalIntervalMs);
+
   return {
     cadenceHz: bestCadence,
     nominalIntervalMs: Math.round(nominalIntervalMs * 1000) / 1000,
-    confidence: Math.max(0, 1 - minDiff / nominalIntervalMs),
+    confidence,
     isLikelyVRR,
     vrrCaveat
   };
