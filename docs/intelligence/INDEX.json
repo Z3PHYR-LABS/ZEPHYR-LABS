@@ -185,7 +185,22 @@
         "https://doi.org/10.1016/0734-189X(74)90028-0"
       ],
       "verifiedAt": "2026-12-24"
+    },
+    {
+      "id": "KB-0015",
+      "product": "reality",
+      "taskId": "reality-4",
+      "title": "Rigid-Body Contact Resolution, Projected Gauss-Seidel Sequential Impulses, and Bilateral Joint Constraints",
+      "path": "docs/intelligence/cards/KB-0015-rigid-body-contact-resolution-and-joint-solvers.md",
+      "sources": [
+        "http://box2d.org/files/GDC2005/IterativeDynamics.pdf",
+        "http://box2d.org/files/GDC2006/SequentialImpulses.pdf",
+        "https://doi.org/10.1145/74333.74356",
+        "https://rapier.rs"
+      ],
+      "verifiedAt": "2026-12-24"
     }
   ],
   "status": "Active compound intelligence index"
 }
+
