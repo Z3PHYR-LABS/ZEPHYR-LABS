@@ -51,4 +51,39 @@ Durable owner directive inherited by every scheduled builder and auditor session
 - After every corrective commit pushed to an open PR, explicitly request Codex review (`@codex review` with the exact 40-char commit SHA) and verify via `scripts/verify-review-gate.cjs` against live GitHub REST API metadata that the completed review matches the exact latest `headSha`.
 - Preserve independent review and fail-closed merge requirements at all times.
 
+## HD-2026-12-24-03 — Governance Hardening: Adaptive Remediation, Strict No-Fallback Merge Gate, Authority & Progress Accounting (Owner Decision, 2026-12-24)
+Durable governance amendment strengthening orchestration, review gates, continuity, and accounting without expanding product scope:
+
+1. **Adaptive corrective review cycles**
+   - Replace the rigid 2-cycle remediation limit with an adaptive remediation protocol.
+   - After 2 unsuccessful cycles, perform deeper root-cause analysis rather than abandoning the milestone.
+   - Continue remediation while findings materially change and measurable progress is being made.
+   - Actively detect repeated findings, oscillating fixes, and ineffective patches.
+   - Escalate genuine deadlocks, exhausted review quotas, or decisions requiring owner approval to `docs/engineering/HUMAN_DECISIONS.md`.
+   - Never weaken acceptance criteria merely to obtain a successful review.
+   - Require fresh exact-head Codex review after every corrective commit.
+
+2. **Strict fail-closed independent review gate (no 3-hour fallback to `main`)**
+   - Remove the 3-hour preview fallback permitting externally unreviewed changes to merge into `main` (`scripts/verify-review-gate.cjs`).
+   - Unreviewed implementations may remain on isolated preview branches until authenticated review completes.
+   - Require authenticated independent review, successful exact-head CI (`ciPassed === true`, matching `ciHeadSha`/`ciChecks`), and resolution of all P0/P1 findings before merging.
+   - Recheck the live PR `headSha`, review state, and CI immediately before merging.
+   - Never treat missing review evidence as successful verification.
+
+3. **Authoritative instruction hierarchy & continuity**
+   - Explicitly include `AGENTS.md` alongside `GEMINI.md` and `.agents/skills/zephyr-engineering/SKILL.md` in Level 3 of the authoritative instruction hierarchy (below Level 1 hard security/license/CI/review gates and Level 2 dated owner decisions in `HUMAN_DECISIONS.md`).
+   - Every fresh builder session must be able to reconstruct complete operating state from repository files and live GitHub evidence alone.
+
+4. **Strengthened progress accounting**
+   - Record full 40-character `headSha` and `mergeCommit` SHAs on all new completed milestones and validate recorded commits against actual git/GitHub history (`scripts/verify-progress-accounting.cjs`).
+   - Update `LEDGER.json`, `ROADMAP_DAG.json`, and `METRICS.json` after every completed milestone.
+   - Distinguish original review failures from subsequent remediation.
+   - Report only actual merged milestone completion percentages, never projected completion.
+   - Track independent ChatGPT audits separately from Codex (`chatgpt-codex-connector[bot]`) verification.
+
+5. **Roadmap & zero-cost preservation**
+   - Complete all 28 original core milestones (Phases 0–4) before starting the 6 deferred cross-platform release milestones (Phase 5, `HD-2026-12-24-01`).
+   - Preserve all 4 products, free open-source commitments, zero-cost infrastructure, and builder/auditor independence.
+
+
 

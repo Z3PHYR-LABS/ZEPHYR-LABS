@@ -87,9 +87,38 @@ function hasBlockingVerdict(v) {
 function gate(x) {
   if (!x || typeof x !== 'object') return false;
 
-  // 1. Strict SHA and CI validation. Builder ledger fields are strictly ignored.
+  // 1. Strict SHA, live-head recheck, and exact-head CI validation. Builder ledger fields are strictly ignored.
   if (!/^[a-f0-9]{40}$/.test(x.headSha) || x.ciPassed !== true) {
     return false;
+  }
+
+  // Recheck live PR head SHA if supplied (prevents merging on a stale snapshot)
+  if (x.prHeadSha !== undefined && x.prHeadSha !== x.headSha) {
+    return false;
+  }
+  if (x.currentHeadSha !== undefined && x.currentHeadSha !== x.headSha) {
+    return false;
+  }
+
+  // Exact-head CI evidence verification (rejects mismatched or incomplete CI runs)
+  if (x.ciHeadSha !== undefined && x.ciHeadSha !== x.headSha) {
+    return false;
+  }
+  if (x.ciCommitSha !== undefined && x.ciCommitSha !== x.headSha) {
+    return false;
+  }
+  if (x.ciChecks !== undefined) {
+    if (!Array.isArray(x.ciChecks) || x.ciChecks.length === 0) {
+      return false;
+    }
+    for (const chk of x.ciChecks) {
+      if (!chk || typeof chk !== 'object') return false;
+      const chkSha = chk.headSha ?? chk.head_sha ?? chk.commitSha ?? chk.commit_sha;
+      if (chkSha !== undefined && chkSha !== x.headSha) return false;
+      if (chk.status !== undefined && String(chk.status).toLowerCase() !== 'completed') return false;
+      const conclusion = String(chk.conclusion || '').toLowerCase();
+      if (conclusion !== 'success') return false;
+    }
   }
 
   const allComments = Array.isArray(x.comments) ? x.comments : [];
@@ -384,16 +413,9 @@ function gate(x) {
     return true;
   }
 
-  // Path C: 3-hour preview fallback (only when NO Codex review state exists on headSha)
-  return (
-    codexCodeReviewForHead === null &&
-    x.preview === true &&
-    x.allApplicableChecksPassed === true &&
-    x.noKnownBlockers === true &&
-    typeof x.reviewUnavailableHours === 'number' &&
-    x.reviewUnavailableHours >= 3 &&
-    (x.pendingExternalAudits || []).some(a => a && a.headSha === x.headSha && a.prNumber === x.prNumber && a.reason)
-  );
+  // Fail closed: no 3-hour preview fallback to main (HD-2026-12-24-03).
+  // Unreviewed implementations must remain on isolated preview branches until authenticated review completes.
+  return false;
 }
 
 gate.TRUSTED_BOT_LOGINS = TRUSTED_BOT_LOGINS;

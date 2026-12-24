@@ -924,4 +924,179 @@ check('Prior-commit collaborator 77 CHANGES_REQUESTED cleared by strictly newer 
   assert.equal(gate(payload), true);
 });
 
+// 23. HD-2026-12-24-03: 3-hour preview fallback permanently removed for merges to main
+check('HD-2026-12-24-03: 3-hour preview fallback with zero external reviews MUST fail closed', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 25,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    preview: true,
+    allApplicableChecksPassed: true,
+    noKnownBlockers: true,
+    reviewUnavailableHours: 24,
+    pendingExternalAudits: [{ headSha: HEAD_PR8, prNumber: 25, reason: 'REVIEW_UNAVAILABLE' }],
+    comments: [],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('HD-2026-12-24-03: missing review evidence with green CI MUST fail closed', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 25,
+    ciPassed: true,
+    ciHeadSha: HEAD_PR8,
+    prHeadSha: HEAD_PR8,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+// 24. HD-2026-12-24-03: Mismatched CI evidence & live pre-merge head SHA recheck
+check('HD-2026-12-24-03: mismatched ciHeadSha blocks clean Codex review', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 25,
+    ciPassed: true,
+    ciHeadSha: PRIOR_PR8,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-24T15:00:00Z')],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('HD-2026-12-24-03: mismatched prHeadSha (stale pre-merge snapshot) blocks clean Codex review', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prHeadSha: PRIOR_PR8,
+    prNumber: 25,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-24T15:00:00Z')],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('HD-2026-12-24-03: ciChecks entry with mismatched head_sha fails closed', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 25,
+    ciPassed: true,
+    ciChecks: [
+      { name: 'core', status: 'completed', conclusion: 'success', head_sha: HEAD_PR8 },
+      { name: 'browser', status: 'completed', conclusion: 'success', head_sha: PRIOR_PR8 }
+    ],
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-24T15:00:00Z')],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('HD-2026-12-24-03: ciChecks entry not completed or non-success fails closed', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 25,
+    ciPassed: true,
+    ciChecks: [
+      { name: 'core', status: 'completed', conclusion: 'success', head_sha: HEAD_PR8 },
+      { name: 'windows', status: 'in_progress', conclusion: null, head_sha: HEAD_PR8 }
+    ],
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-24T15:00:00Z')],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('HD-2026-12-24-03: empty ciChecks array fails closed', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 25,
+    ciPassed: true,
+    ciChecks: [],
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-24T15:00:00Z')],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('HD-2026-12-24-03: exact matching prHeadSha, ciHeadSha, ciChecks, and clean Codex review passes', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prHeadSha: HEAD_PR8,
+    ciHeadSha: HEAD_PR8,
+    prNumber: 25,
+    ciPassed: true,
+    ciChecks: [
+      { name: 'core', status: 'completed', conclusion: 'success', head_sha: HEAD_PR8 },
+      { name: 'browser', status: 'completed', conclusion: 'success', head_sha: HEAD_PR8 }
+    ],
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-24T15:00:00Z')],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), true);
+});
+
+// 25. HD-2026-12-24-03: Progress accounting validator rejects projected % and short SHAs on round >= 25
+const { validateAccounting } = require('./verify-progress-accounting.cjs');
+check('HD-2026-12-24-03: progress accounting rejects projected completion percentage and short SHA on round >= 25', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.resolve(__dirname, '..');
+  const ledger = JSON.parse(fs.readFileSync(path.join(root, 'docs/engineering/LEDGER.json'), 'utf8'));
+  const dag = JSON.parse(fs.readFileSync(path.join(root, 'docs/engineering/ROADMAP_DAG.json'), 'utf8'));
+  const metrics = JSON.parse(fs.readFileSync(path.join(root, 'docs/engineering/METRICS.json'), 'utf8'));
+
+  // Current repo state must pass (including git commit history check)
+  const clean = validateAccounting({ ledger, dag, metrics, checkGitHistory: true, repoDir: root });
+  assert.equal(clean.ok, true, 'Live repo accounting failed: ' + clean.errors.join('; '));
+
+  // Projected completion % inflation must fail
+  const badLedger = JSON.parse(JSON.stringify(ledger));
+  badLedger.progressAccounting.originalFeatureRoadmap.completedMilestones += 1;
+  const inflated = validateAccounting({ ledger: badLedger, dag, metrics, checkGitHistory: false });
+  assert.equal(inflated.ok, false);
+
+  // Short 7-char mergeCommit on round >= 25 must fail
+  const shortShaLedger = JSON.parse(JSON.stringify(ledger));
+  shortShaLedger.rounds.push({
+    round: 25,
+    taskId: 'motionscope-6',
+    prNumber: 25,
+    headSha: HEAD_PR8,
+    mergeCommit: 'abc1234',
+    product: 'motionscope',
+    verdict: 'VERIFIED',
+    reviewer: 'chatgpt-codex-connector[bot]'
+  });
+  const shortFail = validateAccounting({ ledger: shortShaLedger, dag, metrics, checkGitHistory: false });
+  assert.equal(shortFail.ok, false);
+  assert(shortFail.errors.some(e => e.includes('must be 40-char hex')));
+});
+
 console.log(`All ${passed} gate regression tests passed cleanly.`);
