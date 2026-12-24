@@ -100,7 +100,7 @@ function gate(x) {
     return false;
   }
 
-  // Mandatory exact-head CI evidence verification (omitted, mismatched, or incomplete CI evidence fails closed)
+  // Mandatory exact-head CI evidence verification (omitted, empty, incomplete, or mismatched CI evidence fails closed)
   const ciSha = x.ciHeadSha ?? x.ciCommitSha;
   if (ciSha !== x.headSha) {
     return false;
@@ -108,15 +108,29 @@ function gate(x) {
   if (x.ciHeadSha !== undefined && x.ciCommitSha !== undefined && x.ciHeadSha !== x.ciCommitSha) {
     return false;
   }
+  if (!Array.isArray(x.requiredCiChecks) || x.requiredCiChecks.length === 0) {
+    return false;
+  }
+  const requiredNames = new Set();
+  for (const reqName of x.requiredCiChecks) {
+    if (typeof reqName !== 'string' || !reqName.trim()) return false;
+    requiredNames.add(reqName.trim());
+  }
   if (!Array.isArray(x.ciChecks) || x.ciChecks.length === 0) {
     return false;
   }
+  const passedCheckNames = new Set();
   for (const chk of x.ciChecks) {
     if (!chk || typeof chk !== 'object') return false;
+    if (typeof chk.name !== 'string' || !chk.name.trim()) return false;
     const chkSha = chk.headSha ?? chk.head_sha ?? chk.commitSha ?? chk.commit_sha;
     if (chkSha !== x.headSha) return false;
     if (typeof chk.status !== 'string' || chk.status.toLowerCase() !== 'completed') return false;
     if (typeof chk.conclusion !== 'string' || chk.conclusion.toLowerCase() !== 'success') return false;
+    passedCheckNames.add(chk.name.trim());
+  }
+  for (const reqName of requiredNames) {
+    if (!passedCheckNames.has(reqName)) return false;
   }
 
   const allComments = Array.isArray(x.comments) ? x.comments : [];

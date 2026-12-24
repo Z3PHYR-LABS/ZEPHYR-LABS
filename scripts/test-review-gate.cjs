@@ -25,6 +25,7 @@ function exactCi(sha) {
   return {
     ciPassed: true,
     ciHeadSha: sha,
+    requiredCiChecks: ['core'],
     ciChecks: [{ name: 'core', status: 'completed', conclusion: 'success', head_sha: sha }]
   };
 }
@@ -1050,13 +1051,14 @@ check('HD-2026-12-24-03: empty ciChecks array fails closed', () => {
   assert.equal(gate(payload), false);
 });
 
-check('HD-2026-12-24-03: exact matching prHeadSha, ciHeadSha, ciChecks, and clean Codex review passes', () => {
+check('HD-2026-12-24-03: exact matching prHeadSha, ciHeadSha, requiredCiChecks, ciChecks, and clean Codex review passes', () => {
   const payload = {
     headSha: HEAD_PR8,
     prHeadSha: HEAD_PR8,
     ciHeadSha: HEAD_PR8,
     prNumber: 25,
     ciPassed: true,
+    requiredCiChecks: ['core', 'browser'],
     ciChecks: [
       { name: 'core', status: 'completed', conclusion: 'success', head_sha: HEAD_PR8 },
       { name: 'browser', status: 'completed', conclusion: 'success', head_sha: HEAD_PR8 }
@@ -1068,6 +1070,45 @@ check('HD-2026-12-24-03: exact matching prHeadSha, ciHeadSha, ciChecks, and clea
     reviewComments: []
   };
   assert.equal(gate(payload), true);
+});
+
+check('HD-2026-12-24-03: omitted or empty requiredCiChecks MUST fail closed', () => {
+  const omitted = {
+    headSha: HEAD_PR8,
+    ciHeadSha: HEAD_PR8,
+    prNumber: 25,
+    ciPassed: true,
+    ciChecks: [{ name: 'core', status: 'completed', conclusion: 'success', head_sha: HEAD_PR8 }],
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-24T15:00:00Z')],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(omitted), false);
+
+  const empty = { ...omitted, requiredCiChecks: [] };
+  assert.equal(gate(empty), false);
+});
+
+check('HD-2026-12-24-03: incomplete requiredCiChecks (missing required check) MUST fail closed', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    ciHeadSha: HEAD_PR8,
+    prNumber: 25,
+    ciPassed: true,
+    requiredCiChecks: ['core', 'accounting', 'browser'],
+    ciChecks: [
+      { name: 'core', status: 'completed', conclusion: 'success', head_sha: HEAD_PR8 },
+      { name: 'accounting', status: 'completed', conclusion: 'success', head_sha: HEAD_PR8 }
+    ],
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-24T15:00:00Z')],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
 });
 
 // 25. Codex PR #25 P1 falsification tests: omitted CI evidence & omitted per-check SHA/status MUST fail closed
@@ -1091,6 +1132,7 @@ check('Codex PR #25 P1: ciChecks entry omitting head_sha and status MUST fail cl
     ciHeadSha: HEAD_PR8,
     prNumber: 25,
     ciPassed: true,
+    requiredCiChecks: ['core'],
     ciChecks: [{ conclusion: 'success' }],
     trustedBotId: TRUSTED_BOT_ID,
     ownerId: OWNER_ID,
@@ -1107,6 +1149,7 @@ check('Codex PR #25 P1: ciChecks entry omitting status MUST fail closed', () => 
     ciHeadSha: HEAD_PR8,
     prNumber: 25,
     ciPassed: true,
+    requiredCiChecks: ['core'],
     ciChecks: [{ name: 'core', conclusion: 'success', head_sha: HEAD_PR8 }],
     trustedBotId: TRUSTED_BOT_ID,
     ownerId: OWNER_ID,
@@ -1123,6 +1166,7 @@ check('Codex PR #25 P1: ciChecks entry omitting head_sha MUST fail closed', () =
     ciHeadSha: HEAD_PR8,
     prNumber: 25,
     ciPassed: true,
+    requiredCiChecks: ['core'],
     ciChecks: [{ name: 'core', status: 'completed', conclusion: 'success' }],
     trustedBotId: TRUSTED_BOT_ID,
     ownerId: OWNER_ID,
