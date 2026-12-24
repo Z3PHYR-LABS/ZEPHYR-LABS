@@ -66,6 +66,11 @@ const mutations = [
     name: 'Corrupt division by small denominator with absolute epsilon cutoff',
     find: 'if (right === 0) throw new Error(\'Division by zero in physical expression evaluation.\');',
     replace: 'if (Math.abs(right) < 1e-15) throw new Error(\'Division by zero in physical expression evaluation.\');'
+  },
+  {
+    name: 'Disable finite check on intermediate multiplication in evaluate',
+    find: 'if (!Number.isFinite(res)) throw new Error(\'Multiplication produced non-finite or overflowing result.\');',
+    replace: 'if (false) throw new Error(\'Multiplication produced non-finite or overflowing result.\');'
   }
 ];
 

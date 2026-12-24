@@ -1005,9 +1005,21 @@
           const right = evalNode(node.right);
           const op = node.op;
 
-          if (op === '+') return left + right;
-          if (op === '-') return left - right;
-          if (op === '*') return left * right;
+          if (op === '+') {
+            const res = left + right;
+            if (!Number.isFinite(res)) throw new Error('Addition produced non-finite or overflowing result.');
+            return res;
+          }
+          if (op === '-') {
+            const res = left - right;
+            if (!Number.isFinite(res)) throw new Error('Subtraction produced non-finite or overflowing result.');
+            return res;
+          }
+          if (op === '*') {
+            const res = left * right;
+            if (!Number.isFinite(res)) throw new Error('Multiplication produced non-finite or overflowing result.');
+            return res;
+          }
           if (op === '/') {
             if (right === 0) throw new Error('Division by zero in physical expression evaluation.');
             const res = left / right;
@@ -1134,9 +1146,27 @@
           const right = compileNode(node.right);
           const op = node.op;
 
-          if (op === '+') return (ctx) => left(ctx) + right(ctx);
-          if (op === '-') return (ctx) => left(ctx) - right(ctx);
-          if (op === '*') return (ctx) => left(ctx) * right(ctx);
+          if (op === '+') {
+            return (ctx) => {
+              const res = left(ctx) + right(ctx);
+              if (!Number.isFinite(res)) throw new Error('Addition produced non-finite or overflowing result.');
+              return res;
+            };
+          }
+          if (op === '-') {
+            return (ctx) => {
+              const res = left(ctx) - right(ctx);
+              if (!Number.isFinite(res)) throw new Error('Subtraction produced non-finite or overflowing result.');
+              return res;
+            };
+          }
+          if (op === '*') {
+            return (ctx) => {
+              const res = left(ctx) * right(ctx);
+              if (!Number.isFinite(res)) throw new Error('Multiplication produced non-finite or overflowing result.');
+              return res;
+            };
+          }
           if (op === '/') {
             return (ctx) => {
               const d = right(ctx);
@@ -1202,17 +1232,33 @@
           }
           if (argFns.length === 1) {
             const a0 = argFns[0];
-            return (ctx) => fn(a0(ctx));
+            return (ctx) => {
+              const res = fn(a0(ctx));
+              if (!Number.isFinite(res)) throw new Error(`Function "${node.name}" produced non-finite result (${res})`);
+              return res;
+            };
           }
           if (argFns.length === 2) {
             const a0 = argFns[0], a1 = argFns[1];
-            return (ctx) => fn(a0(ctx), a1(ctx));
+            return (ctx) => {
+              const res = fn(a0(ctx), a1(ctx));
+              if (!Number.isFinite(res)) throw new Error(`Function "${node.name}" produced non-finite result (${res})`);
+              return res;
+            };
           }
           if (argFns.length === 3) {
             const a0 = argFns[0], a1 = argFns[1], a2 = argFns[2];
-            return (ctx) => fn(a0(ctx), a1(ctx), a2(ctx));
+            return (ctx) => {
+              const res = fn(a0(ctx), a1(ctx), a2(ctx));
+              if (!Number.isFinite(res)) throw new Error(`Function "${node.name}" produced non-finite result (${res})`);
+              return res;
+            };
           }
-          return (ctx) => fn(...argFns.map(f => f(ctx)));
+          return (ctx) => {
+            const res = fn(...argFns.map(f => f(ctx)));
+            if (!Number.isFinite(res)) throw new Error(`Function "${node.name}" produced non-finite result (${res})`);
+            return res;
+          };
         }
 
         default:

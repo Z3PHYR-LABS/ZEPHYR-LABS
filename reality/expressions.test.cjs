@@ -408,6 +408,32 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
   const pollutedContext = Object.create(null);
   assert.throws(() => evaluate(parse('__proto__ + 1'), pollutedContext), /Forbidden identifier/i);
 
+  // Falsification (Codex finding 5044408749): Intermediate arithmetic overflow (Infinity / NaN) must throw in evaluate and compile
+  const overflowAst = parse('(x*x - x*x) > 0 ? 1[N] : 0[N]');
+  assert.throws(
+    () => evaluate(overflowAst, { x: 1e200 }),
+    /Multiplication produced non-finite or overflowing result|Subtraction produced non-finite/i,
+    'evaluate must reject intermediate overflow in (x*x - x*x)'
+  );
+  const compiledOverflow = compile(overflowAst, { x: '1' });
+  assert.throws(
+    () => compiledOverflow({ x: 1e200 }),
+    /Multiplication produced non-finite or overflowing result|Subtraction produced non-finite/i,
+    'compile must reject intermediate overflow in (x*x - x*x)'
+  );
+
+  const mulOverflowAst = parse('(x * x) > 0 ? 1 : 0');
+  assert.throws(
+    () => evaluate(mulOverflowAst, { x: 1e200 }),
+    /Multiplication produced non-finite or overflowing result/i,
+    'evaluate must reject standalone intermediate multiplication overflow'
+  );
+  assert.throws(
+    () => compile(mulOverflowAst, { x: '1' })({ x: 1e200 }),
+    /Multiplication produced non-finite or overflowing result/i,
+    'compile must reject standalone intermediate multiplication overflow'
+  );
+
   console.log('PASS: Check 9 - Runtime evaluation and numerical guardrails');
 }
 
