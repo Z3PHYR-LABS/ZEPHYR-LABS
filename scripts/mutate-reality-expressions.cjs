@@ -1,0 +1,90 @@
+'use strict';
+const fs = require('node:fs');
+const { execSync } = require('node:child_process');
+const path = require('node:path');
+
+const targetFile = path.resolve(__dirname, '..', 'reality/expressions.js');
+const originalCode = fs.readFileSync(targetFile, 'utf8');
+
+const mutations = [
+  {
+    name: 'Corrupt dimension addition in multiplication',
+    find: 'res[i] = Math.round((d1[i] + d2[i]) * 1e6) / 1e6;',
+    replace: 'res[i] = Math.round((d1[i] - d2[i]) * 1e6) / 1e6;'
+  },
+  {
+    name: 'Disable dimensional mismatch check in addition/subtraction',
+    find: 'if (!dimsEqual(left.dimensions, right.dimensions)) {\n              throw new Error(\n                `Dimensional mismatch in "${op}": cannot combine ${formatDimensions(left.dimensions)} and ${formatDimensions(right.dimensions)}`\n              );',
+    replace: 'if (false) {\n              throw new Error(\n                `Dimensional mismatch in "${op}": cannot combine ${formatDimensions(left.dimensions)} and ${formatDimensions(right.dimensions)}`\n              );'
+  },
+  {
+    name: 'Corrupt exponent dimension check in typeCheck',
+    find: 'if (!isDimensionless(right.dimensions)) {\n              throw new Error(\n                `Dimensional mismatch in exponentiation: exponent must be dimensionless, got ${formatDimensions(right.dimensions)}`\n              );',
+    replace: 'if (false) {\n              throw new Error(\n                `Dimensional mismatch in exponentiation: exponent must be dimensionless, got ${formatDimensions(right.dimensions)}`\n              );'
+  },
+  {
+    name: 'Disable division by zero check in runtime evaluate',
+    find: 'if (Math.abs(right) < 1e-15) throw new Error(\'Division by zero in physical expression evaluation.\');',
+    replace: 'if (false) throw new Error(\'Division by zero in physical expression evaluation.\');'
+  },
+  {
+    name: 'Corrupt sqrt dimensional exponent parity check',
+    find: 'if (Math.abs(exp % 2) > EPSILON && Math.abs(Math.round(exp) - exp) < EPSILON) {',
+    replace: 'if (false) {'
+  },
+  {
+    name: 'Corrupt right-associativity of exponentiation in Pratt parser',
+    find: 'const isRightAssoc = tok.value === \'^\' || tok.value === \'**\';',
+    replace: 'const isRightAssoc = false;'
+  },
+  {
+    name: 'Disable nesting depth limit in parser',
+    find: 'const MAX_AST_DEPTH = 32;',
+    replace: 'const MAX_AST_DEPTH = 32000;'
+  },
+  {
+    name: 'Disable forbidden identifiers security check',
+    find: 'if (FORBIDDEN_IDENTIFIERS.has(name)) {\n          throw new Error(`Forbidden identifier "${name}" rejected for security.`);\n        }',
+    replace: 'if (false) {\n          throw new Error(`Forbidden identifier "${name}" rejected for security.`);\n        }'
+  },
+  {
+    name: 'Corrupt transcendental function dimensionless argument check',
+    find: 'if (!isDimensionless(arg.dimensions)) {\n              throw new Error(\n                `Dimensional mismatch: function "${node.name}" requires dimensionless argument, got ${formatDimensions(arg.dimensions)}`\n              );',
+    replace: 'if (false) {\n              throw new Error(\n                `Dimensional mismatch: function "${node.name}" requires dimensionless argument, got ${formatDimensions(arg.dimensions)}`\n              );'
+  },
+  {
+    name: 'Corrupt compound unit scale calculation',
+    find: 'totalScale *= Math.pow(def.scale, exponent);',
+    replace: 'totalScale += def.scale;'
+  }
+];
+
+let killedCount = 0;
+
+for (const m of mutations) {
+  try {
+    if (!originalCode.includes(m.find)) {
+      throw new Error(`Target snippet not found for mutation: ${m.name}`);
+    }
+    const mutated = originalCode.replace(m.find, m.replace);
+    fs.writeFileSync(targetFile, mutated, 'utf8');
+
+    let testFailed = false;
+    try {
+      execSync('node reality/expressions.test.cjs', { stdio: 'pipe' });
+    } catch {
+      testFailed = true;
+    }
+
+    if (!testFailed) {
+      throw new Error(`MUTATION SURVIVED: ${m.name}`);
+    } else {
+      console.log(`PASS: Mutation killed: ${m.name}`);
+      killedCount++;
+    }
+  } finally {
+    fs.writeFileSync(targetFile, originalCode, 'utf8');
+  }
+}
+
+console.log(`All ${killedCount}/${mutations.length} mutations killed successfully.`);

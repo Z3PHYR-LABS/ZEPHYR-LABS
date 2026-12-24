@@ -240,6 +240,20 @@
         "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
       ],
       "verifiedAt": "2026-12-24"
+    },
+    {
+      "id": "KB-0019",
+      "product": "reality",
+      "taskId": "reality-5",
+      "title": "Reality SI AST Expressions, Dimensional Analysis, and Eval-Free Closure Compiler",
+      "path": "docs/intelligence/cards/KB-0019-reality-si-ast-expressions-and-dimensional-analysis.md",
+      "sources": [
+        "https://www.bipm.org/en/publications/si-brochure",
+        "https://doi.org/10.1103/PhysRev.4.345",
+        "https://doi.org/10.1145/512927.512931",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Prototype_Pollution_Prevention_Cheat_Sheet.html"
+      ],
+      "verifiedAt": "2026-12-24"
     }
   ],
   "status": "Active compound intelligence index"

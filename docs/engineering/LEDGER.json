@@ -292,8 +292,15 @@
       },
       "completedAt": "2026-12-24T08:31:47Z"
     }
+  "activePRs": [
+    {
+      "round": 20,
+      "taskId": "reality-5",
+      "product": "reality",
+      "branch": "zephyr/round-020-reality-ast",
+      "status": "IN_REVIEW"
+    }
   ],
-  "activePRs": [],
   "pendingExternalAudits": [],
   "defects": [
     {
