@@ -257,17 +257,26 @@
         "has_unresolved_findings": false
       },
       "completedAt": "2026-12-24T06:17:48Z"
-    }
-  ],
-  "activePRs": [
+    },
     {
       "round": 18,
       "taskId": "foundry-5",
+      "prNumber": 18,
+      "headSha": "6ff4810565d4b776ae12077ef5444dab2eef4509",
+      "mergeCommit": "1f86a40",
       "product": "foundry",
-      "branch": "zephyr/round-018-foundry-board-rules",
-      "status": "IN_REVIEW"
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "reviewState": {
+        "commit_sha": "6ff4810565d4b776ae12077ef5444dab2eef4509",
+        "status": "completed",
+        "has_any_findings": false,
+        "has_unresolved_findings": false
+      },
+      "completedAt": "2026-12-24T06:33:05Z"
     }
   ],
+  "activePRs": [],
   "pendingExternalAudits": [],
   "defects": [
     {
@@ -475,7 +484,7 @@
     }
   ],
   "rotation": {
-    "foundry": 4,
+    "foundry": 5,
     "dimension": 4,
     "reality": 4,
     "motionscope": 4

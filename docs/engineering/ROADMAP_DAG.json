@@ -281,7 +281,7 @@
         "Datasheet-backed strap, voltage and current counterexamples",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "in_progress"
+      "status": "completed"
     },
     {
       "id": "dimension-5",
