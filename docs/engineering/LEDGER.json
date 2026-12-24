@@ -506,6 +506,12 @@
     "reality": 4,
     "motionscope": 4
   },
+  "currentState": {
+    "lastCompletedRound": 19,
+    "nextRound": 20,
+    "nextEligibleCoreMilestone": "reality-5",
+    "deferredReleasePhaseStatus": "BLOCKED_UNTIL_CORE_28_COMPLETE"
+  },
   "progressAccounting": {
     "originalFeatureRoadmap": {
       "totalMilestones": 28,

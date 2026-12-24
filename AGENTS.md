@@ -21,4 +21,13 @@ Automated merge gate (`scripts/verify-review-gate.cjs`) must run and pass before
 - Deferred Phase 5 targets (only after all 28 core milestones complete): Windows x64 EXE, macOS Intel + Apple Silicon unsigned/ad-hoc-signed DMG (with documented installation limitations), Linux x64 AppImage + DEB, offline-capable iPhone/iPad web apps where feasible (no native iOS App Store requirement), cross-platform Chromium compatibility for MotionScope, and Safari compatibility feasibility assessment.
 - Strict zero-cost rule: free public-repo GitHub Actions, GitHub Releases, and GitHub Pages only; never require paid Apple Developer memberships, certificates, hosting, subscriptions, or commercial services.
 - Quality gates and accounting: every advertised platform must pass real build, startup, offline, rendering, security, and functional tests before being claimed as supported; track original 28-milestone feature completion separately from Phase 5 cross-platform release readiness without resetting or reducing original roadmap completion percentages.
+- Stateless Codex PR context (`HD-2026-12-24-02`): never assume Codex knows prior conversations or scheduled trigger prompts. Every PR description must explicitly cite applicable `AGENTS.md` and `docs/engineering/HUMAN_DECISIONS.md` decisions, the target `ROADMAP_DAG.json` milestone and acceptance criteria, and that zero-cost cross-platform packaging (Phase 5) is deferred until all 28 original core milestones complete. After each corrective commit, explicitly request Codex review (`@codex review`) and verify via `scripts/verify-review-gate.cjs` that the completed review matches the exact latest 40-char `headSha`.
+## Authoritative Instruction Hierarchy & Conflict Resolution
+1. Hard floor (never bypassed): security (`no eval`, strict CSP, Electron `sandbox`/`contextIsolation`, MV3 zero-PII/zero-network), permissive license allowlist (`MIT`/`Apache-2.0`/`BSD-2/3`/`ISC`/`CC0`/`zlib`; zero `GPL`/`AGPL`/`SSPL`/`CC-BY-NC`), green CI, and fail-closed review gate (`scripts/verify-review-gate.cjs`).
+2. Latest dated explicit owner decisions in `docs/engineering/HUMAN_DECISIONS.md` take precedence over older roadmap or handbook prose without weakening Level 1 gates.
+3. Builder handbook (`GEMINI.md`) and engineering gates (`.agents/skills/zephyr-engineering/SKILL.md`).
+4. Live repository state (`docs/engineering/LEDGER.json`, `docs/engineering/ROADMAP_DAG.json`, live GitHub PRs/branches/CI via `gh`).
+5. Scheduled trigger prompt (entrypoint; defers to newer repo decisions if out of sync).
+If an explicit owner directive appears to conflict with a Level 1 hard gate, stop without bypassing the gate and log the conflict in `docs/engineering/HUMAN_DECISIONS.md`.
+
 
