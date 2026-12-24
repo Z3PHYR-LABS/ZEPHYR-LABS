@@ -368,4 +368,64 @@ test('Falsification: Procedural renderer shader matrix equivalence before and af
   assert.ok(diff < 1e-4, `Shader rotation matrix diff must be near zero: got ${diff}`);
 });
 
-console.log('All 15 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');
+// 16. Falsification: Preserve continuous quaternion branch throughout Squad segments
+test('Falsification: Squad preserves continuous quaternion branch throughout segments without equatorial flipping', () => {
+  const track = {
+    from: [0, 0, 0, 0, 0, -Math.PI / 3],
+    to: [0, 0, 0, 0, 0, Math.PI / 2],
+    easing: 'squad',
+    keys: [{ tick: 500, pose: [0, 0, 0, 0, 0, -Math.PI / 3], easing: 'squad' }]
+  };
+
+  // Sample at adjacent times 0.7209 and 0.7210 where independent slerp shortest path flipped
+  const p1 = DimensionCore.timeline.sample(track, 0.7209);
+  const p2 = DimensionCore.timeline.sample(track, 0.7210);
+  const q1 = DimensionCurves.fromEuler(p1[3], p1[4], p1[5]);
+  const q2 = DimensionCurves.fromEuler(p2[3], p2[4], p2[5]);
+  const diffQ = DimensionCurves.multiply(DimensionCurves.inverse(q1), q2);
+  const stepAngle = DimensionCurves.toAxisAngle(diffQ).angle;
+
+  // Jump was 177.57° before fix; must be smooth (< 0.1° = 0.00175 rad)
+  assert.ok(stepAngle < 0.002, `Adjacent squad sample angular jump must be < 0.1°: got ${stepAngle * 180 / Math.PI}°`);
+
+  // Verify smooth continuity across entire track with dense samples
+  let maxDelta = 0;
+  let prevQ = null;
+  for (let t = 0; t <= 1; t += 0.002) {
+    const p = DimensionCore.timeline.sample(track, t);
+    const q = DimensionCurves.fromEuler(p[3], p[4], p[5]);
+    if (prevQ) {
+      const delta = DimensionCurves.toAxisAngle(DimensionCurves.multiply(DimensionCurves.inverse(prevQ), q)).angle;
+      if (delta > maxDelta) maxDelta = delta;
+    }
+    prevQ = q;
+  }
+  assert.ok(maxDelta < 0.02, `Max adjacent angular displacement across Squad track must be smooth: got ${maxDelta * 180 / Math.PI}°`);
+});
+
+// 17. Falsification: Desktop package preparation includes curve engine in copied assets and builder manifest
+test('Falsification: Desktop preparation script bundles curves.js into Electron assets and files manifest', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { execSync } = require('node:child_process');
+
+  execSync('node desktop/prepare.cjs dimension', { cwd: path.resolve(__dirname, '..') });
+  const outDir = path.resolve(__dirname, '..', 'desktop', 'work', 'dimension');
+  const curvesPath = path.join(outDir, 'curves.js');
+  assert.ok(fs.existsSync(curvesPath), 'curves.js must exist in prepared desktop work directory');
+
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(outDir, 'package.json'), 'utf8'));
+  assert.ok(pkgJson.build.files.includes('curves.js'), 'package.json build.files must list curves.js');
+
+  // Verify that loading DimensionCore in that prepared directory operates with curves
+  const packagedCore = require(path.join(outDir, 'core.js'));
+  const testObj = {
+    from: [0, 0, 0, 0, 0, 0],
+    to: [10, 0, 0, 0, 4.71238898038469, 0],
+    easing: 'slerp'
+  };
+  const mid = packagedCore.timeline.sample(testObj, 0.5);
+  assert.ok(near(mid[4], -0.785398, 1e-4), `Packaged desktop runtime must compute shortest-path SLERP (-0.785398 rad): got ${mid[4]}`);
+});
+
+console.log('All 17 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');

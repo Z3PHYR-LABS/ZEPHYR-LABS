@@ -261,9 +261,22 @@ function createDimensionCurves() {
   }
 
   function squad(q0, a0, b1, q1, t) {
-    const slerpP = slerp(q0, q1, t, true);
-    const slerpQ = slerp(a0, b1, t, true);
-    return slerp(slerpP, slerpQ, 2 * t * (1 - t), true);
+    let alignedQ1 = q1;
+    if (dot(q0, alignedQ1) < 0) {
+      alignedQ1 = [-alignedQ1[0], -alignedQ1[1], -alignedQ1[2], -alignedQ1[3]];
+    }
+    let alignedA0 = a0;
+    if (dot(q0, alignedA0) < 0) {
+      alignedA0 = [-alignedA0[0], -alignedA0[1], -alignedA0[2], -alignedA0[3]];
+    }
+    let alignedB1 = b1;
+    if (dot(alignedQ1, alignedB1) < 0) {
+      alignedB1 = [-alignedB1[0], -alignedB1[1], -alignedB1[2], -alignedB1[3]];
+    }
+
+    const slerpP = slerp(q0, alignedQ1, t, false);
+    const slerpQ = slerp(alignedA0, alignedB1, t, false);
+    return slerp(slerpP, slerpQ, 2 * t * (1 - t), false);
   }
 
   // --- Euclidean Cubic Splines (Hermite, Catmull-Rom) & Derivatives ---

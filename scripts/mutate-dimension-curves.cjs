@@ -68,6 +68,13 @@ const mutants = [
       'rx = Math.atan2(2 * (y * z + x * w), 1 - 2 * (x * x + y * y));',
       'rx = Math.atan2(-2 * (y * z + x * w), 1 - 2 * (x * x + y * y));'
     )
+  },
+  {
+    name: 'Mutant 9: Force shortest-path flip in Squad inner slerpQ',
+    mutate: (src) => src.replace(
+      'const slerpQ = slerp(alignedA0, alignedB1, t, false);',
+      'const slerpQ = slerp(alignedA0, alignedB1, t, true);'
+    )
   }
 ];
 
