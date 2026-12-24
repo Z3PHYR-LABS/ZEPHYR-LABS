@@ -444,6 +444,20 @@ const SpatialCore = (function spatialCore() {
         try { return require('./expressions.js'); } catch {}
       }
       return null;
+    },
+    get Ghost() {
+      if (typeof RealityGhost !== 'undefined') return RealityGhost;
+      if (typeof require === 'function') {
+        try { return require('./ghost.js'); } catch {}
+      }
+      return null;
+    },
+    get Sweeps() {
+      if (typeof RealitySweeps !== 'undefined') return RealitySweeps;
+      if (typeof require === 'function') {
+        try { return require('./sweep.js'); } catch {}
+      }
+      return null;
     }
   };
 })();

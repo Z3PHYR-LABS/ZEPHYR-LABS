@@ -1,1 +1,703 @@
-const C=globalThis.RealityCore,$=id=>document.getElementById(id),v=$("view"),ctx=v.getContext("2d"),graph=$("graph"),gc=graph.getContext("2d");let scene=C.preset("pendulum"),initial=C.validate(scene),running=true,t=0,acc=0,last=0,history=[],placing=false,drag=null,serial=0;const dt=1/240;function status(s){$("status").textContent=s;}function sync(){for(const [id,key,out] of [["gravity","gravity","gval"],["attraction","G","aval"],["bounce","bounce","bval"]]){$(id).value=scene[key];$(out).textContent=scene[key].toFixed(2);}}function reset(s){scene=C.validate(s);initial=C.validate(s);t=0;acc=0;history=[];sync();status("Scene ready.");}for(const [id,key,out] of [["gravity","gravity","gval"],["attraction","G","aval"],["bounce","bounce","bval"]])$(id).oninput=()=>{scene[key]=Number($(id).value);initial[key]=scene[key];$(out).textContent=scene[key].toFixed(2);};$("preset").onchange=()=>reset(C.preset($("preset").value));$("play").onclick=()=>{running=!running;$("play").textContent=running?"Pause":"Run";};$("step").onclick=()=>{running=false;$("play").textContent="Run";advance();draw();};$("reset").onclick=()=>reset(initial);$("add").onclick=()=>{placing=true;status("Click the canvas to place a body.");};function point(e){const r=v.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width*12,y:(e.clientY-r.top)/r.height*8};}v.onpointerdown=e=>{const p=point(e);if(placing){if(scene.bodies.length>=80){status("Body limit reached.");return;}const m=Math.max(.1,Math.min(20,Number($("mass").value)||1));let id;do{id="body-"+(++serial)}while(scene.bodies.some(b=>b.id===id));scene.bodies.push({id,x:p.x,y:p.y,vx:0,vy:0,m,r:.18,fixed:false});initial=C.validate(scene);placing=false;status("Body added.");return;}drag=scene.bodies.find(b=>Math.hypot(b.x-p.x,b.y-p.y)<b.r+.15);if(drag){v.setPointerCapture(e.pointerId);}};v.onpointermove=e=>{if(!drag)return;const p=point(e);drag.x=Math.max(.1,Math.min(11.9,p.x));drag.y=Math.max(.1,Math.min(7.9,p.y));drag.vx=drag.vy=0;};v.onpointerup=v.onpointercancel=()=>{if(drag){drag=null;initial=C.validate(scene);}};function advance(){try{C.step(scene,dt);t+=dt;if(Math.round(t/dt)%24===0){history.push(C.energy(scene));if(history.length>180)history.shift();}}catch(e){running=false;$("play").textContent="Run";status(e.message);}}function draw(){const w=v.width,h=v.height,k=w/12;ctx.clearRect(0,0,w,h);ctx.strokeStyle="#243b45";ctx.lineWidth=1;for(let i=0;i<=12;i++){ctx.beginPath();ctx.moveTo(i*k,0);ctx.lineTo(i*k,h);ctx.stroke();}for(let i=0;i<=8;i++){ctx.beginPath();ctx.moveTo(0,i*k);ctx.lineTo(w,i*k);ctx.stroke();}ctx.strokeStyle="#a3c4cb";ctx.lineWidth=2;for(const l of scene.springs){const a=scene.bodies.find(b=>b.id===l.a),b=scene.bodies.find(b=>b.id===l.b);ctx.beginPath();ctx.moveTo(a.x*k,a.y*k);ctx.lineTo(b.x*k,b.y*k);ctx.stroke();}for(const b of scene.bodies){const x=b.x*k,y=b.y*k;ctx.fillStyle=b.fixed?"#f3b76a":"#74ebcb";ctx.beginPath();if(b.fixed)ctx.rect(x-b.r*k,y-b.r*k,b.r*k*2,b.r*k*2);else ctx.arc(x,y,b.r*k,0,Math.PI*2);ctx.fill();ctx.strokeStyle="#f4f9ff";ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+b.vx*k*.12,y+b.vy*k*.12);ctx.stroke();ctx.fillStyle="#d0e5ee";ctx.font="12px monospace";ctx.fillText(b.id,x+8,y-10);}const E=C.energy(scene);for(const [id,k] of [["ke","kinetic"],["pe","potential"],["te","total"]])$(id).textContent=E[k].toFixed(2)+" J";$("clock").textContent=t.toFixed(2)+" s";gc.clearRect(0,0,graph.width,graph.height);const values=history.flatMap(e=>[e.kinetic,e.potential,e.total]);const lo=Math.min(0,...values),hi=Math.max(1,...values);for(const [key,color] of [["kinetic","#74ebcb"],["potential","#f3b76a"],["total","#d6e7ff"]]){gc.strokeStyle=color;gc.lineWidth=2;gc.beginPath();history.forEach((e,i)=>{const x=i/179*graph.width,y=graph.height-8-(e[key]-lo)/(hi-lo)*(graph.height-16);i?gc.lineTo(x,y):gc.moveTo(x,y);});gc.stroke();}}function loop(now){if(last&&running){acc+=Math.min(.05,(now-last)/1000);while(acc>=dt){advance();acc-=dt;}}last=now;draw();requestAnimationFrame(loop);}function download(s){const url=URL.createObjectURL(new Blob([JSON.stringify(s,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="reality-scene.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),500);}$("save").onclick=()=>download(scene);$("load").onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>250000)throw Error("Scene too large.");reset(JSON.parse(await f.text()));}catch(err){status(err.message);}e.target.value="";};sync();requestAnimationFrame(loop);
+/**
+ * Zephyr Reality — Main Simulation & UI Application
+ *
+ * Connects RealityCore, RealityGhost, and RealitySweeps to provide:
+ * - 2D physics simulation with semi-implicit Euler integration
+ * - Stroboscopic ghost trail overlays
+ * - Real-time Work-Energy Theorem verification and multi-series graphing
+ * - Background Web Worker parameter sweeps with live progress and cancel
+ * - Accessible controls and zero-dependency offline architecture
+ *
+ * License: MIT
+ */
+
+'use strict';
+
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    const RealityCore = require('./core.js');
+    const RealityGhost = require('./ghost.js');
+    const RealitySweeps = require('./sweep.js');
+    module.exports = factory(root, RealityCore, RealityGhost, RealitySweeps);
+  } else {
+    root.RealityApp = factory(root, root.RealityCore, root.RealityGhost, root.RealitySweeps);
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (root, RealityCore, RealityGhost, RealitySweeps) {
+  const C = RealityCore || (root && root.RealityCore);
+  const G = RealityGhost || (root && root.RealityGhost);
+  const S = RealitySweeps || (root && root.RealitySweeps);
+
+  function getSweepParamDefaults(param) {
+    if (S && typeof S.getDefaultParamBounds === 'function') {
+      return S.getDefaultParamBounds(param);
+    }
+    if (param === 'spring.k') return { min: 25, max: 250 };
+    if (param === 'spring.damping') return { min: 0.05, max: 1.5 };
+    if (param === 'gravity') return { min: 0, max: 20 };
+    if (param === 'bounce') return { min: 0.1, max: 1.0 };
+    if (param === 'attraction') return { min: 0.5, max: 10 };
+    if (param === 'body.m') return { min: 0.2, max: 5.0 };
+    if (param === 'body.vx') return { min: -10, max: 10 };
+    return { min: 0, max: 100 };
+  }
+
+  function parseBoundInput(val, fallback) {
+    if (S && typeof S.parseBound === 'function') {
+      return S.parseBound(val, fallback);
+    }
+    if (val === '' || val === null || val === undefined) return fallback;
+    const num = Number(val);
+    return Number.isFinite(num) ? num : fallback;
+  }
+
+  function parseSamplesInput(val, fallback = 8) {
+    if (S && typeof S.parseSamples === 'function') {
+      return S.parseSamples(val, fallback);
+    }
+    if (val === '' || val === null || val === undefined) return fallback;
+    const num = Number(val);
+    return Number.isFinite(num) && num >= 2 ? Math.floor(num) : fallback;
+  }
+
+  function createSweepUIController(doc, sweepsEngine, getScene, onStatus, getGhostTrail) {
+    const getEl = id => doc.getElementById(id);
+    let activeHandle = null;
+
+    function syncDefaults(param) {
+      const minInput = getEl('sweep-min');
+      const maxInput = getEl('sweep-max');
+      if (!minInput || !maxInput) return;
+      const defs = (sweepsEngine && typeof sweepsEngine.getDefaultParamBounds === 'function')
+        ? sweepsEngine.getDefaultParamBounds(param)
+        : getSweepParamDefaults(param);
+      minInput.value = String(defs.min);
+      maxInput.value = String(defs.max);
+    }
+
+    async function dispatchSweep() {
+      if (!sweepsEngine) return null;
+      const sweepParamEl = getEl('sweep-param');
+      const sweepMinEl = getEl('sweep-min');
+      const sweepMaxEl = getEl('sweep-max');
+      const sweepSamplesEl = getEl('sweep-samples');
+      const sweepRunEl = getEl('sweep-run');
+      const sweepCancelEl = getEl('sweep-cancel');
+      const sweepProgressEl = getEl('sweep-progress');
+      const sweepStatusEl = getEl('sweep-status');
+      const sweepGhostsEl = getEl('sweep-ghosts-toggle');
+
+      const param = sweepParamEl?.value || 'spring.k';
+      const defs = (sweepsEngine && typeof sweepsEngine.getDefaultParamBounds === 'function')
+        ? sweepsEngine.getDefaultParamBounds(param)
+        : getSweepParamDefaults(param);
+
+      const min = (sweepsEngine && typeof sweepsEngine.parseBound === 'function')
+        ? sweepsEngine.parseBound(sweepMinEl?.value, defs.min)
+        : parseBoundInput(sweepMinEl?.value, defs.min);
+
+      const max = (sweepsEngine && typeof sweepsEngine.parseBound === 'function')
+        ? sweepsEngine.parseBound(sweepMaxEl?.value, defs.max)
+        : parseBoundInput(sweepMaxEl?.value, defs.max);
+
+      const samples = (sweepsEngine && typeof sweepsEngine.parseSamples === 'function')
+        ? sweepsEngine.parseSamples(sweepSamplesEl?.value, 8)
+        : parseSamplesInput(sweepSamplesEl?.value, 8);
+
+      if (sweepRunEl) sweepRunEl.disabled = true;
+      if (sweepCancelEl) sweepCancelEl.disabled = false;
+      if (sweepProgressEl) {
+        sweepProgressEl.value = 0;
+        sweepProgressEl.classList.remove('hidden');
+      }
+      if (sweepStatusEl) sweepStatusEl.textContent = 'Starting parameter sweep...';
+
+      try {
+        const currentScene = typeof getScene === 'function' ? getScene() : getScene;
+        const handle = sweepsEngine.runParameterSweep(currentScene, {
+          parameter: param,
+          min,
+          max,
+          samples,
+          duration: 2.5
+        }, {
+          onProgress: ev => {
+            if (sweepProgressEl) sweepProgressEl.value = ev.percent;
+            if (sweepStatusEl) {
+              const cur = ev.currentResult;
+              const periodTxt = cur.period ? `T=${cur.period.toFixed(2)}s` : 'no oscillation';
+              sweepStatusEl.textContent = `Trial ${ev.completed}/${ev.total}: ${param}=${cur.paramValue.toFixed(2)} (${periodTxt})`;
+            }
+          }
+        });
+
+        activeHandle = handle;
+        const result = await handle.promise;
+
+        const trail = typeof getGhostTrail === 'function' ? getGhostTrail() : getGhostTrail;
+        if (trail && sweepGhostsEl && sweepGhostsEl.checked) {
+          const trails = result.results.map(r => r.ghostTrail).filter(Boolean);
+          trail.setSweepTrails(trails);
+        }
+
+        if (sweepStatusEl) {
+          const sm = result.summary;
+          const periodInfo = sm.avgPeriod ? ` | Avg T: ${sm.avgPeriod.toFixed(2)}s` : '';
+          sweepStatusEl.textContent = `Sweep complete (${sm.stableCount}/${sm.samples} stable${periodInfo})`;
+        }
+        if (typeof onStatus === 'function') onStatus(`Sweep complete: ${result.results.length} trials evaluated.`);
+        return result;
+      } catch (err) {
+        if (sweepStatusEl) sweepStatusEl.textContent = `Sweep halted: ${err.message}`;
+        if (typeof onStatus === 'function') onStatus(`Sweep error: ${err.message}`);
+        throw err;
+      } finally {
+        activeHandle = null;
+        if (sweepRunEl) sweepRunEl.disabled = false;
+        if (sweepCancelEl) sweepCancelEl.disabled = true;
+        setTimeout(() => {
+          if (sweepProgressEl) sweepProgressEl.classList.add('hidden');
+        }, 1500);
+      }
+    }
+
+    function cancelCurrentSweep() {
+      if (activeHandle) {
+        activeHandle.cancel();
+        const sweepStatusEl = getEl('sweep-status');
+        if (sweepStatusEl) sweepStatusEl.textContent = 'Cancelling parameter sweep...';
+        const sweepCancelEl = getEl('sweep-cancel');
+        if (sweepCancelEl) sweepCancelEl.disabled = true;
+      }
+    }
+
+    const sweepParamSelect = getEl('sweep-param');
+    if (sweepParamSelect) {
+      sweepParamSelect.onchange = () => syncDefaults(sweepParamSelect.value);
+    }
+    const sweepRunBtn = getEl('sweep-run');
+    if (sweepRunBtn) {
+      sweepRunBtn.onclick = () => dispatchSweep().catch(() => {});
+    }
+    const sweepCancelBtn = getEl('sweep-cancel');
+    if (sweepCancelBtn) {
+      sweepCancelBtn.onclick = () => cancelCurrentSweep();
+    }
+
+    return {
+      updateSweepRangeDefaults: syncDefaults,
+      runSweep: dispatchSweep,
+      cancelSweep: cancelCurrentSweep,
+      getActiveHandle: () => activeHandle
+    };
+  }
+
+  function bindParameterInputs(doc, getScene, getInitial, getTracker, onRebase) {
+    const $ = id => doc.getElementById(id);
+    for (const [id, key, out] of [
+      ['gravity', 'gravity', 'gval'],
+      ['attraction', 'G', 'aval'],
+      ['bounce', 'bounce', 'bval']
+    ]) {
+      const input = $(id);
+      const output = $(out);
+      if (input) {
+        input.oninput = () => {
+          const val = Number(input.value);
+          if (Number.isFinite(val)) {
+            const curScene = typeof getScene === 'function' ? getScene() : getScene;
+            const curInitial = typeof getInitial === 'function' ? getInitial() : getInitial;
+            const tracker = typeof getTracker === 'function' ? getTracker() : getTracker;
+            if (curScene) curScene[key] = val;
+            if (curInitial) curInitial[key] = val;
+            if (output) output.textContent = val.toFixed(2);
+            if (tracker) tracker.reset(curScene);
+            if (typeof onRebase === 'function') onRebase(curScene);
+          }
+        };
+      }
+    }
+  }
+
+  function initApp(docOverride) {
+    const document = docOverride || (root && root.document);
+    if (!document) return null;
+    const $ = id => document.getElementById(id);
+
+    const viewCanvas = $('view');
+    const ctx = viewCanvas && typeof viewCanvas.getContext === 'function' ? viewCanvas.getContext('2d') : null;
+    const graphCanvas = $('graph');
+    const gc = graphCanvas && typeof graphCanvas.getContext === 'function' ? graphCanvas.getContext('2d') : null;
+
+  let scene = C.preset('pendulum');
+  let initial = C.validate(scene);
+  let running = true;
+  let t = 0;
+  let acc = 0;
+  let last = 0;
+  let stepCount = 0;
+  let placing = false;
+  let drag = null;
+  let serial = 0;
+  let graphMode = 'work-energy'; // 'work-energy' or 'classic'
+
+  const dt = 1 / 240;
+
+  // Initialize Ghost Trail and Work-Energy Tracker
+  const ghostTrail = G ? G.createGhostTrail({
+    maxGhosts: 15,
+    interval: 12,
+    enabled: true,
+    baseOpacity: 0.35,
+    minOpacity: 0.04
+  }) : null;
+
+  const workEnergyTracker = G ? G.createWorkEnergyTracker(initial, {
+    maxHistory: 180,
+    tolerance: 1e-4
+  }) : null;
+
+  function setStatus(text) {
+    const el = $('status');
+    if (el) el.textContent = text;
+  }
+
+  function syncControls() {
+    for (const [id, key, out] of [
+      ['gravity', 'gravity', 'gval'],
+      ['attraction', 'G', 'aval'],
+      ['bounce', 'bounce', 'bval']
+    ]) {
+      const input = $(id);
+      const output = $(out);
+      if (input && scene[key] !== undefined) {
+        input.value = scene[key];
+      }
+      if (output && scene[key] !== undefined) {
+        output.textContent = scene[key].toFixed(2);
+      }
+    }
+
+    // Sync sweep parameter defaults based on current scene
+    const sweepParam = $('sweep-param');
+    if (sweepParam) {
+      updateSweepRangeDefaults(sweepParam.value);
+    }
+  }
+
+  function updateSweepRangeDefaults(param) {
+    const minInput = $('sweep-min');
+    const maxInput = $('sweep-max');
+    if (!minInput || !maxInput) return;
+
+    const defs = getSweepParamDefaults(param);
+    minInput.value = String(defs.min);
+    maxInput.value = String(defs.max);
+  }
+
+  function resetScene(newScene) {
+    scene = C.validate(newScene);
+    initial = C.validate(newScene);
+    t = 0;
+    acc = 0;
+    stepCount = 0;
+    accumulatedStepWork = 0;
+
+    if (ghostTrail) ghostTrail.clear();
+    if (workEnergyTracker) workEnergyTracker.reset(initial);
+
+    syncControls();
+    setStatus('Scene ready.');
+  }
+
+  // --- Input Event Bindings ---
+  bindParameterInputs(
+    document,
+    () => scene,
+    () => initial,
+    () => workEnergyTracker,
+    () => { accumulatedStepWork = 0; }
+  );
+
+  const presetSelect = $('preset');
+  if (presetSelect) {
+    presetSelect.onchange = () => resetScene(C.preset(presetSelect.value));
+  }
+
+  const playBtn = $('play');
+  if (playBtn) {
+    playBtn.onclick = () => {
+      running = !running;
+      playBtn.textContent = running ? 'Pause' : 'Run';
+    };
+  }
+
+  const stepBtn = $('step');
+  if (stepBtn) {
+    stepBtn.onclick = () => {
+      running = false;
+      if (playBtn) playBtn.textContent = 'Run';
+      advance();
+      draw();
+    };
+  }
+
+  const resetBtn = $('reset');
+  if (resetBtn) {
+    resetBtn.onclick = () => resetScene(initial);
+  }
+
+  const addBtn = $('add');
+  if (addBtn) {
+    addBtn.onclick = () => {
+      placing = true;
+      setStatus('Click the canvas to place a body.');
+    };
+  }
+
+  // Ghost Trail UI controls
+  const ghostToggle = $('ghost-enabled');
+  if (ghostToggle && ghostTrail) {
+    ghostToggle.onchange = () => {
+      ghostTrail.enabled = ghostToggle.checked;
+    };
+  }
+
+  const ghostLength = $('ghost-length');
+  const ghostLengthVal = $('ghost-length-val');
+  if (ghostLength && ghostTrail) {
+    ghostLength.oninput = () => {
+      const val = Number(ghostLength.value);
+      ghostTrail.maxGhosts = val;
+      if (ghostLengthVal) ghostLengthVal.textContent = String(val);
+    };
+  }
+
+  const ghostInterval = $('ghost-interval');
+  const ghostIntervalVal = $('ghost-interval-val');
+  if (ghostInterval && ghostTrail) {
+    ghostInterval.oninput = () => {
+      const val = Number(ghostInterval.value);
+      ghostTrail.interval = val;
+      if (ghostIntervalVal) ghostIntervalVal.textContent = `${val} steps`;
+    };
+  }
+
+  const ghostClearBtn = $('ghost-clear');
+  if (ghostClearBtn && ghostTrail) {
+    ghostClearBtn.onclick = () => {
+      ghostTrail.clear();
+      ghostTrail.clearSweepTrails();
+      setStatus('Ghost trails cleared.');
+    };
+  }
+
+  // Parameter Sweep UI Controller
+  const sweepController = createSweepUIController(document, S, () => scene, setStatus, () => ghostTrail);
+
+  // Work-Energy Graph Mode Toggle & CSV Export
+  const graphModeBtn = $('graph-mode');
+  if (graphModeBtn) {
+    graphModeBtn.onclick = () => {
+      graphMode = graphMode === 'work-energy' ? 'classic' : 'work-energy';
+      graphModeBtn.textContent = graphMode === 'work-energy' ? 'Mode: Work-Energy' : 'Mode: Classic';
+    };
+  }
+
+  const weCsvBtn = $('we-csv');
+  if (weCsvBtn && workEnergyTracker) {
+    weCsvBtn.onclick = () => {
+      const csv = workEnergyTracker.exportCSV();
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'reality-work-energy.csv';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 500);
+      setStatus('Work-Energy CSV exported.');
+    };
+  }
+
+  // --- Canvas Pointer Interactions ---
+  function getCanvasPoint(e) {
+    const r = viewCanvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - r.left) / r.width) * 12,
+      y: ((e.clientY - r.top) / r.height) * 8
+    };
+  }
+
+  if (viewCanvas) {
+    viewCanvas.onpointerdown = e => {
+      const p = getCanvasPoint(e);
+      if (placing) {
+        if (scene.bodies.length >= 80) {
+          setStatus('Body limit reached.');
+          return;
+        }
+        const m = Math.max(0.1, Math.min(20, Number($('mass')?.value) || 1));
+        let id;
+        do {
+          id = 'body-' + (++serial);
+        } while (scene.bodies.some(b => b.id === id));
+
+        scene.bodies.push({
+          id,
+          x: p.x,
+          y: p.y,
+          vx: 0,
+          vy: 0,
+          m,
+          r: 0.18,
+          fixed: false
+        });
+        initial = C.validate(scene);
+        accumulatedStepWork = 0;
+        if (workEnergyTracker) workEnergyTracker.reset(initial);
+        placing = false;
+        setStatus('Body added.');
+        return;
+      }
+
+      drag = scene.bodies.find(b => Math.hypot(b.x - p.x, b.y - p.y) < b.r + 0.15);
+      if (drag && typeof viewCanvas.setPointerCapture === 'function') {
+        viewCanvas.setPointerCapture(e.pointerId);
+      }
+    };
+
+    viewCanvas.onpointermove = e => {
+      if (!drag) return;
+      const p = getCanvasPoint(e);
+      drag.x = Math.max(0.1, Math.min(11.9, p.x));
+      drag.y = Math.max(0.1, Math.min(7.9, p.y));
+      drag.vx = 0;
+      drag.vy = 0;
+    };
+
+    viewCanvas.onpointerup = viewCanvas.onpointercancel = () => {
+      if (drag) {
+        drag = null;
+        initial = C.validate(scene);
+        accumulatedStepWork = 0;
+        if (ghostTrail) ghostTrail.clear();
+        if (workEnergyTracker) workEnergyTracker.reset(initial);
+      }
+    };
+  }
+
+  let accumulatedStepWork = 0;
+
+  // --- Physics Advance & Energy Record ---
+  function advance() {
+    try {
+      let stepWork = 0;
+      if (G && G.stepWithWorkEnergy) {
+        const res = G.stepWithWorkEnergy(scene, dt);
+        stepWork = res.stepDissipatedWork;
+      } else {
+        C.step(scene, dt);
+      }
+
+      t += dt;
+      stepCount++;
+      accumulatedStepWork += stepWork;
+
+      // Capture ghost frame
+      if (ghostTrail) {
+        ghostTrail.capture(scene, t, stepCount);
+      }
+
+      // Record work-energy history every 24 steps = 0.1s
+      if (stepCount % 24 === 0 && workEnergyTracker) {
+        workEnergyTracker.record(scene, t, accumulatedStepWork);
+        accumulatedStepWork = 0;
+      }
+    } catch (e) {
+      running = false;
+      if (playBtn) playBtn.textContent = 'Run';
+      setStatus(e.message);
+    }
+  }
+
+  // --- Canvas Rendering & HUD ---
+  function draw() {
+    if (ctx && viewCanvas) {
+      const w = viewCanvas.width || 600;
+      const h = viewCanvas.height || 400;
+      const k = w / 12;
+
+      ctx.clearRect(0, 0, w, h);
+
+    // Background grid
+    ctx.strokeStyle = '#1d2f38';
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 12; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * k, 0);
+      ctx.lineTo(i * k, h);
+      ctx.stroke();
+    }
+    for (let i = 0; i <= 8; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, i * k);
+      ctx.lineTo(w, i * k);
+      ctx.stroke();
+    }
+
+    // Render Ghost Trails (past trajectory snapshots)
+    if (ghostTrail) {
+      ghostTrail.render(ctx, k);
+      ghostTrail.renderSweepTrails(ctx, k);
+    }
+
+    // Render Springs
+    ctx.strokeStyle = '#a3c4cb';
+    ctx.lineWidth = 2;
+    for (const l of (scene.springs || [])) {
+      const a = scene.bodies.find(b => b.id === l.a);
+      const b = scene.bodies.find(b => b.id === l.b);
+      if (a && b) {
+        ctx.beginPath();
+        ctx.moveTo(a.x * k, a.y * k);
+        ctx.lineTo(b.x * k, b.y * k);
+        ctx.stroke();
+      }
+    }
+
+    // Render Active Bodies & Velocity Vectors
+    for (const b of scene.bodies) {
+      const x = b.x * k;
+      const y = b.y * k;
+      ctx.fillStyle = b.fixed ? '#f3b76a' : '#74ebcb';
+      ctx.beginPath();
+      if (b.fixed) {
+        ctx.rect(x - b.r * k, y - b.r * k, b.r * k * 2, b.r * k * 2);
+      } else {
+        ctx.arc(x, y, b.r * k, 0, Math.PI * 2);
+      }
+      ctx.fill();
+
+      // Velocity vector
+      if (!b.fixed && ((b.vx || 0) !== 0 || (b.vy || 0) !== 0)) {
+        ctx.strokeStyle = '#f4f9ff';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + (b.vx || 0) * k * 0.12, y + (b.vy || 0) * k * 0.12);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#d0e5ee';
+      ctx.font = '12px monospace';
+      ctx.fillText(b.id, x + 8, y - 10);
+    }
+  }
+
+    // Update Energy Metrics
+    const E = C.energy(scene);
+    const keEl = $('ke');
+    const peEl = $('pe');
+    const teEl = $('te');
+    if (keEl) keEl.textContent = E.kinetic.toFixed(2) + ' J';
+    if (peEl) peEl.textContent = E.potential.toFixed(2) + ' J';
+    if (teEl) teEl.textContent = E.total.toFixed(2) + ' J';
+
+    const clockEl = $('clock');
+    if (clockEl) clockEl.textContent = t.toFixed(2) + ' s';
+
+    // Work-Energy Invariant Readouts
+    if (workEnergyTracker) {
+      const audit = workEnergyTracker.audit(scene, accumulatedStepWork);
+      const dissEl = $('we-diss');
+      const balEl = $('we-bal');
+      const driftEl = $('we-drift');
+
+      if (dissEl) dissEl.textContent = audit.totalWorkDissipated.toFixed(2) + ' J';
+      if (balEl) balEl.textContent = audit.balance.toFixed(2) + ' J';
+      if (driftEl) driftEl.textContent = (audit.relativeDrift * 100).toFixed(2) + '%';
+
+      // Render Work-Energy Plot on Graph Canvas
+      if (gc && graphCanvas) {
+        workEnergyTracker.renderPlot(gc, graphCanvas.width || 900, graphCanvas.height || 120, {
+          mode: graphMode
+        });
+      }
+    }
+  }
+
+  // Main Animation Loop
+  function loop(now) {
+    if (last && running) {
+      acc += Math.min(0.05, (now - last) / 1000);
+      while (acc >= dt) {
+        advance();
+        acc -= dt;
+      }
+    }
+    last = now;
+    draw();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(loop);
+    }
+  }
+
+  // Scene Import & Export
+  function downloadScene(s) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(s, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'reality-scene.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 500);
+  }
+
+  const saveBtn = $('save');
+  if (saveBtn) saveBtn.onclick = () => downloadScene(scene);
+
+  const loadInput = $('load');
+  if (loadInput) {
+    loadInput.onchange = async e => {
+      try {
+        const f = e.target.files[0];
+        if (!f) return;
+        if (f.size > 250000) throw Error('Scene too large.');
+        resetScene(JSON.parse(await f.text()));
+      } catch (err) {
+        setStatus(err.message);
+      }
+      e.target.value = '';
+    };
+  }
+
+  // Initial startup
+  syncControls();
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(loop);
+  }
+
+  return {
+    getScene: () => scene,
+    getInitial: () => initial,
+    getTracker: () => workEnergyTracker,
+    getGhostTrail: () => ghostTrail,
+    getAccumulatedStepWork: () => accumulatedStepWork,
+    resetScene,
+    syncControls,
+    advance,
+    draw
+  };
+  }
+
+  if (typeof root !== 'undefined' && root.document) {
+    initApp();
+  }
+
+  return {
+    getSweepParamDefaults,
+    parseBoundInput,
+    parseSamplesInput,
+    createSweepUIController,
+    bindParameterInputs,
+    initApp
+  };
+});
