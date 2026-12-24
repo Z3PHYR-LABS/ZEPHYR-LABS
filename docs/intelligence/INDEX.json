@@ -254,6 +254,21 @@
         "https://cheatsheetseries.owasp.org/cheatsheets/Prototype_Pollution_Prevention_Cheat_Sheet.html"
       ],
       "verifiedAt": "2026-12-24"
+    },
+    {
+      "id": "KB-0020",
+      "product": "motionscope",
+      "taskId": "motionscope-5",
+      "title": "MotionScope Dynamic Signal Collection: Feature-Detected LoAF, Scroll-Driven Timelines, Dynamic DPR, and Zero-PII Invariant Protection",
+      "path": "docs/intelligence/cards/KB-0020-motionscope-signals-loaf-scrolltimeline-and-dynamic-dpr.md",
+      "sources": [
+        "https://www.w3.org/TR/long-animation-frames/",
+        "https://www.w3.org/TR/scroll-animations-1/",
+        "https://www.w3.org/TR/cssom-view-1/",
+        "https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts",
+        "https://cheatsheetseries.owasp.org/cheatsheets/User_Privacy_Protection_Cheat_Sheet.html"
+      ],
+      "verifiedAt": "2026-12-24"
     }
   ],
   "status": "Active compound intelligence index"
