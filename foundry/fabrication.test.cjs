@@ -1,0 +1,956 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { execSync } = require('node:child_process');
+
+// Modules under test
+const FoundryCore = require('./core.js');
+const EnclosureMesh = require('./enclosure-mesh.js');
+const DimensionGLTF = require('../dimension/gltf.js');
+const FoundryFabrication = require('./fabrication.js');
+
+test('FoundryFabrication: Module exports and interface completeness', () => {
+  assert.equal(typeof FoundryFabrication.export3MF, 'function');
+  assert.equal(typeof FoundryFabrication.parse3MF, 'function');
+  assert.equal(typeof FoundryFabrication.exportOpenSCAD, 'function');
+  assert.equal(typeof FoundryFabrication.exportCadQuery, 'function');
+  assert.equal(typeof FoundryFabrication.exportKiCad, 'function');
+  assert.equal(typeof FoundryFabrication.exportGLB, 'function');
+  assert.equal(typeof FoundryFabrication.caliperScale, 'function');
+  assert.equal(typeof FoundryFabrication.calibrationCoupon, 'function');
+});
+
+test('3MF Export: generates valid OPC ZIP container with XML model', () => {
+  const project = FoundryCore.defaults();
+  const model = EnclosureMesh.build(project);
+  const zipBuf = FoundryFabrication.export3MF(model, { name: 'TestEnclosure' });
+
+  assert(zipBuf instanceof Uint8Array || zipBuf instanceof ArrayBuffer || Buffer.isBuffer(zipBuf));
+  const view = Buffer.from(zipBuf);
+  // Check PK\x03\x04 signature
+  assert.equal(view.readUInt32LE(0), 0x04034b50, 'Must begin with ZIP local file header signature');
+  assert(view.length > 500, '3MF archive must contain substantial data');
+});
+
+test('3MF Topology Parser: independent parsing and watertight verification', () => {
+  const project = FoundryCore.defaults();
+  const model = EnclosureMesh.build(project);
+  const zipBuf = FoundryFabrication.export3MF(model, { name: 'TestEnclosure' });
+
+  const audit = FoundryFabrication.parse3MF(zipBuf);
+  assert.equal(audit.watertight, true, 'Exported 3MF enclosure must be watertight');
+  assert.equal(audit.openEdges, 0, 'Must have zero open boundary edges');
+  assert.equal(audit.nonManifoldEdges, 0, 'Must have zero non-manifold edges');
+  assert.equal(audit.flippedEdges, 0, 'Must have zero flipped edges');
+  assert.equal(audit.degenerateFaces, 0, 'Must have zero degenerate faces');
+  assert(audit.volume > 0, 'Closed volume must be strictly positive');
+  assert(audit.triangles > 0, 'Triangle count must be positive');
+  assert(audit.bounds.min[0] < audit.bounds.max[0], 'Bounding box must be well-formed');
+  assert(audit.estimatedWallThickness > 0, 'Wall thickness must be positive');
+});
+
+test('3MF Falsification 1: Corrupted or truncated buffer is rejected', () => {
+  assert.throws(
+    () => FoundryFabrication.parse3MF(new Uint8Array([0, 1, 2, 3])),
+    /Invalid 3MF ZIP archive/
+  );
+  assert.throws(
+    () => FoundryFabrication.parse3MF(null),
+    /Invalid 3MF input/
+  );
+});
+
+test('3MF Falsification 2: Missing 3D/3dmodel.model throws error', () => {
+  const zipWithoutModel = FoundryFabrication.createZip([
+    { name: '[Content_Types].xml', data: Buffer.from('<Types/>') }
+  ]);
+  assert.throws(
+    () => FoundryFabrication.parse3MF(zipWithoutModel),
+    /Missing 3D\/3dmodel\.model/
+  );
+});
+
+test('3MF Falsification 3: Non-finite vertex coordinate is rejected', () => {
+  const badXml = `<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+    <resources><object id="1" type="model"><mesh>
+      <vertices>
+        <vertex x="0" y="0" z="0"/>
+        <vertex x="NaN" y="10" z="0"/>
+        <vertex x="10" y="0" z="0"/>
+      </vertices>
+      <triangles><triangle v1="0" v2="1" v3="2"/></triangles>
+    </mesh></object></resources><build><item objectid="1"/></build></model>`;
+  const badZip = FoundryFabrication.createZip([
+    { name: '3D/3dmodel.model', data: Buffer.from(badXml) }
+  ]);
+  assert.throws(
+    () => FoundryFabrication.parse3MF(badZip),
+    /Non-finite coordinate/
+  );
+});
+
+test('3MF Falsification 4: Degenerate triangle in 3MF is rejected', () => {
+  const badXml = `<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+    <resources><object id="1" type="model"><mesh>
+      <vertices>
+        <vertex x="0" y="0" z="0"/>
+        <vertex x="0" y="0" z="0"/>
+        <vertex x="10" y="0" z="0"/>
+      </vertices>
+      <triangles><triangle v1="0" v2="1" v3="2"/></triangles>
+    </mesh></object></resources><build><item objectid="1"/></build></model>`;
+  const badZip = FoundryFabrication.createZip([
+    { name: '3D/3dmodel.model', data: Buffer.from(badXml) }
+  ]);
+  assert.throws(
+    () => FoundryFabrication.parse3MF(badZip),
+    /Degenerate triangle/
+  );
+});
+
+test('3MF Falsification 5: Flipped triangle winding in 3MF is rejected', () => {
+  // A cube with one face flipped
+  const cubeMesh = [
+    // 2 triangles sharing an edge, but wound in the same direction along the shared edge
+    [[0,0,0], [10,0,0], [10,10,0]],
+    [[0,0,0], [10,0,0], [0,10,0]] // both traverse (0,0,0) -> (10,0,0)
+  ];
+  const zipBuf = FoundryFabrication.build3MFFromTris(cubeMesh);
+  assert.throws(
+    () => FoundryFabrication.parse3MF(zipBuf),
+    /Inconsistent triangle winding|flipped face/i
+  );
+});
+
+test('3MF Falsification 6: Non-manifold edge in 3MF is rejected', () => {
+  // 3 triangles sharing an edge
+  const nonManifoldMesh = [
+    [[0,0,0], [10,0,0], [5,5,0]],
+    [[10,0,0], [0,0,0], [5,-5,0]],
+    [[0,0,0], [10,0,0], [5,0,5]]
+  ];
+  const zipBuf = FoundryFabrication.build3MFFromTris(nonManifoldMesh);
+  assert.throws(
+    () => FoundryFabrication.parse3MF(zipBuf),
+    /Non-manifold edge/
+  );
+});
+
+test('3MF Falsification 7: Open boundary edge in 3MF is rejected', () => {
+  // Single open triangle
+  const openMesh = [
+    [[0,0,0], [10,0,0], [5,10,0]]
+  ];
+  const zipBuf = FoundryFabrication.build3MFFromTris(openMesh);
+  assert.throws(
+    () => FoundryFabrication.parse3MF(zipBuf),
+    /Open boundary edges/
+  );
+});
+
+test('3MF Falsification 8: Inverted closed mesh (negative volume) in 3MF is rejected', () => {
+  // A closed cube with inverted/clockwise winding on all faces
+  // Normal cube quad(A, B, C, D) -> inverted quad(A, D, C, B)
+  const invBox = (x, y, z, dx, dy, dz) => {
+    const tris = [];
+    const quad = (a, b, c, d) => { tris.push([a, b, c], [a, c, d]); };
+    const A = [x, y, z], B = [x + dx, y, z], C = [x + dx, y + dy, z], D = [x, y + dy, z];
+    const E = [x, y, z + dz], F = [x + dx, y, z + dz], G = [x + dx, y + dy, z + dz], H = [x, y + dy, z + dz];
+    // Inverted orientations
+    quad(A, D, H, E);
+    quad(B, F, G, C);
+    quad(A, E, F, B);
+    quad(D, C, G, H);
+    quad(A, B, C, D);
+    quad(E, H, G, F);
+    return tris;
+  };
+  const invertedMesh = invBox(0, 0, 0, 10, 10, 10);
+  const zipBuf = FoundryFabrication.build3MFFromTris(invertedMesh);
+  assert.throws(
+    () => FoundryFabrication.parse3MF(zipBuf),
+    /Inverted mesh|negative or zero/i
+  );
+});
+
+test('Parametric OpenSCAD: generates well-structured SCAD with variables, modules and caliper scale', () => {
+  const project = FoundryCore.defaults();
+  const scad = FoundryFabrication.exportOpenSCAD(project, {
+    caliperScale: { x: 1.005, y: 1.005, z: 1.002 }
+  });
+
+  assert(typeof scad === 'string');
+  assert(scad.includes('board_width = 28;'));
+  assert(scad.includes('board_length = 52;'));
+  assert(scad.includes('wall_thickness = 2;'));
+  assert(scad.includes('clearance = 6;'));
+  assert(scad.includes('enclosure_height = 22;'));
+  assert(scad.includes('caliper_scale_x = 1.005;'));
+  assert(scad.includes('caliper_scale_y = 1.005;'));
+  assert(scad.includes('caliper_scale_z = 1.002;'));
+  assert(scad.includes('module enclosure_base()'));
+  assert(scad.includes('module enclosure_lid()'));
+  assert(scad.includes('module pcb_dummy()'));
+  assert(scad.includes('module port_cutout()'));
+  assert(scad.includes('scale([caliper_scale_x, caliper_scale_y, caliper_scale_z])'));
+
+  // Test dimension bounds rejection
+  assert.throws(
+    () => FoundryFabrication.exportOpenSCAD({ ...project, boardWidth: -5 }),
+    /Invalid/
+  );
+});
+
+test('Parametric Python (CadQuery): generates valid Python code with parametric definitions', () => {
+  const project = FoundryCore.defaults();
+  const pyCode = FoundryFabrication.exportCadQuery(project, {
+    caliperScale: { x: 1.003, y: 1.003, z: 1.001 }
+  });
+
+  assert(typeof pyCode === 'string');
+  assert(pyCode.includes('import cadquery as cq'));
+  assert(pyCode.includes('BOARD_WIDTH = 28'));
+  assert(pyCode.includes('BOARD_LENGTH = 52'));
+  assert(pyCode.includes('WALL_THICKNESS = 2'));
+  assert(pyCode.includes('CLEARANCE = 6'));
+  assert(pyCode.includes('ENCLOSURE_HEIGHT = 22'));
+  assert(pyCode.includes('CALIPER_SCALE = (1.003, 1.003, 1.001)'));
+  assert(pyCode.includes('def build_base('));
+  assert(pyCode.includes('def build_lid('));
+  assert(pyCode.includes('cq.exporters.export('));
+
+  // If python3 is available in VM, verify syntax with py_compile
+  try {
+    const { execFileSync } = require('node:child_process');
+    execFileSync('python3', ['-c', 'import ast, sys; ast.parse(sys.stdin.read())'], {
+      input: pyCode,
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+  } catch (e) {
+    assert.fail('Python script syntax check failed: ' + e.message);
+  }
+});
+
+test('KiCad PCB Layout: generates valid S-expression with board outline, keepouts, and footprints', () => {
+  const project = FoundryCore.defaults();
+  const kicad = FoundryFabrication.exportKiCad(project);
+
+  assert(typeof kicad === 'string');
+  assert(kicad.startsWith('(kicad_pcb (version 20211014)'));
+  assert(kicad.includes('(general (thickness 1.6))'));
+  assert(kicad.includes('(layer "Edge.Cuts")'));
+  assert(kicad.includes('(net 1 "GND")'));
+  assert(kicad.includes('(net 2 "+3.3V")'));
+  assert(kicad.includes('"GPIO18_LED1"'));
+  assert(kicad.includes('"NET_R_LED1_TO_LED"'));
+  assert(kicad.includes('"GPIO19_BUTTON1"'));
+  assert(kicad.includes('"GPIO21_SDA"'));
+  assert(kicad.includes('"GPIO22_SCL"'));
+
+  // S-expression parenthesis matching
+  let depth = 0;
+  for (let i = 0; i < kicad.length; i++) {
+    if (kicad[i] === '(') depth++;
+    else if (kicad[i] === ')') depth--;
+    assert(depth >= 0, 'S-expression has unmatched closing parenthesis at char ' + i);
+  }
+  assert.equal(depth, 0, 'S-expression must have balanced parentheses');
+
+  // Verify keepout zones: RF antenna keepout and connector keepout
+  assert(kicad.includes('RF_Antenna_Keepout'), 'Must define RF antenna keepout zone');
+  assert(kicad.includes('Connector_Keepout'), 'Must define connector keepout zone');
+  assert(kicad.includes('(keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))'));
+
+  // Footprints: ESP32 DevKit, Series Resistor, LED, Button
+  assert(kicad.includes('U1') && kicad.includes('ESP32-DevKit'), 'Must place ESP32 footprint');
+  assert(kicad.includes('R1') && kicad.includes('Resistor'), 'Must place series resistor footprint');
+  assert(kicad.includes('D1') && kicad.includes('LED'), 'Must place LED footprint');
+  assert(kicad.includes('SW1') && kicad.includes('Button'), 'Must place button footprint');
+});
+
+test('3MF Build: Base and lid have disjoint bounding boxes and zero volume overlap', () => {
+  const project = FoundryCore.defaults();
+  const model = EnclosureMesh.build(project);
+  const zipBuf = FoundryFabrication.export3MF(model, { name: 'DisjointTest' });
+
+  const audit = FoundryFabrication.parse3MF(zipBuf);
+  assert.equal(audit.objects.length, 2, 'Exported 3MF enclosure must contain 2 objects (base and lid)');
+  assert.equal(audit.objects[0].name, 'EnclosureBase');
+  assert.equal(audit.objects[1].name, 'EnclosureLid');
+
+  const baseBounds = audit.objects[0].bounds;
+  const lidBounds = audit.objects[1].bounds;
+
+  // Assert base and lid are translated clear along X axis
+  assert(baseBounds.max[0] < lidBounds.min[0], `Base max X (${baseBounds.max[0]}) must be strictly less than Lid min X (${lidBounds.min[0]})`);
+  const gap = lidBounds.min[0] - baseBounds.max[0];
+  assert(gap >= 10, `Lid offset must provide at least 10mm clear gap from base (actual gap: ${gap}mm)`);
+});
+
+test('CadQuery: Port cutter dimensions correctly mapped to XZ workplane (rim preserved)', () => {
+  const project = FoundryCore.defaults();
+  const pyCode = FoundryFabrication.exportCadQuery(project);
+
+  // Assert XZ workplane cutout box uses PORT_HEIGHT for local Y (World Z) and NOT OUTER_HEIGHT
+  assert(pyCode.includes('cq.Workplane("XZ", origin=(OUTER_WIDTH / 2 + PORT_OFFSET, OUTER_LENGTH - WALL_THICKNESS / 2, PORT_BOTTOM + PORT_HEIGHT / 2))'));
+  assert(pyCode.includes('.box(PORT_WIDTH, PORT_HEIGHT, WALL_THICKNESS * 3, centered=(True, True, True))'));
+  assert(!pyCode.includes('.box(PORT_WIDTH, OUTER_HEIGHT'), 'Must not use OUTER_HEIGHT as local Y on XZ workplane');
+
+  // Verify numerical vertical extent of port cutout
+  const pb = project.mechanical?.portBottom ?? 4;
+  const ph = project.mechanical?.portHeight ?? 8;
+  const h = project.height ?? 22;
+  const cutTop = pb + ph;
+  assert(cutTop < h, `Port cutout top (${cutTop}mm) must be strictly below enclosure height (${h}mm) to preserve top rim`);
+  assert.equal(h - cutTop, 10, 'Top rim above port cutout must be 10mm intact');
+});
+
+test('CadQuery: Port cutter disabled when mechanical.port is false', () => {
+  const project = FoundryCore.defaults();
+  const pyCodeDisabled = FoundryFabrication.exportCadQuery({
+    ...project,
+    mechanical: { ...project.mechanical, port: false }
+  });
+
+  assert(pyCodeDisabled.includes('PORT_ENABLED = False'), 'CadQuery script must define PORT_ENABLED = False when port is disabled');
+  assert(pyCodeDisabled.includes('if PORT_ENABLED:'), 'Port cutout operation must be guarded by if PORT_ENABLED:');
+
+  const { execFileSync } = require('node:child_process');
+  const output = execFileSync('python3', ['-c', 'import sys; exec(sys.stdin.read())'], {
+    input: pyCodeDisabled,
+    encoding: 'utf8'
+  });
+  assert(output.includes('Port Cutout: Disabled'), 'Script output must indicate Port Cutout: Disabled');
+
+  // Verify enabled case has PORT_ENABLED = True
+  const pyCodeEnabled = FoundryFabrication.exportCadQuery(project);
+  assert(pyCodeEnabled.includes('PORT_ENABLED = True'), 'CadQuery script must define PORT_ENABLED = True when port is enabled');
+  const outputEnabled = execFileSync('python3', ['-c', 'import sys; exec(sys.stdin.read())'], {
+    input: pyCodeEnabled,
+    encoding: 'utf8'
+  });
+  assert(outputEnabled.includes('Port Cutout: 12x8 mm'), 'Script output must indicate active Port Cutout dimensions');
+});
+
+test('CadQuery: Caliper scaling applies 3D transformation matrix to base and lid solids', () => {
+  const project = FoundryCore.defaults();
+  const pyCode = FoundryFabrication.exportCadQuery(project, {
+    caliperScale: { x: 1.2, y: 1.1, z: 1.05 }
+  });
+
+  assert(pyCode.includes('CALIPER_SCALE = (1.2, 1.1, 1.05)'));
+  assert(pyCode.includes('def apply_caliper_scale(solid):'));
+  assert(pyCode.includes('scale_matrix = cq.Matrix('));
+  assert(pyCode.includes('base_obj = apply_caliper_scale(build_base())'));
+  assert(pyCode.includes('lid_obj = apply_caliper_scale(build_lid())'));
+
+  const { execFileSync } = require('node:child_process');
+  const output = execFileSync('python3', ['-c', 'import sys; exec(sys.stdin.read())'], {
+    input: pyCode,
+    encoding: 'utf8'
+  });
+  assert(output.includes('Outer Dimensions (Nominal): 44 x 68 x 22 mm'));
+  assert(output.includes('Outer Dimensions (Caliper Compensated): 52.80 x 74.80 x 23.10 mm'),
+    'Caliper compensation must report 52.80 x 74.80 x 23.10 mm for (1.2, 1.1, 1.05) scale');
+});
+
+
+test('KiCad PCB: 30-pin MCU footprint maps every GPIO to peripheral pad', () => {
+  const project = FoundryCore.defaults();
+  const kicad = FoundryFabrication.exportKiCad(project);
+
+  // Assert all 30 pads are present in ESP32 footprint
+  for (let pin = 1; pin <= 30; pin++) {
+    const padRegex = new RegExp(`\\(pad "${pin}" thru_hole`);
+    assert(padRegex.test(kicad), `ESP32 DevKit footprint must contain pad ${pin}`);
+  }
+
+  // Assert GPIO net assignments reaching MCU pads
+  assert(kicad.includes('(pad "22" thru_hole circle') && kicad.includes('GPIO18_LED1'), 'MCU Pad 22 must connect to GPIO18_LED1');
+  assert(kicad.includes('(pad "21" thru_hole circle') && kicad.includes('GPIO19_BUTTON1'), 'MCU Pad 21 must connect to GPIO19_BUTTON1');
+  assert(kicad.includes('(pad "20" thru_hole circle') && kicad.includes('GPIO21_SDA'), 'MCU Pad 20 must connect to GPIO21_SDA');
+  assert(kicad.includes('(pad "17" thru_hole circle') && kicad.includes('GPIO22_SCL'), 'MCU Pad 17 must connect to GPIO22_SCL');
+  assert(kicad.includes('(pad "1" thru_hole rect') && kicad.includes('+3.3V'), 'MCU Pad 1 must connect to +3.3V');
+  assert(kicad.includes('(pad "14" thru_hole circle') && kicad.includes('GND'), 'MCU Pad 14 must connect to GND');
+  assert(kicad.includes('(pad "30" thru_hole circle') && kicad.includes('GND'), 'MCU Pad 30 must connect to GND');
+});
+
+test('KiCad PCB: LED circuit strictly routes through series current-limiting resistor', () => {
+  const project = FoundryCore.defaults();
+  const kicad = FoundryFabrication.exportKiCad(project);
+
+  // Resistor R1 footprint and connections
+  assert(kicad.includes('(fp_text reference "R1"'), 'Must place resistor R1');
+  assert(kicad.includes('(fp_text value "330 Ω"'), 'Resistor R1 must specify 330 Ω');
+  assert(kicad.includes('(net 3 "GPIO18_LED1")'), 'Resistor R1 pad 1 must connect to MCU net GPIO18_LED1');
+  assert(kicad.includes('(net 4 "NET_R_LED1_TO_LED")'), 'Resistor R1 pad 2 must connect to intermediate net NET_R_LED1_TO_LED');
+
+  // LED D1 footprint and connections (KiCad convention: Pad 1 = Cathode/GND, Pad 2 = Anode/Resistor)
+  assert(kicad.includes('(fp_text reference "D1"'), 'Must place LED D1');
+  const d1Match = kicad.match(/\(footprint\s+"LED_THT:LED_D3.0mm"[^]*?\n\s{2}\)/);
+  assert(d1Match, 'D1 footprint must be present');
+  const d1Block = d1Match[0];
+  const d1Pad1 = d1Block.split('\n').find(l => l.includes('(pad "1" thru_hole rect'));
+  const d1Pad2 = d1Block.split('\n').find(l => l.includes('(pad "2" thru_hole circle'));
+  assert(Boolean(d1Pad1), 'LED cathode pad 1 must be present with rect orientation');
+  assert(d1Pad1.includes('(net 1 "GND")'), 'LED cathode pad 1 must connect to GND (net 1)');
+  assert(Boolean(d1Pad2), 'LED anode pad 2 must be present with circle shape');
+  assert(d1Pad2.includes('NET_R_LED1_TO_LED'), 'LED anode pad 2 must connect to intermediate net from resistor');
+
+  // Verify that LED pads do NOT directly connect to GPIO18_LED1
+  const directConnectLine = d1Block.split('\n').find(l => l.includes('GPIO18_LED1'));
+  assert.equal(directConnectLine, undefined, 'LED pads must NOT connect directly to GPIO net without series resistor');
+});
+
+test('Binary glTF 2.0 (GLB): generates valid GLB validated by DimensionGLTF parser', () => {
+  const project = FoundryCore.defaults();
+  const model = EnclosureMesh.build(project);
+  const glbBuffer = FoundryFabrication.exportGLB(project, model);
+
+  assert(glbBuffer instanceof ArrayBuffer);
+  // Independent parsing through Dimension glTF parser
+  const parsed = DimensionGLTF.parseGLB(glbBuffer);
+  assert(parsed.stats.totalTriangles > 0, 'GLB must contain non-zero triangles');
+  assert(parsed.stats.totalVertices > 0, 'GLB must contain non-zero vertices');
+  assert(parsed.submeshes.length >= 2, 'GLB must include distinct submeshes for base and lid');
+  assert(parsed.bounds.min[0] < parsed.bounds.max[0], 'GLB bounds must be valid');
+});
+
+test('Caliper Scale & Calibration Coupon: scale calculation and physical coupon generation', () => {
+  // Test scale calculation
+  const nominal = { x: 50.0, y: 30.0, z: 20.0 };
+  const measured = { x: 49.5, y: 29.8, z: 20.1 };
+  const scale = FoundryFabrication.caliperScale(nominal, measured);
+
+  assert(Math.abs(scale.x - (50.0 / 49.5)) < 1e-4);
+  assert(Math.abs(scale.y - (30.0 / 29.8)) < 1e-4);
+  assert(Math.abs(scale.z - (20.0 / 20.1)) < 1e-4);
+
+  // Test clamp protection against invalid input
+  const crazy = FoundryFabrication.caliperScale({ x: 50 }, { x: 5 });
+  assert.equal(crazy.x, 1.2, 'Should clamp excessive scale factor to 1.2 max');
+  const crazyLow = FoundryFabrication.caliperScale({ x: 50 }, { x: 500 });
+  assert.equal(crazyLow.x, 0.8, 'Should clamp minimal scale factor to 0.8 min');
+
+  // Test calibration coupon generation
+  const coupon = FoundryFabrication.calibrationCoupon();
+  assert(coupon.tris && coupon.tris.length > 0);
+  assert.equal(coupon.features.outerBox[0], 20, 'Nominal outer width must be 20mm');
+  assert.equal(coupon.features.outerBox[1], 20, 'Nominal outer length must be 20mm');
+  assert.equal(coupon.features.outerBox[2], 20, 'Nominal outer height must be 20mm');
+  assert.equal(coupon.features.boreDiameter, 10, 'Nominal bore diameter must be 10mm');
+  assert.deepEqual(coupon.features.wallSteps, [1.2, 2.0, 3.0], 'Must have wall thickness steps');
+
+  // Audit coupon topology
+  const audit = EnclosureMesh.auditTopology(coupon.tris);
+  assert.equal(audit.watertight, true, 'Coupon must be watertight');
+  assert(audit.volume > 0, 'Coupon volume must be positive');
+});
+
+test('KiCad PCB: Computes absolute pad coordinates and rejects copper overlaps across different nets', () => {
+  const project = FoundryCore.defaults();
+  const kicad = FoundryFabrication.exportKiCad(project);
+
+  // Split PCB S-expression into footprints
+  const fpBlocks = kicad.split(/\(footprint\s+/).slice(1);
+  const pads = [];
+
+  for (const block of fpBlocks) {
+    const nameMatch = block.match(/^"([^"]+)"/);
+    const fpName = nameMatch ? nameMatch[1] : 'unknown';
+    const atMatch = block.match(/\(at\s+([-\d.]+)\s+([-\d.]+)\)/);
+    if (!atMatch) continue;
+    const fx = parseFloat(atMatch[1]);
+    const fy = parseFloat(atMatch[2]);
+
+    const padLines = block.split('\n').filter(l => l.includes('(pad '));
+    for (const line of padLines) {
+      const padM = line.match(/\(pad\s+"([^"]*)"\s+(thru_hole|np_thru_hole)\s+(rect|circle)\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)/);
+      if (!padM) continue;
+      const padNum = padM[1];
+      const type = padM[2];
+      const px = parseFloat(padM[4]);
+      const py = parseFloat(padM[5]);
+      const sx = parseFloat(padM[6]);
+      const sy = parseFloat(padM[7]);
+      const netM = line.match(/\(net\s+(\d+)\s+"([^"]*)"\)/);
+      const netId = netM ? parseInt(netM[1], 10) : 0;
+      const netName = netM ? netM[2] : '';
+      pads.push({
+        fp: fpName,
+        pad: padNum,
+        type,
+        absX: fx + px,
+        absY: fy + py,
+        radius: Math.max(sx, sy) / 2,
+        netId,
+        netName
+      });
+    }
+  }
+
+  assert(pads.length >= 30, 'Must parse at least 30 pads across board footprints');
+
+  let minClearance = Infinity;
+  let closestPair = null;
+
+  for (let i = 0; i < pads.length; i++) {
+    for (let j = i + 1; j < pads.length; j++) {
+      const p1 = pads[i];
+      const p2 = pads[j];
+      // Skip if pads belong to the same electrical net (netId > 0)
+      if (p1.netId > 0 && p2.netId > 0 && p1.netId === p2.netId) continue;
+      const dist = Math.hypot(p1.absX - p2.absX, p1.absY - p2.absY);
+      const copperClearance = dist - (p1.radius + p2.radius);
+      if (copperClearance < minClearance) {
+        minClearance = copperClearance;
+        closestPair = [p1, p2];
+      }
+      assert(
+        copperClearance >= 0,
+        `Copper collision detected between ${p1.fp} pad ${p1.pad} (${p1.netName}) at (${p1.absX.toFixed(2)}, ${p1.absY.toFixed(2)}) ` +
+        `and ${p2.fp} pad ${p2.pad} (${p2.netName}) at (${p2.absX.toFixed(2)}, ${p2.absY.toFixed(2)}): clearance is ${copperClearance.toFixed(3)}mm`
+      );
+    }
+  }
+
+  assert(minClearance >= 0.5, `Minimum copper clearance between different nets must be >= 0.5mm (actual: ${minClearance.toFixed(3)}mm)`);
+
+  // Explicit regression: verify R1 pad 1 (GPIO18_LED1) does not overlap U1 pad 1 (EN)
+  const r1Pad1 = pads.find(p => p.fp.includes('Resistor') && p.pad === '1');
+  const u1Pad1 = pads.find(p => p.fp.includes('ESP32') && p.pad === '1');
+  assert(r1Pad1, 'R1 pad 1 must be present');
+  assert(u1Pad1, 'U1 pad 1 must be present');
+  const r1U1Dist = Math.hypot(r1Pad1.absX - u1Pad1.absX, r1Pad1.absY - u1Pad1.absY);
+  const r1U1Clearance = r1U1Dist - (r1Pad1.radius + u1Pad1.radius);
+  assert(r1U1Clearance > 2.0, `R1 pad 1 to U1 pad 1 clearance must be > 2.0mm (actual: ${r1U1Clearance.toFixed(3)}mm)`);
+});
+
+test('KiCad PCB: Strictly rejects projects that fail electrical inspection (e.g. led1.resistance = 1)', () => {
+  const project = FoundryCore.defaults();
+  const led = project.parts.find(p => p.id === 'led1');
+  assert(led, 'Default project must contain led1');
+  led.resistance = 1;
+
+  // Verify FoundryCore.inspect rejects this value
+  const report = FoundryCore.inspect(project);
+  assert(report.errors.length > 0, 'FoundryCore.inspect must fail for led1.resistance = 1');
+  assert(report.errors.some(e => e.includes('resistor')), 'Error must mention series resistor');
+
+  // Verify exportKiCad strictly throws error and blocks PCB export
+  assert.throws(
+    () => FoundryFabrication.exportKiCad(project),
+    /Electrical validation failed|resistor/i,
+    'exportKiCad must reject project failing electrical checks'
+  );
+});
+
+test('KiCad PCB: 5-component project keeps every pad extent strictly inside Edge.Cuts boundary', () => {
+  const project = FoundryCore.defaults();
+  project.parts.push(
+    { id: 'led2', type: 'led', pin: 16, resistance: 330 },
+    { id: 'led3', type: 'led', pin: 17, resistance: 330 }
+  );
+
+  const check = FoundryCore.inspect(project);
+  assert.equal(check.errors.length, 0, '5-component project must pass electrical inspection');
+
+  const kicad = FoundryFabrication.exportKiCad(project);
+  assert(typeof kicad === 'string');
+
+  const bw = project.boardWidth;
+  const bl = project.boardLength;
+
+  // Split PCB S-expression into footprints and verify every pad's full extent
+  const fpBlocks = kicad.split(/\(footprint\s+/).slice(1);
+  let totalPadsChecked = 0;
+  for (const block of fpBlocks) {
+    const atMatch = block.match(/\(at\s+([-\d.]+)\s+([-\d.]+)\)/);
+    if (!atMatch) continue;
+    const fx = parseFloat(atMatch[1]);
+    const fy = parseFloat(atMatch[2]);
+
+    const padRegex = /\(pad\s+"([^"]*)"\s+(?:thru_hole|np_thru_hole)\s+(?:rect|circle)\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)/g;
+    let pm;
+    while ((pm = padRegex.exec(block)) !== null) {
+      totalPadsChecked++;
+      const px = parseFloat(pm[2]);
+      const py = parseFloat(pm[3]);
+      const sx = parseFloat(pm[4]);
+      const sy = parseFloat(pm[5]);
+      const r = Math.max(sx, sy) / 2;
+      const absX = fx + px;
+      const absY = fy + py;
+
+      // Assert complete pad circle is inside [0, bw] x [0, bl]
+      assert(absX - r >= -1e-4, `Pad ${pm[1]} left edge (${(absX - r).toFixed(2)}) must be >= 0`);
+      assert(absX + r <= bw + 1e-4, `Pad ${pm[1]} right edge (${(absX + r).toFixed(2)}) must be <= board width (${bw})`);
+      assert(absY - r >= -1e-4, `Pad ${pm[1]} top edge (${(absY - r).toFixed(2)}) must be >= 0`);
+      assert(absY + r <= bl + 1e-4, `Pad ${pm[1]} bottom edge (${(absY + r).toFixed(2)}) must be <= board length (${bl})`);
+    }
+  }
+
+  assert(totalPadsChecked >= 38, 'Must verify all pads across MCU and 5 peripheral components');
+});
+
+test('STL & 3MF Caliper Scaling Parity: Compensated STL and 3MF dimensions match exactly for base and lid', () => {
+  const project = FoundryCore.defaults();
+  const caliperScale = { x: 1.2, y: 1.1, z: 1.05 };
+  const model = EnclosureMesh.build(project);
+
+  // 1. Export and parse compensated 3MF
+  const zipBuf = FoundryFabrication.export3MF(model, { caliperScale });
+  const parsed3MF = FoundryFabrication.parse3MF(zipBuf);
+  const base3MF = parsed3MF.objects.find(o => o.name.toLowerCase().includes('base'));
+  const lid3MF = parsed3MF.objects.find(o => o.name.toLowerCase().includes('lid'));
+  assert(base3MF && lid3MF, '3MF must contain both base and lid objects');
+
+  // 2. Export and parse compensated STL for base and lid
+  const baseStlBytes = FoundryFabrication.exportSTL(model.base.tris, { caliperScale, name: 'foundry-base' });
+  const lidStlBytes = FoundryFabrication.exportSTL(model.lid.tris, { caliperScale, name: 'foundry-lid' });
+  const parsedBaseSTL = EnclosureMesh.parseSTL(baseStlBytes);
+  const parsedLidSTL = EnclosureMesh.parseSTL(lidStlBytes);
+
+  // Calculate extent sizes
+  const baseStlSize = [
+    parsedBaseSTL.bounds[1][0] - parsedBaseSTL.bounds[0][0],
+    parsedBaseSTL.bounds[1][1] - parsedBaseSTL.bounds[0][1],
+    parsedBaseSTL.bounds[1][2] - parsedBaseSTL.bounds[0][2]
+  ];
+  const base3MFSize = [
+    base3MF.bounds.max[0] - base3MF.bounds.min[0],
+    base3MF.bounds.max[1] - base3MF.bounds.min[1],
+    base3MF.bounds.max[2] - base3MF.bounds.min[2]
+  ];
+
+  // Nominal base is 44 x 68 x 22 mm -> compensated is 52.8 x 74.8 x 23.1 mm
+  assert(Math.abs(baseStlSize[0] - 52.8) < 0.05, `Base STL X size (${baseStlSize[0]}) must equal 52.8mm`);
+  assert(Math.abs(baseStlSize[1] - 74.8) < 0.05, `Base STL Y size (${baseStlSize[1]}) must equal 74.8mm`);
+  assert(Math.abs(baseStlSize[2] - 23.1) < 0.05, `Base STL Z size (${baseStlSize[2]}) must equal 23.1mm`);
+
+  // Parity check: STL and 3MF outer dimensions must match within 0.05mm
+  for (let k = 0; k < 3; k++) {
+    assert(
+      Math.abs(baseStlSize[k] - base3MFSize[k]) < 0.05,
+      `Base dimension ${k} parity failure: STL=${baseStlSize[k].toFixed(2)}, 3MF=${base3MFSize[k].toFixed(2)}`
+    );
+  }
+
+  const lidStlSize = [
+    parsedLidSTL.bounds[1][0] - parsedLidSTL.bounds[0][0],
+    parsedLidSTL.bounds[1][1] - parsedLidSTL.bounds[0][1],
+    parsedLidSTL.bounds[1][2] - parsedLidSTL.bounds[0][2]
+  ];
+  const lid3MFSize = [
+    lid3MF.bounds.max[0] - lid3MF.bounds.min[0],
+    lid3MF.bounds.max[1] - lid3MF.bounds.min[1],
+    lid3MF.bounds.max[2] - lid3MF.bounds.min[2]
+  ];
+  for (let k = 0; k < 3; k++) {
+    assert(
+      Math.abs(lidStlSize[k] - lid3MFSize[k]) < 0.05,
+      `Lid dimension ${k} parity failure: STL=${lidStlSize[k].toFixed(2)}, 3MF=${lid3MFSize[k].toFixed(2)}`
+    );
+  }
+});
+
+test('KiCad PCB: Tactile switch exports all 4 through-holes with duplicated net assignments on 6.5x4.5mm rectangle', () => {
+  const project = FoundryCore.defaults();
+  const kicad = FoundryFabrication.exportKiCad(project);
+  assert(typeof kicad === 'string');
+
+  // Find SW1 footprint
+  const swBlock = kicad.split(/\(footprint\s+/).find(b => b.includes('SW1') || b.includes('SW_PUSH_6mm'));
+  assert(swBlock, 'SW1 tactile switch footprint must be exported');
+
+  // Parse all pads in SW1
+  const padLines = swBlock.split('\n').filter(l => l.includes('(pad '));
+  assert.equal(padLines.length, 4, 'Tactile switch must have exactly 4 through-hole pads for 4-legged package');
+
+  const swPads = [];
+  for (const line of padLines) {
+    const m = line.match(/\(pad\s+"([^"]*)"\s+thru_hole\s+circle\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)\s+\(drill\s+([-\d.]+)\)/);
+    assert(m, `Pad line must match thru_hole circle: ${line}`);
+    const netM = line.match(/\(net\s+(\d+)\s+"([^"]*)"\)/);
+    assert(netM, `Pad must have net assignment: ${line}`);
+    swPads.push({
+      pad: m[1],
+      x: parseFloat(m[2]),
+      y: parseFloat(m[3]),
+      sizeX: parseFloat(m[4]),
+      sizeY: parseFloat(m[5]),
+      drill: parseFloat(m[6]),
+      netId: parseInt(netM[1], 10),
+      netName: netM[2]
+    });
+  }
+
+  // Check 4 hole coordinates forming a 6.5 x 4.5 mm rectangle
+  const xs = swPads.map(p => p.x).sort((a, b) => a - b);
+  const ys = swPads.map(p => p.y).sort((a, b) => a - b);
+  assert.equal(xs[0], -3.25, 'Left column must be at X=-3.25');
+  assert.equal(xs[1], -3.25, 'Left column must be at X=-3.25');
+  assert.equal(xs[2], 3.25, 'Right column must be at X=3.25');
+  assert.equal(xs[3], 3.25, 'Right column must be at X=3.25');
+  assert.equal(ys[0], -2.25, 'Top row must be at Y=-2.25');
+  assert.equal(ys[1], -2.25, 'Top row must be at Y=-2.25');
+  assert.equal(ys[2], 2.25, 'Bottom row must be at Y=2.25');
+  assert.equal(ys[3], 2.25, 'Bottom row must be at Y=2.25');
+
+  // Verify dimensions: 6.5mm horizontal pitch, 4.5mm vertical pitch
+  const xSpan = Math.max(...xs) - Math.min(...xs);
+  const ySpan = Math.max(...ys) - Math.min(...ys);
+  assert.equal(xSpan, 6.5, 'Horizontal pin span must equal 6.5mm');
+  assert.equal(ySpan, 4.5, 'Vertical pin span must equal 4.5mm');
+
+  // Verify drill sizes
+  for (const p of swPads) {
+    assert(p.drill >= 1.0, 'Drill diameter must accommodate tactile switch leads (>= 1.0mm)');
+  }
+
+  // Verify duplicated net assignments: two pads on terminal 1 (MCU GPIO), two pads on terminal 2 (GND)
+  const term1Pads = swPads.filter(p => p.pad === '1');
+  const term2Pads = swPads.filter(p => p.pad === '2');
+  assert.equal(term1Pads.length, 2, 'Must have 2 pads assigned to terminal 1');
+  assert.equal(term2Pads.length, 2, 'Must have 2 pads assigned to terminal 2');
+  assert(term1Pads[0].netName.includes('BUTTON') && term1Pads[1].netName.includes('BUTTON'), 'Both terminal 1 pads must connect to MCU GPIO net');
+  assert.equal(term1Pads[0].netId, term1Pads[1].netId, 'Both terminal 1 pads must share the same net ID');
+  assert.equal(term2Pads[0].netName, 'GND', 'Terminal 2 pad 1 must connect to GND');
+  assert.equal(term2Pads[1].netName, 'GND', 'Terminal 2 pad 2 must connect to GND');
+  assert.equal(term2Pads[0].netId, 1, 'Terminal 2 pad 1 must have netId 1 (GND)');
+  assert.equal(term2Pads[1].netId, 1, 'Terminal 2 pad 2 must have netId 1 (GND)');
+});
+
+test('KiCad PCB: 7-button project rejects layout on standard board and passes clearance check when expanded', () => {
+  const project = FoundryCore.defaults();
+  project.parts = FoundryCore.pins.slice(0, 7).map((pin, i) => ({ id: 'button' + i, type: 'button', pin }));
+
+  const check = FoundryCore.inspect(project);
+  assert.equal(check.errors.length, 0, 'Electrical inspection must pass for 7 buttons on valid GPIO pins');
+
+  // On nominal 52mm board, 7 buttons (requiring >= 42mm between pads) cannot fit in 33mm Y-span
+  assert.throws(
+    () => FoundryFabrication.exportKiCad(project),
+    /exceeds board dimensions|copper collision/i,
+    'exportKiCad must strictly reject 7-button layout that causes copper collisions on 52mm board'
+  );
+
+  // When board length is expanded to 70mm, all 7 buttons fit with >= 0.5mm copper clearance
+  const expandedProject = { ...project, boardLength: 70 };
+  const kicad = FoundryFabrication.exportKiCad(expandedProject);
+  assert(typeof kicad === 'string');
+
+  // Verify all 7 buttons exported and zero copper collisions across all pads of different nets
+  const swBlocks = kicad.split(/\(footprint\s+/).filter(b => b.includes('SW_PUSH_6mm'));
+  assert.equal(swBlocks.length, 7, 'All 7 tactile switches must be exported');
+
+  // Parse all pads and verify minimum clearance >= 0.5mm
+  const pads = [];
+  const fpBlocks = kicad.split(/\(footprint\s+/).slice(1);
+  for (const block of fpBlocks) {
+    const atMatch = block.match(/\(at\s+([-\d.]+)\s+([-\d.]+)\)/);
+    if (!atMatch) continue;
+    const fx = parseFloat(atMatch[1]);
+    const fy = parseFloat(atMatch[2]);
+    const padLines = block.split('\n').filter(l => l.includes('(pad '));
+    for (const line of padLines) {
+      const pm = line.match(/\(pad\s+"([^"]*)"\s+(?:thru_hole|np_thru_hole)\s+(?:rect|circle)\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)/);
+      if (!pm) continue;
+      const padNum = pm[1];
+      const px = parseFloat(pm[2]);
+      const py = parseFloat(pm[3]);
+      const sx = parseFloat(pm[4]);
+      const sy = parseFloat(pm[5]);
+      const r = Math.max(sx, sy) / 2;
+      const netM = line.match(/\(net\s+(\d+)\s+"([^"]*)"\)/);
+      const netId = netM ? parseInt(netM[1], 10) : 0;
+      const netName = netM ? netM[2] : '';
+      pads.push({
+        pad: padNum,
+        absX: fx + px,
+        absY: fy + py,
+        radius: r,
+        netId,
+        netName
+      });
+    }
+  }
+
+  let minClearance = Infinity;
+  for (let i = 0; i < pads.length; i++) {
+    for (let j = i + 1; j < pads.length; j++) {
+      const p1 = pads[i];
+      const p2 = pads[j];
+      if (p1.netId > 0 && p2.netId > 0 && p1.netId === p2.netId) continue;
+      const dist = Math.hypot(p1.absX - p2.absX, p1.absY - p2.absY);
+      const clearance = dist - (p1.radius + p2.radius);
+      if (clearance < minClearance) minClearance = clearance;
+      assert(
+        clearance >= 0.5 - 1e-4,
+        `Copper collision: pad at (${p1.absX.toFixed(2)}, ${p1.absY.toFixed(2)}) and pad at (${p2.absX.toFixed(2)}, ${p2.absY.toFixed(2)}): clearance ${clearance.toFixed(3)}mm < 0.5mm`
+      );
+    }
+  }
+  assert(minClearance >= 0.5, `Expanded board must maintain >= 0.5mm clearance (actual: ${minClearance.toFixed(3)}mm)`);
+});
+
+test('KiCad PCB: Matches exact 30-pin DOIT ESP32 DevKit V1 physical header positions, power pins, and GPIO nets', () => {
+  const project = FoundryCore.defaults();
+  const kicad = FoundryFabrication.exportKiCad(project);
+
+  // Extract U1 footprint block
+  const u1Match = kicad.match(/\(footprint\s+"Zephyr:ESP32-DevKit-Classic"[^]*?\n\s{2}\)/);
+  assert(u1Match, 'U1 footprint must be present in exported KiCad PCB');
+  const u1Block = u1Match[0];
+
+  // Parse all 30 pads from U1
+  const padLines = u1Block.split('\n').filter(l => l.includes('(pad '));
+  assert.equal(padLines.length, 30, 'U1 footprint must contain exactly 30 through-hole pads');
+
+  const u1Pads = new Map();
+  for (const line of padLines) {
+    const m = line.match(/\(pad\s+"(\d+)"\s+(thru_hole)\s+(rect|circle)\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)\s+\(drill\s+([-\d.]+)\)[^)]*\)(?:\s+\(net\s+(\d+)\s+"([^"]*)")?/);
+    assert(m, `Pad line must match KiCad S-expression syntax: ${line}`);
+    const pin = parseInt(m[1], 10);
+    const shape = m[3];
+    const x = parseFloat(m[4]);
+    const y = parseFloat(m[5]);
+    const sizeX = parseFloat(m[6]);
+    const sizeY = parseFloat(m[7]);
+    const drill = parseFloat(m[8]);
+    const netId = m[9] ? parseInt(m[9], 10) : 0;
+    const netName = m[10] || '';
+    u1Pads.set(pin, { pin, shape, x, y, sizeX, sizeY, drill, netId, netName });
+  }
+
+  // Exact reference layout for 30-pin DOIT ESP32 DevKit V1:
+  // Left header (pins 1..15, top to bottom: antenna to USB)
+  // Right header (pins 16..30, top to bottom: antenna to USB)
+  const referencePins = [
+    // Pin 1..15 (Left, X = -11.43)
+    { pin: 1, side: 'left', name: 'EN', expNet: '', shape: 'rect' },
+    { pin: 2, side: 'left', name: 'VP', expNet: '', shape: 'circle' },
+    { pin: 3, side: 'left', name: 'VN', expNet: '', shape: 'circle' },
+    { pin: 4, side: 'left', name: 'D34', expNet: '', shape: 'circle' },
+    { pin: 5, side: 'left', name: 'D35', expNet: '', shape: 'circle' },
+    { pin: 6, side: 'left', name: 'D32', expNet: '', shape: 'circle' },
+    { pin: 7, side: 'left', name: 'D33', expNet: '', shape: 'circle' },
+    { pin: 8, side: 'left', name: 'D25', expNet: '', shape: 'circle' },
+    { pin: 9, side: 'left', name: 'D26', expNet: '', shape: 'circle' },
+    { pin: 10, side: 'left', name: 'D27', expNet: '', shape: 'circle' },
+    { pin: 11, side: 'left', name: 'D14', expNet: '', shape: 'circle' },
+    { pin: 12, side: 'left', name: 'D12', expNet: '', shape: 'circle' },
+    { pin: 13, side: 'left', name: 'D13', expNet: '', shape: 'circle' },
+    { pin: 14, side: 'left', name: 'GND', expNet: 'GND', shape: 'circle' },
+    { pin: 15, side: 'left', name: 'VIN', expNet: '', shape: 'circle' },
+
+    // Pin 16..30 (Right, X = +11.43)
+    { pin: 16, side: 'right', name: 'D23', expNet: '', shape: 'circle' },
+    { pin: 17, side: 'right', name: 'D22', expNet: 'GPIO22_SCL', shape: 'circle' },
+    { pin: 18, side: 'right', name: 'TX0', expNet: '', shape: 'circle' },
+    { pin: 19, side: 'right', name: 'RX0', expNet: '', shape: 'circle' },
+    { pin: 20, side: 'right', name: 'D21', expNet: 'GPIO21_SDA', shape: 'circle' },
+    { pin: 21, side: 'right', name: 'D19', expNet: 'GPIO19_BUTTON1', shape: 'circle' },
+    { pin: 22, side: 'right', name: 'D18', expNet: 'GPIO18_LED1', shape: 'circle' },
+    { pin: 23, side: 'right', name: 'D5', expNet: '', shape: 'circle' },
+    { pin: 24, side: 'right', name: 'D17', expNet: '', shape: 'circle' },
+    { pin: 25, side: 'right', name: 'D16', expNet: '', shape: 'circle' },
+    { pin: 26, side: 'right', name: 'D4', expNet: '', shape: 'circle' },
+    { pin: 27, side: 'right', name: 'D2', expNet: '', shape: 'circle' },
+    { pin: 28, side: 'right', name: 'D15', expNet: '', shape: 'circle' },
+    { pin: 29, side: 'right', name: 'GND', expNet: 'GND', shape: 'circle' },
+    { pin: 30, side: 'right', name: '3V3', expNet: '+3.3V', shape: 'circle' }
+  ];
+
+  for (const ref of referencePins) {
+    const pad = u1Pads.get(ref.pin);
+    assert(pad, `Pad ${ref.pin} (${ref.name}) must exist on U1`);
+
+    const expectedX = ref.side === 'left' ? -11.43 : 11.43;
+    const idxInCol = ref.pin <= 15 ? ref.pin - 1 : ref.pin - 16;
+    const expectedY = -17.78 + idxInCol * 2.54;
+
+    assert(Math.abs(pad.x - expectedX) < 1e-3, `Pad ${ref.pin} X coordinate must be ${expectedX} (actual: ${pad.x})`);
+    assert(Math.abs(pad.y - expectedY) < 1e-3, `Pad ${ref.pin} Y coordinate must be ${expectedY.toFixed(2)} (actual: ${pad.y})`);
+    assert.equal(pad.shape, ref.shape, `Pad ${ref.pin} shape must be ${ref.shape}`);
+    assert.equal(pad.drill, 1.0, `Pad ${ref.pin} drill must be 1.0mm`);
+    assert.equal(pad.sizeX, 1.7, `Pad ${ref.pin} sizeX must be 1.7mm`);
+    assert.equal(pad.sizeY, 1.7, `Pad ${ref.pin} sizeY must be 1.7mm`);
+
+    if (ref.expNet) {
+      assert.equal(pad.netName, ref.expNet, `Pad ${ref.pin} (${ref.name}) must connect to net "${ref.expNet}" (actual: "${pad.netName}")`);
+    } else {
+      assert.equal(pad.netName, '', `Pad ${ref.pin} (${ref.name}) must be unconnected (actual net: "${pad.netName}")`);
+    }
+  }
+
+  // Explicit falsification invariants against previous hybrid pinout bugs:
+  // 1. Pin 1 must be EN (not 3V3, not +3.3V)
+  const pin1 = u1Pads.get(1);
+  assert.equal(pin1.netName, '', 'Pin 1 (EN) must NOT be connected to +3.3V or any power rail');
+  assert.equal(pin1.shape, 'rect', 'Pin 1 must have rectangular shape as pin-1 orientation marker');
+
+  // 2. Pin 14 must be GND
+  const pin14 = u1Pads.get(14);
+  assert.equal(pin14.netName, 'GND', 'Pin 14 must be GND');
+
+  // 3. Pin 15 must be VIN (unconnected in default 3.3V project, NOT D13)
+  const pin15 = u1Pads.get(15);
+  assert.equal(pin15.netName, '', 'Pin 15 must be VIN (not D13)');
+
+  // 4. Pin 29 must be GND (not D0)
+  const pin29 = u1Pads.get(29);
+  assert.equal(pin29.netName, 'GND', 'Pin 29 must be GND');
+
+  // 5. Pin 30 must be +3.3V (not GND)
+  const pin30 = u1Pads.get(30);
+  assert.equal(pin30.netName, '+3.3V', 'Pin 30 must be +3.3V (not GND)');
+
+  // 6. Test project with LED on GPIO 27: connects to Pin 10 (D27), never Pin 11
+  const pWithD27 = FoundryCore.defaults();
+  pWithD27.parts = [{ id: 'led_d27', type: 'led', pin: 27, resistance: 330 }];
+  const kicadD27 = FoundryFabrication.exportKiCad(pWithD27);
+  const u1D27Match = kicadD27.match(/\(footprint\s+"Zephyr:ESP32-DevKit-Classic"[^]*?\n\s{2}\)/);
+  const pad10Line = u1D27Match[0].split('\n').find(l => l.includes('(pad "10" '));
+  const pad11Line = u1D27Match[0].split('\n').find(l => l.includes('(pad "11" '));
+  assert(pad10Line && pad10Line.includes('GPIO27_LED_D27'), 'GPIO27 part must connect to Pin 10');
+  assert(pad11Line && !pad11Line.includes('GPIO27'), 'Pin 11 (D14) must NOT connect to GPIO27');
+});
+
+test('KiCad PCB: Strict LED polarity convention — Cathode Pad 1 connects to GND and Anode Pad 2 connects to series resistor output', () => {
+  const project = FoundryCore.defaults();
+  project.parts = [
+    { id: 'status_led', type: 'led', pin: 25, resistance: 470 },
+    { id: 'fault_led', type: 'led', pin: 26, resistance: 1000 }
+  ];
+  const kicad = FoundryFabrication.exportKiCad(project);
+
+  // Extract all LED footprints
+  const ledFootprints = kicad.split(/\(footprint\s+"LED_THT:LED_D3.0mm"/).slice(1);
+  assert.equal(ledFootprints.length, 2, 'Must export exactly 2 LED footprints');
+
+  for (let i = 0; i < ledFootprints.length; i++) {
+    const block = ledFootprints[i];
+    const refMatch = block.match(/\(fp_text\s+reference\s+"([^"]+)"/);
+    const ref = refMatch ? refMatch[1] : `D${i + 1}`;
+
+    const pad1Line = block.split('\n').find(l => l.includes('(pad "1" '));
+    const pad2Line = block.split('\n').find(l => l.includes('(pad "2" '));
+
+    assert(pad1Line, `${ref} Pad 1 (cathode) must be present`);
+    assert(pad2Line, `${ref} Pad 2 (anode) must be present`);
+
+    // Cathode (Pad 1) must be rect shape and connect to net 1 "GND"
+    assert(pad1Line.includes('rect'), `${ref} cathode pad 1 must have rectangular shape`);
+    assert(pad1Line.includes('(net 1 "GND")'), `${ref} cathode pad 1 must connect to net 1 "GND" (actual: ${pad1Line})`);
+
+    // Anode (Pad 2) must be circle shape and connect to intermediate resistor net
+    assert(pad2Line.includes('circle'), `${ref} anode pad 2 must have circle shape`);
+    assert(pad2Line.includes(`NET_R_`), `${ref} anode pad 2 must connect to intermediate series resistor net (actual: ${pad2Line})`);
+    assert(!pad2Line.includes('"GND"'), `${ref} anode pad 2 must NOT connect to GND`);
+  }
+});
+
+
+
