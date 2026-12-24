@@ -421,6 +421,26 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
   assert(Number.isFinite(dummySum));
   assert(elapsed < 200, `50,000 compiled steps took ${elapsed.toFixed(2)} ms (expected < 200 ms)`);
 
+  // Falsification: Reject non-finite context values (NaN, Infinity, -Infinity) in compiled evaluation
+  const compiledCond = compile(parse('x > 0 ? 1 : 0'), { x: '1' });
+  for (const badVal of [NaN, Infinity, -Infinity, 'invalid', null, undefined]) {
+    assert.throws(
+      () => compiledCond({ x: badVal }),
+      /Variable "x" is missing or not a finite number/i,
+      `Compiled expression must reject ${badVal} for variable "x"`
+    );
+  }
+  assert.throws(
+    () => compiledCond({ x: { value: NaN } }),
+    /Variable "x" is missing or not a finite number/i,
+    'Compiled expression must reject { value: NaN }'
+  );
+  assert.throws(
+    () => compiledCond({ x: { value: Infinity } }),
+    /Variable "x" is missing or not a finite number/i,
+    'Compiled expression must reject { value: Infinity }'
+  );
+
   console.log(`PASS: Check 10 - Closure compiler throughput (${(50000 / (elapsed / 1000)).toFixed(0)} evals/sec)`);
 }
 

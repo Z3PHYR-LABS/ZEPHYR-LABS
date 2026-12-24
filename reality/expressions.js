@@ -1085,15 +1085,21 @@
             if (scale === 1.0) {
               return (ctx) => {
                 const v = ctx[name];
-                if (typeof v === 'number') return v;
-                if (v && typeof v.value === 'number') return v.value;
+                if (typeof v === 'number' && Number.isFinite(v)) return v;
+                if (v && typeof v === 'object' && typeof v.value === 'number' && Number.isFinite(v.value)) {
+                  const sc = typeof v.scale === 'number' ? v.scale : (typeof v.unit === 'string' ? parseCompoundUnit(v.unit).scale : 1.0);
+                  return v.value * sc;
+                }
                 throw new Error(`Variable "${name}" is missing or not a finite number.`);
               };
             }
             return (ctx) => {
               const v = ctx[name];
-              if (typeof v === 'number') return v * scale;
-              if (v && typeof v.value === 'number') return v.value * scale;
+              if (typeof v === 'number' && Number.isFinite(v)) return v * scale;
+              if (v && typeof v === 'object' && typeof v.value === 'number' && Number.isFinite(v.value)) {
+                const sc = typeof v.scale === 'number' ? v.scale : (typeof v.unit === 'string' ? parseCompoundUnit(v.unit).scale : scale);
+                return v.value * sc;
+              }
               throw new Error(`Variable "${name}" is missing or not a finite number.`);
             };
           }

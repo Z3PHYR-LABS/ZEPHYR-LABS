@@ -56,6 +56,11 @@ const mutations = [
     name: 'Corrupt compound unit scale calculation',
     find: 'totalScale *= Math.pow(def.scale, exponent);',
     replace: 'totalScale += def.scale;'
+  },
+  {
+    name: 'Disable finite check for compiled variables',
+    find: 'if (typeof v === \'number\' && Number.isFinite(v)) return v;',
+    replace: 'if (typeof v === \'number\') return v;'
   }
 ];
 
