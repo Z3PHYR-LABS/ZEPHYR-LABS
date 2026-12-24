@@ -726,5 +726,85 @@ test('Falsification: applyPlanStateUpdate only persists lastStateDigest on NOOP 
   assert.equal(state.metrics.noopPollsSkipped, 1);
 });
 
+// 33. HD-2026-12-25-05: Deliberate gated merge attempt with failed CI is BLOCKED (mergeExecFn never called)
+test('HD-2026-12-25-05: executeGatedMerge blocks merge when CI failed', () => {
+  let mergeCalled = false;
+  const res = orch.executeGatedMerge(29, {
+    allowTriadArbiterAttestation: true,
+    gateCheckFn: () => ({ prNumber: 29, headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: false, gatePassed: false }),
+    mergeExecFn: () => { mergeCalled = true; return 'merged'; }
+  });
+  assert.equal(res.blocked, true);
+  assert.equal(res.merged, false);
+  assert.equal(mergeCalled, false);
+});
+
+// 34. HD-2026-12-25-05: Deliberate gated merge attempt with stale verdict / head drift is BLOCKED
+test('HD-2026-12-25-05: executeGatedMerge blocks merge when headSha drifted or verdict is stale', () => {
+  let mergeCalled = false;
+  const res = orch.executeGatedMerge(28, {
+    allowTriadArbiterAttestation: true,
+    gateCheckFn: () => ({ prNumber: 28, headSha: PRIOR_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true }),
+    mergeExecFn: () => { mergeCalled = true; return 'merged'; }
+  });
+  assert.equal(res.blocked, true);
+  assert.equal(res.merged, false);
+  assert.equal(mergeCalled, false);
+});
+
+// 35. HD-2026-12-25-05: Deliberate gated merge attempt with missing auditor report is BLOCKED
+test('HD-2026-12-25-05: executeGatedMerge blocks merge when auditor report is missing (gatePassed false)', () => {
+  let mergeCalled = false;
+  const res = orch.executeGatedMerge(31, {
+    allowTriadArbiterAttestation: true,
+    gateCheckFn: () => ({ prNumber: 31, headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: false }),
+    mergeExecFn: () => { mergeCalled = true; return 'merged'; }
+  });
+  assert.equal(res.blocked, true);
+  assert.equal(res.merged, false);
+  assert.equal(mergeCalled, false);
+});
+
+// 36. HD-2026-12-25-05: executeGatedMerge passes exact live currentHeadSha on authorized clean merge & supports dry-run
+test('HD-2026-12-25-05: executeGatedMerge executes merge with exact currentHeadSha only when gate and CI pass', () => {
+  let receivedSha = null;
+  const dryRes = orch.executeGatedMerge(32, {
+    allowTriadArbiterAttestation: true,
+    dryRun: true,
+    gateCheckFn: () => ({ prNumber: 32, headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true }),
+    mergeExecFn: () => { throw new Error('Should not execute during dry-run'); }
+  });
+  assert.equal(dryRes.blocked, false);
+  assert.equal(dryRes.wouldMerge, true);
+
+  const liveRes = orch.executeGatedMerge(32, {
+    allowTriadArbiterAttestation: true,
+    gateCheckFn: () => ({ prNumber: 32, headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true }),
+    mergeExecFn: (num, sha) => { receivedSha = sha; return `merged #${num}`; }
+  });
+  assert.equal(liveRes.merged, true);
+  assert.equal(liveRes.blocked, false);
+  assert.equal(receivedSha, HEAD_SHA);
+});
+
+// 37. HD-2026-12-25-05: syncCoordinationState persists live mainSha, openPrSummary, and auditedShas
+test('HD-2026-12-25-05: syncCoordinationState persists live mainSha, open PRs, and verified auditedShas', () => {
+  const state = orch.createInitialState();
+  const next = orch.syncCoordinationState(state, {
+    mainSha: HEAD_SHA,
+    codexLimitDetected: true,
+    openPrs: [
+      { number: 32, headSha: PRIOR_SHA, ciState: 'passed', auditorStatus: 'clean', arbiterVerdict: 'VERIFIED' },
+      { number: 31, headSha: NEXT_SHA, ciState: 'passed', auditorStatus: 'none', arbiterVerdict: 'none' }
+    ]
+  });
+  assert.equal(next.mainSha, HEAD_SHA);
+  assert.equal(next.providers.codex.quotaExhausted, true);
+  assert.equal(next.auditedShas[32], PRIOR_SHA);
+  assert.equal(next.auditedShas[31], undefined);
+  assert.equal(next.openPrSummary.length, 2);
+});
+
 console.log(`\nOrchestration validation summary: ${passed} passed, ${process.exitCode ? 'FAILURES DETECTED' : '0 failed'}.`);
+
 

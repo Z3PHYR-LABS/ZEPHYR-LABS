@@ -110,6 +110,23 @@ Explicitly authorized by owner directive on 2026-12-24 following confirmed Codex
    - Single scheduled trigger `a9fa2f09-ddf4-508c-902a-ca8e55dbc978` (`cron "*/20 * * * *" UTC`, `model_tier: "flash_lite"`, zero duplicates) runs `node scripts/orchestrator.cjs plan` first, exits immediately on `NOOP`, and recreates the 3 isolated subagents from `docs/engineering/AGENTS_TRIAD.md` whenever actionable work exists.
    - Preserves all 28 original core milestones (Phases 0–4) before deferred Phase 5 zero-cost cross-platform packaging (`HD-2026-12-24-01`), equal 4-product rotation, and strict full-history progress accounting (`HD-2026-12-24-03`).
 
+## HD-2026-12-25-05 — Unified Coordination, Repository-Level Gate Enforcement, Deterministic Gated Merge & Honest Reconciliation (Owner Decision — AUTHORIZED, 2026-12-25)
+Authoritative owner decision superseding contradictory Codex-only prose in `AGENTS.md`/`GEMINI.md` while preserving all Level 1 security, license, CI, and roadmap hard floors:
+
+1. **Synchronized Governance:** `AGENTS.md`, `GEMINI.md`, `HUMAN_DECISIONS.md`, `AGENTS_TRIAD.md`, and single trigger `a9fa2f09-ddf4-508c-902a-ca8e55dbc978` are synchronized with zero Codex-only contradictions. Exactly 1 orchestrator, 1 developer (`zephyr-principal-builder`), and 2 independent read-only auditors (`zephyr-adversarial-auditor`, `zephyr-final-arbiter`) remain active with zero additional triggers and zero paid services.
+2. **Repository-Level Protection & Deterministic Gated Merge CLI:**
+   - GitHub branch protection enabled on `main` (`required_status_checks`: `core`, `accounting`, `browser`, `unit`, `monitor`; `enforce_admins: true`; `allow_force_pushes: false`; `allow_deletions: false`).
+   - Limitation explicitly noted: GitHub native `required_pull_request_reviews` cannot be enabled on a single-owner GitHub account (`Z3PHYR-LABS`) due to HTTP 422 self-approval restrictions; dual-auditor exact-head comment enforcement is therefore enforced deterministically by `node scripts/orchestrator.cjs merge --pr <n> --allow-triad` (raw `gh pr merge` is forbidden).
+   - Missing, pending, failed, or outdated required checks OR missing/stale/conflicting Agent B (`ZEPHYR_AUDIT_REPORT_V1`) or Agent C (`ZEPHYR_AI_VERDICT_V3`) comments ALWAYS block merges.
+3. **Honest Failed-Merge History & Remediation:**
+   - PR #29 (`reality-7`, `6566755`/`74d7e90`) recorded honestly as `MERGED_WITH_FAILED_CI` (browser CI failed due to missing `contacts.js` in `reality/index.html`, repaired in PR #32).
+   - PR #28 (`dimension-7`, `cd6ab52b`/`d60e4238`) recorded honestly as `MERGED_WITH_STALE_AUDIT_AND_FAILED_CI` (preserving original stale audit comments on `efd888c` and retrospective dual-auditor P1 findings `#issuecomment-8049487658` & `#issuecomment-8049488070`, never retroactively labeled `VERIFIED`).
+   - Governance-only PRs (#25, #30, #32) remain in `governanceMerges[]`, strictly excluded from product milestone counts and product rotation.
+4. **Cross-Session State Persistence & Quota Conservation:**
+   - `node scripts/orchestrator.cjs sync-state` persists live repository/PR coordination state to `docs/engineering/ORCHESTRATION_STATE.json`.
+   - `flash_lite` remains the default orchestration router tier; deterministic scripts perform preflight, gate checking, merge gating, and accounting reconciliation at zero AI token cost.
+
+
 
 
 

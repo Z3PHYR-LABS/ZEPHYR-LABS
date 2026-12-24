@@ -46,6 +46,33 @@ function isShallowRepo(cwd) {
   }
 }
 
+function listMergedPrCommits(baselineSha, cwd) {
+  if (!SHA40_RE.test(baselineSha || '')) return [];
+  try {
+    const out = execFileSync(
+      'git',
+      ['log', '--first-parent', '--format=%H\t%s', `${baselineSha}..HEAD`],
+      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+    );
+    const merged = [];
+    for (const line of out.split('\n')) {
+      if (!line.trim()) continue;
+      const tabIdx = line.indexOf('\t');
+      if (tabIdx <= 0) continue;
+      const sha = line.slice(0, tabIdx).trim();
+      const subject = line.slice(tabIdx + 1).trim();
+      if (/^chore\((metadata|ledger)\):/i.test(subject)) continue;
+      const m = subject.match(/\(#(\d+)\)\s*$/);
+      if (m && SHA40_RE.test(sha)) {
+        merged.push({ sha, prNumber: Number(m[1]), subject });
+      }
+    }
+    return merged;
+  } catch {
+    return [];
+  }
+}
+
 function validateAccounting({
   ledger,
   dag,
@@ -55,7 +82,8 @@ function validateAccounting({
   repoDir = process.cwd(),
   gitCheckFn = commitExistsInGit,
   headCheckFn = prHeadMatchesInGit,
-  shallowCheckFn = isShallowRepo
+  shallowCheckFn = isShallowRepo,
+  mergedPrsFn = listMergedPrCommits
 }) {
   const errors = [];
   const warnings = [];
@@ -255,6 +283,68 @@ function validateAccounting({
     }
   }
 
+  // Validate governanceMerges[] (excluded from product milestone counts and product rotation)
+  const governanceMerges = Array.isArray(ledger.governanceMerges) ? ledger.governanceMerges : [];
+  const governanceByPr = new Map();
+  for (const g of governanceMerges) {
+    if (!Number.isInteger(g?.prNumber) || g.prNumber <= 0) {
+      errors.push('LEDGER.json governanceMerges entry missing positive integer prNumber');
+      continue;
+    }
+    if (g.kind !== 'governance' || g.excludedFromProductMilestones !== true) {
+      errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} must set kind="governance" and excludedFromProductMilestones=true`);
+    }
+    if (g.taskId && (coreIds.has(g.taskId) || phase5Ids.has(g.taskId))) {
+      errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} cannot reference roadmap milestone ID ${g.taskId}`);
+    }
+    if (!SHA40_RE.test(g.headSha || '')) {
+      errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} has invalid 40-char headSha: ${g.headSha}`);
+    } else if (canCheckGit && !headCheckFn(g.headSha, g.prNumber, repoDir)) {
+      gitHistoryVerification = 'FAILED';
+      errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} headSha ${g.headSha} not verified against PR head ref`);
+    }
+    if (!SHA40_RE.test(g.mergeCommit || '')) {
+      errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} has invalid 40-char mergeCommit: ${g.mergeCommit}`);
+    } else if (canCheckGit && !gitCheckFn(g.mergeCommit, repoDir)) {
+      gitHistoryVerification = 'FAILED';
+      errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} mergeCommit ${g.mergeCommit} not found in git history`);
+    }
+    if (governanceByPr.has(g.prNumber)) {
+      errors.push(`Duplicate governanceMerges entry for PR #${g.prNumber}`);
+    }
+    governanceByPr.set(g.prNumber, g.mergeCommit);
+  }
+
+  // Post-merge reconciliation check: every squash-merged PR commit in git history since baseline
+  // must be accounted for in either LEDGER.json rounds or governanceMerges with matching mergeCommit.
+  let mergedPrsReconciled = 0;
+  if (canCheckGit && typeof mergedPrsFn === 'function' && SHA40_RE.test(ledger.baseline || '')) {
+    const roundByPr = new Map();
+    for (const r of rounds) {
+      if (Number.isInteger(r.prNumber) && r.prNumber > 0) {
+        roundByPr.set(r.prNumber, r.mergeCommit);
+      }
+    }
+    const mergedPrs = mergedPrsFn(ledger.baseline, repoDir);
+    for (const mp of mergedPrs) {
+      if (roundByPr.has(mp.prNumber)) {
+        if (roundByPr.get(mp.prNumber) !== mp.sha) {
+          errors.push(`Post-merge reconciliation mismatch: PR #${mp.prNumber} git mergeCommit ${mp.sha} != LEDGER.json rounds mergeCommit ${roundByPr.get(mp.prNumber)}`);
+        } else {
+          mergedPrsReconciled += 1;
+        }
+      } else if (governanceByPr.has(mp.prNumber)) {
+        if (governanceByPr.get(mp.prNumber) !== mp.sha) {
+          errors.push(`Post-merge reconciliation mismatch: governance PR #${mp.prNumber} git mergeCommit ${mp.sha} != LEDGER.json governanceMerges mergeCommit ${governanceByPr.get(mp.prNumber)}`);
+        } else {
+          mergedPrsReconciled += 1;
+        }
+      } else {
+        errors.push(`Post-merge reconciliation drift: merged PR #${mp.prNumber} (${mp.sha}) "${mp.subject}" is missing from LEDGER.json rounds or governanceMerges`);
+      }
+    }
+  }
+
   // Separate Codex vs independent ChatGPT audit tracking and original failures vs remediation
   const codexVerifiedRounds = rounds.filter(
     r => r.reviewer === 'chatgpt-codex-connector[bot]' && r.verdict === 'VERIFIED'
@@ -263,7 +353,13 @@ function validateAccounting({
     r => r.independentChatGptAudit?.verdict === 'VERIFIED' || r.reviewer === 'chatgpt-principal-auditor'
   ).length;
   const originalFailureRounds = rounds.filter(
-    r => r.auditedVerdict === 'MERGED_WITH_UNRESOLVED_P1_DEFECTS' || r.verdict === 'MERGED_WITH_UNRESOLVED_P1_DEFECTS'
+    r =>
+      r.auditedVerdict === 'MERGED_WITH_UNRESOLVED_P1_DEFECTS' ||
+      r.verdict === 'MERGED_WITH_UNRESOLVED_P1_DEFECTS' ||
+      r.auditedVerdict === 'MERGED_WITH_FAILED_CI' ||
+      r.verdict === 'MERGED_WITH_FAILED_CI' ||
+      r.auditedVerdict === 'MERGED_WITH_STALE_AUDIT_AND_FAILED_CI' ||
+      r.verdict === 'MERGED_WITH_STALE_AUDIT_AND_FAILED_CI'
   ).length;
 
   return {
@@ -280,6 +376,8 @@ function validateAccounting({
       phase5Percent: expectedPhase5Pct,
       totalRounds: rounds.length,
       governanceOrNonFeatureRounds: seenGovernanceRounds.length,
+      governanceMergesExcluded: governanceMerges.length,
+      mergedPrsReconciled,
       codexVerifiedRounds,
       chatgptAuditedRounds,
       originalFailureRounds,
@@ -288,7 +386,7 @@ function validateAccounting({
   };
 }
 
-module.exports = { validateAccounting, commitExistsInGit, isShallowRepo };
+module.exports = { validateAccounting, commitExistsInGit, isShallowRepo, listMergedPrCommits };
 
 if (require.main === module) {
   const repoDir = path.resolve(__dirname, '..');

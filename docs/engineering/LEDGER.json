@@ -391,20 +391,52 @@
     },
     {
       "round": 26,
+      "taskId": "reality-7",
+      "prNumber": 29,
+      "headSha": "656675535fcc83428708c5b24183649ce907ca7b",
+      "mergeCommit": "74d7e90de85326fc6100dfcabc1ee1b9a25cb54b",
+      "product": "reality",
+      "verdict": "MERGED_WITH_FAILED_CI",
+      "auditedVerdict": "MERGED_WITH_FAILED_CI",
+      "reviewer": "zephyr-adversarial-auditor+zephyr-final-arbiter",
+      "ciVerifiedAtMerge": false,
+      "auditorEvidence": {
+        "auditorCommentId": 8048531966,
+        "arbiterCommentId": 8048533144,
+        "reportId": "AUD-PR29-REMED-6566755",
+        "verdictId": "ARB-PR29-REMED-6566755",
+        "attestationType": "same_account_attestation",
+        "independenceLevel": "same_provider_isolated_context"
+      },
+      "ciAuditNote": "Merged at 2026-12-24T22:44:05Z before browser CI completed; both browser runs (51680401961 & 51680401983) failed at 22:44:51Z-22:45:10Z because reality/index.html omitted contacts.js before verification.js. Repaired in PR #32.",
+      "completedAt": "2026-12-24T22:44:05Z"
+    },
+    {
+      "round": 27,
       "taskId": "dimension-7",
       "prNumber": 28,
       "headSha": "cd6ab52b3955be7d3e33d0c4c68f548dc0d62202",
       "mergeCommit": "d60e4238fc1678bb1caa78866e1754bd87de4aa4",
       "product": "dimension",
-      "verdict": "VERIFIED",
-      "reviewer": "zephyr-final-arbiter",
-      "reviewState": {
-        "commit_sha": "cd6ab52b3955be7d3e33d0c4c68f548dc0d62202",
-        "status": "completed",
-        "has_any_findings": false,
-        "has_unresolved_findings": false
+      "recordedVerdictAtMerge": "VERIFIED",
+      "auditedVerdict": "MERGED_WITH_STALE_AUDIT_AND_FAILED_CI",
+      "verdict": "MERGED_WITH_STALE_AUDIT_AND_FAILED_CI",
+      "reviewer": "zephyr-adversarial-auditor+zephyr-final-arbiter",
+      "ciVerifiedAtMerge": false,
+      "auditorEvidence": {
+        "staleAuditorCommentId": 8048967161,
+        "staleArbiterCommentId": 8048968295,
+        "staleReviewedSha": "efd888cab76176acbda199b0991bc522bf4eb035",
+        "retrospectiveAuditorCommentId": 8049487658,
+        "retrospectiveArbiterCommentId": 8049488070,
+        "attestationType": "same_account_attestation",
+        "independenceLevel": "same_provider_isolated_context"
       },
-      "completedAt": "2026-12-24T23:13:57Z"
+      "retrospectiveAudit": {
+        "finding": "Merged at 2026-12-24T23:13:55Z with failed browser CI and stale-SHA auditor comments (reviewed efd888cab76176acbda199b0991bc522bf4eb035 instead of merged head cd6ab52b3955be7d3e33d0c4c68f548dc0d62202). Independent retrospective dual audit of cd6ab52b confirmed 3-4 P1 defects remain live on main (dimension/app.js non-uniform array scale corruption, dimension/export.js scrollHeight off-screen canvas & hardcoded stage buttons, dimension/product-launch.test.cjs stub 25-cycle lifecycle test).",
+        "status": "OPEN_REMEDIATION_REQUIRED"
+      },
+      "completedAt": "2026-12-24T23:13:55Z"
     }
   ],
   "activePRs": [],
@@ -678,25 +710,61 @@
       "remediationHeadSha": "6ab2fb4f1c8372cc5432fee4116766f29dc7364a",
       "remediationMergeCommit": "ed7892cac69d612082eb3dff97c7d7a0db905854",
       "remediationBranch": "zephyr/round-025-motionscope-compare"
+    },
+    {
+      "id": "reality-verification-browser-missing-contacts-script",
+      "severity": "P0",
+      "round": 26,
+      "prNumber": 29,
+      "status": "REMEDIATION_IN_PR_32",
+      "notes": "PR #29 merged before browser CI completed; desktop/browser-check.cjs failed because reality/index.html omitted integrators.js, rotation.js, and contacts.js before verification.js. Fixed in PR #32."
+    },
+    {
+      "id": "dimension-launch-site-stale-audit-p1-defects",
+      "severity": "P1",
+      "round": 27,
+      "prNumber": 28,
+      "status": "OPEN_REMEDIATION_REQUIRED",
+      "notes": "PR #28 merged on cd6ab52b with failed browser CI and stale-SHA auditor comments (efd888c). Retrospective dual audit (#issuecomment-8049487658 & #issuecomment-8049488070) confirmed 3-4 P1 defects in dimension/app.js, dimension/export.js, and dimension/product-launch.test.cjs requiring follow-up remediation PR."
+    }
+  ],
+  "governanceMerges": [
+    {
+      "prNumber": 25,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-24-03",
+      "headSha": "78df56c8a0b355bcbe94d2c186a1bb6617fea434",
+      "mergeCommit": "9b42c8f9afc107d8ac9d2abc317505e2fc1e4dc9",
+      "mergedAt": "2026-12-24T16:02:31Z",
+      "excludedFromProductMilestones": true
+    },
+    {
+      "prNumber": 30,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-24-04",
+      "headSha": "c62818a0b62fee8e872b4676d27210c04f21ae36",
+      "mergeCommit": "1a62a4d6b1acf9163ff902a776361746301ee875",
+      "mergedAt": "2026-12-24T22:02:29Z",
+      "excludedFromProductMilestones": true
     }
   ],
   "rotation": {
     "foundry": 6,
     "dimension": 7,
-    "reality": 6,
+    "reality": 7,
     "motionscope": 6
   },
   "currentState": {
-    "lastCompletedRound": 26,
-    "nextRound": 27,
-    "nextEligibleCoreMilestone": "reality-7",
+    "lastCompletedRound": 27,
+    "nextRound": 28,
+    "nextEligibleCoreMilestone": "foundry-7",
     "deferredReleasePhaseStatus": "BLOCKED_UNTIL_CORE_28_COMPLETE"
   },
   "progressAccounting": {
     "originalFeatureRoadmap": {
       "totalMilestones": 28,
-      "completedMilestones": 25,
-      "completionPercent": 89.3
+      "completedMilestones": 26,
+      "completionPercent": 92.9
     },
     "crossPlatformReleaseReadiness": {
       "phase": 5,
