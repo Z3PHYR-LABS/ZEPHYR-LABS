@@ -284,6 +284,20 @@
         "https://cadquery.readthedocs.io/en/latest/"
       ],
       "verifiedAt": "2026-12-24"
+    },
+    {
+      "id": "KB-0022",
+      "product": "dimension",
+      "taskId": "dimension-6",
+      "title": "Dimension Offline HTML/ESM Export, Stored XSS Immunity, WCAG AA Semantic Landmarks & Reduced-Motion Architecture",
+      "path": "docs/intelligence/cards/KB-0022-dimension-offline-html-esm-export-and-wcag-accessibility.md",
+      "sources": [
+        "https://www.w3.org/WAI/WCAG21/quickref/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html",
+        "https://tc39.es/ecma262/#sec-modules",
+        "https://registry.khronos.org/webgl/specs/latest/1.0/"
+      ],
+      "verifiedAt": "2026-12-24"
     }
   ],
   "status": "Active compound intelligence index"

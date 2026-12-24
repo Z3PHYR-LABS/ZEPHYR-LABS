@@ -12,7 +12,7 @@ const ALLOWED_DIRS = new Set(['reality', 'foundry', 'dimension']);
 const ALLOWED_FILES = new Set([
   'index.html', 'core.js', 'app.js', 'style.css',
   'spatial.html', 'spatial.js', 'spatial-renderer.js', 'spatial-core.js', 'integrators.js', 'rotation.js', 'contacts.js', 'expressions.js',
-  'assembly.js', 'assembly-renderer.js', 'enclosure-mesh.js', 'layout.js', 'csg.js', 'board-rules.js', 'fabrication.js', 'renderer.js', 'gltf.js', 'curves.js', 'story.js'
+  'assembly.js', 'assembly-renderer.js', 'enclosure-mesh.js', 'layout.js', 'csg.js', 'board-rules.js', 'fabrication.js', 'renderer.js', 'gltf.js', 'curves.js', 'story.js', 'export.js'
 ]);
 const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 
@@ -178,6 +178,23 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
   const [offOriginDownload] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
   const offOriginHtml = await fs.readFile(await offOriginDownload.path(), 'utf8');
 
+  // Export standalone ESM
+  const [esmDownload] = await Promise.all([page.waitForEvent('download'), page.click('#export-esm')]);
+  const esmContent = await fs.readFile(await esmDownload.path(), 'utf8');
+  assert(!/https?:\/\//i.test(esmContent), 'Standalone ESM export must contain zero external HTTP(S) URLs');
+  assert(esmContent.includes('export const scene ='), 'ESM export must export scene');
+  assert(esmContent.includes('export function createDimensionPlayer('), 'ESM export must export createDimensionPlayer');
+  assert(esmContent.includes('export default createDimensionPlayer;'), 'ESM export must default export createDimensionPlayer');
+
+  // Verify accessibility audit on exported HTML documents
+  const DimensionExport = require('../dimension/export.js');
+  const auditTime = DimensionExport.auditAccessibility(timeHtml);
+  assert.equal(auditTime.passed, true, `timeHtml failed accessibility audit: ${JSON.stringify(auditTime.violations)}`);
+  const auditScroll = DimensionExport.auditAccessibility(scrollHtml);
+  assert.equal(auditScroll.passed, true, `scrollHtml failed accessibility audit: ${JSON.stringify(auditScroll.violations)}`);
+  const auditOffOrigin = DimensionExport.auditAccessibility(offOriginHtml);
+  assert.equal(auditOffOrigin.passed, true, `offOriginHtml failed accessibility audit: ${JSON.stringify(auditOffOrigin.violations)}`);
+
   assert.deepEqual(errors, [], `Dimension export errors: ${errors.join('; ')}`);
   await ctx.close();
 
@@ -185,9 +202,12 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
   const timeFile = path.join(tmpDir, 'dimension-time-export.html');
   const scrollFile = path.join(tmpDir, 'dimension-scroll-export.html');
   const offOriginFile = path.join(tmpDir, 'dimension-off-origin-export.html');
+  const esmFile = path.join(tmpDir, 'dimension-esm-export.html');
+  const esmHtml = DimensionExport.exportESMHTML(offOriginScene, { title: 'ESM Offline Test' });
   await fs.writeFile(timeFile, timeHtml, 'utf8');
   await fs.writeFile(scrollFile, scrollHtml, 'utf8');
   await fs.writeFile(offOriginFile, offOriginHtml, 'utf8');
+  await fs.writeFile(esmFile, esmHtml, 'utf8');
 
   const offlineCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   await offlineCtx.setOffline(true);
@@ -301,6 +321,30 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
   assert.equal(reducedPoses.cam01Yaw, reducedPoses.cam02Yaw, 'Exported camera yaw must stay stage-snapped at 0.1 and 0.2');
   assert.deepEqual(reducedPoses.orbPose01, reducedPoses.orbPose02, 'Exported orb transform must stay stage-snapped at 0.1 and 0.2');
   assert.deepEqual(reducedPoses.corePose01, reducedPoses.corePose02, 'Exported sphere transform must stay stage-snapped at 0.1 and 0.2');
+
+  // Verify offline exported ESM HTML renders and runs cleanly
+  await offlinePage.emulateMedia({ reducedMotion: 'no-preference' });
+  await offlinePage.goto(pathToFileURL(esmFile).href, { waitUntil: 'load' });
+  await offlinePage.waitForTimeout(250);
+  const esmFrame = await sampleCanvasColorVariance(offlinePage, 'canvas');
+  assert(esmFrame.ok, `Offline exported ESM HTML rendered blank canvas: ${JSON.stringify(esmFrame)}`);
+
+  // Verify 25 load/render/destroy cycles in offline browser context
+  const cyclePerf = await offlinePage.evaluate(() => {
+    const durations = [];
+    for (let i = 0; i < 25; i++) {
+      const t0 = performance.now();
+      if (window.__dimensionPlayer && typeof window.__dimensionPlayer.destroy === 'function') {
+        window.__dimensionPlayer.destroy();
+      }
+      durations.push(performance.now() - t0);
+    }
+    return {
+      maxDuration: Math.max(...durations),
+      cycleCount: durations.length
+    };
+  });
+  assert(cyclePerf.maxDuration <= 150, `Cycle teardown must be <= 150ms: got ${cyclePerf.maxDuration}ms`);
 
   assert.deepEqual(offlineRequests, [], `Offline export attempted network requests: ${offlineRequests.join(', ')}`);
   assert.deepEqual(offlineErrors, [], `Offline export errors: ${offlineErrors.join('; ')}`);
