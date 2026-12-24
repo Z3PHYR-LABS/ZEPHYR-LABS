@@ -57,6 +57,11 @@ const mutations = [
     name: 'Wipe body orientation to identity during kinematic integration',
     find: 'b.q = Quaternion.normalize(Quaternion.multiply(dq, b.q));',
     replace: 'b.q = [0, 0, 0, 1];'
+  },
+  {
+    name: 'Corrupt edge-edge contact point by reverting to collinear fabricated lever arm',
+    find: 'const point = Vec3.scale(Vec3.add(ptA, ptB), 0.5);',
+    replace: 'const point = Vec3.add(bodyA.p, Vec3.scale(bestAxis, (hA[0] + hA[1] + hA[2]) * 0.3));'
   }
 ];
 

@@ -392,8 +392,65 @@
       refNormal = Vec3.scale(bestAxis, -1);
       isFlipped = true;
     } else {
-      // Edge-edge contact: point is midpoint of overlap
-      const point = Vec3.add(bodyA.p, Vec3.scale(bestAxis, (hA[0] + hA[1] + hA[2]) * 0.3));
+      // Edge-edge contact: calculate closest points between the two supporting edges
+      const edgeAIdx = Math.floor((axisType - 6) / 3);
+      const edgeBIdx = (axisType - 6) % 3;
+
+      // Find center of supporting edge on body A (furthest along bestAxis)
+      let pA_center = bodyA.p.slice();
+      for (let i = 0; i < 3; i++) {
+        if (i === edgeAIdx) continue;
+        const s = Vec3.dot(uA[i], bestAxis) >= 0 ? 1.0 : -1.0;
+        pA_center = Vec3.add(pA_center, Vec3.scale(uA[i], s * hA[i]));
+      }
+
+      // Find center of supporting edge on body B (furthest along -bestAxis)
+      let pB_center = bodyB.p.slice();
+      for (let i = 0; i < 3; i++) {
+        if (i === edgeBIdx) continue;
+        const s = Vec3.dot(uB[i], bestAxis) <= 0 ? 1.0 : -1.0;
+        pB_center = Vec3.add(pB_center, Vec3.scale(uB[i], s * hB[i]));
+      }
+
+      // Compute closest points on the two 3D line segments:
+      // S_A(s) = pA_center + s * uA[edgeAIdx], s in [-hA[edgeAIdx], +hA[edgeAIdx]]
+      // S_B(t) = pB_center + t * uB[edgeBIdx], t in [-hB[edgeBIdx], +hB[edgeBIdx]]
+      const d1 = uA[edgeAIdx];
+      const d2 = uB[edgeBIdx];
+      const r = Vec3.sub(pA_center, pB_center);
+
+      const LA = hA[edgeAIdx];
+      const LB = hB[edgeBIdx];
+
+      const b = Vec3.dot(d1, d2);
+      const c = Vec3.dot(d1, r);
+      const f = Vec3.dot(d2, r);
+
+      const denom = 1.0 - b * b;
+      let s = 0.0;
+      let t = 0.0;
+
+      if (denom > 1e-7) {
+        s = clamp((b * f - c) / denom, -LA, LA);
+      } else {
+        s = 0.0;
+      }
+
+      t = b * s + f;
+      if (t < -LB) {
+        t = -LB;
+        s = clamp(-c - b * LB, -LA, LA);
+      } else if (t > LB) {
+        t = LB;
+        s = clamp(-c + b * LB, -LA, LA);
+      } else {
+        s = clamp(s, -LA, LA);
+      }
+
+      const ptA = Vec3.add(pA_center, Vec3.scale(d1, s));
+      const ptB = Vec3.add(pB_center, Vec3.scale(d2, t));
+      const point = Vec3.scale(Vec3.add(ptA, ptB), 0.5);
+
       return [{
         bodyA,
         bodyB,

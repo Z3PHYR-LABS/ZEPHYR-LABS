@@ -617,4 +617,69 @@ test('Joint Collision Filtering: Keyed by body identity, distant joints do not d
   assert.ok(dupB2.v[0] > 0.5, `dupB2 velocity ${dupB2.v[0]} must reverse despite identical string IDs`);
 });
 
+test('Edge-Edge Collision Manifold: Closest points on supporting edges impart angular torque on off-center impacts', () => {
+  const qA = Quaternion.fromAxisAngle([0, 1, 0], 0.3);
+  const qB = Quaternion.fromAxisAngle([0, 0, 1], 1.0);
+
+  const boxA = createColliderBody({
+    id: 'boxA',
+    shape: { type: 'box', halfExtents: [1, 0.1, 0.1] },
+    p: [0, 0, 0],
+    q: qA,
+    m: 1.0,
+    friction: 0
+  });
+
+  const boxB = createColliderBody({
+    id: 'boxB',
+    shape: { type: 'box', halfExtents: [1, 0.1, 0.1] },
+    p: [0.5, 0.2, 0.1],
+    q: qB,
+    fixed: true,
+    friction: 0
+  });
+
+  const contacts = collideBoxBox(boxA, boxB);
+  assert.ok(Array.isArray(contacts) && contacts.length === 1, 'Edge-edge collision must yield single contact manifold');
+  const c = contacts[0];
+
+  // Lever arm rA = contact point - boxA.p
+  const rA = Vec3.sub(c.point, boxA.p);
+  const torqueArm = Vec3.cross(rA, c.normal);
+  const torqueArmMag = Vec3.mag(torqueArm);
+
+  // Geometric contact location check:
+  // Lever arm must NOT be collinear with contact normal (rA x normal != 0)
+  assert.ok(torqueArmMag > 0.1, `Edge-edge contact lever arm must not be collinear with normal: got |rA x n| = ${torqueArmMag}`);
+
+  // Contact point must lie within physical bounds of box A
+  const invQA = Quaternion.conjugate(boxA.q);
+  const pLocalA = Quaternion.rotateVector(invQA, rA);
+  const hA = boxA.shape.halfExtents;
+  assert.ok(Math.abs(pLocalA[0]) <= hA[0] + 1e-4, `pLocalA[0] ${pLocalA[0]} within half-extent ${hA[0]}`);
+  assert.ok(Math.abs(pLocalA[1]) <= hA[1] + 1e-4, `pLocalA[1] ${pLocalA[1]} within half-extent ${hA[1]}`);
+  assert.ok(Math.abs(pLocalA[2]) <= hA[2] + 1e-4, `pLocalA[2] ${pLocalA[2]} within half-extent ${hA[2]}`);
+
+  // Contact point must also lie within physical bounds of box B
+  const invQB = Quaternion.conjugate(boxB.q);
+  const pLocalB = Quaternion.rotateVector(invQB, Vec3.sub(c.point, boxB.p));
+  const hB = boxB.shape.halfExtents;
+  assert.ok(Math.abs(pLocalB[0]) <= hB[0] + 1e-4, `pLocalB[0] ${pLocalB[0]} within half-extent ${hB[0]}`);
+  assert.ok(Math.abs(pLocalB[1]) <= hB[1] + 1e-4, `pLocalB[1] ${pLocalB[1]} within half-extent ${hB[1]}`);
+  assert.ok(Math.abs(pLocalB[2]) <= hB[2] + 1e-4, `pLocalB[2] ${pLocalB[2]} within half-extent ${hB[2]}`);
+
+  // Off-center impulse imparts angular velocity
+  boxA.v = c.normal.slice();
+  const scene = {
+    bodies: [boxA, boxB],
+    gravity: [0, 0, 0]
+  };
+
+  stepRigidScene(scene, 1 / 120, { velocityIterations: 10, positionIterations: 5 });
+
+  const omegaMag = Vec3.mag(boxA.omega);
+  assert.ok(omegaMag > 0.5, `Off-center impact must impart angular velocity to boxA, got omega = ${omegaMag}`);
+});
+
+
 
