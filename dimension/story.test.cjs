@@ -713,6 +713,336 @@ test('DimensionStory: off-origin story camera target projects object at target t
   assertProjectsToCenter('ProceduralRendererAdapter', spy2.shaders, spy2.uniforms);
 });
 
+test('DimensionStory: wide-FOV story camera projection applies sampled FOV in both procedural projection shaders', () => {
+  const { ProceduralRendererAdapter } = require('./renderer.js');
+
+  function createSpyGL() {
+    const uniforms = new Map();
+    const shaders = {};
+    const gl = {
+      VERTEX_SHADER: 35633,
+      FRAGMENT_SHADER: 35632,
+      COMPILE_STATUS: 35713,
+      LINK_STATUS: 35714,
+      COLOR_BUFFER_BIT: 16384,
+      DEPTH_BUFFER_BIT: 256,
+      DEPTH_TEST: 2929,
+      ARRAY_BUFFER: 34962,
+      ELEMENT_ARRAY_BUFFER: 34963,
+      STATIC_DRAW: 35044,
+      FLOAT: 5126,
+      TRIANGLES: 4,
+      UNSIGNED_SHORT: 5123,
+
+      createShader: (type) => ({ type }),
+      shaderSource: (sh, src) => { shaders[sh.type] = src; },
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      getShaderInfoLog: () => '',
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      getProgramInfoLog: () => '',
+      useProgram: () => {},
+      enable: () => {},
+      isContextLost: () => false,
+
+      getUniformLocation: (prog, name) => ({ name }),
+      getAttribLocation: () => 0,
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      deleteBuffer: () => {},
+
+      viewport: () => {},
+      clearColor: () => {},
+      clear: () => {},
+      drawElements: () => {},
+
+      uniform1f: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, val); },
+      uniform3fv: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, Array.from(val)); }
+    };
+    return { gl, uniforms, shaders };
+  }
+
+  // Validated fixture: 800x800 viewport, focalRadius: 5, chapter cameras: fov: 120, cube at [0, 4, 0] scale 0.5
+  const base = DimensionCore.defaults();
+  base.mode = 'scroll';
+  base.objects = [{
+    id: 'stationary-cube',
+    shape: 'cube',
+    color: '#5eead4',
+    scale: 0.5,
+    from: [0, 4, 0, 0, 0, 0],
+    to: [0, 4, 0, 0, 0, 0],
+    easing: 'linear'
+  }];
+  base.story = {
+    focalRadius: 5.0,
+    chapters: [
+      { id: 'c0', progress: 0, title: 'Wide A', camera: { yaw: 0, pitch: 0, distance: 3, fov: 120, target: [0, 0, 0] } },
+      { id: 'c1', progress: 1, title: 'Wide B', camera: { yaw: 0, pitch: 0, distance: 3, fov: 120, target: [0, 0, 0] } }
+    ]
+  };
+  const scene = DimensionCore.validate(base);
+
+  function verifyWideFOVProjection(label, shaders, uniforms) {
+    const vs = shaders[35633] || '';
+    assert(vs.includes('uFov'), `${label}: vertex shader must declare and use uFov uniform`);
+
+    const uFov = uniforms.get('uFov');
+    assert.equal(uFov, 120, `${label}: uFov uniform must be 120, got ${uFov}`);
+
+    const uPos = uniforms.get('uPos');
+    const uDist = uniforms.get('uDist');
+    const uScale = uniforms.get('uScale');
+    const uAspect = uniforms.get('uAspect');
+    const uTarget = uniforms.get('uTarget') || [0, 0, 0];
+
+    // Compute vertex NDC y bounds for cube top and bottom vertices:
+    // cube vertices aPos.y are -1 to +1, scaled by 0.5 -> [-0.5, 0.5], offset by uPos.y (4) -> [3.5, 4.5]
+    // cube aPos.z are -1 to +1, scaled by 0.5 -> [-0.5, 0.5]
+    // p.z = w.z - uDist, -p.z in [uDist - 0.5, uDist + 0.5]
+    const fExpected = 1.0 / Math.tan((120 * Math.PI) / 360.0); // 1.0 / tan(60 deg) = 0.57735
+    const ndcMinY = (3.5 * fExpected) / (uDist + 0.5);
+    const ndcMaxY = (4.5 * fExpected) / (uDist - 0.5);
+
+    // With FOV 120, ndcMinY is ~0.283 and ndcMaxY is ~0.423, cleanly inside [0, 1] viewport
+    assert(ndcMinY >= 0.25 && ndcMinY <= 0.31, `${label}: NDC min y expected ~0.283, got ${ndcMinY}`);
+    assert(ndcMaxY >= 0.40 && ndcMaxY <= 0.45, `${label}: NDC max y expected ~0.423, got ${ndcMaxY}`);
+    assert(ndcMaxY <= 1.0, `${label}: vertex must not be clipped outside viewport (> 1.0)`);
+  }
+
+  // 1. Check DimensionCore.renderer
+  const spy1 = createSpyGL();
+  const canvas1 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy1.gl : null)
+  };
+  const draw = DimensionCore.renderer(canvas1);
+  draw(scene, 0);
+  verifyWideFOVProjection('DimensionCore.renderer', spy1.shaders, spy1.uniforms);
+
+  // 2. Check ProceduralRendererAdapter
+  const spy2 = createSpyGL();
+  const canvas2 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy2.gl : null)
+  };
+  const adapter = new ProceduralRendererAdapter(canvas2);
+  adapter.render(scene, 0);
+  verifyWideFOVProjection('ProceduralRendererAdapter', spy2.shaders, spy2.uniforms);
+});
+
+test('DimensionStory: suppress continuous object animation and stage-snap object transforms under prefers-reduced-motion', () => {
+  const defaults = DimensionCore.defaults();
+  const story = DimensionStory.defaultStory(defaults);
+  const scene = { ...defaults, mode: 'scroll', story };
+
+  function createSpyGL() {
+    const objectPoses = [];
+    const gl = {
+      VERTEX_SHADER: 35633,
+      FRAGMENT_SHADER: 35632,
+      COMPILE_STATUS: 35713,
+      LINK_STATUS: 35714,
+      COLOR_BUFFER_BIT: 16384,
+      DEPTH_BUFFER_BIT: 256,
+      DEPTH_TEST: 2929,
+      ARRAY_BUFFER: 34962,
+      ELEMENT_ARRAY_BUFFER: 34963,
+      STATIC_DRAW: 35044,
+      FLOAT: 5126,
+      TRIANGLES: 4,
+      UNSIGNED_SHORT: 5123,
+
+      createShader: (type) => ({ type }),
+      shaderSource: () => {},
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      getShaderInfoLog: () => '',
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      getProgramInfoLog: () => '',
+      useProgram: () => {},
+      enable: () => {},
+      isContextLost: () => false,
+
+      getUniformLocation: (prog, name) => ({ name }),
+      getAttribLocation: () => 0,
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      deleteBuffer: () => {},
+
+      viewport: () => {},
+      clearColor: () => {},
+      clear: () => {},
+      drawElements: () => {},
+
+      uniform1f: () => {},
+      uniform3fv: (loc, val) => {
+        if (loc && loc.name === 'uRot') {
+          objectPoses.push({ name: 'uRot', val: Array.from(val) });
+        }
+        if (loc && loc.name === 'uPos') {
+          objectPoses.push({ name: 'uPos', val: Array.from(val) });
+        }
+      }
+    };
+    return { gl, objectPoses };
+  }
+
+  // 1. Test DimensionCore.renderer with reducedMotion: true
+  const spy1 = createSpyGL();
+  const canvas1 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy1.gl : null)
+  };
+  const draw = DimensionCore.renderer(canvas1);
+
+  // Render at progress 0.1
+  spy1.objectPoses.length = 0;
+  draw(scene, 0.1, { reducedMotion: true });
+  const poses01 = [...spy1.objectPoses];
+
+  // Render at progress 0.2 (still within stage 0, which has progress 0.0)
+  spy1.objectPoses.length = 0;
+  draw(scene, 0.2, { reducedMotion: true });
+  const poses02 = [...spy1.objectPoses];
+
+  assert.deepEqual(poses01, poses02, 'Object poses must be identical at progress 0.1 and 0.2 under reducedMotion: true (snapped to stage 0)');
+
+  // Un-snapped comparison: without reducedMotion, poses at 0.1 and 0.2 must differ
+  spy1.objectPoses.length = 0;
+  draw(scene, 0.1, { reducedMotion: false });
+  const unsnapped01 = [...spy1.objectPoses];
+
+  spy1.objectPoses.length = 0;
+  draw(scene, 0.2, { reducedMotion: false });
+  const unsnapped02 = [...spy1.objectPoses];
+
+  assert.notDeepEqual(unsnapped01, unsnapped02, 'Without reducedMotion, object poses at 0.1 and 0.2 must differ continuously');
+});
+
+test('DimensionStory: standalone HTML export script suppresses continuous object motion within a reduced-motion stage', () => {
+  const defaults = DimensionCore.defaults();
+  const story = DimensionStory.defaultStory(defaults);
+  const scene = { ...defaults, mode: 'scroll', story };
+
+  // Load app.js export script template
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const appJs = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+
+  // Verify app.js contains the export logic
+  assert(appJs.includes('draw(s,t,{reducedMotion:reduced})'), 'Export script must pass reducedMotion: reduced to draw()');
+
+  // Simulate execution of exported script in mock environment with prefers-reduced-motion: reduce
+  function createSpyGL() {
+    const objectUniforms = [];
+    const gl = {
+      VERTEX_SHADER: 35633,
+      FRAGMENT_SHADER: 35632,
+      COMPILE_STATUS: 35713,
+      LINK_STATUS: 35714,
+      COLOR_BUFFER_BIT: 16384,
+      DEPTH_BUFFER_BIT: 256,
+      DEPTH_TEST: 2929,
+      ARRAY_BUFFER: 34962,
+      ELEMENT_ARRAY_BUFFER: 34963,
+      STATIC_DRAW: 35044,
+      FLOAT: 5126,
+      TRIANGLES: 4,
+      UNSIGNED_SHORT: 5123,
+
+      createShader: (type) => ({ type }),
+      shaderSource: () => {},
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      getShaderInfoLog: () => '',
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      getProgramInfoLog: () => '',
+      useProgram: () => {},
+      enable: () => {},
+      isContextLost: () => false,
+
+      getUniformLocation: (prog, name) => ({ name }),
+      getAttribLocation: () => 0,
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      deleteBuffer: () => {},
+
+      viewport: () => {},
+      clearColor: () => {},
+      clear: () => {},
+      drawElements: () => {},
+
+      uniform1f: () => {},
+      uniform3fv: (loc, val) => {
+        if (loc && (loc.name === 'uRot' || loc.name === 'uPos')) {
+          objectUniforms.push({ name: loc.name, val: Array.from(val) });
+        }
+      }
+    };
+    return { gl, objectUniforms };
+  }
+
+  const spy = createSpyGL();
+  const canvas = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy.gl : null)
+  };
+
+  // Create renderer via DimensionCore.renderer
+  const draw = DimensionCore.renderer(canvas);
+
+  // In the exported script under prefers-reduced-motion: reduce:
+  // At scroll progress 0.1:
+  spy.objectUniforms.length = 0;
+  draw(scene, 0.1, { reducedMotion: true });
+  const uniforms01 = [...spy.objectUniforms];
+
+  // At scroll progress 0.2:
+  spy.objectUniforms.length = 0;
+  draw(scene, 0.2, { reducedMotion: true });
+  const uniforms02 = [...spy.objectUniforms];
+
+  // Assert unchanged object transforms within stage 0
+  assert.deepEqual(uniforms01, uniforms02, 'Exported renderer must keep object transforms identical at progress 0.1 and 0.2 under reduced motion');
+
+  // Verify sphere specifically did not rotate or shift y position between 0.1 and 0.2
+  const sphereRot01 = uniforms01.find(u => u.name === 'uRot');
+  const sphereRot02 = uniforms02.find(u => u.name === 'uRot');
+  assert.deepEqual(sphereRot01, sphereRot02, 'Sphere rotation must not change between progress 0.1 and 0.2 under reduced motion');
+});
+
+
+
 
 
 

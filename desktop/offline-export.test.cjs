@@ -268,12 +268,40 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
   assert.equal(p1.results['stage-hero'], false, 'At progress 1.0, stage-hero must not intersect viewport');
   assert.equal(p1.results['stage-mechanics'], false, 'At progress 1.0, stage-mechanics must not intersect viewport');
 
-  // Verify prefers-reduced-motion works cleanly offline with zero errors
+  // Verify prefers-reduced-motion works cleanly offline with zero errors and stage-snaps object transforms
   await offlinePage.emulateMedia({ reducedMotion: 'reduce' });
   await offlinePage.goto(pathToFileURL(scrollFile).href, { waitUntil: 'load' });
   await offlinePage.waitForTimeout(250);
   const reducedFrame = await sampleCanvasColorVariance(offlinePage, 'canvas');
   assert(reducedFrame.ok, `Offline reduced-motion export failed to render: ${JSON.stringify(reducedFrame)}`);
+
+  // Assert unchanged object transforms at progress 0.1 and 0.2 within stage 0 (continuous motion suppressed)
+  const reducedPoses = await offlinePage.evaluate(() => {
+    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    window.scrollTo(0, 0.1 * max);
+    const t01 = window.scrollY / max;
+    const cam01 = DimensionStory.sampleCamera(s.story, t01, { reducedMotion: true });
+    const orbPose01 = C.pose(s.objects[0], s.story.chapters[cam01.activeChapterIndex].progress);
+    const corePose01 = C.pose(s.objects[1], s.story.chapters[cam01.activeChapterIndex].progress);
+
+    window.scrollTo(0, 0.2 * max);
+    const t02 = window.scrollY / max;
+    const cam02 = DimensionStory.sampleCamera(s.story, t02, { reducedMotion: true });
+    const orbPose02 = C.pose(s.objects[0], s.story.chapters[cam02.activeChapterIndex].progress);
+    const corePose02 = C.pose(s.objects[1], s.story.chapters[cam02.activeChapterIndex].progress);
+
+    return {
+      t01, t02,
+      cam01Yaw: cam01.yaw, cam02Yaw: cam02.yaw,
+      orbPose01, orbPose02,
+      corePose01, corePose02
+    };
+  });
+
+  assert.equal(reducedPoses.cam01Yaw, reducedPoses.cam02Yaw, 'Exported camera yaw must stay stage-snapped at 0.1 and 0.2');
+  assert.deepEqual(reducedPoses.orbPose01, reducedPoses.orbPose02, 'Exported orb transform must stay stage-snapped at 0.1 and 0.2');
+  assert.deepEqual(reducedPoses.corePose01, reducedPoses.corePose02, 'Exported sphere transform must stay stage-snapped at 0.1 and 0.2');
+
   assert.deepEqual(offlineRequests, [], `Offline export attempted network requests: ${offlineRequests.join(', ')}`);
   assert.deepEqual(offlineErrors, [], `Offline export errors: ${offlineErrors.join('; ')}`);
   await offlineCtx.close();
