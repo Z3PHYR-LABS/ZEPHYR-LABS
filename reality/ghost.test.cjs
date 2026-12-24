@@ -553,3 +553,66 @@ test('RealityApp UI Controller: default gravity sweep dispatches exact bounds [0
   assert.equal(dispatchedConfig.max, 0.8);
 });
 
+test('RealityApp UI Controller: parameter change rebases work-energy tracking on current scene preserving zero balance error', () => {
+  const scene = RealityCore.preset('spring');
+  const initial = RealityCore.validate(scene);
+  const tracker = RealityGhost.createWorkEnergyTracker(initial);
+
+  // Advance 480 steps (2.0 seconds at nominal 240 Hz)
+  const dt = 1 / 240;
+  for (let i = 0; i < 480; i++) {
+    const res = RealityGhost.stepWithWorkEnergy(scene, dt);
+    tracker.record(scene, res.stepDissipatedWork, (i + 1) * dt);
+  }
+
+  // Verify spring oscillation has evolved and tracker has history
+  assert(tracker.getHistory().length > 0);
+
+  // Setup mock DOM for physical parameter sliders
+  const elements = new Map();
+  function getOrCreate(id, val = '') {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        value: val,
+        textContent: '',
+        oninput: null
+      });
+    }
+    return elements.get(id);
+  }
+
+  const mockDoc = { getElementById: id => getOrCreate(id) };
+  getOrCreate('gravity', String(scene.gravity));
+  getOrCreate('gval');
+  getOrCreate('attraction', String(scene.G));
+  getOrCreate('aval');
+  getOrCreate('bounce', String(scene.bounce));
+  getOrCreate('bval');
+
+  RealityApp.bindParameterInputs(mockDoc, scene, initial, tracker);
+
+  // User sets gravity to 0 via slider
+  const gravityInput = getOrCreate('gravity');
+  gravityInput.value = '0';
+  gravityInput.oninput();
+
+  // Assertions:
+  // 1. Scene gravity is updated to 0
+  assert.equal(scene.gravity, 0);
+  // 2. Initial scene gravity is updated for future resets
+  assert.equal(initial.gravity, 0);
+  // 3. Work-energy tracker is re-anchored to the CURRENT scene state, NOT initial state from t=0
+  const auditAfter = tracker.audit(scene);
+  assert.equal(auditAfter.totalWorkDissipated, 0, 'Work dissipated must be reset to 0');
+  assert.equal(Math.abs(auditAfter.balanceError) < 1e-6, true, `Balance error must be 0 immediately after parameter change, got ${auditAfter.balanceError}`);
+  assert.equal(auditAfter.relativeDrift < 1e-4, true, `Relative drift must be 0 immediately after parameter change, got ${auditAfter.relativeDrift}`);
+  assert.equal(auditAfter.balance, auditAfter.currentEnergy, 'Balance must strictly equal current energy');
+
+  // 4. Initial scene retains t=0 body positions for full resetScene restoration
+  const bodyInitial = initial.bodies.find(b => !b.fixed);
+  const bodyCurrent = scene.bodies.find(b => !b.fixed);
+  assert.notEqual(bodyInitial.y, bodyCurrent.y, 'Initial scene must retain t=0 positions for restoration');
+});
+
+

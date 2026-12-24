@@ -191,6 +191,29 @@
     };
   }
 
+  function bindParameterInputs(doc, currentScene, initialScene, tracker) {
+    const $ = id => doc.getElementById(id);
+    for (const [id, key, out] of [
+      ['gravity', 'gravity', 'gval'],
+      ['attraction', 'G', 'aval'],
+      ['bounce', 'bounce', 'bval']
+    ]) {
+      const input = $(id);
+      const output = $(out);
+      if (input) {
+        input.oninput = () => {
+          const val = Number(input.value);
+          if (Number.isFinite(val)) {
+            currentScene[key] = val;
+            if (initialScene) initialScene[key] = val;
+            if (output) output.textContent = val.toFixed(2);
+            if (tracker) tracker.reset(currentScene);
+          }
+        };
+      }
+    }
+  }
+
   function initApp() {
     const document = root.document;
     if (!document) return;
@@ -282,22 +305,7 @@
   }
 
   // --- Input Event Bindings ---
-  for (const [id, key, out] of [
-    ['gravity', 'gravity', 'gval'],
-    ['attraction', 'G', 'aval'],
-    ['bounce', 'bounce', 'bval']
-  ]) {
-    const input = $(id);
-    const output = $(out);
-    if (input) {
-      input.oninput = () => {
-        scene[key] = Number(input.value);
-        initial[key] = scene[key];
-        if (output) output.textContent = scene[key].toFixed(2);
-        if (workEnergyTracker) workEnergyTracker.reset(initial);
-      };
-    }
-  }
+  bindParameterInputs(document, scene, initial, workEnergyTracker);
 
   const presetSelect = $('preset');
   if (presetSelect) {
@@ -650,6 +658,7 @@
     parseBoundInput,
     parseSamplesInput,
     createSweepUIController,
+    bindParameterInputs,
     initApp
   };
 });

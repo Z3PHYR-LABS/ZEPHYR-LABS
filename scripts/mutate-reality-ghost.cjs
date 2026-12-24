@@ -15,9 +15,11 @@ const { execSync } = require('node:child_process');
 
 const ghostFile = path.resolve(__dirname, '..', 'reality/ghost.js');
 const sweepFile = path.resolve(__dirname, '..', 'reality/sweep.js');
+const appFile = path.resolve(__dirname, '..', 'reality/app.js');
 
 const originalGhost = fs.readFileSync(ghostFile, 'utf8');
 const originalSweep = fs.readFileSync(sweepFile, 'utf8');
+const originalApp = fs.readFileSync(appFile, 'utf8');
 
 const mutations = [
   {
@@ -73,6 +75,12 @@ const mutations = [
     name: 'Corrupt zero-valued sweep bounds with fallback falsy coercion (Number(val) || fallback)',
     find: 'function parseBound(val, fallback) {\n    if (val === \'\' || val === null || val === undefined) return fallback;\n    const num = Number(val);\n    return isFiniteNumber(num) ? num : fallback;\n  }',
     replace: 'function parseBound(val, fallback) {\n    return Number(val) || fallback;\n  }'
+  },
+  {
+    target: 'app',
+    name: 'Reset work-energy tracker using initial scene instead of current scene on parameter edits',
+    find: 'if (tracker) tracker.reset(currentScene);',
+    replace: 'if (tracker) tracker.reset(initialScene);'
   }
 ];
 
@@ -80,8 +88,8 @@ let killedCount = 0;
 
 try {
   for (const m of mutations) {
-    const file = m.target === 'ghost' ? ghostFile : sweepFile;
-    const original = m.target === 'ghost' ? originalGhost : originalSweep;
+    const file = m.target === 'ghost' ? ghostFile : (m.target === 'sweep' ? sweepFile : appFile);
+    const original = m.target === 'ghost' ? originalGhost : (m.target === 'sweep' ? originalSweep : originalApp);
 
     if (!original.includes(m.find)) {
       throw new Error(`Target snippet not found for mutation: "${m.name}" in ${m.target}`);
@@ -111,6 +119,7 @@ try {
   // Always restore originals
   fs.writeFileSync(ghostFile, originalGhost, 'utf8');
   fs.writeFileSync(sweepFile, originalSweep, 'utf8');
+  fs.writeFileSync(appFile, originalApp, 'utf8');
 }
 
 console.log(`All ${killedCount}/${mutations.length} mutations killed successfully.`);
