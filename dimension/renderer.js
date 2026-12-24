@@ -30,6 +30,16 @@
   }
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (DimensionCore) {
 
+  const getStory = () => {
+    if (typeof DimensionStory !== 'undefined') return DimensionStory;
+    if (typeof globalThis !== 'undefined' && globalThis.DimensionStory) return globalThis.DimensionStory;
+    if (DimensionCore && DimensionCore.story) return DimensionCore.story;
+    if (typeof require === 'function') {
+      try { return require('./story.js'); } catch (_) {}
+    }
+    return null;
+  };
+
   // -------------------------------------------------------------
   // 1. PixelDiffEngine: Offline Headless Verification & Comparison
   // -------------------------------------------------------------
@@ -339,7 +349,7 @@
       return b;
     }
 
-    render(scene, progress) {
+    render(scene, progress, options = {}) {
       if (this._disposed) {
         throw new Error('Renderer has been disposed.');
       }
@@ -360,16 +370,28 @@
       gl.clearColor(...this._rgb(scene.background), 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-      gl.uniform1f(this.loc.uAspect, w / h);
-      gl.uniform1f(this.loc.uYaw, scene.camera.yaw);
-      gl.uniform1f(this.loc.uPitch, scene.camera.pitch);
-      gl.uniform1f(this.loc.uDist, scene.camera.distance);
+      let cam = scene.camera;
+      const storyEngine = getStory();
+      if (scene.story && storyEngine) {
+        cam = storyEngine.sampleCamera(scene.story, progress, {
+          viewportWidth: w,
+          viewportHeight: h,
+          reducedMotion: options.reducedMotion
+        });
+      }
+      const effDist = cam.effectiveDistance || cam.distance;
 
-      const { yaw, pitch, distance } = scene.camera;
+      gl.uniform1f(this.loc.uAspect, w / h);
+      gl.uniform1f(this.loc.uYaw, cam.yaw);
+      gl.uniform1f(this.loc.uPitch, cam.pitch);
+      gl.uniform1f(this.loc.uDist, effDist);
+
+      const { yaw, pitch } = cam;
+      const tgt = cam.target || [0, 0, 0];
       gl.uniform3fv(this.loc.uEye, [
-        Math.sin(yaw) * Math.cos(pitch) * distance,
-        -Math.sin(pitch) * distance,
-        Math.cos(yaw) * Math.cos(pitch) * distance
+        tgt[0] + Math.sin(yaw) * Math.cos(pitch) * effDist,
+        tgt[1] - Math.sin(pitch) * effDist,
+        tgt[2] + Math.cos(yaw) * Math.cos(pitch) * effDist
       ]);
 
       // Evict stale imported mesh buffers
@@ -608,7 +630,7 @@
       return geom;
     }
 
-    render(scene, progress) {
+    render(scene, progress, options = {}) {
       if (this._disposed) throw new Error('Renderer has been disposed.');
       const THREE = this.THREE;
 
@@ -631,17 +653,32 @@
         this.renderer.setSize(w, h, false);
       }
 
+      let cam = scene.camera;
+      const storyEngine = getStory();
+      if (scene.story && storyEngine) {
+        cam = storyEngine.sampleCamera(scene.story, progress, {
+          viewportWidth: w,
+          viewportHeight: h,
+          reducedMotion: options.reducedMotion
+        });
+      }
+      const effDist = cam.effectiveDistance || cam.distance;
+
       this.camera.aspect = w / h;
+      if (cam.fov && this.camera.fov !== cam.fov) {
+        this.camera.fov = cam.fov;
+      }
       if (typeof this.camera.updateProjectionMatrix === 'function') {
         this.camera.updateProjectionMatrix();
       }
 
-      const { yaw, pitch, distance } = scene.camera;
-      const eyeX = Math.sin(yaw) * Math.cos(pitch) * distance;
-      const eyeY = -Math.sin(pitch) * distance;
-      const eyeZ = Math.cos(yaw) * Math.cos(pitch) * distance;
+      const { yaw, pitch } = cam;
+      const tgt = cam.target || [0, 0, 0];
+      const eyeX = tgt[0] + Math.sin(yaw) * Math.cos(pitch) * effDist;
+      const eyeY = tgt[1] - Math.sin(pitch) * effDist;
+      const eyeZ = tgt[2] + Math.cos(yaw) * Math.cos(pitch) * effDist;
       this.camera.position.set(eyeX, eyeY, eyeZ);
-      this.camera.lookAt(0, 0, 0);
+      this.camera.lookAt(tgt[0], tgt[1], tgt[2]);
 
       // Track active object IDs
       const activeIds = new Set(scene.objects.map(o => o.id));

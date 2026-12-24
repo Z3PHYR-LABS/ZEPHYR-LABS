@@ -1,0 +1,349 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const DimensionStory = require('./story.js');
+const DimensionCore = require('./core.js');
+
+test('DimensionStory: schema validation and bounds checks', () => {
+  const story = DimensionStory.defaultStory();
+  const valid = DimensionStory.validateStory(story);
+  assert.equal(valid.chapters.length, 3);
+  assert.equal(valid.chapters[0].progress, 0.0);
+  assert.equal(valid.chapters[1].progress, 0.5);
+  assert.equal(valid.chapters[2].progress, 1.0);
+
+  // Reject non-object
+  assert.throws(() => DimensionStory.validateStory(null), /must be an object/i);
+  assert.throws(() => DimensionStory.validateStory([]), /must be an object/i);
+
+  // Reject chapter count bounds (< 2 or > 12)
+  assert.throws(() => DimensionStory.validateStory({ chapters: [valid.chapters[0]] }), /between 2 and 12/i);
+  const tooMany = Array.from({ length: 13 }, (_, i) => ({
+    id: `stage-${i}`,
+    progress: i / 12,
+    title: `Stage ${i}`,
+    camera: { yaw: 0, pitch: 0, distance: 8 }
+  }));
+  assert.throws(() => DimensionStory.validateStory({ chapters: tooMany }), /between 2 and 12/i);
+
+  // Reject invalid chapter IDs
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [{ ...valid.chapters[0], id: 'bad id with spaces!' }, valid.chapters[2]]
+  }), /invalid id/i);
+
+  // Reject duplicate chapter IDs
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [{ ...valid.chapters[0], id: 'stage-1' }, { ...valid.chapters[2], id: 'stage-1' }]
+  }), /duplicate chapter id/i);
+
+  // Reject non-monotonic progress
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [
+      { ...valid.chapters[0], progress: 0.6 },
+      { ...valid.chapters[2], progress: 0.2 }
+    ]
+  }), /must be >= previous progress/i);
+
+  // Reject start not at 0.0 or end not at 1.0
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [
+      { ...valid.chapters[0], progress: 0.2 },
+      { ...valid.chapters[2], progress: 1.0 }
+    ]
+  }), /first chapter must start at or near progress 0.0/i);
+
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [
+      { ...valid.chapters[0], progress: 0.0 },
+      { ...valid.chapters[2], progress: 0.8 }
+    ]
+  }), /last chapter must end at or near progress 1.0/i);
+
+  // Reject camera out of bounds
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [
+      { ...valid.chapters[0], camera: { yaw: 10, pitch: 0, distance: 8 } },
+      valid.chapters[2]
+    ]
+  }), /yaw must be between/i);
+
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [
+      { ...valid.chapters[0], camera: { yaw: 0, pitch: 2.0, distance: 8 } },
+      valid.chapters[2]
+    ]
+  }), /pitch must be between/i);
+
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [
+      { ...valid.chapters[0], camera: { yaw: 0, pitch: 0, distance: 1.0 } },
+      valid.chapters[2]
+    ]
+  }), /distance must be between/i);
+});
+
+test('DimensionStory: stored XSS defense on chapter titles and descriptions', () => {
+  const story = DimensionStory.defaultStory();
+  const xssPayloads = [
+    '<script>alert(1)</script>',
+    '<img src=x onerror=alert(1)>',
+    'hello <svg onload=alert(1)> world',
+    '<b>bold</b>'
+  ];
+
+  for (const payload of xssPayloads) {
+    assert.throws(() => DimensionStory.validateStory({
+      ...story,
+      chapters: [
+        { ...story.chapters[0], title: payload },
+        story.chapters[2]
+      ]
+    }), /prohibited HTML markup/i, `Must reject XSS in title: ${payload}`);
+
+    assert.throws(() => DimensionStory.validateStory({
+      ...story,
+      chapters: [
+        { ...story.chapters[0], description: payload },
+        story.chapters[2]
+      ]
+    }), /prohibited HTML markup/i, `Must reject XSS in description: ${payload}`);
+  }
+});
+
+test('DimensionStory: exact camera poses at 0%, 50%, and 100% progress', () => {
+  const story = {
+    focalRadius: 2.0,
+    easing: 'smooth',
+    chapters: [
+      {
+        id: 'stage-0',
+        progress: 0.0,
+        title: 'Hero Stage',
+        camera: { yaw: 0.2, pitch: 0.1, distance: 8.0, fov: 45, target: [0, 0, 0] }
+      },
+      {
+        id: 'stage-50',
+        progress: 0.5,
+        title: 'Mid Stage',
+        camera: { yaw: 1.4, pitch: 0.3, distance: 6.0, fov: 40, target: [1, 0, -1] }
+      },
+      {
+        id: 'stage-100',
+        progress: 1.0,
+        title: 'Final Stage',
+        camera: { yaw: -2.0, pitch: -0.2, distance: 10.0, fov: 50, target: [0, 1, 0] }
+      }
+    ]
+  };
+
+  const sample0 = DimensionStory.sampleCamera(story, 0.0);
+  assert.equal(sample0.activeChapterIndex, 0);
+  assert(Math.abs(sample0.yaw - 0.2) < 1e-5);
+  assert(Math.abs(sample0.pitch - 0.1) < 1e-5);
+  assert(Math.abs(sample0.distance - 8.0) < 1e-5);
+  assert(Math.abs(sample0.fov - 45) < 1e-5);
+  assert.deepEqual(sample0.target, [0, 0, 0]);
+
+  const sample50 = DimensionStory.sampleCamera(story, 0.5);
+  assert.equal(sample50.activeChapterIndex, 1);
+  assert(Math.abs(sample50.yaw - 1.4) < 1e-5);
+  assert(Math.abs(sample50.pitch - 0.3) < 1e-5);
+  assert(Math.abs(sample50.distance - 6.0) < 1e-5);
+  assert(Math.abs(sample50.fov - 40) < 1e-5);
+  assert(Math.abs(sample50.target[0] - 1) < 1e-5);
+  assert(Math.abs(sample50.target[2] - (-1)) < 1e-5);
+
+  const sample100 = DimensionStory.sampleCamera(story, 1.0);
+  assert.equal(sample100.activeChapterIndex, 2);
+  assert(Math.abs(sample100.yaw - (-2.0)) < 1e-5);
+  assert(Math.abs(sample100.pitch - (-0.2)) < 1e-5);
+  assert(Math.abs(sample100.distance - 10.0) < 1e-5);
+  assert(Math.abs(sample100.fov - 50) < 1e-5);
+  assert(Math.abs(sample100.target[1] - 1) < 1e-5);
+});
+
+test('DimensionStory: spherical shortest-arc yaw angular interpolation (anti-wrap-around)', () => {
+  // Case A: Yaw from +3.0 to -3.0 across boundary
+  const storyA = {
+    chapters: [
+      { id: 'start', progress: 0.0, title: 'Start', camera: { yaw: 3.0, pitch: 0.0, distance: 8.0 } },
+      { id: 'end', progress: 1.0, title: 'End', camera: { yaw: -3.0, pitch: 0.0, distance: 8.0 } }
+    ]
+  };
+  const midA = DimensionStory.sampleCamera(storyA, 0.5, { reducedMotion: false });
+  assert(midA.yaw > 3.0 || midA.yaw < -3.0, `Midpoint yaw ${midA.yaw} must take shortest arc near PI, NOT spin through 0`);
+  assert(Math.abs(Math.abs(midA.yaw) - Math.PI) < 0.05, `Midpoint yaw ${midA.yaw} must be near PI`);
+
+  // Case B: Forward shortest-arc from -3.0 to +3.0 across boundary (tests positive wrap delta > PI)
+  const deltaB = DimensionStory.shortestAngleDelta(-3.0, 3.0);
+  assert(Math.abs(deltaB - (-0.2831853)) < 1e-4, `shortestAngleDelta(-3, 3) must be ~-0.283 rad, was ${deltaB}`);
+  const deltaA = DimensionStory.shortestAngleDelta(3.0, -3.0);
+  assert(Math.abs(deltaA - 0.2831853) < 1e-4, `shortestAngleDelta(3, -3) must be ~+0.283 rad, was ${deltaA}`);
+
+  const storyB = {
+    chapters: [
+      { id: 'start', progress: 0.0, title: 'Start', camera: { yaw: -3.0, pitch: 0.0, distance: 8.0 } },
+      { id: 'end', progress: 1.0, title: 'End', camera: { yaw: 3.0, pitch: 0.0, distance: 8.0 } }
+    ]
+  };
+  const midB = DimensionStory.sampleCamera(storyB, 0.5, { reducedMotion: false });
+  assert(midB.yaw < -3.0, `Forward midpoint yaw ${midB.yaw} must take negative step < -3.0`);
+  assert(Math.abs(midB.yaw - (-Math.PI)) < 0.05, `Forward midpoint yaw ${midB.yaw} must be near -PI`);
+});
+
+test('DimensionStory: pitch singularity clamping', () => {
+  // Test chapter with pitch near boundary that must be clamped to 1.45 max
+  const story = {
+    chapters: [
+      { id: 'c1', progress: 0.0, title: 'C1', camera: { yaw: 0, pitch: 1.49, distance: 8 } },
+      { id: 'c2', progress: 1.0, title: 'C2', camera: { yaw: 0, pitch: 1.49, distance: 8 } }
+    ]
+  };
+  const s0 = DimensionStory.sampleCamera(story, 0.0, { reducedMotion: false });
+  assert.equal(s0.pitch, 1.45, `Pitch must be clamped to 1.45 max (was ${s0.pitch})`);
+
+  const storyNeg = {
+    chapters: [
+      { id: 'c1', progress: 0.0, title: 'C1', camera: { yaw: 0, pitch: -1.49, distance: 8 } },
+      { id: 'c2', progress: 1.0, title: 'C2', camera: { yaw: 0, pitch: -1.49, distance: 8 } }
+    ]
+  };
+  const sNeg = DimensionStory.sampleCamera(storyNeg, 0.0, { reducedMotion: false });
+  assert.equal(sNeg.pitch, -1.45, `Pitch must be clamped to -1.45 min (was ${sNeg.pitch})`);
+});
+
+test('DimensionStory: responsive camera framing across aspect ratios (bounding sphere preservation)', () => {
+  const camera = { distance: 6.0, fov: 45.0 };
+  const focalRadius = 2.0;
+
+  // Widescreen 16:9 (1440x810, aspect = 1.777)
+  const wide = DimensionStory.computeFramingDistance(camera, 1440, 810, focalRadius);
+  // Narrow Portrait (375x812, aspect = 0.4618)
+  const narrow = DimensionStory.computeFramingDistance(camera, 375, 812, focalRadius);
+
+  assert(narrow.aspect < 1.0, 'Portrait aspect must be < 1');
+  assert(wide.aspect > 1.5, 'Widescreen aspect must be > 1.5');
+
+  // Verify limiting angle: on widescreen, vertical half-angle is limiting
+  const expectedHalfV = (45.0 * Math.PI / 180.0) * 0.5;
+  assert(Math.abs(wide.limitingAngle - expectedHalfV) < 1e-4, 'On widescreen, limiting angle must be vertical half-angle');
+
+  // Verify limiting angle: on portrait, horizontal half-angle is limiting
+  const expectedHalfH = Math.atan(Math.tan(expectedHalfV) * (375 / 812));
+  assert(Math.abs(narrow.limitingAngle - expectedHalfH) < 1e-4, 'On portrait, limiting angle must be horizontal half-angle');
+  assert(narrow.limitingAngle < wide.limitingAngle, 'Portrait limiting angle must be strictly smaller than widescreen limiting angle');
+
+  // On narrow screens, the limiting angle is horizontal, requiring the camera to back up
+  assert(narrow.requiredDistance > wide.requiredDistance, 'Narrow portrait requires larger distance than widescreen');
+  assert(narrow.effectiveDistance > camera.distance, 'Narrow portrait must increase effective distance');
+  assert(narrow.effectiveDistance >= narrow.requiredDistance, 'Effective distance must be >= required distance');
+});
+
+test('DimensionStory: WCAG 2.1 SC 2.3.3 Reduced Motion (prefers-reduced-motion)', () => {
+  const story = DimensionStory.defaultStory();
+
+  // Test that with reducedMotion: true, camera does not fly continuously,
+  // but instead cleanly snaps to the active chapter stage
+  const sample1 = DimensionStory.sampleCamera(story, 0.15, { reducedMotion: true });
+  assert.equal(sample1.activeChapterIndex, 0);
+  assert.equal(sample1.yaw, story.chapters[0].camera.yaw);
+  assert.equal(sample1.pitch, story.chapters[0].camera.pitch);
+
+  const sample2 = DimensionStory.sampleCamera(story, 0.52, { reducedMotion: true });
+  assert.equal(sample2.activeChapterIndex, 1);
+  assert.equal(sample2.yaw, story.chapters[1].camera.yaw);
+  assert.equal(sample2.pitch, story.chapters[1].camera.pitch);
+
+  const sample3 = DimensionStory.sampleCamera(story, 0.88, { reducedMotion: true });
+  assert.equal(sample3.activeChapterIndex, 2);
+  assert.equal(sample3.yaw, story.chapters[2].camera.yaw);
+  assert.equal(sample3.pitch, story.chapters[2].camera.pitch);
+});
+
+test('DimensionStory: DOM story overlay synchronization and accessibility attributes', () => {
+  const story = DimensionStory.defaultStory();
+  const mockCards = [
+    { style: { setProperty: () => {}, opacity: '' }, classList: new Set(), attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } },
+    { style: { setProperty: () => {}, opacity: '' }, classList: new Set(), attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } },
+    { style: { setProperty: () => {}, opacity: '' }, classList: new Set(), attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } }
+  ];
+  mockCards.forEach(c => {
+    c.classList.add = function (cls) { this.hasCls = cls; };
+    c.classList.remove = function (cls) { if (this.hasCls === cls) this.hasCls = null; };
+  });
+
+  const mockContainer = {
+    querySelectorAll: (sel) => sel === '[data-story-chapter]' ? mockCards : []
+  };
+
+  // Sync at progress 0.0 -> card 0 active
+  DimensionStory.syncStoryDOM(mockContainer, story, 0.0);
+  assert.equal(mockCards[0].attrs['aria-current'], 'step');
+  assert.equal(mockCards[0].attrs['tabindex'], '0');
+  assert.equal(mockCards[1].attrs['tabindex'], '-1');
+  assert.equal(mockCards[2].attrs['tabindex'], '-1');
+
+  // Sync at progress 0.5 -> card 1 active
+  DimensionStory.syncStoryDOM(mockContainer, story, 0.5);
+  assert.equal(mockCards[1].attrs['aria-current'], 'step');
+  assert.equal(mockCards[1].attrs['tabindex'], '0');
+  assert.equal(mockCards[0].attrs['tabindex'], '-1');
+
+  // Sync at progress 1.0 -> card 2 active
+  DimensionStory.syncStoryDOM(mockContainer, story, 1.0);
+  assert.equal(mockCards[2].attrs['aria-current'], 'step');
+  assert.equal(mockCards[2].attrs['tabindex'], '0');
+  assert.equal(mockCards[1].attrs['tabindex'], '-1');
+});
+
+test('DimensionStory: bounded memory and stability over 25 cycles', () => {
+  const story = DimensionStory.defaultStory();
+  const initialMem = process.memoryUsage().heapUsed;
+
+  for (let cycle = 0; cycle < 25; cycle++) {
+    for (let step = 0; step <= 20; step++) {
+      const progress = step / 20;
+      const res = DimensionStory.sampleCamera(story, progress, {
+        viewportWidth: 800 + (cycle % 5) * 100,
+        viewportHeight: 600 + (cycle % 5) * 50
+      });
+      assert(Number.isFinite(res.yaw));
+      assert(Number.isFinite(res.effectiveDistance));
+    }
+  }
+
+  const finalMem = process.memoryUsage().heapUsed;
+  const growthMb = (finalMem - initialMem) / (1024 * 1024);
+  assert(growthMb < 10.0, `Heap growth over 25 cycles must be < 10 MB (was ${growthMb.toFixed(2)} MB)`);
+});
+
+test('DimensionStory: DimensionCore integration and backward compatibility', () => {
+  const defaults = DimensionCore.defaults();
+  assert.equal(typeof DimensionCore.story, 'object');
+  assert.equal(typeof DimensionCore.story.sampleCamera, 'function');
+
+  // Scene without story validates normally
+  const validated = DimensionCore.validate(defaults);
+  assert.equal(validated.schema, 1);
+  assert.equal(validated.story, undefined);
+
+  // Scene with valid story validates
+  const withStory = { ...defaults, mode: 'scroll', story: DimensionStory.defaultStory(defaults) };
+  const valWithStory = DimensionCore.validate(withStory);
+  assert.equal(valWithStory.story.chapters.length, 3);
+
+  // Scene with invalid story is rejected
+  assert.throws(() => DimensionCore.validate({
+    ...defaults,
+    story: { chapters: [{ id: 'bad' }] }
+  }), /between 2 and 12/i);
+});

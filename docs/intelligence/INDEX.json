@@ -226,6 +226,20 @@
         "https://www.ti.com/lit/an/slva689/slva689.pdf"
       ],
       "verifiedAt": "2026-12-24"
+    },
+    {
+      "id": "KB-0018",
+      "product": "dimension",
+      "taskId": "dimension-5",
+      "title": "Dimension Scroll-Driven Narrative Stages, Responsive Camera Framing, and WCAG Reduced Motion",
+      "path": "docs/intelligence/cards/KB-0018-dimension-scroll-driven-story-and-responsive-camera.md",
+      "sources": [
+        "https://www.w3.org/WAI/WCAG21/Understanding/animation-from-interactions.html",
+        "https://registry.khronos.org/webgl/specs/latest/1.0/",
+        "https://doi.org/10.1145/325334.325242",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
+      ],
+      "verifiedAt": "2026-12-24"
     }
   ],
   "status": "Active compound intelligence index"
