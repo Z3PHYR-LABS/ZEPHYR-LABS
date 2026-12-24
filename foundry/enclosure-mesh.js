@@ -48,9 +48,11 @@ const EnclosureMesh=(function makeEnclosure(){
      buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:ba.id||'mech-button',bx,by});
    }
  }
- const lidXs=range(0,a,a+lip,b-lip,b,w,...buttonApertures.flatMap(ap=>[ap.x1,ap.x2]));
- const lidYs=range(0,a,a+lip,c-lip,c,l,...buttonApertures.flatMap(ap=>[ap.y1,ap.y2]));
+ const clampX=v=>Math.max(0,Math.min(w,v)),clampY=v=>Math.max(0,Math.min(l,v));
+ const lidXs=range(0,a,a+lip,b-lip,b,w,...buttonApertures.flatMap(ap=>[clampX(ap.x1),clampX(ap.x2)]));
+ const lidYs=range(0,a,a+lip,c-lip,c,l,...buttonApertures.flatMap(ap=>[clampY(ap.y1),clampY(ap.y2)]));
  const lid=mesh(lidXs,lidYs,range(0,t,t+depth),(X,Y,Z)=>{
+   if(X<=0||X>=w||Y<=0||Y>=l)return false;
    const inHole=buttonApertures.some(ap=>X>ap.x1&&X<ap.x2&&Y>ap.y1&&Y<ap.y2);
    if(inHole)return false;
    return Z<t||(X>a&&X<b&&Y>a&&Y<c&&(X<a+lip||X>b-lip||Y<a+lip||Y>c-lip));

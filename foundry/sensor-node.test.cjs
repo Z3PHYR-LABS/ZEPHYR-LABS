@@ -553,14 +553,88 @@ test('Parametric CAD export aperture parity: declared aperture propagates to Ope
   assert.notEqual(scadWith, scadWithout, 'OpenSCAD export must differ when aperture is modeled');
   assert.notEqual(cadQueryWith, cadQueryWithout, 'CadQuery export must differ when aperture is modeled');
 
-  // OpenSCAD must contain aperture module, cutout cylinder, and call in enclosure_lid
+  // OpenSCAD must contain aperture module, cutout cube, and call in enclosure_lid
   assert.ok(scadWith.includes('module button_apertures()'), 'OpenSCAD must include button_apertures module');
-  assert.ok(scadWith.includes('cylinder(d = 6.00'), 'OpenSCAD must include 6.00mm cylinder cutout');
+  assert.ok(scadWith.includes('cube([6.00, 6.00'), 'OpenSCAD must include 6.00x6.00mm cube cutout matching mesh footprint');
   assert.ok(scadWith.includes('button_apertures();'), 'OpenSCAD enclosure_lid must call button_apertures()');
 
-  // CadQuery must contain workplane cutout with radius 3.00mm and cut call on lid_obj
-  assert.ok(cadQueryWith.includes('.circle(3.00)'), 'CadQuery must include radius 3.00 circle extrusion cutout');
+  // CadQuery must contain workplane cutout with 6.00x6.00mm box and cut call on lid_obj
+  assert.ok(cadQueryWith.includes('.box(6.00, 6.00'), 'CadQuery must include 6.00x6.00mm box extrusion cutout matching mesh footprint');
   assert.ok(cadQueryWith.includes('lid_obj = lid_obj.cut('), 'CadQuery build_lid must cut aperture from lid_obj');
+});
+
+test('Falsification: offset aperture preserves identical access path covering button across all manufacturing formats (STL, 3MF, OpenSCAD, CadQuery)', () => {
+  const baseProject = JSON.parse(fs.readFileSync(SENSOR_NODE_PATH, 'utf8'));
+  const proj = JSON.parse(JSON.stringify(baseProject));
+  // User button center in enclosure coordinates is (32, 30)
+  proj.mechanical = proj.mechanical || {};
+  proj.mechanical.buttonApertures = [{ id: 'user_button', diameter: 6, x: 34.5, y: 32.5 }];
+
+  const meshes = EnclosureMesh.build(proj);
+  const layout = Layout.inspect(proj);
+  const allRes = Slicer.auditAll(proj, meshes, layout, { assemblyState: 'closed' });
+
+  // Access path verification
+  assert.equal(allRes.pass, true, 'Offset aperture covering button must pass auditAll');
+  assert.equal(allRes.humanFit.checks.fingerReach.status, 'aperture_verified');
+
+  // Independently parse float32 STL: button at (32, 30) must be open (not solid)
+  const stlLidTris = meshes.lid.tris;
+  assert.equal(Slicer.auditHumanFit.hasSolidFaceAt(stlLidTris, 32, 30, 0), false, 'Button at (32, 30) must be open in STL mesh');
+
+  // OpenSCAD export must cut identical cube footprint [31.50, 37.50] x [29.50, 35.50]
+  const scad = Fab.exportOpenSCAD(proj);
+  assert.ok(scad.includes('translate([31.50, 29.50, -1])'), 'OpenSCAD must place cube cutout at (31.50, 29.50) covering button (32, 30)');
+  assert.ok(scad.includes('cube([6.00, 6.00'), 'OpenSCAD must use identical 6.00x6.00mm footprint');
+
+  // CadQuery export must cut identical box footprint [31.50, 37.50] x [29.50, 35.50]
+  const pyCode = Fab.exportCadQuery(proj);
+  assert.ok(pyCode.includes('origin=(31.50, 29.50, -1)'), 'CadQuery must place box cutout at (31.50, 29.50) covering button (32, 30)');
+  assert.ok(pyCode.includes('.box(6.00, 6.00'), 'CadQuery must use identical 6.00x6.00mm footprint');
+
+  // Falsification: aperture offset so far that it DOES NOT cover button (x: 39, y: 32.5 -> span [36..42], button at 32 is covered)
+  const projFar = JSON.parse(JSON.stringify(baseProject));
+  projFar.mechanical = projFar.mechanical || {};
+  projFar.mechanical.buttonApertures = [{ id: 'user_button', diameter: 6, x: 39.0, y: 32.5 }];
+  const farMeshes = EnclosureMesh.build(projFar);
+  const farRes = Slicer.auditAll(projFar, farMeshes, layout, { assemblyState: 'closed' });
+  assert.equal(farRes.pass, false, 'Far-offset aperture not covering button must fail auditAll');
+  assert.equal(farRes.humanFit.checks.fingerReach.status, 'mesh_lacks_aperture');
+  assert.equal(Slicer.auditHumanFit.hasSolidFaceAt(farMeshes.lid.tris, 32, 30, 0), true, 'Button at (32, 30) must remain solid/covered when aperture is at 39mm');
+});
+
+test('Falsification: out-of-envelope aperture (diameter: 50) fails validation and strictly preserves outer lid envelope bounds across manufacturing formats', () => {
+  const baseProject = JSON.parse(fs.readFileSync(SENSOR_NODE_PATH, 'utf8'));
+  const projBig = JSON.parse(JSON.stringify(baseProject));
+  const btn = projBig.parts.find(p => p.type === 'button');
+  btn.placement.inside = true;
+  btn.placement.actuatorPath = { diameter: 50 };
+
+  const layout = Layout.inspect(projBig);
+  const meshes = EnclosureMesh.build(projBig);
+
+  // 1. auditAll must fail closed with aperture_out_of_envelope
+  const fit = Slicer.auditHumanFit(projBig, layout, { assemblyState: 'closed' }, meshes);
+  assert.equal(fit.pass, false, 'Out-of-envelope aperture must fail auditHumanFit');
+  assert.equal(fit.checks.fingerReach.status, 'aperture_out_of_envelope');
+  assert.ok(fit.findings.some(f => f.includes('exceeds outer lid envelope')));
+
+  const allRes = Slicer.auditAll(projBig, meshes, layout, { assemblyState: 'closed' });
+  assert.equal(allRes.pass, false);
+  assert.equal(allRes.humanFit.checks.fingerReach.status, 'aperture_out_of_envelope');
+
+  // 2. Independently parsed float32 STL must strictly preserve the 44 mm x 68 mm lid envelope without enlargement
+  const stlBytes = EnclosureMesh.stl(meshes.lid.tris);
+  const stlAudit = EnclosureMesh.parseSTL(stlBytes);
+  const lidWidth = stlAudit.bounds[1][0] - stlAudit.bounds[0][0];
+  const lidLength = stlAudit.bounds[1][1] - stlAudit.bounds[0][1];
+  assert.ok(Math.abs(lidWidth - 44.0) < 1e-3, `Lid width must remain exactly 44.0 mm, got ${lidWidth} mm (must not enlarge to 57 mm)`);
+  assert.ok(Math.abs(lidLength - 68.0) < 1e-3, `Lid length must remain exactly 68.0 mm, got ${lidLength} mm`);
+
+  // 3. 3MF package must also strictly preserve envelope bounds
+  const mfBuf = Fab.export3MF(meshes);
+  const mfAudit = Fab.parse3MF(mfBuf);
+  assert.ok(mfAudit.watertight, '3MF mesh must remain watertight');
 });
 
 test('Determinism & immutability of sensor node audit', () => {

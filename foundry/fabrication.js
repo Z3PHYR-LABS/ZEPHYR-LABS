@@ -803,12 +803,14 @@ ${buildXml}  </build>
     let openSCADAperturesModule = '';
     let lidCutoutCall = '';
     if (apertures.length > 0) {
-      const apertureCylinders = apertures.map(ap =>
-        `    translate([${ap.bx.toFixed(2)}, ${ap.by.toFixed(2)}, -1])\n      cylinder(d = ${ap.dia.toFixed(2)}, h = wall_thickness + lip_depth + 2);`
-      ).join('\n');
+      const apertureCubes = apertures.map(ap => {
+        const x1 = ap.bx - ap.dia / 2;
+        const y1 = ap.by - ap.dia / 2;
+        return `    translate([${x1.toFixed(2)}, ${y1.toFixed(2)}, -1])\n      cube([${ap.dia.toFixed(2)}, ${ap.dia.toFixed(2)}, wall_thickness + lip_depth + 2]);`;
+      }).join('\n');
       openSCADAperturesModule = `
 module button_apertures() {
-${apertureCylinders}
+${apertureCubes}
 }
 `;
       lidCutoutCall = `\n    // Button actuator apertures (HD-2026-12-24-03 / AGENTS.md)\n    button_apertures();`;
@@ -992,14 +994,15 @@ scale([caliper_scale_x, caliper_scale_y, caliper_scale_z]) {
     const apertures = extractButtonApertures(project);
     let cadQueryAperturesCode = '';
     if (apertures.length > 0) {
-      const cuts = apertures.map(ap =>
-        `    ap_cut_${ap.id.replace(/[^a-zA-Z0-9_]/g, '_')} = (
-        cq.Workplane("XY", origin=(${ap.bx.toFixed(2)}, ${ap.by.toFixed(2)}, -1))
-        .circle(${(ap.dia / 2).toFixed(2)})
-        .extrude(WALL_THICKNESS + LIP_DEPTH + 2)
+      const cuts = apertures.map(ap => {
+        const x1 = ap.bx - ap.dia / 2;
+        const y1 = ap.by - ap.dia / 2;
+        return `    ap_cut_${ap.id.replace(/[^a-zA-Z0-9_]/g, '_')} = (
+        cq.Workplane("XY", origin=(${x1.toFixed(2)}, ${y1.toFixed(2)}, -1))
+        .box(${ap.dia.toFixed(2)}, ${ap.dia.toFixed(2)}, WALL_THICKNESS + LIP_DEPTH + 2, centered=(False, False, False))
     )
-    lid_obj = lid_obj.cut(ap_cut_${ap.id.replace(/[^a-zA-Z0-9_]/g, '_')})`
-      ).join('\n');
+    lid_obj = lid_obj.cut(ap_cut_${ap.id.replace(/[^a-zA-Z0-9_]/g, '_')})`;
+      }).join('\n');
       cadQueryAperturesCode = `\n    # Button actuator apertures (HD-2026-12-24-03 / AGENTS.md)\n${cuts}`;
     }
 

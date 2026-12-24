@@ -66,6 +66,11 @@ const mutations = [
     name: 'Bypass undersized button aperture check (< 4.0 mm finger access minimum)',
     find: 'if (dia < 4.0) {',
     replace: 'if (false) {'
+  },
+  {
+    name: 'Bypass aperture out-of-envelope check',
+    find: 'if (apX1 < 0 || apX2 > w || apY1 < 0 || apY2 > l) {',
+    replace: 'if (false) {'
   }
 ];
 

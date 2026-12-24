@@ -569,7 +569,19 @@
           } else if (typeof ap === 'number' && Number.isFinite(ap)) {
             dia = ap;
           }
-          if (dia < 4.0) {
+          const w = (typeof project?.boardWidth === 'number' ? project.boardWidth : 28) + 2 * ((typeof project?.clearance === 'number' ? project.clearance : 6) + (typeof project?.wall === 'number' ? project.wall : 2));
+          const l = (typeof project?.boardLength === 'number' ? project.boardLength : 52) + 2 * ((typeof project?.clearance === 'number' ? project.clearance : 6) + (typeof project?.wall === 'number' ? project.wall : 2));
+          const apBx = ap.x !== undefined ? ap.x : (w / 2 + (pl.x || 0));
+          const apBy = ap.y !== undefined ? ap.y : (l / 2 + (pl.z !== undefined ? pl.z : (pl.y || 0)));
+          const apX1 = apBx - dia / 2;
+          const apX2 = apBx + dia / 2;
+          const apY1 = apBy - dia / 2;
+          const apY2 = apBy + dia / 2;
+          if (apX1 < 0 || apX2 > w || apY1 < 0 || apY2 > l) {
+            buttonPass = false;
+            buttonStatus = 'aperture_out_of_envelope';
+            findings.push(`Button '${btn.id}' actuator aperture [${apX1.toFixed(1)}..${apX2.toFixed(1)}, ${apY1.toFixed(1)}..${apY2.toFixed(1)}] exceeds outer lid envelope [0..${w.toFixed(1)}, 0..${l.toFixed(1)}].`);
+          } else if (dia < 4.0) {
             buttonPass = false;
             buttonStatus = 'aperture_too_small';
             findings.push(`Button '${btn.id}' actuator aperture diameter (${dia} mm) is below 4.0 mm finger access minimum.`);
@@ -582,8 +594,6 @@
               buttonStatus = 'mesh_unverified';
               findings.push(`Tactile button '${btn.id}' declares actuator metadata, but enclosure lid mesh was not provided to verify manufactured physical opening (external actuation unverified per AGENTS.md).`);
             } else {
-              const w = (typeof project?.boardWidth === 'number' ? project.boardWidth : 28) + 2 * ((typeof project?.clearance === 'number' ? project.clearance : 6) + (typeof project?.wall === 'number' ? project.wall : 2));
-              const l = (typeof project?.boardLength === 'number' ? project.boardLength : 52) + 2 * ((typeof project?.clearance === 'number' ? project.clearance : 6) + (typeof project?.wall === 'number' ? project.wall : 2));
               const bx = w / 2 + (pl.x || 0);
               const by = l / 2 + (pl.z !== undefined ? pl.z : (pl.y || 0));
               const solidAtButton = hasSolidFaceAt(lidTris, bx, by, 0);
@@ -726,6 +736,9 @@
     };
   }
 
+  auditHumanFit.hasSolidFaceAt = hasSolidFaceAt;
+  auditHumanFit.pointInTri2D = pointInTri2D;
+
   return {
     sliceMesh,
     assembleContours,
@@ -735,6 +748,8 @@
     estimatePrint,
     auditHumanFit,
     auditAll,
+    hasSolidFaceAt,
+    pointInTri2D,
     DENSITIES
   };
 });
