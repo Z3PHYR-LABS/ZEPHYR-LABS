@@ -45,6 +45,47 @@ export function sanitizeScriptUrl(rawUrl) {
 }
 
 /**
+ * Strips query parameters, hash fragments, and sensitive DOM element IDs from LoAF script/callback invokers.
+ */
+export function sanitizeInvoker(rawInvoker) {
+  if (typeof rawInvoker !== 'string' || !rawInvoker) return 'script';
+  let str = rawInvoker.replace(/[\x00-\x1F\x7F]/g, '').trim();
+  if (!str) return 'script';
+
+  // 1. Strip query parameters (?...)
+  str = str.split('?')[0].trim();
+
+  // 2. Inline / data / blob scripts
+  if (/^(data|blob|javascript):/i.test(str)) {
+    return 'inline-script';
+  }
+
+  // 3. URLs with protocol or script paths: strip hash fragment completely
+  if (str.includes('://') || /^\.?\//.test(str) || /\.(js|mjs|cjs|ts|wasm|html)($|\?|#)/i.test(str)) {
+    str = str.split('#')[0].trim();
+    return str.slice(0, 100) || 'script';
+  }
+
+  // 4. DOM event listener invokers: e.g. "BUTTON#secret-id.onclick" -> "BUTTON.onclick"
+  if (str.includes('#')) {
+    str = str.replace(/#[^.]*(\.[a-zA-Z0-9_-]+)$/, '$1');
+    str = str.replace(/#[^.]*$/, '');
+    if (str.startsWith('.')) {
+      str = 'element' + str;
+    }
+    if (!str) {
+      str = 'element';
+    }
+  }
+
+  if (str.includes('#')) {
+    str = str.split('#')[0].trim();
+  }
+
+  return str.slice(0, 100) || 'script';
+}
+
+/**
  * Sanitizes a Long Animation Frame (LoAF) performance entry into a defensive, PII-free record.
  */
 export function sanitizeLoafEntry(entry, origin = 0) {
@@ -71,7 +112,7 @@ export function sanitizeLoafEntry(entry, origin = 0) {
     loaf.scripts = entry.scripts.slice(0, 10).map(s => {
       if (!s || typeof s !== 'object') return { invoker: 'script', duration: 0 };
       const item = {
-        invoker: typeof s.invoker === 'string' ? s.invoker.replace(/[\x00-\x1F\x7F]/g, '').slice(0, 100) : 'script',
+        invoker: sanitizeInvoker(s.invoker),
         invokerType: typeof s.invokerType === 'string' ? s.invokerType.replace(/[\x00-\x1F\x7F]/g, '').slice(0, 64) : 'user-callback',
         sourceURL: sanitizeScriptUrl(s.sourceURL),
         sourceFunctionName: typeof s.sourceFunctionName === 'string' ? s.sourceFunctionName.replace(/[\x00-\x1F\x7F]/g, '').slice(0, 100) : '',

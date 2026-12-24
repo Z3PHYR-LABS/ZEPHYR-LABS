@@ -27,6 +27,26 @@
     return clean.slice(0, 512);
   };
 
+  const sanitizeInvoker = rawInvoker => {
+    if (typeof rawInvoker !== 'string' || !rawInvoker) return 'script';
+    let str = rawInvoker.replace(/[\x00-\x1F\x7F]/g, '').trim();
+    if (!str) return 'script';
+    str = str.split('?')[0].trim();
+    if (/^(data|blob|javascript):/i.test(str)) return 'inline-script';
+    if (str.includes('://') || /^\.?\//.test(str) || /\.(js|mjs|cjs|ts|wasm|html)($|\?|#)/i.test(str)) {
+      str = str.split('#')[0].trim();
+      return str.slice(0, 100) || 'script';
+    }
+    if (str.includes('#')) {
+      str = str.replace(/#[^.]*(\.[a-zA-Z0-9_-]+)$/, '$1');
+      str = str.replace(/#[^.]*$/, '');
+      if (str.startsWith('.')) str = 'element' + str;
+      if (!str) str = 'element';
+    }
+    if (str.includes('#')) str = str.split('#')[0].trim();
+    return str.slice(0, 100) || 'script';
+  };
+
   const sanitizeLoafEntry = (entry, origin = 0) => {
     if (!entry || typeof entry !== 'object') return null;
     const time = Math.max(0, round(entry.startTime - origin));
@@ -45,7 +65,7 @@
       loaf.scripts = entry.scripts.slice(0, 10).map(s => {
         if (!s || typeof s !== 'object') return { invoker: 'script', duration: 0 };
         const item = {
-          invoker: typeof s.invoker === 'string' ? s.invoker.replace(/[\x00-\x1F\x7F]/g, '').slice(0, 100) : 'script',
+          invoker: sanitizeInvoker(s.invoker),
           invokerType: typeof s.invokerType === 'string' ? s.invokerType.replace(/[\x00-\x1F\x7F]/g, '').slice(0, 64) : 'user-callback',
           sourceURL: sanitizeScriptUrl(s.sourceURL),
           sourceFunctionName: typeof s.sourceFunctionName === 'string' ? s.sourceFunctionName.replace(/[\x00-\x1F\x7F]/g, '').slice(0, 100) : '',

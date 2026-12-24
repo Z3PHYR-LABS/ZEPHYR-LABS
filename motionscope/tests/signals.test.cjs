@@ -4,6 +4,7 @@ const {
   round,
   targetName,
   sanitizeScriptUrl,
+  sanitizeInvoker,
   sanitizeLoafEntry,
   extractScrollTimeline,
   detectSignalsSupport,
@@ -33,7 +34,24 @@ function runAll() {
   assert.equal(sanitizeScriptUrl('data:text/javascript;base64,c2VjcmV0'), 'inline-script');
   assert.equal(sanitizeScriptUrl('blob:https://example.com/uuid-1234'), 'inline-script');
 
-  // Test 3: sanitizeLoafEntry normalizes timings and redacts PII
+  // Test 2b: sanitizeInvoker strips query parameters, hash fragments, and sensitive DOM element IDs (Finding 1)
+  assert.equal(sanitizeInvoker(''), 'script');
+  assert.equal(sanitizeInvoker(null), 'script');
+  assert.equal(
+    sanitizeInvoker('https://example.com/app.js?token=SUPER_SECRET_TOKEN#alice'),
+    'https://example.com/app.js'
+  );
+  assert.equal(sanitizeInvoker('BUTTON#secret-user-id.onclick'), 'BUTTON.onclick');
+  assert.equal(sanitizeInvoker('input#secret-password.onchange?secret=val'), 'input.onchange');
+  assert.equal(sanitizeInvoker('#secret-id.onclick'), 'element.onclick');
+  assert.equal(sanitizeInvoker('DIV#my-secret-id'), 'DIV');
+  assert.equal(sanitizeInvoker('#secret-id'), 'element');
+  assert.equal(sanitizeInvoker('app.js#secret-hash'), 'app.js');
+  assert.equal(sanitizeInvoker('blob:https://example.com/uuid'), 'inline-script');
+  assert.equal(sanitizeInvoker('fetch.then'), 'fetch.then');
+  assert.equal(sanitizeInvoker('Window.onload'), 'Window.onload');
+
+  // Test 3: sanitizeLoafEntry normalizes timings and redacts PII and element IDs
   const origin = 1000;
   const rawLoaf = {
     startTime: 1250.555,
@@ -43,14 +61,28 @@ function runAll() {
     styleAndLayoutStart: 1320.111,
     scripts: [
       {
-        invoker: 'BUTTON.onclick',
-        invokerType: 'event-listener',
+        invoker: 'https://example.com/app.js?token=LEAKED_SECRET_AUTH#alice-hash',
+        invokerType: 'classic-script',
         sourceURL: 'https://cdn.site.com/bundle.js?auth=TOP_SECRET_BEARER_TOKEN#user=42',
         sourceFunctionName: 'handleClick',
         duration: 45.678,
         executionStart: 1255.123,
         forcedStyleAndLayoutDuration: 12.345,
         pauseDuration: 0
+      },
+      {
+        invoker: 'BUTTON#user-ssn-submit-btn.onclick',
+        invokerType: 'event-listener',
+        sourceURL: 'https://cdn.site.com/checkout.js?account=SENSITIVE_ACCOUNT#cc-hash',
+        sourceFunctionName: 'processOrder',
+        duration: 20
+      },
+      {
+        invoker: 'input#hidden-totp-code.onchange',
+        invokerType: 'event-listener',
+        sourceURL: '',
+        sourceFunctionName: '',
+        duration: 10
       }
     ]
   };
@@ -62,17 +94,37 @@ function runAll() {
   assert.equal(sanitized.blockingDuration, 35.12);
   assert.equal(sanitized.renderStart, 300.22);
   assert.equal(sanitized.styleAndLayoutStart, 320.11);
-  assert.equal(sanitized.scripts.length, 1);
+  assert.equal(sanitized.scripts.length, 3);
 
-  const script = sanitized.scripts[0];
-  assert.equal(script.invoker, 'BUTTON.onclick');
-  assert.equal(script.invokerType, 'event-listener');
-  assert.equal(script.sourceURL, 'https://cdn.site.com/bundle.js');
-  assert(!script.sourceURL.includes('TOP_SECRET_BEARER_TOKEN'), 'PII leaked into sourceURL');
-  assert(!script.sourceURL.includes('user=42'), 'Query/hash leaked into sourceURL');
-  assert.equal(script.sourceFunctionName, 'handleClick');
-  assert.equal(script.duration, 45.68);
-  assert.equal(script.executionStart, 255.12);
+  const script0 = sanitized.scripts[0];
+  assert.equal(script0.invoker, 'https://example.com/app.js');
+  assert.equal(script0.invokerType, 'classic-script');
+  assert.equal(script0.sourceURL, 'https://cdn.site.com/bundle.js');
+
+  const script1 = sanitized.scripts[1];
+  assert.equal(script1.invoker, 'BUTTON.onclick');
+  assert.equal(script1.sourceURL, 'https://cdn.site.com/checkout.js');
+
+  const script2 = sanitized.scripts[2];
+  assert.equal(script2.invoker, 'input.onchange');
+
+  // Strict falsification check: serialized report must not contain leaked secrets, tokens, or element IDs
+  const testReport = defaults();
+  testReport.events = [sanitized];
+  const serializedReport = JSON.stringify(testReport);
+  assert(!serializedReport.includes('LEAKED_SECRET_AUTH'), 'Must not leak LEAKED_SECRET_AUTH');
+  assert(!serializedReport.includes('alice-hash'), 'Must not leak alice-hash');
+  assert(!serializedReport.includes('TOP_SECRET_BEARER_TOKEN'), 'Must not leak TOP_SECRET_BEARER_TOKEN');
+  assert(!serializedReport.includes('user=42'), 'Must not leak user=42');
+  assert(!serializedReport.includes('user-ssn-submit-btn'), 'Must not leak element ID user-ssn-submit-btn');
+  assert(!serializedReport.includes('SENSITIVE_ACCOUNT'), 'Must not leak SENSITIVE_ACCOUNT');
+  assert(!serializedReport.includes('cc-hash'), 'Must not leak cc-hash');
+  assert(!serializedReport.includes('hidden-totp-code'), 'Must not leak element ID hidden-totp-code');
+  assert(!script0.sourceURL.includes('TOP_SECRET_BEARER_TOKEN'), 'PII leaked into sourceURL');
+  assert(!script0.sourceURL.includes('user=42'), 'Query/hash leaked into sourceURL');
+  assert.equal(script0.sourceFunctionName, 'handleClick');
+  assert.equal(script0.duration, 45.68);
+  assert.equal(script0.executionStart, 255.12);
 
   // Test 4: sanitizeLoafEntry caps oversized script lists at 10
   const scripts = Array.from({ length: 35 }, (_, i) => ({
@@ -130,6 +182,24 @@ function runAll() {
   assert.equal(viewRes.axis, 'inline');
   assert.equal(viewRes.source, 'article');
   assert.equal(viewRes.progress, 33.33);
+
+  // ViewTimeline subject not yet in viewport (negative progress, e.g. -25%)
+  const viewAnimNegative = {
+    timeline: new MockViewTimeline(),
+    currentTime: { value: -25, unit: 'percent' },
+    effect: { target: { tagName: 'P' } }
+  };
+  const viewResNegative = extractScrollTimeline(viewAnimNegative, viewEnv);
+  assert.equal(viewResNegative.progress, -25);
+
+  // ViewTimeline subject scrolled past viewport (>100% progress, e.g. 125%)
+  const viewAnimExceeded = {
+    timeline: new MockViewTimeline(),
+    currentTime: { value: 125, unit: 'percent' },
+    effect: { target: { tagName: 'P' } }
+  };
+  const viewResExceeded = extractScrollTimeline(viewAnimExceeded, viewEnv);
+  assert.equal(viewResExceeded.progress, 125);
 
   // Test 6: detectSignalsSupport checks available APIs correctly
   const env = {
@@ -279,6 +349,30 @@ function runAll() {
       axis: 'block',
       timelineSource: 'html',
       progress: 45
+    },
+    {
+      id: 1,
+      name: 'view-entering',
+      target: 'article',
+      start: 50,
+      end: null,
+      duration: null,
+      timeline: 'view',
+      axis: 'block',
+      timelineSource: 'article',
+      progress: -25
+    },
+    {
+      id: 2,
+      name: 'view-exited',
+      target: 'article',
+      start: 50,
+      end: null,
+      duration: null,
+      timeline: 'view',
+      axis: 'block',
+      timelineSource: 'article',
+      progress: 125
     }
   ];
 
@@ -293,6 +387,11 @@ function runAll() {
   assert.equal(migrated.animations[0].timeline, 'scroll');
   assert.equal(migrated.animations[0].axis, 'block');
   assert.equal(migrated.animations[0].progress, 45);
+  assert.equal(migrated.animations[1].timeline, 'view');
+  assert.equal(migrated.animations[1].progress, -25);
+  assert.equal(migrated.animations[2].timeline, 'view');
+  assert.equal(migrated.animations[2].progress, 125);
+  assert.doesNotThrow(() => validate(migrated));
 
   console.log('PASS: All MotionScope signals tests passed (LoAF, ScrollTimeline, DPR, zero-PII).');
 }

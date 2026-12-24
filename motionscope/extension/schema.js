@@ -79,6 +79,47 @@ export function sanitizeUrl(urlStr) {
 }
 
 /**
+ * Strips query parameters, hash fragments, and sensitive DOM element IDs from LoAF script/callback invokers.
+ */
+export function sanitizeInvoker(rawInvoker) {
+  if (typeof rawInvoker !== 'string' || !rawInvoker) return 'script';
+  let str = rawInvoker.replace(/[\x00-\x1F\x7F]/g, '').trim();
+  if (!str) return 'script';
+
+  // 1. Strip query parameters (?...)
+  str = str.split('?')[0].trim();
+
+  // 2. Inline / data / blob scripts
+  if (/^(data|blob|javascript):/i.test(str)) {
+    return 'inline-script';
+  }
+
+  // 3. URLs with protocol or script paths: strip hash fragment completely
+  if (str.includes('://') || /^\.?\//.test(str) || /\.(js|mjs|cjs|ts|wasm|html)($|\?|#)/i.test(str)) {
+    str = str.split('#')[0].trim();
+    return str.slice(0, 100) || 'script';
+  }
+
+  // 4. DOM event listener invokers: e.g. "BUTTON#secret-id.onclick" -> "BUTTON.onclick"
+  if (str.includes('#')) {
+    str = str.replace(/#[^.]*(\.[a-zA-Z0-9_-]+)$/, '$1');
+    str = str.replace(/#[^.]*$/, '');
+    if (str.startsWith('.')) {
+      str = 'element' + str;
+    }
+    if (!str) {
+      str = 'element';
+    }
+  }
+
+  if (str.includes('#')) {
+    str = str.split('#')[0].trim();
+  }
+
+  return str.slice(0, 100) || 'script';
+}
+
+/**
  * Returns a canonical default MotionScope report.
  */
 export function defaults() {
@@ -292,7 +333,7 @@ export function validate(report) {
     if (a.timelineSource != null && (typeof a.timelineSource !== 'string' || a.timelineSource.length > 64)) {
       throw new Error(`Invalid animation timelineSource at index ${i}.`);
     }
-    if (a.progress != null && (!Number.isFinite(a.progress) || a.progress < 0 || a.progress > 100)) {
+    if (a.progress != null && !Number.isFinite(a.progress)) {
       throw new Error(`Invalid animation progress at index ${i}: ${a.progress}.`);
     }
   }
@@ -402,7 +443,7 @@ export function migrate(raw) {
               if (typeof s === 'string') return sanitizeString(s.split('?')[0].split('#')[0], 512);
               if (s && typeof s === 'object') {
                 const cleanS = {};
-                if (s.invoker) cleanS.invoker = sanitizeString(s.invoker, 100);
+                if (s.invoker) cleanS.invoker = sanitizeInvoker(s.invoker);
                 if (s.invokerType) cleanS.invokerType = sanitizeString(s.invokerType, 64);
                 if (s.sourceURL) cleanS.sourceURL = sanitizeString(String(s.sourceURL).split('?')[0].split('#')[0], 512);
                 if (s.sourceFunctionName) cleanS.sourceFunctionName = sanitizeString(s.sourceFunctionName, 100);

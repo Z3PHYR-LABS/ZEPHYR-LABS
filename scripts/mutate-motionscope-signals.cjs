@@ -36,6 +36,13 @@ const mutations = [
     original: originalRecorder,
     find: "loaf: supportedTypes.includes('long-animation-frame'),",
     replace: 'loaf: false,'
+  },
+  {
+    name: 'Disable LoAF invoker query/hash and element ID redaction',
+    file: recorderFile,
+    original: originalRecorder,
+    find: 'invoker: sanitizeInvoker(s.invoker),',
+    replace: 'invoker: s.invoker,'
   }
 ];
 
