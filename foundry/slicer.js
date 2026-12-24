@@ -548,7 +548,10 @@
         // EnclosureMesh generates an unperforated solid lid by default. In the closed assembly,
         // enclosed buttons cannot be actuated externally unless a modeled access aperture/plunger path exists
         // AND produces an actual through-opening in the manufactured lid mesh (not metadata alone).
-        const hasAperture = Boolean(pl.actuatorPath || pl.aperture || mech.buttonAperture || (mech.buttonApertures && mech.buttonApertures.some(a => a.id === btn.id)));
+        const pathInfo = pl.actuatorPath || pl.aperture;
+        const mechAp = (mech.buttonApertures && mech.buttonApertures.find(a => a.id === btn.id)) || mech.buttonAperture;
+        const ap = pathInfo || mechAp;
+        const hasAperture = Boolean(ap);
         if (!hasAperture) {
           if (assemblyState === 'closed' && !allowLidOffService) {
             buttonPass = false;
@@ -558,9 +561,14 @@
             buttonStatus = 'lid_off_service_only';
           }
         } else {
-          const dia = typeof (pl.actuatorPath?.diameter || mech.buttonAperture?.diameter) === 'number'
-            ? (pl.actuatorPath?.diameter || mech.buttonAperture?.diameter)
-            : 6.0;
+          let dia = 6.0;
+          if (typeof ap.diameter === 'number' && Number.isFinite(ap.diameter)) {
+            dia = ap.diameter;
+          } else if (typeof ap.width === 'number' && Number.isFinite(ap.width)) {
+            dia = ap.width;
+          } else if (typeof ap === 'number' && Number.isFinite(ap)) {
+            dia = ap;
+          }
           if (dia < 4.0) {
             buttonPass = false;
             buttonStatus = 'aperture_too_small';

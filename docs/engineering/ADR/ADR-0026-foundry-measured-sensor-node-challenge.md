@@ -60,12 +60,12 @@ DAG milestone `foundry-7` ("challenge") requires demonstrating comprehensive man
     - Generated Python CadQuery script parses into an AST via Python 3 `ast.parse`.
   * **Human Fit & Mechanical Clearances**:
     - USB cable shroud aperture clearance: $14 \times 10$ mm vs $10.5 \times 6.5$ mm ($+1.75$ mm margin per side).
-    - Tactile button accessibility: validates ceiling headroom, but strictly rejects claiming closed-assembly external finger actuation when enclosed under an unperforated solid lid without a modeled access path (`actuatorPath` or `buttonAperture`). When modeled, `EnclosureMesh.build` physically cuts the through-aperture in the manufactured lid mesh ($\Delta V = D^2 \cdot t$), and `auditHumanFit` validates that the manufactured lid mesh actually has the opening and is not solid before certifying external actuation. Reports lid-off-only service access as unverified for closed assembly per `AGENTS.md` ("no physical certification claims").
+    - Tactile button accessibility: validates ceiling headroom, but strictly rejects claiming closed-assembly external finger actuation when enclosed under an unperforated solid lid without a modeled access path (`actuatorPath` or `buttonAperture`). When modeled, `EnclosureMesh.build` physically cuts the through-aperture in the manufactured lid mesh ($\Delta V = D^2 \cdot t$), `auditHumanFit` validates that the manufactured lid mesh actually has the opening and is not solid before certifying external actuation, and dimension resolution normalizes across `diameter` and `width` enforcing the $4.0$ mm finger access minimum on both forms. Furthermore, `FoundryFabrication.exportOpenSCAD` and `exportCadQuery` propagate the aperture cutout into the parametric CAD exports. Reports lid-off-only service access as unverified for closed assembly per `AGENTS.md` ("no physical certification claims").
     - Friction-fit snap tolerance: $0.35$ mm clearance within optimal $0.20 - 0.50$ mm FDM range.
     - Wire routing corridor: $\ge 6.0$ mm perimeter corridor exceeding $4.0$ mm minimum threshold.
 
 ## Consequences & Verification
-- `foundry/sensor-node.test.cjs`: 23/23 tests passing across schema, ERC, OBB collisions, slicer, compile, and human fit (including unperforated lid closed actuation rejection, 4x subdivision overhang invariant falsification, and metadata-alone unpierced lid mesh bypass rejection).
-- `scripts/mutate-foundry-sensor-node.cjs`: 11/11 mutants killed (100% kill score).
+- `foundry/sensor-node.test.cjs`: 25/25 tests passing across schema, ERC, OBB collisions, slicer, compile, and human fit (including unperforated lid closed actuation rejection, 4x subdivision overhang invariant falsification, metadata-alone unpierced lid mesh bypass rejection, undersized aperture forms rejection, and parametric CAD export aperture parity).
+- `scripts/mutate-foundry-sensor-node.cjs`: 12/12 mutants killed (100% kill score).
 - `desktop/browser-check.cjs`: UI loads `#sensor-node`, displays accurate status, downloads `#slicer-report` JSON, and captures screenshots.
 - Offline-ready, zero-install, zero-cost, MIT-compliant.

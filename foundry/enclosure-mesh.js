@@ -28,8 +28,8 @@ const EnclosureMesh=(function makeEnclosure(){
    for(const part of p.parts){
      if(part.type==='button'&&part.placement&&part.placement.inside){
        const pl=part.placement,pathInfo=pl.actuatorPath||pl.aperture;
-       if(pathInfo&&(typeof pathInfo.diameter==='number'||typeof pathInfo.width==='number')){
-         const dia=typeof pathInfo.diameter==='number'?pathInfo.diameter:(pathInfo.width||6);
+       if(pathInfo){
+         const dia=typeof pathInfo.diameter==='number'?pathInfo.diameter:(typeof pathInfo.width==='number'?pathInfo.width:(typeof pathInfo==='number'?pathInfo:6));
          const rad=dia/2,bx=w/2+(pl.x||0),by=l/2+(pl.z!==undefined?pl.z:(pl.y||0));
          buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:part.id,bx,by});
        }
@@ -37,9 +37,16 @@ const EnclosureMesh=(function makeEnclosure(){
    }
  }
  if(p?.mechanical?.buttonAperture){
-   const ba=p.mechanical.buttonAperture,dia=ba.diameter||ba.width||6,rad=dia/2;
+   const ba=p.mechanical.buttonAperture,dia=typeof ba.diameter==='number'?ba.diameter:(typeof ba.width==='number'?ba.width:(typeof ba==='number'?ba:6)),rad=dia/2;
    const bx=ba.x!==undefined?ba.x:w/2,by=ba.y!==undefined?ba.y:l/2;
    buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:'mech-button',bx,by});
+ }
+ if(Array.isArray(p?.mechanical?.buttonApertures)){
+   for(const ba of p.mechanical.buttonApertures){
+     const dia=typeof ba.diameter==='number'?ba.diameter:(typeof ba.width==='number'?ba.width:(typeof ba==='number'?ba:6)),rad=dia/2;
+     const bx=ba.x!==undefined?ba.x:w/2,by=ba.y!==undefined?ba.y:l/2;
+     buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:ba.id||'mech-button',bx,by});
+   }
  }
  const lidXs=range(0,a,a+lip,b-lip,b,w,...buttonApertures.flatMap(ap=>[ap.x1,ap.x2]));
  const lidYs=range(0,a,a+lip,c-lip,c,l,...buttonApertures.flatMap(ap=>[ap.y1,ap.y2]));

@@ -80,8 +80,11 @@ In 3D slicing, horizontal bridging features (e.g. ceilings over apertures or por
      If $\text{Span}(R) > \text{maxBridgeSpanMm}$, the entire region is flagged as an unsupported steep overhang.
 - This guarantees mathematical invariance under arbitrary geometric mesh refinement, edge flips, or tessellation density.
 
+- **Aperture Dimension Normalization & Minimum Access Checks**: Both `auditHumanFit` and `EnclosureMesh.build` resolve button apertures across `diameter`, `width`, or direct numeric properties on `actuatorPath`, `aperture`, `buttonAperture`, and `buttonApertures`. Finger reach strictly enforces the $4.0$ mm finger access minimum on both forms; undersized apertures (e.g. $1$ mm or $3.5$ mm) fail closed with `status: 'aperture_too_small'`.
+- **Parametric CAD Export Parity (OpenSCAD & CadQuery)**: `FoundryFabrication.exportOpenSCAD` and `exportCadQuery` extract modeled button apertures and emit physical through-hole cutouts in `enclosure_lid` and `build_lid` (`cylinder(d = dia, h = ...)` and `cq.Workplane(...).circle(dia / 2).extrude(...)`), ensuring users manufacturing via downloaded CAD scripts receive functional through-actuation matching the 3D STL/3MF mesh.
+
 ## Verification & Epistemic Status
-- **Deterministic Falsification Tests**: `foundry/sensor-node.test.cjs` (23 comprehensive tests):
+- **Deterministic Falsification Tests**: `foundry/sensor-node.test.cjs` (25 comprehensive tests):
   * Schema & ERC electrical validation.
   * SAT OBB 3D collision & keepout clearance.
   * Slicer layer generation (140 layers, 100% closed contours).
@@ -91,6 +94,6 @@ In 3D slicing, horizontal bridging features (e.g. ceilings over apertures or por
   * Native `g++ -std=c++17` C++ firmware compilation.
   * Python 3 CadQuery script AST parsing.
   * Human fit shroud, friction, wire routing, and external actuation path checks.
-  * 9 targeted falsification tests rejecting out-of-spec tolerances, including unperforated lid closed actuation rejection, subdivision bypass rejection, and metadata-alone unpierced lid mesh bypass rejection.
-- **Mutation Testing**: `scripts/mutate-foundry-sensor-node.cjs` kills 11/11 mutants ($100\%$ kill rate), including regional bounding box accumulation corruption and lid mesh solid face check bypass.
+  * 11 targeted falsification tests rejecting out-of-spec tolerances, including unperforated lid closed actuation rejection, subdivision bypass rejection, metadata-alone unpierced lid mesh bypass rejection, undersized aperture forms rejection, and parametric CAD export aperture parity.
+- **Mutation Testing**: `scripts/mutate-foundry-sensor-node.cjs` kills 12/12 mutants ($100\%$ kill rate), including regional bounding box accumulation corruption, lid mesh solid face check bypass, and undersized button aperture check bypass.
 - **Automated Browser UI & Screenshot Evidence**: `desktop/browser-check.cjs` validates reactive button loading, status messaging, report JSON download, and captures $1440 \times 900$ and $1280 \times 720$ UI evidence.

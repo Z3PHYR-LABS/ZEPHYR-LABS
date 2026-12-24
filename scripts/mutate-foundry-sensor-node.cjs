@@ -61,6 +61,11 @@ const mutations = [
     name: 'Bypass physical lid mesh aperture verification (metadata alone bypass vulnerability)',
     find: 'if (solidAtButton) {',
     replace: 'if (false) {'
+  },
+  {
+    name: 'Bypass undersized button aperture check (< 4.0 mm finger access minimum)',
+    find: 'if (dia < 4.0) {',
+    replace: 'if (false) {'
   }
 ];
 

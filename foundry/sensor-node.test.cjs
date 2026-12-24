@@ -491,6 +491,78 @@ test('Falsification: button ceiling penetration fails finger reach with ceiling 
   assert.ok(fit.findings.some(f => f.includes('penetrates upper ceiling / lid')));
 });
 
+test('Falsification: undersized aperture forms (diameter: 1, width: 1) fail finger access minimum with aperture_too_small', () => {
+  const baseProject = JSON.parse(fs.readFileSync(SENSOR_NODE_PATH, 'utf8'));
+
+  // Test form 1: placement.aperture = { diameter: 1 }
+  const projDia1 = JSON.parse(JSON.stringify(baseProject));
+  const btn1 = projDia1.parts.find(p => p.type === 'button');
+  btn1.placement.inside = true;
+  btn1.placement.aperture = { diameter: 1 };
+  const meshes1 = EnclosureMesh.build(projDia1);
+  const layout1 = Layout.inspect(projDia1);
+  const fit1 = Slicer.auditHumanFit(projDia1, layout1, { assemblyState: 'closed' }, meshes1);
+  assert.equal(fit1.pass, false, 'Undersized aperture diameter (1 mm) must fail');
+  assert.equal(fit1.checks.fingerReach.status, 'aperture_too_small');
+  assert.ok(fit1.findings.some(f => f.includes('below 4.0 mm finger access minimum')));
+  const all1 = Slicer.auditAll(projDia1, meshes1, layout1, { assemblyState: 'closed' });
+  assert.equal(all1.pass, false);
+  assert.equal(all1.humanFit.checks.fingerReach.status, 'aperture_too_small');
+
+  // Test form 2: placement.actuatorPath = { width: 1 }
+  const projWidth1 = JSON.parse(JSON.stringify(baseProject));
+  const btn2 = projWidth1.parts.find(p => p.type === 'button');
+  btn2.placement.inside = true;
+  btn2.placement.actuatorPath = { width: 1 };
+  const meshes2 = EnclosureMesh.build(projWidth1);
+  const layout2 = Layout.inspect(projWidth1);
+  const fit2 = Slicer.auditHumanFit(projWidth1, layout2, { assemblyState: 'closed' }, meshes2);
+  assert.equal(fit2.pass, false, 'Undersized actuatorPath width (1 mm) must fail');
+  assert.equal(fit2.checks.fingerReach.status, 'aperture_too_small');
+  assert.ok(fit2.findings.some(f => f.includes('below 4.0 mm finger access minimum')));
+  const all2 = Slicer.auditAll(projWidth1, meshes2, layout2, { assemblyState: 'closed' });
+  assert.equal(all2.pass, false);
+  assert.equal(all2.humanFit.checks.fingerReach.status, 'aperture_too_small');
+
+  // Independently parse float32 STL to verify manufactured mesh actually cut 1x1mm aperture (reduced volume)
+  const stlSolid = EnclosureMesh.parseSTL(EnclosureMesh.stl(EnclosureMesh.build(baseProject).lid.tris));
+  const stl1mm = EnclosureMesh.parseSTL(EnclosureMesh.stl(meshes1.lid.tris));
+  assert.ok(stl1mm.volume < stlSolid.volume, 'Manufactured STL must have volume reduced by the 1x1mm opening');
+  assert.ok(Math.abs((stlSolid.volume - stl1mm.volume) - 2.0) < 0.5, 'Volume delta should equal ~2 mm³ for 1x1x2mm opening');
+});
+
+test('Parametric CAD export aperture parity: declared aperture propagates to OpenSCAD and CadQuery exports', () => {
+  const baseProject = JSON.parse(fs.readFileSync(SENSOR_NODE_PATH, 'utf8'));
+
+  // Closed assembly without aperture
+  const scadWithout = Fab.exportOpenSCAD(baseProject);
+  const cadQueryWithout = Fab.exportCadQuery(baseProject);
+  assert.ok(!scadWithout.includes('button_apertures'), 'Base project without aperture must not have button_apertures in SCAD');
+  assert.ok(!cadQueryWithout.includes('ap_cut_'), 'Base project without aperture must not have ap_cut_ in CadQuery');
+
+  // Closed assembly with declared actuatorPath aperture (dia: 6mm)
+  const projectWithAp = JSON.parse(JSON.stringify(baseProject));
+  const btn = projectWithAp.parts.find(p => p.type === 'button');
+  btn.placement.inside = true;
+  btn.placement.actuatorPath = { diameter: 6 };
+
+  const scadWith = Fab.exportOpenSCAD(projectWithAp);
+  const cadQueryWith = Fab.exportCadQuery(projectWithAp);
+
+  // Both exporters must differ from unperforated forms
+  assert.notEqual(scadWith, scadWithout, 'OpenSCAD export must differ when aperture is modeled');
+  assert.notEqual(cadQueryWith, cadQueryWithout, 'CadQuery export must differ when aperture is modeled');
+
+  // OpenSCAD must contain aperture module, cutout cylinder, and call in enclosure_lid
+  assert.ok(scadWith.includes('module button_apertures()'), 'OpenSCAD must include button_apertures module');
+  assert.ok(scadWith.includes('cylinder(d = 6.00'), 'OpenSCAD must include 6.00mm cylinder cutout');
+  assert.ok(scadWith.includes('button_apertures();'), 'OpenSCAD enclosure_lid must call button_apertures()');
+
+  // CadQuery must contain workplane cutout with radius 3.00mm and cut call on lid_obj
+  assert.ok(cadQueryWith.includes('.circle(3.00)'), 'CadQuery must include radius 3.00 circle extrusion cutout');
+  assert.ok(cadQueryWith.includes('lid_obj = lid_obj.cut('), 'CadQuery build_lid must cut aperture from lid_obj');
+});
+
 test('Determinism & immutability of sensor node audit', () => {
   const raw1 = fs.readFileSync(SENSOR_NODE_PATH, 'utf8');
   const project1 = JSON.parse(raw1);

@@ -723,6 +723,54 @@ ${buildXml}  </build>
   // 4. Parametric OpenSCAD (.scad) Exporter
   // -------------------------------------------------------------
 
+  function extractButtonApertures(project) {
+    const apertures = [];
+    if (!project || typeof project !== 'object') return apertures;
+    const bw = isFiniteNumber(project.boardWidth) ? project.boardWidth : 28;
+    const bl = isFiniteNumber(project.boardLength) ? project.boardLength : 52;
+    const cl = isFiniteNumber(project.clearance) ? project.clearance : 6;
+    const wt = isFiniteNumber(project.wall) ? project.wall : 2;
+    const outerW = bw + 2 * (cl + wt);
+    const outerL = bl + 2 * (cl + wt);
+
+    if (Array.isArray(project.parts)) {
+      for (const part of project.parts) {
+        if (part.type === 'button' && part.placement && part.placement.inside) {
+          const pl = part.placement;
+          const pathInfo = pl.actuatorPath || pl.aperture;
+          if (pathInfo) {
+            const dia = typeof pathInfo.diameter === 'number'
+              ? pathInfo.diameter
+              : (typeof pathInfo.width === 'number' ? pathInfo.width : (typeof pathInfo === 'number' ? pathInfo : 6.0));
+            const bx = outerW / 2 + (pl.x || 0);
+            const by = outerL / 2 + (pl.z !== undefined ? pl.z : (pl.y || 0));
+            apertures.push({ id: part.id || 'button', dia, bx, by });
+          }
+        }
+      }
+    }
+
+    const mech = project.mechanical;
+    if (mech) {
+      if (mech.buttonAperture) {
+        const ba = mech.buttonAperture;
+        const dia = typeof ba.diameter === 'number' ? ba.diameter : (typeof ba.width === 'number' ? ba.width : (typeof ba === 'number' ? ba : 6.0));
+        const bx = ba.x !== undefined ? ba.x : outerW / 2;
+        const by = ba.y !== undefined ? ba.y : outerL / 2;
+        apertures.push({ id: 'mech-button', dia, bx, by });
+      }
+      if (Array.isArray(mech.buttonApertures)) {
+        for (const ba of mech.buttonApertures) {
+          const dia = typeof ba.diameter === 'number' ? ba.diameter : (typeof ba.width === 'number' ? ba.width : (typeof ba === 'number' ? ba : 6.0));
+          const bx = ba.x !== undefined ? ba.x : outerW / 2;
+          const by = ba.y !== undefined ? ba.y : outerL / 2;
+          apertures.push({ id: ba.id || 'mech-button', dia, bx, by });
+        }
+      }
+    }
+    return apertures;
+  }
+
   function exportOpenSCAD(project, options = {}) {
     if (!project || typeof project !== 'object') {
       throw new Error('Invalid project: expected valid project object');
@@ -750,6 +798,51 @@ ${buildXml}  </build>
     const sx = isFiniteNumber(scale.x) ? scale.x : 1;
     const sy = isFiniteNumber(scale.y) ? scale.y : 1;
     const sz = isFiniteNumber(scale.z) ? scale.z : 1;
+
+    const apertures = extractButtonApertures(project);
+    let openSCADAperturesModule = '';
+    let lidCutoutCall = '';
+    if (apertures.length > 0) {
+      const apertureCylinders = apertures.map(ap =>
+        `    translate([${ap.bx.toFixed(2)}, ${ap.by.toFixed(2)}, -1])\n      cylinder(d = ${ap.dia.toFixed(2)}, h = wall_thickness + lip_depth + 2);`
+      ).join('\n');
+      openSCADAperturesModule = `
+module button_apertures() {
+${apertureCylinders}
+}
+`;
+      lidCutoutCall = `\n    // Button actuator apertures (HD-2026-12-24-03 / AGENTS.md)\n    button_apertures();`;
+    }
+
+    const lidInner = apertures.length > 0
+      ? `  difference() {
+    union() {
+      // Top plate
+      cube([outer_width, outer_length, wall_thickness]);
+      
+      // Locating lip
+      translate([a, a, wall_thickness]) {
+        difference() {
+          cube([w_lid, l_lid, lip_depth]);
+          translate([lip_thickness, lip_thickness, -0.1])
+            cube([w_lid - 2 * lip_thickness, l_lid - 2 * lip_thickness, lip_depth + 0.2]);
+        }
+      }
+    }${lidCutoutCall}
+  }`
+      : `  union() {
+    // Top plate
+    cube([outer_width, outer_length, wall_thickness]);
+    
+    // Locating lip
+    translate([a, a, wall_thickness]) {
+      difference() {
+        cube([w_lid, l_lid, lip_depth]);
+        translate([lip_thickness, lip_thickness, -0.1])
+          cube([w_lid - 2 * lip_thickness, l_lid - 2 * lip_thickness, lip_depth + 0.2]);
+      }
+    }
+  }`;
 
     return `// =====================================================================
 // Zephyr Foundry — Parametric Enclosure Specification (OpenSCAD)
@@ -822,7 +915,7 @@ module pcb_dummy() {
     color([0.1, 0.5, 0.2, 0.4])
       cube([board_width, board_length, board_height]);
 }
-
+${openSCADAperturesModule}
 module enclosure_base() {
   difference() {
     // Outer solid block
@@ -853,19 +946,7 @@ module enclosure_lid() {
   w_lid = outer_width - 2 * a;
   l_lid = outer_length - 2 * a;
   
-  union() {
-    // Top plate
-    cube([outer_width, outer_length, wall_thickness]);
-    
-    // Locating lip
-    translate([a, a, wall_thickness]) {
-      difference() {
-        cube([w_lid, l_lid, lip_depth]);
-        translate([lip_thickness, lip_thickness, -0.1])
-          cube([w_lid - 2 * lip_thickness, l_lid - 2 * lip_thickness, lip_depth + 0.2]);
-      }
-    }
-  }
+${lidInner}
 }
 
 // =====================================================================
@@ -907,6 +988,20 @@ scale([caliper_scale_x, caliper_scale_y, caliper_scale_z]) {
     const sx = isFiniteNumber(scale.x) ? scale.x : 1;
     const sy = isFiniteNumber(scale.y) ? scale.y : 1;
     const sz = isFiniteNumber(scale.z) ? scale.z : 1;
+
+    const apertures = extractButtonApertures(project);
+    let cadQueryAperturesCode = '';
+    if (apertures.length > 0) {
+      const cuts = apertures.map(ap =>
+        `    ap_cut_${ap.id.replace(/[^a-zA-Z0-9_]/g, '_')} = (
+        cq.Workplane("XY", origin=(${ap.bx.toFixed(2)}, ${ap.by.toFixed(2)}, -1))
+        .circle(${(ap.dia / 2).toFixed(2)})
+        .extrude(WALL_THICKNESS + LIP_DEPTH + 2)
+    )
+    lid_obj = lid_obj.cut(ap_cut_${ap.id.replace(/[^a-zA-Z0-9_]/g, '_')})`
+      ).join('\n');
+      cadQueryAperturesCode = `\n    # Button actuator apertures (HD-2026-12-24-03 / AGENTS.md)\n${cuts}`;
+    }
 
     return `#!/usr/bin/env python3
 """
@@ -1003,7 +1098,8 @@ def build_lid():
         .faces(">Z")
         .shell(-LIP_THICKNESS)
     )
-    return lid.union(lip)
+    lid_obj = lid.union(lip)${cadQueryAperturesCode}
+    return lid_obj
 
 if __name__ == "__main__":
     scaled_w = OUTER_WIDTH * CALIPER_SCALE[0]
@@ -1027,7 +1123,7 @@ if __name__ == "__main__":
             print(f"Port Cutout: {PORT_WIDTH}x{PORT_HEIGHT} mm at bottom={PORT_BOTTOM} mm")
         else:
             print("Port Cutout: Disabled")
-        print(f"Caliper Shrinkage Scaling: {CALIPER_SCALE}")
+${apertures.length > 0 ? `        print("Button Apertures: ${apertures.map(a => `${a.dia}mm at (${a.bx.toFixed(1)}, ${a.by.toFixed(1)})`).join(', ')}")\n` : ''}        print(f"Caliper Shrinkage Scaling: {CALIPER_SCALE}")
 `;
   }
 
