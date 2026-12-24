@@ -196,7 +196,7 @@
         "MV3 suspension, reload and bounded chunk recovery",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "in_progress"
+      "status": "completed"
     },
     {
       "id": "foundry-4",
@@ -213,7 +213,7 @@
         "Rotated OBB and lid/connector collision fixtures",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "id": "dimension-4",

@@ -172,14 +172,31 @@
         "has_unresolved_findings": false
       },
       "completedAt": "2026-12-24T01:23:45Z"
+    },
+    {
+      "round": 13,
+      "taskId": "motionscope-3",
+      "prNumber": 13,
+      "headSha": "28d4d106cd5a34949f4bc7c0da36322d9d44ad55",
+      "mergeCommit": "fb48c92069b0c7a759c5828efa1131079f4be2d7",
+      "product": "motionscope",
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "reviewState": {
+        "commit_sha": "28d4d106cd5a34949f4bc7c0da36322d9d44ad55",
+        "status": "completed",
+        "has_any_findings": false,
+        "has_unresolved_findings": false
+      },
+      "completedAt": "2026-12-24T01:57:24Z"
     }
   ],
   "activePRs": [
     {
-      "round": 13,
-      "taskId": "motionscope-3",
-      "product": "motionscope",
-      "branch": "zephyr/round-013-motionscope-storage"
+      "round": 14,
+      "taskId": "foundry-4",
+      "product": "foundry",
+      "branch": "zephyr/round-014-foundry-placement"
     }
   ],
   "pendingExternalAudits": [],
@@ -262,7 +279,7 @@
     "foundry": 3,
     "dimension": 3,
     "reality": 3,
-    "motionscope": 2
+    "motionscope": 3
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009)."
 }

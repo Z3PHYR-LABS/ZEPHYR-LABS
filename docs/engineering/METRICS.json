@@ -1,1 +1,34 @@
-{"schemaVersion":1,"rounds":[],"window":12}
+{
+  "schemaVersion": 1,
+  "window": 12,
+  "summary": {
+    "totalRoundsCompleted": 13,
+    "featureRoundsCompleted": 12,
+    "remediationRounds": 1,
+    "roundsPerProduct": {
+      "foundry": 3,
+      "dimension": 3,
+      "reality": 3,
+      "motionscope": 3
+    },
+    "rotationParity": "EQUAL_3_PER_PRODUCT",
+    "verificationRate": "100%",
+    "unresolvedP0P1Defects": 0,
+    "epistemicGatedMerges": 13
+  },
+  "rounds": [
+    { "round": 1, "taskId": "foundry-1", "product": "foundry", "verdict": "VERIFIED" },
+    { "round": 2, "taskId": "dimension-1", "product": "dimension", "verdict": "VERIFIED" },
+    { "round": 3, "taskId": "reality-1", "product": "reality", "verdict": "VERIFIED" },
+    { "round": 4, "taskId": "motionscope-1", "product": "motionscope", "verdict": "VERIFIED" },
+    { "round": 5, "taskId": "foundry-2", "product": "foundry", "verdict": "VERIFIED" },
+    { "round": 6, "taskId": "dimension-2", "product": "dimension", "verdict": "VERIFIED" },
+    { "round": 7, "taskId": "reality-2", "product": "reality", "verdict": "VERIFIED" },
+    { "round": 8, "taskId": "motionscope-2", "product": "motionscope", "verdict": "VERIFIED" },
+    { "round": 9, "taskId": "remediation-audit-and-gate", "product": "all", "verdict": "VERIFIED" },
+    { "round": 10, "taskId": "foundry-3", "product": "foundry", "verdict": "VERIFIED" },
+    { "round": 11, "taskId": "dimension-3", "product": "dimension", "verdict": "VERIFIED" },
+    { "round": 12, "taskId": "reality-3", "product": "reality", "verdict": "VERIFIED" },
+    { "round": 13, "taskId": "motionscope-3", "product": "motionscope", "verdict": "VERIFIED" }
+  ]
+}
