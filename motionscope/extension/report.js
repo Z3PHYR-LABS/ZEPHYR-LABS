@@ -312,12 +312,16 @@ function drawComparisonTrace() {
   const plotW = Math.max(1, w - px - 12);
   const plotH = Math.max(1, h - py - 24);
   const limit = Number($('threshold').value);
+  const maxDur = Math.max(baseline.durationMs || 1, report.durationMs || 1);
 
   ctx.font = '10px ui-monospace,monospace';
 
   if (compareMode === 'delta') {
     // Delta visualization: centerline at 0 ms, bars up for regression, down for improvement
-    const maxDelta = Math.max(40, ...comparison.alignedSeries.map(s => Math.abs(s.deltaDt)));
+    const series = (compareAlign === 'time' && comparison.alignedSeriesTime)
+      ? comparison.alignedSeriesTime
+      : comparison.alignedSeries;
+    const maxDelta = Math.max(40, ...series.map(s => Math.abs(s.deltaDt)));
     const zeroY = py + plotH / 2;
     const yDelta = d => py + (1 - (d + maxDelta) / (2 * maxDelta)) * plotH;
 
@@ -345,9 +349,9 @@ function drawComparisonTrace() {
     ctx.lineTo(w - 12, zeroY);
     ctx.stroke();
 
-    const barW = Math.max(1, plotW / Math.max(1, comparison.alignedSeries.length));
-    for (let i = 0; i < comparison.alignedSeries.length; i++) {
-      const s = comparison.alignedSeries[i];
+    const barW = Math.max(1, plotW / Math.max(1, series.length));
+    for (let i = 0; i < series.length; i++) {
+      const s = series[i];
       const bx = px + s.progress * plotW;
       const by = yDelta(s.deltaDt);
       ctx.fillStyle = s.deltaDt > 3 ? '#f87171' : s.deltaDt < -3 ? '#34d399' : '#a0a6ba';
@@ -368,7 +372,8 @@ function drawComparisonTrace() {
 
     for (let i = 0; i <= 4; i++) {
       ctx.fillStyle = '#a0a6ba';
-      ctx.fillText(`${(i * 25)}%`, Math.min(w - 30, px + (i / 4) * plotW), h - 5);
+      const label = compareAlign === 'time' ? `${Math.round((i / 4) * maxDur)}ms` : `${(i * 25)}%`;
+      ctx.fillText(label, Math.min(w - 30, px + (i / 4) * plotW), h - 5);
     }
   } else if (compareMode === 'split') {
     // Split track visualization: Baseline on top half, Current on bottom half
@@ -380,9 +385,14 @@ function drawComparisonTrace() {
     ctx.fillText('A: Baseline', px + 4, py + 12);
     const yA = v => py + (1 - clamp(v / maxVal, 0, 1)) * trackH;
     for (const f of baseline.frames) {
-      const prog = clamp(f.time / Math.max(1, baseline.durationMs), 0, 1);
+      const prog = compareAlign === 'time'
+        ? clamp(f.time / maxDur, 0, 1)
+        : clamp(f.time / Math.max(1, baseline.durationMs), 0, 1);
+      const frameW = compareAlign === 'time'
+        ? Math.max(1, (f.dt / maxDur) * plotW)
+        : Math.max(1, plotW / baseline.frames.length);
       ctx.fillStyle = f.dt > limit ? '#ffad85' : '#60a5fa';
-      ctx.fillRect(px + prog * plotW, yA(f.dt), Math.max(1, plotW / baseline.frames.length), Math.max(1, py + trackH - yA(f.dt)));
+      ctx.fillRect(px + prog * plotW, yA(f.dt), frameW, Math.max(1, py + trackH - yA(f.dt)));
     }
 
     // Track divider
@@ -399,9 +409,14 @@ function drawComparisonTrace() {
     const startB = midY + 10;
     const yB = v => startB + (1 - clamp(v / maxVal, 0, 1)) * trackH;
     for (const f of report.frames) {
-      const prog = clamp(f.time / Math.max(1, report.durationMs), 0, 1);
+      const prog = compareAlign === 'time'
+        ? clamp(f.time / maxDur, 0, 1)
+        : clamp(f.time / Math.max(1, report.durationMs), 0, 1);
+      const frameW = compareAlign === 'time'
+        ? Math.max(1, (f.dt / maxDur) * plotW)
+        : Math.max(1, plotW / report.frames.length);
       ctx.fillStyle = f.dt > limit ? '#ffad85' : '#b7a3ff';
-      ctx.fillRect(px + prog * plotW, yB(f.dt), Math.max(1, plotW / report.frames.length), Math.max(1, startB + trackH - yB(f.dt)));
+      ctx.fillRect(px + prog * plotW, yB(f.dt), frameW, Math.max(1, startB + trackH - yB(f.dt)));
     }
 
     // Synchronized scrub cursor spanning both tracks
@@ -414,7 +429,8 @@ function drawComparisonTrace() {
 
     for (let i = 0; i <= 4; i++) {
       ctx.fillStyle = '#a0a6ba';
-      ctx.fillText(`${(i * 25)}%`, Math.min(w - 30, px + (i / 4) * plotW), h - 5);
+      const label = compareAlign === 'time' ? `${Math.round((i / 4) * maxDur)}ms` : `${(i * 25)}%`;
+      ctx.fillText(label, Math.min(w - 30, px + (i / 4) * plotW), h - 5);
     }
   } else {
     // Overlay mode: shared axis with distinct high-contrast colors
@@ -445,15 +461,25 @@ function drawComparisonTrace() {
     // 1. Draw baseline frames (translucent cool cyan)
     ctx.fillStyle = 'rgba(96, 165, 250, 0.45)';
     for (const f of baseline.frames) {
-      const prog = clamp(f.time / Math.max(1, baseline.durationMs), 0, 1);
-      ctx.fillRect(px + prog * plotW, y(f.dt), Math.max(1, plotW / baseline.frames.length), Math.max(1, py + plotH - y(f.dt)));
+      const prog = compareAlign === 'time'
+        ? clamp(f.time / maxDur, 0, 1)
+        : clamp(f.time / Math.max(1, baseline.durationMs), 0, 1);
+      const frameW = compareAlign === 'time'
+        ? Math.max(1, (f.dt / maxDur) * plotW)
+        : Math.max(1, plotW / baseline.frames.length);
+      ctx.fillRect(px + prog * plotW, y(f.dt), frameW, Math.max(1, py + plotH - y(f.dt)));
     }
 
     // 2. Draw current frames (purple/orange bars)
     for (const f of report.frames) {
-      const prog = clamp(f.time / Math.max(1, report.durationMs), 0, 1);
+      const prog = compareAlign === 'time'
+        ? clamp(f.time / maxDur, 0, 1)
+        : clamp(f.time / Math.max(1, report.durationMs), 0, 1);
+      const frameW = compareAlign === 'time'
+        ? Math.max(1, (f.dt / maxDur) * plotW)
+        : Math.max(1, plotW / report.frames.length);
       ctx.fillStyle = f.dt > limit ? '#ffad85' : '#b7a3ff';
-      ctx.fillRect(px + prog * plotW, y(f.dt), Math.max(1, plotW / report.frames.length), Math.max(1, py + plotH - y(f.dt)));
+      ctx.fillRect(px + prog * plotW, y(f.dt), frameW, Math.max(1, py + plotH - y(f.dt)));
     }
 
     // Synchronized cursor
@@ -466,15 +492,24 @@ function drawComparisonTrace() {
 
     for (let i = 0; i <= 4; i++) {
       ctx.fillStyle = '#a0a6ba';
-      ctx.fillText(`${(i * 25)}%`, Math.min(w - 30, px + (i / 4) * plotW), h - 5);
+      const label = compareAlign === 'time' ? `${Math.round((i / 4) * maxDur)}ms` : `${(i * 25)}%`;
+      ctx.fillText(label, Math.min(w - 30, px + (i / 4) * plotW), h - 5);
     }
   }
 
-  // Update readouts
-  const pair = comparison.getFramePair(compareCursorProgress, compareAlign);
+  // Update readouts with proper domain mapping
+  const cursorArg = compareAlign === 'time' ? compareCursorProgress * maxDur : compareCursorProgress;
+  const pair = comparison.resolveCursor
+    ? comparison.resolveCursor(compareCursorProgress, compareAlign)
+    : comparison.getFramePair(cursorArg, compareAlign);
+
   if (pair.baselineFrame && pair.currentFrame) {
-    $('compareTraceInfo').textContent = `Progress ${(pair.progress * 100).toFixed(1)}% · Baseline A: ${format(pair.baselineFrame.dt)} ms (Frame ${pair.baselineIndex + 1}) · Current B: ${format(pair.currentFrame.dt)} ms (Frame ${pair.currentIndex + 1}) · Delta: ${pair.deltaDt > 0 ? '+' : ''}${format(pair.deltaDt)} ms [${pair.status.toUpperCase()}]`;
+    const alignLabel = compareAlign === 'time'
+      ? `Time ${format(cursorArg)} ms (${(pair.progress * 100).toFixed(1)}%)`
+      : `Progress ${(pair.progress * 100).toFixed(1)}%`;
+    $('compareTraceInfo').textContent = `${alignLabel} · Baseline A: ${format(pair.baselineFrame.dt)} ms (Frame ${pair.baselineIndex + 1}) · Current B: ${format(pair.currentFrame.dt)} ms (Frame ${pair.currentIndex + 1}) · Delta: ${pair.deltaDt > 0 ? '+' : ''}${format(pair.deltaDt)} ms [${pair.status.toUpperCase()}]`;
   }
+  syncCompareCursorAria();
 }
 
 function renderComparison() {
@@ -614,6 +649,24 @@ for (const btn of document.querySelectorAll('.tabs [data-mode]')) {
   };
 }
 
+function syncCompareCursorAria() {
+  const slider = $('compareCursor');
+  if (!slider) return;
+  const maxDur = (baseline && report) ? Math.max(baseline.durationMs || 1, report.durationMs || 1) : 1000;
+  if (compareAlign === 'time') {
+    const elapsed = Math.round(compareCursorProgress * maxDur);
+    slider.setAttribute('aria-valuemin', '0');
+    slider.setAttribute('aria-valuemax', String(Math.round(maxDur)));
+    slider.setAttribute('aria-valuenow', String(elapsed));
+    slider.setAttribute('aria-valuetext', `${elapsed} ms elapsed (${(compareCursorProgress * 100).toFixed(1)}%)`);
+  } else {
+    slider.setAttribute('aria-valuemin', '0');
+    slider.setAttribute('aria-valuemax', '100');
+    slider.setAttribute('aria-valuenow', String(Math.round(compareCursorProgress * 100)));
+    slider.setAttribute('aria-valuetext', `${(compareCursorProgress * 100).toFixed(1)}% progress`);
+  }
+}
+
 // Compare Alignment Selector
 $('compareAlign').onchange = e => {
   compareAlign = e.target.value;
@@ -623,8 +676,6 @@ $('compareAlign').onchange = e => {
 // Compare Timeline Cursor scrub with full keyboard accessibility
 $('compareCursor').oninput = e => {
   compareCursorProgress = Number(e.target.value) / 1000;
-  $('compareCursor').setAttribute('aria-valuenow', e.target.value);
-  $('compareCursor').setAttribute('aria-valuetext', `${(compareCursorProgress * 100).toFixed(1)}%`);
   drawComparisonTrace();
 };
 
@@ -649,8 +700,6 @@ $('compareCursor').onkeydown = e => {
     const val = clamp(Number($('compareCursor').value) + step, 0, 1000);
     $('compareCursor').value = val;
     compareCursorProgress = val / 1000;
-    $('compareCursor').setAttribute('aria-valuenow', String(val));
-    $('compareCursor').setAttribute('aria-valuetext', `${(compareCursorProgress * 100).toFixed(1)}%`);
     drawComparisonTrace();
   }
 };
@@ -660,10 +709,7 @@ $('compareTrace').onclick = e => {
   const r = e.target.getBoundingClientRect();
   const prog = clamp((e.clientX - r.left - 42) / Math.max(1, r.width - 54), 0, 1);
   compareCursorProgress = prog;
-  const val = Math.round(prog * 1000);
-  $('compareCursor').value = val;
-  $('compareCursor').setAttribute('aria-valuenow', String(val));
-  $('compareCursor').setAttribute('aria-valuetext', `${(prog * 100).toFixed(1)}%`);
+  $('compareCursor').value = Math.round(prog * 1000);
   drawComparisonTrace();
 };
 

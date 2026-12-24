@@ -166,3 +166,55 @@ test('calculateOverheadMetrics and benchmarkRecorderOverhead bound instrumentati
   assert(bench.avgCostMs < 0.2);
   assert.equal(bench.pass, true);
 });
+
+test('controller-level frame selection at 50% for equal- and unequal-duration captures across time and progress alignments (ESM)', () => {
+  // Equal duration: both 1000ms at 60Hz (60 frames at ~16.666ms intervals)
+  const repEqualA = createMockReport({
+    frames: Array.from({ length: 60 }, (_, i) => ({ time: (i + 1) * 16.666, dt: 16.67 })),
+    durationMs: 1000
+  });
+  const repEqualB = createMockReport({
+    frames: Array.from({ length: 60 }, (_, i) => ({ time: (i + 1) * 16.666, dt: 16.67 })),
+    durationMs: 1000
+  });
+
+  const compEqual = compareReports(repEqualA, repEqualB);
+  // At 50% normalized scrub in progress mode:
+  const pairProgEqual = compEqual.resolveCursor(0.5, 'progress');
+  assert.equal(pairProgEqual.baselineIndex, 29, '50% progress in equal duration must select frame 30 (index 29) for baseline');
+  assert.equal(pairProgEqual.currentIndex, 29, '50% progress in equal duration must select frame 30 (index 29) for current');
+
+  // At 50% normalized scrub in time mode: mapped to 0.5 * 1000ms = 500ms
+  const pairTimeEqual = compEqual.resolveCursor(0.5, 'time');
+  assert.equal(pairTimeEqual.baselineIndex, 29, '50% time in equal duration must select frame 30 (index 29 at 500ms) for baseline');
+  assert.equal(pairTimeEqual.currentIndex, 29, '50% time in equal duration must select frame 30 (index 29 at 500ms) for current');
+
+  // Unequal duration: Baseline is 500ms (30 frames), Current is 1000ms (60 frames)
+  const repUnequalA = createMockReport({
+    frames: Array.from({ length: 30 }, (_, i) => ({ time: (i + 1) * 16.666, dt: 16.67 })),
+    durationMs: 500
+  });
+  const repUnequalB = createMockReport({
+    frames: Array.from({ length: 60 }, (_, i) => ({ time: (i + 1) * 16.666, dt: 16.67 })),
+    durationMs: 1000
+  });
+
+  const compUnequal = compareReports(repUnequalA, repUnequalB);
+  assert.equal(compUnequal.maxDurationMs, 1000, 'Shared domain max duration must be 1000ms');
+
+  // Progress mode at 50%: baseline at 250ms (index 14, frame 15), current at 500ms (index 29, frame 30)
+  const pairProgUnequal = compUnequal.resolveCursor(0.5, 'progress');
+  assert.equal(pairProgUnequal.baselineIndex, 14, '50% progress in unequal duration must select frame 15 (index 14 at 250ms) for baseline');
+  assert.equal(pairProgUnequal.currentIndex, 29, '50% progress in unequal duration must select frame 30 (index 29 at 500ms) for current');
+
+  // Time mode at 50%: mapped to 500ms. Baseline at 500ms selects final frame (index 29, frame 30), Current at 500ms selects frame 30 (index 29)!
+  const pairTimeUnequal = compUnequal.resolveCursor(0.5, 'time');
+  assert.equal(pairTimeUnequal.baselineIndex, 29, '50% time in unequal duration must select frame 30 (index 29 at 500ms) for baseline');
+  assert.equal(pairTimeUnequal.currentIndex, 29, '50% time in unequal duration must select frame 30 (index 29 at 500ms) for current');
+
+  // Also verify time-aligned series presence
+  assert(Array.isArray(compUnequal.alignedSeriesTime), 'Must generate alignedSeriesTime array');
+  assert.equal(compUnequal.alignedSeriesTime.length, compUnequal.alignedSeries.length);
+  assert(compUnequal.alignedSeriesTime[Math.floor(compUnequal.alignedSeriesTime.length / 2)].time != null, 'Time-aligned series entries must contain elapsed time');
+});
+

@@ -157,6 +157,8 @@ export function compareReports(baselineReport, currentReport, options = {}) {
 
   // Precomputed aligned progression series for rendering charts
   const sampleSteps = Math.min(300, Math.max(framesA.length, framesB.length, 10));
+  const maxDur = Math.max(durA, durB);
+
   const alignedSeries = [];
   for (let i = 0; i <= sampleSteps; i++) {
     const prog = i / sampleSteps;
@@ -174,6 +176,35 @@ export function compareReports(baselineReport, currentReport, options = {}) {
     }
   }
 
+  const alignedSeriesTime = [];
+  for (let i = 0; i <= sampleSteps; i++) {
+    const prog = i / sampleSteps;
+    const t = prog * maxDur;
+    const pair = getFramePair(t, 'time');
+    if (pair.baselineFrame && pair.currentFrame) {
+      alignedSeriesTime.push({
+        progress: prog,
+        time: t,
+        tBaseline: pair.baselineFrame.time,
+        tCurrent: pair.currentFrame.time,
+        dtBaseline: pair.baselineFrame.dt,
+        dtCurrent: pair.currentFrame.dt,
+        deltaDt: pair.deltaDt,
+        status: pair.status
+      });
+    }
+  }
+
+  function getAlignedSeries(alignMode = 'progress') {
+    return alignMode === 'time' ? alignedSeriesTime : alignedSeries;
+  }
+
+  function resolveCursor(normalizedProgress, alignMode = 'progress') {
+    const norm = clamp(normalizedProgress, 0, 1);
+    const cursor = alignMode === 'time' ? norm * maxDur : norm;
+    return getFramePair(cursor, alignMode);
+  }
+
   return {
     baselineSummary: summaryA,
     currentSummary: summaryB,
@@ -181,8 +212,14 @@ export function compareReports(baselineReport, currentReport, options = {}) {
     badges,
     cadenceMismatch,
     cadenceWarning,
+    maxDurationMs: maxDur,
+    durA,
+    durB,
     alignedSeries,
-    getFramePair
+    alignedSeriesTime,
+    getAlignedSeries,
+    getFramePair,
+    resolveCursor
   };
 }
 
