@@ -266,7 +266,7 @@
     if (parts.length === 1) return num;
 
     const den = parseFactors(parts[1]);
-    if (Math.abs(den.scale) < 1e-15) {
+    if (den.scale === 0) {
       throw new Error(`Unit scale zero in denominator: "${str}"`);
     }
 
@@ -759,7 +759,7 @@
 
           // Division subtracts dimension vectors
           if (op === '/') {
-            if (right.isConstant && Math.abs(right.constValue) < 1e-15) {
+            if (right.isConstant && right.constValue === 0) {
               throw new Error('Compile-time division by zero detected in expression');
             }
             return {
@@ -771,6 +771,9 @@
 
           // Modulo requires identical dimensions (and preserves them)
           if (op === '%') {
+            if (right.isConstant && right.constValue === 0) {
+              throw new Error('Compile-time modulo by zero detected in expression');
+            }
             if (!dimsEqual(left.dimensions, right.dimensions)) {
               throw new Error(`Dimensional mismatch in modulo "%": operands must have identical dimensions`);
             }
@@ -1006,12 +1009,16 @@
           if (op === '-') return left - right;
           if (op === '*') return left * right;
           if (op === '/') {
-            if (Math.abs(right) < 1e-15) throw new Error('Division by zero in physical expression evaluation.');
-            return left / right;
+            if (right === 0) throw new Error('Division by zero in physical expression evaluation.');
+            const res = left / right;
+            if (!Number.isFinite(res)) throw new Error('Division produced non-finite or overflowing result.');
+            return res;
           }
           if (op === '%') {
-            if (Math.abs(right) < 1e-15) throw new Error('Modulo by zero in physical expression evaluation.');
-            return left % right;
+            if (right === 0) throw new Error('Modulo by zero in physical expression evaluation.');
+            const res = left % right;
+            if (!Number.isFinite(res)) throw new Error('Modulo produced non-finite result.');
+            return res;
           }
           if (op === '^' || op === '**') {
             const res = Math.pow(left, right);
@@ -1133,15 +1140,19 @@
           if (op === '/') {
             return (ctx) => {
               const d = right(ctx);
-              if (Math.abs(d) < 1e-15) throw new Error('Division by zero in compiled expression.');
-              return left(ctx) / d;
+              if (d === 0) throw new Error('Division by zero in compiled expression.');
+              const res = left(ctx) / d;
+              if (!Number.isFinite(res)) throw new Error('Division produced non-finite or overflowing result.');
+              return res;
             };
           }
           if (op === '%') {
             return (ctx) => {
               const d = right(ctx);
-              if (Math.abs(d) < 1e-15) throw new Error('Modulo by zero in compiled expression.');
-              return left(ctx) % d;
+              if (d === 0) throw new Error('Modulo by zero in compiled expression.');
+              const res = left(ctx) % d;
+              if (!Number.isFinite(res)) throw new Error('Modulo produced non-finite result.');
+              return res;
             };
           }
           if (op === '^' || op === '**') {

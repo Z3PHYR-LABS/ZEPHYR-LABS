@@ -355,7 +355,7 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
 
 // Check 9: Runtime Evaluator & Numerical Guardrails
 {
-  const { parse, evaluate } = RealityExpressions;
+  const { parse, evaluate, compile } = RealityExpressions;
 
   // Basic arithmetic
   const val1 = evaluate(parse('2 + 3 * 4'));
@@ -377,6 +377,22 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
   // Numerical guards: Division by zero throws
   assert.throws(() => evaluate(parse('10 / 0')), /Division by zero/i);
   assert.throws(() => evaluate(parse('5 / (x - 2)'), { x: 2 }), /Division by zero/i);
+
+  // Falsification (Codex finding 5044349448): Small SI denominators (e.g. 1[ns]^2 = 1e-18) must succeed
+  const smallEval = evaluate(parse('1 / (1[ns]^2)'));
+  assert(Math.abs(smallEval - 1e18) < 1e10, `Expected 1e18, got ${smallEval}`);
+  const smallEvalVar = evaluate(parse('1 / dt'), { dt: 1e-18 });
+  assert(Math.abs(smallEvalVar - 1e18) < 1e10, `Expected 1e18, got ${smallEvalVar}`);
+
+  const compiledSmallConst = compile(parse('1 / (1[ns]^2)'))();
+  assert(Math.abs(compiledSmallConst - 1e18) < 1e10, `Expected 1e18 in compiled, got ${compiledSmallConst}`);
+  const compiledSmallVar = compile(parse('1 / dt'), { dt: 's' });
+  const smallVarRes = compiledSmallVar({ dt: 1e-18 });
+  assert(Math.abs(smallVarRes - 1e18) < 1e10, `Expected 1e18 in compiled var, got ${smallVarRes}`);
+
+  // Division by actual zero in compile throws
+  assert.throws(() => compile(parse('10 / 0'))(), /division by zero/i);
+  assert.throws(() => compiledSmallVar({ dt: 0 }), /Division by zero/i);
 
   // Modulo by zero throws
   assert.throws(() => evaluate(parse('10 % 0')), /Modulo by zero/i);

@@ -24,7 +24,7 @@ const mutations = [
   },
   {
     name: 'Disable division by zero check in runtime evaluate',
-    find: 'if (Math.abs(right) < 1e-15) throw new Error(\'Division by zero in physical expression evaluation.\');',
+    find: 'if (right === 0) throw new Error(\'Division by zero in physical expression evaluation.\');',
     replace: 'if (false) throw new Error(\'Division by zero in physical expression evaluation.\');'
   },
   {
@@ -61,6 +61,11 @@ const mutations = [
     name: 'Disable finite check for compiled variables',
     find: 'if (typeof v === \'number\' && Number.isFinite(v)) return v;',
     replace: 'if (typeof v === \'number\') return v;'
+  },
+  {
+    name: 'Corrupt division by small denominator with absolute epsilon cutoff',
+    find: 'if (right === 0) throw new Error(\'Division by zero in physical expression evaluation.\');',
+    replace: 'if (Math.abs(right) < 1e-15) throw new Error(\'Division by zero in physical expression evaluation.\');'
   }
 ];
 
