@@ -458,17 +458,19 @@ test('KiCad PCB: Computes absolute pad coordinates and rejects copper overlaps a
     const fx = parseFloat(atMatch[1]);
     const fy = parseFloat(atMatch[2]);
 
-    const padRegex = /\(pad\s+"([^"]*)"\s+(thru_hole|np_thru_hole)\s+(rect|circle)\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)[\s\S]*?(?:\(net\s+(\d+)\s+"([^"]*)")?/g;
-    let padM;
-    while ((padM = padRegex.exec(block)) !== null) {
+    const padLines = block.split('\n').filter(l => l.includes('(pad '));
+    for (const line of padLines) {
+      const padM = line.match(/\(pad\s+"([^"]*)"\s+(thru_hole|np_thru_hole)\s+(rect|circle)\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)/);
+      if (!padM) continue;
       const padNum = padM[1];
       const type = padM[2];
       const px = parseFloat(padM[4]);
       const py = parseFloat(padM[5]);
       const sx = parseFloat(padM[6]);
       const sy = parseFloat(padM[7]);
-      const netId = padM[8] ? parseInt(padM[8], 10) : 0;
-      const netName = padM[9] || '';
+      const netM = line.match(/\(net\s+(\d+)\s+"([^"]*)"\)/);
+      const netId = netM ? parseInt(netM[1], 10) : 0;
+      const netName = netM ? netM[2] : '';
       pads.push({
         fp: fpName,
         pad: padNum,
@@ -645,5 +647,72 @@ test('STL & 3MF Caliper Scaling Parity: Compensated STL and 3MF dimensions match
       `Lid dimension ${k} parity failure: STL=${lidStlSize[k].toFixed(2)}, 3MF=${lid3MFSize[k].toFixed(2)}`
     );
   }
+});
+
+test('KiCad PCB: Tactile switch exports all 4 through-holes with duplicated net assignments on 6.5x4.5mm rectangle', () => {
+  const project = FoundryCore.defaults();
+  const kicad = FoundryFabrication.exportKiCad(project);
+  assert(typeof kicad === 'string');
+
+  // Find SW1 footprint
+  const swBlock = kicad.split(/\(footprint\s+/).find(b => b.includes('SW1') || b.includes('SW_PUSH_6mm'));
+  assert(swBlock, 'SW1 tactile switch footprint must be exported');
+
+  // Parse all pads in SW1
+  const padLines = swBlock.split('\n').filter(l => l.includes('(pad '));
+  assert.equal(padLines.length, 4, 'Tactile switch must have exactly 4 through-hole pads for 4-legged package');
+
+  const swPads = [];
+  for (const line of padLines) {
+    const m = line.match(/\(pad\s+"([^"]*)"\s+thru_hole\s+circle\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)\s+\(drill\s+([-\d.]+)\)/);
+    assert(m, `Pad line must match thru_hole circle: ${line}`);
+    const netM = line.match(/\(net\s+(\d+)\s+"([^"]*)"\)/);
+    assert(netM, `Pad must have net assignment: ${line}`);
+    swPads.push({
+      pad: m[1],
+      x: parseFloat(m[2]),
+      y: parseFloat(m[3]),
+      sizeX: parseFloat(m[4]),
+      sizeY: parseFloat(m[5]),
+      drill: parseFloat(m[6]),
+      netId: parseInt(netM[1], 10),
+      netName: netM[2]
+    });
+  }
+
+  // Check 4 hole coordinates forming a 6.5 x 4.5 mm rectangle
+  const xs = swPads.map(p => p.x).sort((a, b) => a - b);
+  const ys = swPads.map(p => p.y).sort((a, b) => a - b);
+  assert.equal(xs[0], -3.25, 'Left column must be at X=-3.25');
+  assert.equal(xs[1], -3.25, 'Left column must be at X=-3.25');
+  assert.equal(xs[2], 3.25, 'Right column must be at X=3.25');
+  assert.equal(xs[3], 3.25, 'Right column must be at X=3.25');
+  assert.equal(ys[0], -2.25, 'Top row must be at Y=-2.25');
+  assert.equal(ys[1], -2.25, 'Top row must be at Y=-2.25');
+  assert.equal(ys[2], 2.25, 'Bottom row must be at Y=2.25');
+  assert.equal(ys[3], 2.25, 'Bottom row must be at Y=2.25');
+
+  // Verify dimensions: 6.5mm horizontal pitch, 4.5mm vertical pitch
+  const xSpan = Math.max(...xs) - Math.min(...xs);
+  const ySpan = Math.max(...ys) - Math.min(...ys);
+  assert.equal(xSpan, 6.5, 'Horizontal pin span must equal 6.5mm');
+  assert.equal(ySpan, 4.5, 'Vertical pin span must equal 4.5mm');
+
+  // Verify drill sizes
+  for (const p of swPads) {
+    assert(p.drill >= 1.0, 'Drill diameter must accommodate tactile switch leads (>= 1.0mm)');
+  }
+
+  // Verify duplicated net assignments: two pads on terminal 1 (MCU GPIO), two pads on terminal 2 (GND)
+  const term1Pads = swPads.filter(p => p.pad === '1');
+  const term2Pads = swPads.filter(p => p.pad === '2');
+  assert.equal(term1Pads.length, 2, 'Must have 2 pads assigned to terminal 1');
+  assert.equal(term2Pads.length, 2, 'Must have 2 pads assigned to terminal 2');
+  assert(term1Pads[0].netName.includes('BUTTON') && term1Pads[1].netName.includes('BUTTON'), 'Both terminal 1 pads must connect to MCU GPIO net');
+  assert.equal(term1Pads[0].netId, term1Pads[1].netId, 'Both terminal 1 pads must share the same net ID');
+  assert.equal(term2Pads[0].netName, 'GND', 'Terminal 2 pad 1 must connect to GND');
+  assert.equal(term2Pads[1].netName, 'GND', 'Terminal 2 pad 2 must connect to GND');
+  assert.equal(term2Pads[0].netId, 1, 'Terminal 2 pad 1 must have netId 1 (GND)');
+  assert.equal(term2Pads[1].netId, 1, 'Terminal 2 pad 2 must have netId 1 (GND)');
 });
 

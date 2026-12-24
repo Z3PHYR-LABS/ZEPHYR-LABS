@@ -1272,8 +1272,14 @@ ${mcuPads.join('\n')}
     (descr "6x6mm Tactile Pushbutton ${p.id}")
     (fp_text reference "SW${refIdx}" (at 0 -4) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "${p.id}" (at 0 4) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
-    (pad "1" thru_hole circle (at -3.25 -2.25) (size 1.5 1.5) (drill 0.8) (layers "*.Cu" "*.Mask") (net ${item.mcuNetId} "${item.mcuNetName}"))
-    (pad "2" thru_hole circle (at 3.25 2.25) (size 1.5 1.5) (drill 0.8) (layers "*.Cu" "*.Mask") (net 1 "GND"))
+    (fp_line (start -3 -3) (end 3 -3) (layer "F.SilkS") (width 0.15))
+    (fp_line (start 3 -3) (end 3 3) (layer "F.SilkS") (width 0.15))
+    (fp_line (start 3 3) (end -3 3) (layer "F.SilkS") (width 0.15))
+    (fp_line (start -3 3) (end -3 -3) (layer "F.SilkS") (width 0.15))
+    (pad "1" thru_hole circle (at -3.25 -2.25) (size 2 2) (drill 1.1) (layers "*.Cu" "*.Mask") (net ${item.mcuNetId} "${item.mcuNetName}"))
+    (pad "1" thru_hole circle (at 3.25 -2.25) (size 2 2) (drill 1.1) (layers "*.Cu" "*.Mask") (net ${item.mcuNetId} "${item.mcuNetName}"))
+    (pad "2" thru_hole circle (at -3.25 2.25) (size 2 2) (drill 1.1) (layers "*.Cu" "*.Mask") (net 1 "GND"))
+    (pad "2" thru_hole circle (at 3.25 2.25) (size 2 2) (drill 1.1) (layers "*.Cu" "*.Mask") (net 1 "GND"))
   )`);
     }
 
