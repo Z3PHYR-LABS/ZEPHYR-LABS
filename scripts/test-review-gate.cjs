@@ -1197,9 +1197,9 @@ check('HD-2026-12-24-03 accounting: live repo passes strict validation with zero
   assert(['PASSED', 'SKIPPED_SHALLOW_CHECKOUT'].includes(res.gitHistoryVerification));
 });
 
-check('HD-2026-12-24-03 accounting: historical SHA corruption and short 7-char SHAs fail closed', () => {
+check('HD-2026-12-24-03 accounting: historical SHA corruption (headSha, mergeCommit, remediationHeadSha) and short SHAs fail closed', () => {
   const { ledger, dag, metrics } = loadAccountingFixtures();
-  // Reproduce Round 16 corrupted 40-char SHA not present in git history
+  // Reproduce Round 16 corrupted 40-char mergeCommit not present in git history
   const corrupted = JSON.parse(JSON.stringify(ledger));
   const r16 = corrupted.rounds.find(r => r.round === 16);
   r16.mergeCommit = '04fa79c65825287e500ea1e8470a1cb6f5a34ec8';
@@ -1210,11 +1210,46 @@ check('HD-2026-12-24-03 accounting: historical SHA corruption and short 7-char S
     checkGitHistory: true,
     requireFullHistory: true,
     shallowCheckFn: () => false,
-    gitCheckFn: sha => sha !== '04fa79c65825287e500ea1e8470a1cb6f5a34ec8'
+    gitCheckFn: sha => sha !== '04fa79c65825287e500ea1e8470a1cb6f5a34ec8',
+    headCheckFn: () => true
   });
   assert.equal(corruptRes.ok, false);
   assert.equal(corruptRes.gitHistoryVerification, 'FAILED');
   assert(corruptRes.errors.some(e => e.includes('Round 16') && e.includes('not found in git history')));
+
+  // Codex PR #25 cycle-2 P1 reproduction: corrupted 40-char headSha ('0'.repeat(40)) MUST fail closed
+  const badHead = JSON.parse(JSON.stringify(ledger));
+  badHead.rounds[0].headSha = '0'.repeat(40);
+  const badHeadRes = validateAccounting({
+    ledger: badHead,
+    dag,
+    metrics,
+    checkGitHistory: true,
+    requireFullHistory: true,
+    shallowCheckFn: () => false,
+    gitCheckFn: () => true,
+    headCheckFn: sha => sha !== '0'.repeat(40)
+  });
+  assert.equal(badHeadRes.ok, false);
+  assert.equal(badHeadRes.gitHistoryVerification, 'FAILED');
+  assert(badHeadRes.errors.some(e => e.includes('Round 1') && e.includes('headSha')));
+
+  // Corrupted 40-char remediationHeadSha on a defect record MUST fail closed
+  const badDefectHead = JSON.parse(JSON.stringify(ledger));
+  badDefectHead.defects[0].remediationHeadSha = '0'.repeat(40);
+  const badDefectRes = validateAccounting({
+    ledger: badDefectHead,
+    dag,
+    metrics,
+    checkGitHistory: true,
+    requireFullHistory: true,
+    shallowCheckFn: () => false,
+    gitCheckFn: sha => sha !== '0'.repeat(40),
+    headCheckFn: () => true
+  });
+  assert.equal(badDefectRes.ok, false);
+  assert.equal(badDefectRes.gitHistoryVerification, 'FAILED');
+  assert(badDefectRes.errors.some(e => e.includes('remediationHeadSha')));
 
   // Abbreviated 7-char SHA on any historical round or defect MUST fail
   const shortLedger = JSON.parse(JSON.stringify(ledger));

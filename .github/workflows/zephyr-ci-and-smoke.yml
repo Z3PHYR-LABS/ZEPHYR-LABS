@@ -28,6 +28,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: git fetch origin '+refs/pull/*/head:refs/remotes/origin/pr/*'
       - run: node scripts/verify-progress-accounting.cjs --require-full-history
   browser:
     needs: core

@@ -22,6 +22,22 @@ function commitExistsInGit(sha, cwd) {
   }
 }
 
+function prHeadMatchesInGit(sha, prNumber, cwd) {
+  if (Number.isInteger(prNumber) && prNumber > 0) {
+    try {
+      const refSha = execFileSync(
+        'git',
+        ['rev-parse', '--verify', `refs/remotes/origin/pr/${prNumber}^{commit}`],
+        { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+      ).trim();
+      return refSha === sha;
+    } catch {
+      // Fall through to direct git object check if PR head refs were not fetched
+    }
+  }
+  return commitExistsInGit(sha, cwd);
+}
+
 function isShallowRepo(cwd) {
   try {
     return execFileSync('git', ['rev-parse', '--is-shallow-repository'], { cwd, encoding: 'utf8' }).trim() === 'true';
@@ -38,6 +54,7 @@ function validateAccounting({
   requireFullHistory = false,
   repoDir = process.cwd(),
   gitCheckFn = commitExistsInGit,
+  headCheckFn = prHeadMatchesInGit,
   shallowCheckFn = isShallowRepo
 }) {
   const errors = [];
@@ -111,6 +128,9 @@ function validateAccounting({
   for (const r of rounds) {
     if (!SHA40_RE.test(r.headSha || '')) {
       errors.push(`Round ${r.round} (${r.taskId}) has invalid 40-char headSha: ${r.headSha}`);
+    } else if (canCheckGit && !headCheckFn(r.headSha, r.prNumber, repoDir)) {
+      gitHistoryVerification = 'FAILED';
+      errors.push(`Round ${r.round} (${r.taskId}) headSha ${r.headSha} not verified against authoritative commit/PR-head evidence`);
     }
     if (!SHA40_RE.test(r.mergeCommit || '')) {
       errors.push(`Round ${r.round} (${r.taskId}) has invalid 40-char mergeCommit: ${r.mergeCommit}`);
@@ -163,8 +183,13 @@ function validateAccounting({
     ['remediations', Array.isArray(ledger.remediations) ? ledger.remediations : []]
   ]) {
     for (const d of list) {
-      if (d.remediationHeadSha !== undefined && !SHA40_RE.test(d.remediationHeadSha || '')) {
-        errors.push(`${bucket}[${d.id}] has invalid 40-char remediationHeadSha: ${d.remediationHeadSha}`);
+      if (d.remediationHeadSha !== undefined) {
+        if (!SHA40_RE.test(d.remediationHeadSha || '')) {
+          errors.push(`${bucket}[${d.id}] has invalid 40-char remediationHeadSha: ${d.remediationHeadSha}`);
+        } else if (canCheckGit && !gitCheckFn(d.remediationHeadSha, repoDir)) {
+          gitHistoryVerification = 'FAILED';
+          errors.push(`${bucket}[${d.id}] remediationHeadSha ${d.remediationHeadSha} not found in git history`);
+        }
       }
       if (d.remediationMergeCommit !== undefined) {
         if (!SHA40_RE.test(d.remediationMergeCommit || '')) {
