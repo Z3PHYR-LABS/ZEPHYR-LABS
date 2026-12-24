@@ -577,3 +577,44 @@ test('Joint Constraint Stability: Off-center spherical and revolute anchors with
   assert.ok(Vec3.mag(Vec3.sub(pBRev, pARev)) < 1e-2, `Revolute anchor separation must remain < 1cm`);
 });
 
+test('Joint Collision Filtering: Keyed by body identity, distant joints do not disable unrelated collisions with default or identical IDs', () => {
+  // 1. Two fixed bodies connected by a distance joint far away
+  const fixed1 = createColliderBody({ fixed: true, p: [10, 0, 0] });
+  const fixed2 = createColliderBody({ fixed: true, p: [12, 0, 0] });
+  const joint = createDistanceJoint(fixed1, fixed2, { distance: 2 });
+
+  // 2. Two unconnected colliding bodies at origin (omitting explicit IDs)
+  const b1 = createColliderBody({ p: [0, 0, 0], v: [1, 0, 0], restitution: 1, friction: 0 });
+  const b2 = createColliderBody({ p: [0.9, 0, 0], v: [-1, 0, 0], restitution: 1, friction: 0 });
+
+  const sceneWithJoint = {
+    gravity: [0, 0, 0],
+    bodies: [fixed1, fixed2, b1, b2],
+    joints: [joint]
+  };
+
+  stepRigidScene(sceneWithJoint, 1 / 120);
+
+  // Unconnected bodies must collide elastically, exchanging velocities
+  assert.ok(b1.v[0] < -0.5, `b1 velocity ${b1.v[0]} must reverse to ~ -1, not remain unaffected`);
+  assert.ok(b2.v[0] > 0.5, `b2 velocity ${b2.v[0]} must reverse to ~ +1, not remain unaffected`);
+
+  // 3. Test with deliberately duplicated string IDs across bodies
+  const dupFixed1 = createColliderBody({ id: 'same-id', fixed: true, p: [10, 0, 0] });
+  const dupFixed2 = createColliderBody({ id: 'same-id', fixed: true, p: [12, 0, 0] });
+  const dupJoint = createDistanceJoint(dupFixed1, dupFixed2, { distance: 2 });
+  const dupB1 = createColliderBody({ id: 'same-id', p: [0, 0, 0], v: [1, 0, 0], restitution: 1, friction: 0 });
+  const dupB2 = createColliderBody({ id: 'same-id', p: [0.9, 0, 0], v: [-1, 0, 0], restitution: 1, friction: 0 });
+
+  const dupScene = {
+    gravity: [0, 0, 0],
+    bodies: [dupFixed1, dupFixed2, dupB1, dupB2],
+    joints: [dupJoint]
+  };
+  stepRigidScene(dupScene, 1 / 120);
+
+  assert.ok(dupB1.v[0] < -0.5, `dupB1 velocity ${dupB1.v[0]} must reverse despite identical string IDs`);
+  assert.ok(dupB2.v[0] > 0.5, `dupB2 velocity ${dupB2.v[0]} must reverse despite identical string IDs`);
+});
+
+

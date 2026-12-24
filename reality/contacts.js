@@ -90,10 +90,13 @@
    * - { type: 'box', halfExtents: [hx, hy, hz] }
    * - { type: 'plane', normal: [nx, ny, nz], offset: d }
    */
+  let _bodyIdCounter = 0;
+
   function createColliderBody(config = {}) {
     const fixed = !!config.fixed;
     const m = fixed ? Infinity : (isFiniteNumber(config.m) && config.m > 0 ? config.m : 1.0);
     const shape = config.shape || { type: 'sphere', radius: 0.5 };
+    const id = (typeof config.id === 'string' && config.id.trim()) ? config.id : `body-${++_bodyIdCounter}`;
 
     let I_body;
     if (fixed) {
@@ -111,6 +114,7 @@
     }
 
     const baseConfig = Object.assign({}, config, {
+      id,
       m: fixed ? 1.0 : m,
       I_body: fixed ? [1, 0, 0, 0, 1, 0, 0, 0, 1] : I_body
     });
@@ -777,11 +781,17 @@
 
     // 2. Collision Detection
     // Disable contact collision between bodies connected by joints unless collideConnected is true
-    const disabledPairs = new Set();
+    // Key by body object identity so omitted or duplicate IDs never disable unrelated pairs
+    const disabledMap = new Map();
+    function disablePair(b1, b2) {
+      if (!disabledMap.has(b1)) disabledMap.set(b1, new Set());
+      if (!disabledMap.has(b2)) disabledMap.set(b2, new Set());
+      disabledMap.get(b1).add(b2);
+      disabledMap.get(b2).add(b1);
+    }
     for (const j of joints) {
       if (j.collideConnected !== true && j.bodyA && j.bodyB) {
-        disabledPairs.add(`${j.bodyA.id}_${j.bodyB.id}`);
-        disabledPairs.add(`${j.bodyB.id}_${j.bodyA.id}`);
+        disablePair(j.bodyA, j.bodyB);
       }
     }
 
@@ -792,7 +802,7 @@
       for (let j = i + 1; j < scene.bodies.length; j++) {
         const bA = scene.bodies[i];
         const bB = scene.bodies[j];
-        if (disabledPairs.has(`${bA.id}_${bB.id}`)) continue;
+        if (disabledMap.has(bA) && disabledMap.get(bA).has(bB)) continue;
         const pairContacts = detectPairCollision(bA, bB);
         if (pairContacts) contacts.push(...pairContacts);
       }
