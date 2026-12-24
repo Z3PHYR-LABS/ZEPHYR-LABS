@@ -15,7 +15,18 @@ const DimensionFactory=(function makeDimension(){
  const material=o=>({metalness:o.metalness??.15,roughness:o.roughness??.42,emission:o.emission??0});
  function validMaterial(o){const m=material(o);return finite(m.metalness,0,1)&&finite(m.roughness,.08,1)&&finite(m.emission,0,3)}
  function validMesh(m){return !!m&&Array.isArray(m.vertices)&&m.vertices.length>=18&&m.vertices.length%6===0&&m.vertices.length<=360000&&m.vertices.every(x=>finite(x,-2,2))&&Array.isArray(m.indices)&&m.indices.length>=3&&m.indices.length<=180000&&m.indices.length%3===0&&m.indices.every(x=>Number.isInteger(x)&&x>=0&&x<m.vertices.length/6)}
- function parseGLB(buffer){
+ function parseGLB(buffer, options){
+  if (typeof DimensionGLTF !== 'undefined' && typeof DimensionGLTF.parseGLB === 'function') {
+    return DimensionGLTF.parseGLB(buffer, options);
+  }
+  if (typeof require === 'function') {
+    try {
+      const gltfMod = require('./core/gltf.js');
+      if (gltfMod && typeof gltfMod.parseGLB === 'function') {
+        return gltfMod.parseGLB(buffer, options);
+      }
+    } catch (_) {}
+  }
   if(!(buffer instanceof ArrayBuffer)||buffer.byteLength<28||buffer.byteLength>12*1024*1024)throw Error("GLB must be 28 bytes–12 MB.");
   const d=new DataView(buffer);if(d.getUint32(0,true)!==0x46546c67||d.getUint32(4,true)!==2||d.getUint32(8,true)!==buffer.byteLength)throw Error("Expected GLB 2.0.");
   let offset=12,j=null,bin=null;while(offset<buffer.byteLength){if(offset+8>buffer.byteLength)throw Error("Truncated chunk.");const len=d.getUint32(offset,true),type=d.getUint32(offset+4,true);offset+=8;if(len%4||offset+len>buffer.byteLength)throw Error("Invalid chunk size.");if(type===0x4e4f534a){if(j||bin||len>2*1024*1024)throw Error("Invalid JSON chunk.");let encoded="";for(const byte of new Uint8Array(buffer,offset,len))encoded+="%"+byte.toString(16).padStart(2,"0");j=JSON.parse(decodeURIComponent(encoded).trim());}else if(type===0x004e4942){if(!j||bin)throw Error("Invalid binary chunk.");bin=new DataView(buffer,offset,len);}offset+=len}

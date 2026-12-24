@@ -140,7 +140,14 @@
       "completedAt": "2026-12-23T23:53:43Z"
     }
   ],
-  "activePRs": [],
+  "activePRs": [
+    {
+      "round": 10,
+      "taskId": "dimension-3",
+      "product": "dimension",
+      "branch": "zephyr/round-010-dimension-gltf"
+    }
+  ],
   "pendingExternalAudits": [],
   "defects": [
     {

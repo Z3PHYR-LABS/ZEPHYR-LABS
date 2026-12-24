@@ -1,0 +1,660 @@
+/**
+ * Zephyr Dimension - glTF 2.0 Falsification Test Suite
+ *
+ * Verifies mathematical correctness, security boundaries, and spec compliance:
+ * - Binary GLB container integrity, chunk alignment, and header validation
+ * - Unsupported extensionsRequired rejection and optional extension pass-through
+ * - Cyclic node hierarchy detection and recursion depth guards
+ * - Hierarchical TRS transform accumulation and cofactor normal matrix calculation
+ * - Multi-primitive index remapping and automatic normal generation
+ * - Embedded PNG/JPEG texture validation and dimension bounds
+ * - Stored XSS defense and JSON prototype pollution prevention
+ * - Backward compatibility with legacy Dimension assets schema
+ *
+ * License: MIT
+ */
+
+'use strict';
+
+const assert = require('node:assert/strict');
+const DimensionGLTF = require('./gltf.js');
+const DimensionCore = require('./core.js');
+
+const { Matrix4, ImageValidator, GLTFParser, parseGLB } = DimensionGLTF;
+
+console.log('--- Dimension glTF 2.0 Hierarchy, Transforms & PBR Falsification Suite ---');
+
+function createGLB(jsonObj, binaryBytes = null) {
+  const jsonStr = JSON.stringify(jsonObj);
+  const jsonBuf = Buffer.from(jsonStr, 'utf8');
+  const jsonPaddedLen = Math.ceil(jsonBuf.length / 4) * 4;
+
+  const binBuf = binaryBytes ? Buffer.from(binaryBytes) : Buffer.alloc(0);
+  const binPaddedLen = Math.ceil(binBuf.length / 4) * 4;
+
+  const totalLen = 12 + (8 + jsonPaddedLen) + (binPaddedLen > 0 ? (8 + binPaddedLen) : 0);
+  const out = Buffer.alloc(totalLen);
+
+  // GLB Header
+  out.writeUInt32LE(0x46546c67, 0); // magic "glTF"
+  out.writeUInt32LE(2, 4);          // version 2
+  out.writeUInt32LE(totalLen, 8);   // total length
+
+  // JSON Chunk Header
+  let pos = 12;
+  out.writeUInt32LE(jsonPaddedLen, pos);
+  out.writeUInt32LE(0x4e4f534a, pos + 4); // "JSON"
+  pos += 8;
+  jsonBuf.copy(out, pos);
+  // Pad with trailing spaces (0x20)
+  for (let i = jsonBuf.length; i < jsonPaddedLen; i++) {
+    out[pos + i] = 0x20;
+  }
+  pos += jsonPaddedLen;
+
+  // BIN Chunk Header (if present)
+  if (binPaddedLen > 0) {
+    out.writeUInt32LE(binPaddedLen, pos);
+    out.writeUInt32LE(0x004e4942, pos + 4); // "BIN\0"
+    pos += 8;
+    binBuf.copy(out, pos);
+    // Pad with zeros
+    for (let i = binBuf.length; i < binPaddedLen; i++) {
+      out[pos + i] = 0x00;
+    }
+  }
+
+  return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength);
+}
+
+// ---------------------------------------------------------------------------
+// 1. Container Integrity & Header Validation Tests
+// ---------------------------------------------------------------------------
+
+// Check 1: Truncated buffer (< 28 bytes)
+assert.throws(() => {
+  parseGLB(new ArrayBuffer(20));
+}, /between 28 bytes and/i);
+
+// Check 2: Invalid magic bytes
+{
+  const buf = createGLB({ asset: { version: '2.0' } });
+  const view = new DataView(buf);
+  view.setUint32(0, 0x12345678, true);
+  assert.throws(() => parseGLB(buf), /Invalid GLB magic header/);
+}
+
+// Check 3: Unsupported glTF version
+{
+  const buf = createGLB({ asset: { version: '2.0' } });
+  const view = new DataView(buf);
+  view.setUint32(4, 1, true); // version 1
+  assert.throws(() => parseGLB(buf), /Unsupported glTF version/);
+}
+
+// Check 4: Length header mismatch
+{
+  const buf = createGLB({ asset: { version: '2.0' } });
+  const view = new DataView(buf);
+  view.setUint32(8, buf.byteLength + 16, true);
+  assert.throws(() => parseGLB(buf), /length header mismatch/);
+}
+
+// Check 5: Misaligned chunk size
+{
+  const buf = createGLB({ asset: { version: '2.0' } });
+  const view = new DataView(buf);
+  view.setUint32(12, 13, true); // unaligned 13 bytes
+  assert.throws(() => parseGLB(buf), /Invalid or misaligned GLB chunk size/);
+}
+
+// ---------------------------------------------------------------------------
+// 2. Extension Handling Tests
+// ---------------------------------------------------------------------------
+
+// Check 6: Unsupported required extension rejected
+{
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    extensionsRequired: ['KHR_draco_mesh_compression']
+  });
+  assert.throws(() => parseGLB(glb), /Unsupported required extension: KHR_draco_mesh_compression/);
+}
+
+// Check 7: Supported required extension (KHR_materials_unlit) accepted
+{
+  const bin = Buffer.alloc(44);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  // 3 vertices at (0,0,0), (1,0,0), (0,1,0)
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => view.setFloat32(i * 4, v, true));
+  [0, 1, 2].forEach((idx, i) => view.setUint16(36 + i * 2, idx, true));
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    extensionsRequired: ['KHR_materials_unlit'],
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    materials: [{
+      extensions: { KHR_materials_unlit: {} }
+    }],
+    buffers: [{ byteLength: 44 }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 36 },
+      { buffer: 0, byteOffset: 36, byteLength: 6 }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+      { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }
+    ]
+  }, bin);
+
+  const res = parseGLB(glb);
+  assert.equal(res.emission, 1.0, 'Unlit material sets emission to 1.0');
+}
+
+// Check 8: Optional unsupported extension in extensionsUsed ignored gracefully
+{
+  const bin = Buffer.alloc(44);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => view.setFloat32(i * 4, v, true));
+  [0, 1, 2].forEach((idx, i) => view.setUint16(36 + i * 2, idx, true));
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    extensionsUsed: ['KHR_lights_punctual', 'EXT_meshopt_compression'],
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, extensions: { KHR_lights_punctual: { light: 0 } } }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: 44 }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 36 },
+      { buffer: 0, byteOffset: 36, byteLength: 6 }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+      { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }
+    ]
+  }, bin);
+
+  const res = parseGLB(glb);
+  assert.equal(res.mesh.vertices.length, 18, 'Optional extensions ignored without failing');
+}
+
+// ---------------------------------------------------------------------------
+// 3. Node Hierarchy & Cycle Detection Tests
+// ---------------------------------------------------------------------------
+
+// Check 9: Cyclic node graph detection (0 -> 1 -> 0)
+{
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [
+      { children: [1] },
+      { children: [0] }
+    ]
+  });
+  assert.throws(() => parseGLB(glb), /Cyclic node hierarchy detected/);
+}
+
+// Check 10: Deep hierarchy recursion limit guard (> 32)
+{
+  const nodes = [];
+  for (let i = 0; i <= 34; i++) {
+    nodes.push({ children: i < 34 ? [i + 1] : [] });
+  }
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes
+  });
+  assert.throws(() => parseGLB(glb), /hierarchy exceeds maximum depth of 32/);
+}
+
+// ---------------------------------------------------------------------------
+// 4. Matrix & TRS Transform Accumulation Tests
+// ---------------------------------------------------------------------------
+
+// Check 11: Hierarchical TRS transform accumulation
+// Parent node: translation [10, 0, 0]
+// Child node: scale [2, 2, 2], translation [0, 5, 0]
+// Vertex at [1, 0, 0] in child mesh -> World position [10 + 2*1, 5*1, 0] = [12, 5, 0]
+{
+  const bin = Buffer.alloc(44);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  [1, 0, 0, 0, 1, 0, 0, 0, 1].forEach((v, i) => view.setFloat32(i * 4, v, true));
+  [0, 1, 2].forEach((idx, i) => view.setUint16(36 + i * 2, idx, true));
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [
+      { translation: [10, 0, 0], children: [1] },
+      { translation: [0, 5, 0], scale: [2, 2, 2], mesh: 0 }
+    ],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: 44 }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 36 },
+      { buffer: 0, byteOffset: 36, byteLength: 6 }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+      { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }
+    ]
+  }, bin);
+
+  const res = parseGLB(glb);
+  // res.bounds.min and max should reflect world coords [10, 5, 0] to [12, 7, 2]
+  assert.equal(res.bounds.min[0], 10);
+  assert.equal(res.bounds.min[1], 5);
+  assert.equal(res.bounds.max[0], 12);
+  assert.equal(res.bounds.max[1], 7);
+}
+
+// Check 12: Non-uniform scale normal matrix cofactor calculation
+{
+  // Non-uniform scale S = diag(1, 2, 1). Matrix M = S.
+  const m = Matrix4.fromTRS([0, 0, 0], [0, 0, 0, 1], [1, 2, 1]);
+  const nMat = Matrix4.computeNormalMatrix(m);
+  // Normal (1, 1, 0) normalized is (1/sqrt(2), 1/sqrt(2), 0)
+  // Transformed by (M^-1)^T = diag(1, 0.5, 1) -> (1, 0.5, 0), normalized -> (2/sqrt(5), 1/sqrt(5), 0)
+  const norm = Matrix4.transformNormal(nMat, [1 / Math.SQRT2, 1 / Math.SQRT2, 0]);
+  const expectedX = 2 / Math.sqrt(5);
+  const expectedY = 1 / Math.sqrt(5);
+  assert(Math.abs(norm[0] - expectedX) < 1e-5, `Normal X transformed: ${norm[0]} vs ${expectedX}`);
+  assert(Math.abs(norm[1] - expectedY) < 1e-5, `Normal Y transformed: ${norm[1]} vs ${expectedY}`);
+  assert.equal(norm[2], 0);
+}
+
+// Check 13: 90-degree yaw rotation quaternion
+{
+  // 90 deg around Y axis: q = [0, sin(45 deg), 0, cos(45 deg)] = [0, 0.7071068, 0, 0.7071068]
+  const qy90 = [0, Math.SQRT1_2, 0, Math.SQRT1_2];
+  const m = Matrix4.fromTRS([0, 0, 0], qy90, [1, 1, 1]);
+  const p = Matrix4.transformPoint(m, [1, 0, 0]);
+  assert(Math.abs(p[0]) < 1e-6, `Rotated X: ${p[0]}`);
+  assert(Math.abs(p[1]) < 1e-6, `Rotated Y: ${p[1]}`);
+  assert(Math.abs(p[2] - (-1)) < 1e-6, `Rotated Z: ${p[2]}`);
+}
+
+// ---------------------------------------------------------------------------
+// 5. Multi-Primitive, Non-Indexed & Normal Generation Tests
+// ---------------------------------------------------------------------------
+
+// Check 14: Multi-primitive mesh accumulation with index remapping
+{
+  const bin = Buffer.alloc(88);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+
+  // Prim 0: positions at 0..35, indices at 36..41 (3 vertices, 1 triangle)
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => view.setFloat32(i * 4, v, true));
+  [0, 1, 2].forEach((idx, i) => view.setUint16(36 + i * 2, idx, true));
+
+  // Prim 1: positions at 44..79, indices at 80..85 (3 vertices, 1 triangle)
+  [2,0,0, 3,0,0, 2,1,0].forEach((v, i) => view.setFloat32(44 + i * 4, v, true));
+  [0, 1, 2].forEach((idx, i) => view.setUint16(80 + i * 2, idx, true));
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{
+      primitives: [
+        { attributes: { POSITION: 0 }, indices: 1, material: 0 },
+        { attributes: { POSITION: 2 }, indices: 3, material: 1 }
+      ]
+    }],
+    materials: [
+      { pbrMetallicRoughness: { baseColorFactor: [1, 0, 0, 1] } },
+      { pbrMetallicRoughness: { baseColorFactor: [0, 0, 1, 1] } }
+    ],
+    buffers: [{ byteLength: 88 }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 36 },
+      { buffer: 0, byteOffset: 36, byteLength: 6 },
+      { buffer: 0, byteOffset: 44, byteLength: 36 },
+      { buffer: 0, byteOffset: 80, byteLength: 6 }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+      { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' },
+      { bufferView: 2, componentType: 5126, count: 3, type: 'VEC3' },
+      { bufferView: 3, componentType: 5123, count: 3, type: 'SCALAR' }
+    ]
+  }, bin);
+
+  const res = parseGLB(glb);
+  assert.equal(res.mesh.vertices.length, 36, '6 vertices total (6*6 floats)');
+  assert.equal(res.mesh.indices.length, 6, '6 indices total');
+  assert.deepEqual(res.mesh.indices, [0, 1, 2, 3, 4, 5], 'Indices remapped across primitives');
+  assert.equal(res.submeshes.length, 2, '2 submeshes recorded');
+}
+
+// Check 15: Non-indexed primitive generates sequential indices
+{
+  const bin = Buffer.alloc(36);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => view.setFloat32(i * 4, v, true));
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    buffers: [{ byteLength: 36 }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }]
+  }, bin);
+
+  const res = parseGLB(glb);
+  assert.deepEqual(res.mesh.indices, [0, 1, 2], 'Sequential indices generated for non-indexed mesh');
+}
+
+// Check 16: Automatic normal generation when NORMAL omitted
+{
+  const bin = Buffer.alloc(36);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  // Triangle in XY plane (winding counter-clockwise viewed from +Z)
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => view.setFloat32(i * 4, v, true));
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    buffers: [{ byteLength: 36 }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }]
+  }, bin);
+
+  const res = parseGLB(glb);
+  // Vertices are [x, y, z, nx, ny, nz]
+  assert.equal(res.mesh.vertices[5], 1, 'Normal Z is +1 for XY triangle');
+}
+
+// ---------------------------------------------------------------------------
+// 6. Security Boundaries & Sanitization Tests
+// ---------------------------------------------------------------------------
+
+// Check 17: Stored XSS defense in node names and metadata
+{
+  const bin = Buffer.alloc(36);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => view.setFloat32(i * 4, v, true));
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, name: '<script>alert("XSS")</script>' }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+    materials: [{ name: '<img src=x onerror=alert(1)>' }],
+    buffers: [{ byteLength: 36 }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }]
+  }, bin);
+
+  const res = parseGLB(glb);
+  assert(!res.submeshes[0].material.name.includes('<'), 'Script tags stripped or escaped');
+  assert(res.submeshes[0].material.name.includes('&lt;'), 'Entity encoded HTML');
+}
+
+// Check 18: Prototype pollution defense in JSON chunk
+{
+  const maliciousJson = '{"asset":{"version":"2.0"},"__proto__":{"polluted":true},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"buffers":[{"byteLength":36}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}';
+  const jsonBuf = Buffer.from(maliciousJson, 'utf8');
+  const jsonPaddedLen = Math.ceil(jsonBuf.length / 4) * 4;
+  const binBuf = Buffer.alloc(36);
+  const view = new DataView(binBuf.buffer, binBuf.byteOffset, binBuf.byteLength);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => view.setFloat32(i * 4, v, true));
+
+  const totalLen = 12 + 8 + jsonPaddedLen + 8 + 36;
+  const out = Buffer.alloc(totalLen);
+  out.writeUInt32LE(0x46546c67, 0);
+  out.writeUInt32LE(2, 4);
+  out.writeUInt32LE(totalLen, 8);
+
+  out.writeUInt32LE(jsonPaddedLen, 12);
+  out.writeUInt32LE(0x4e4f534a, 16);
+  jsonBuf.copy(out, 20);
+  for (let i = jsonBuf.length; i < jsonPaddedLen; i++) out[20 + i] = 0x20;
+
+  const binPos = 20 + jsonPaddedLen;
+  out.writeUInt32LE(36, binPos);
+  out.writeUInt32LE(0x004e4942, binPos + 4);
+  binBuf.copy(out, binPos + 8);
+
+  const parsed = DimensionGLTF.safeJsonParse(maliciousJson);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed, '__proto__'), false, '__proto__ key stripped by safeJsonParse');
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed, 'constructor'), false, 'constructor key stripped');
+
+  const res = parseGLB(out.buffer);
+  assert.equal(Object.prototype.polluted, undefined, 'Prototype pollution prevented');
+  assert.equal({}.polluted, undefined, 'Plain object unaffected');
+}
+
+// Check 19: Texture image validation - valid PNG header
+{
+  const pngHeader = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, // PNG magic
+    0x00, 0x00, 0x00, 0x0d,                         // IHDR len 13
+    0x49, 0x48, 0x44, 0x52,                         // "IHDR"
+    0x00, 0x00, 0x02, 0x00,                         // width 512
+    0x00, 0x00, 0x01, 0x00                          // height 256
+  ]);
+  const view = new DataView(pngHeader.buffer, pngHeader.byteOffset, pngHeader.byteLength);
+  const info = ImageValidator.inspectImage(view, 0, pngHeader.byteLength);
+  assert.equal(info.mimeType, 'image/png');
+  assert.equal(info.width, 512);
+  assert.equal(info.height, 256);
+}
+
+// Check 20: Oversized texture image dimension (> 2048) rejected
+{
+  const oversizedPng = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d,
+    0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x10, 0x00,                         // width 4096 (> 2048)
+    0x00, 0x00, 0x10, 0x00                          // height 4096 (> 2048)
+  ]);
+  const view = new DataView(oversizedPng.buffer, oversizedPng.byteOffset, oversizedPng.byteLength);
+  assert.throws(() => ImageValidator.inspectImage(view, 0, oversizedPng.byteLength), /exceed limit of 2048/);
+}
+
+// Check 21: Backward compatibility with baseline DimensionCore fixture
+{
+  function fixture() {
+    const json = {
+      asset: { version: '2.0' },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0 }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+      buffers: [{ byteLength: 44 }],
+      bufferViews: [
+        { buffer: 0, byteOffset: 0, byteLength: 36 },
+        { buffer: 0, byteOffset: 36, byteLength: 6 }
+      ],
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+        { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }
+      ],
+      materials: [{
+        pbrMetallicRoughness: {
+          baseColorFactor: [1, 0.25, 0, 1],
+          metallicFactor: 0.8,
+          roughnessFactor: 0.2
+        }
+      }]
+    };
+    const bytes = Array.from(JSON.stringify(json), c => c.charCodeAt(0));
+    const len = Math.ceil(bytes.length / 4) * 4;
+    const b = new ArrayBuffer(12 + 8 + len + 8 + 44);
+    const d = new DataView(b);
+    const u = new Uint8Array(b);
+    d.setUint32(0, 0x46546c67, true);
+    d.setUint32(4, 2, true);
+    d.setUint32(8, b.byteLength, true);
+    d.setUint32(12, len, true);
+    d.setUint32(16, 0x4e4f534a, true);
+    u.fill(32, 20, 20 + len);
+    u.set(bytes, 20);
+    let at = 20 + len;
+    d.setUint32(at, 44, true);
+    d.setUint32(at + 4, 0x004e4942, true);
+    at += 8;
+    [0,0,0, 2,0,0, 0,2,0].forEach((v, i) => d.setFloat32(at + i * 4, v, true));
+    [0, 1, 2].forEach((idx, i) => d.setUint16(at + 36 + i * 2, idx, true));
+    return b;
+  }
+
+  const p = DimensionCore.assets.parseGLB(fixture());
+  assert.equal(p.mesh.vertices.length, 18);
+  assert.equal(p.mesh.indices.join(','), '0,1,2');
+  assert.equal(p.mesh.vertices[0], -1);
+  assert.equal(p.mesh.vertices[6], 1);
+  assert.equal(p.mesh.vertices[5], 1);
+  assert.equal(p.color, '#ff8900');
+  assert.equal(p.metalness, 0.8);
+  assert.equal(p.roughness, 0.2);
+  assert(DimensionCore.assets.validMesh(p.mesh));
+  assert(DimensionCore.assets.validMaterial(p));
+}
+
+// ---------------------------------------------------------------------------
+// 7. Remediation Tests: Codex P1 Defect Falsification
+// ---------------------------------------------------------------------------
+
+// Check 22: Normal matrix column-major layout under node rotation compared against geometric cross-product
+{
+  // Triangle in XY plane: [0,0,0], [1,0,0], [0,1,0]. Un-transformed normal is [0, 0, 1].
+  // Node rotation: 45 degrees around Y axis -> q = [0, sin(pi/8), 0, cos(pi/8)]
+  const qy45 = [0, Math.sin(Math.PI / 8), 0, Math.cos(Math.PI / 8)];
+  const m = Matrix4.fromTRS([0, 0, 0], qy45, [1, 1, 1]);
+  const nMat = Matrix4.computeNormalMatrix(m);
+  const transformedNormal = Matrix4.transformNormal(nMat, [0, 0, 1]);
+
+  // Transform triangle vertices to world space and compute face geometric normal via cross product
+  const tv0 = Matrix4.transformPoint(m, [0, 0, 0]);
+  const tv1 = Matrix4.transformPoint(m, [1, 0, 0]);
+  const tv2 = Matrix4.transformPoint(m, [0, 1, 0]);
+  const e1 = [tv1[0] - tv0[0], tv1[1] - tv0[1], tv1[2] - tv0[2]];
+  const e2 = [tv2[0] - tv0[0], tv2[1] - tv0[1], tv2[2] - tv0[2]];
+  const cross = [
+    e1[1] * e2[2] - e1[2] * e2[1],
+    e1[2] * e2[0] - e1[0] * e2[2],
+    e1[0] * e2[1] - e1[1] * e2[0]
+  ];
+  const clen = Math.hypot(...cross);
+  const geomNormal = cross.map(x => x / clen);
+
+  // Assert transformed normal matches geometric normal perpendicular to transformed triangle face
+  assert(Math.abs(transformedNormal[0] - geomNormal[0]) < 1e-6, `Normal X: ${transformedNormal[0]} vs ${geomNormal[0]}`);
+  assert(Math.abs(transformedNormal[1] - geomNormal[1]) < 1e-6, `Normal Y: ${transformedNormal[1]} vs ${geomNormal[1]}`);
+  assert(Math.abs(transformedNormal[2] - geomNormal[2]) < 1e-6, `Normal Z: ${transformedNormal[2]} vs ${geomNormal[2]}`);
+  // Specifically assert X component is positive (~ +0.7071), not negative (~ -0.7071)
+  assert(transformedNormal[0] > 0.7, `Transformed normal X must be positive (+0.7071), got ${transformedNormal[0]}`);
+}
+
+// Check 23: Parser geometry limits compatibility with downstream consumers
+// 1) Assets exceeding vertex/triangle budget (66,000 vertices from 22,000 triangles) are rejected before insertion
+{
+  const triangleCount = 22000;
+  const vertexCount = triangleCount * 3; // 66,000 vertices > 60,000 limit
+  const bin = Buffer.alloc(vertexCount * 3 * 4);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  for (let t = 0; t < triangleCount; t++) {
+    const base = t * 3 * 3;
+    view.setFloat32((base + 0) * 4, 0, true);
+    view.setFloat32((base + 1) * 4, 0, true);
+    view.setFloat32((base + 2) * 4, 0, true);
+    view.setFloat32((base + 3) * 4, 1, true);
+    view.setFloat32((base + 4) * 4, 0, true);
+    view.setFloat32((base + 5) * 4, 0, true);
+    view.setFloat32((base + 6) * 4, 0, true);
+    view.setFloat32((base + 7) * 4, 1, true);
+    view.setFloat32((base + 8) * 4, 0, true);
+  }
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    buffers: [{ byteLength: bin.byteLength }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: bin.byteLength }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: vertexCount, type: 'VEC3' }]
+  }, bin);
+
+  assert.throws(() => parseGLB(glb), /exceeds limit/i);
+}
+
+// 2) Parse-to-validate round-trip: verified that accepted meshes pass DimensionCore.assets.validMesh and scene validation
+{
+  const triangleCount = 100;
+  const vertexCount = triangleCount * 3;
+  const bin = Buffer.alloc(vertexCount * 3 * 4);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  for (let t = 0; t < triangleCount; t++) {
+    const base = t * 3 * 3;
+    view.setFloat32((base + 0) * 4, 0, true);
+    view.setFloat32((base + 1) * 4, 0, true);
+    view.setFloat32((base + 2) * 4, 0, true);
+    view.setFloat32((base + 3) * 4, 1, true);
+    view.setFloat32((base + 4) * 4, 0, true);
+    view.setFloat32((base + 5) * 4, 0, true);
+    view.setFloat32((base + 6) * 4, 0, true);
+    view.setFloat32((base + 7) * 4, 1, true);
+    view.setFloat32((base + 8) * 4, 0, true);
+  }
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    buffers: [{ byteLength: bin.byteLength }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: bin.byteLength }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: vertexCount, type: 'VEC3' }]
+  }, bin);
+
+  const parsed = parseGLB(glb);
+  assert(DimensionCore.assets.validMesh(parsed.mesh), 'Parsed mesh must satisfy DimensionCore.assets.validMesh');
+  assert(parsed.mesh.indices.every(idx => idx < 65536), 'Indices must not overflow Uint16Array bounds');
+
+  // Verify scene validation and export round-trip with imported asset
+  const scene = {
+    schema: 1,
+    duration: 6,
+    mode: 'time',
+    background: '#000000',
+    camera: { yaw: 0, pitch: 0, distance: 5 },
+    objects: [{
+      id: 'imported-mesh-test',
+      shape: 'imported',
+      scale: 1,
+      from: [0, 0, 0, 0, 0, 0],
+      to: [0, 0, 0, 0, 6.28, 0],
+      easing: 'smooth',
+      ...parsed
+    }]
+  };
+  const validated = DimensionCore.validate(scene);
+  assert.equal(validated.objects.length, 1);
+  assert.equal(validated.objects[0].shape, 'imported');
+}
+
+console.log('Passed all 23 Dimension glTF 2.0 falsification checks cleanly.');
