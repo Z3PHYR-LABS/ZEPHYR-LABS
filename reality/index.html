@@ -107,6 +107,16 @@
         <p id="sweep-status" class="hint"></p>
       </fieldset>
 
+      <fieldset class="control-group">
+        <legend>VERIFICATION LAB</legend>
+        <p class="hint">Benchmark numerical integrators against analytical closed-form solutions and tolerances.</p>
+        <div class="buttons">
+          <button id="run-verification">Run verification</button>
+          <button id="export-verif-report">Export report</button>
+        </div>
+        <p id="verification-status" class="hint"></p>
+      </fieldset>
+
       <div class="buttons">
         <button id="save">Export scene</button>
         <label class="button">Import<input type="file" id="load" accept=".json"></label>
@@ -147,6 +157,7 @@
   <script src="expressions.js"></script>
   <script src="ghost.js"></script>
   <script src="sweep.js"></script>
+  <script src="verification.js"></script>
   <script src="core.js"></script>
   <script src="app.js"></script>
 </body>

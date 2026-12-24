@@ -458,6 +458,13 @@ const SpatialCore = (function spatialCore() {
         try { return require('./sweep.js'); } catch {}
       }
       return null;
+    },
+    get Verification() {
+      if (typeof RealityVerification !== 'undefined') return RealityVerification;
+      if (typeof require === 'function') {
+        try { return require('./verification.js'); } catch {}
+      }
+      return null;
     }
   };
 })();
