@@ -437,6 +437,13 @@ const SpatialCore = (function spatialCore() {
         try { return require('./integrators.js'); } catch {}
       }
       return null;
+    },
+    get Expressions() {
+      if (typeof RealityExpressions !== 'undefined') return RealityExpressions;
+      if (typeof require === 'function') {
+        try { return require('./expressions.js'); } catch {}
+      }
+      return null;
     }
   };
 })();

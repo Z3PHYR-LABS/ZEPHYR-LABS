@@ -26,5 +26,17 @@ const RealityCore=(function makeCore(){
   return s;
  }
  function energy(s){let kinetic=0,potential=0;for(const b of s.bodies){kinetic+=.5*b.m*(b.vx*b.vx+b.vy*b.vy);potential+=b.m*s.gravity*(8-b.y);}for(const l of s.springs){const a=s.bodies.find(b=>b.id===l.a),b=s.bodies.find(b=>b.id===l.b);potential+=.5*l.k*(Math.hypot(a.x-b.x,a.y-b.y)-l.length)**2;}for(let i=0;i<s.bodies.length;i++)for(let j=i+1;j<s.bodies.length;j++){const a=s.bodies[i],b=s.bodies[j];potential-=s.G*a.m*b.m/Math.sqrt((a.x-b.x)**2+(a.y-b.y)**2+.01);}return {kinetic,potential,total:kinetic+potential};}
- return {preset,validate,step,energy};
+  return {
+    preset,
+    validate,
+    step,
+    energy,
+    get Expressions() {
+      if (typeof RealityExpressions !== 'undefined') return RealityExpressions;
+      if (typeof require === 'function') {
+        try { return require('./expressions.js'); } catch {}
+      }
+      return null;
+    }
+  };
 })();if(typeof module==="object")module.exports=RealityCore;else globalThis.RealityCore=RealityCore;
