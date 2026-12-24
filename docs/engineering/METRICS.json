@@ -2,19 +2,19 @@
   "schemaVersion": 1,
   "window": 24,
   "summary": {
-    "totalRoundsCompleted": 26,
-    "featureRoundsCompleted": 25,
+    "totalRoundsCompleted": 27,
+    "featureRoundsCompleted": 26,
     "remediationRounds": 1,
     "roundsPerProduct": {
       "foundry": 6,
       "dimension": 7,
-      "reality": 6,
+      "reality": 7,
       "motionscope": 6
     },
     "rotationParity": "EQUAL_OR_TARGETING_PARITY",
-    "verificationRate": "100%",
-    "unresolvedP0P1Defects": 0,
-    "epistemicGatedMerges": 26
+    "verificationRate": "85.2%",
+    "unresolvedP0P1Defects": 2,
+    "epistemicGatedMerges": 23
   },
   "rounds": [
     {
@@ -169,9 +169,15 @@
     },
     {
       "round": 26,
+      "taskId": "reality-7",
+      "product": "reality",
+      "verdict": "MERGED_WITH_FAILED_CI"
+    },
+    {
+      "round": 27,
       "taskId": "dimension-7",
       "product": "dimension",
-      "verdict": "VERIFIED"
+      "verdict": "MERGED_WITH_STALE_AUDIT_AND_FAILED_CI"
     }
   ]
 }

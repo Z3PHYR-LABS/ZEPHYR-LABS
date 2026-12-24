@@ -1342,4 +1342,67 @@ check('HD-2026-12-24-03 accounting: incorrect or projected progress totals are r
   assert(metricsRes.errors.some(e => e.includes('featureRoundsCompleted')));
 });
 
+check('Post-merge reconciliation: unrecorded merged PR in git history fails closed', () => {
+  const { ledger, dag, metrics } = loadAccountingFixtures();
+  const res = validateAccounting({
+    ledger, dag, metrics,
+    checkGitHistory: true, requireFullHistory: true,
+    shallowCheckFn: () => false, gitCheckFn: () => true, headCheckFn: () => true,
+    mergedPrsFn: () => [{ sha: 'f'.repeat(40), prNumber: 999, subject: 'feat(reality): unrecorded (#999)' }]
+  });
+  assert.equal(res.ok, false);
+  assert(res.errors.some(e => e.includes('Post-merge reconciliation drift') && e.includes('PR #999')));
+});
+
+check('Post-merge reconciliation: governance PR #30 in governanceMerges passes without inflating product milestones', () => {
+  const { ledger, dag, metrics } = loadAccountingFixtures();
+  const pr30 = (ledger.governanceMerges || []).find(g => g.prNumber === 30);
+  assert(pr30 && pr30.excludedFromProductMilestones === true);
+  const res = validateAccounting({
+    ledger, dag, metrics,
+    checkGitHistory: true, requireFullHistory: true,
+    shallowCheckFn: () => false, gitCheckFn: () => true, headCheckFn: () => true,
+    mergedPrsFn: () => [{ sha: pr30.mergeCommit, prNumber: 30, subject: 'chore(orchestration): triad (#30)' }]
+  });
+  assert.equal(res.ok, true, res.errors.join('; '));
+  assert.equal(res.summary.coreCompleted, 26);
+});
+
+check('Post-merge reconciliation: mismatched mergeCommit SHA in git history fails closed', () => {
+  const { ledger, dag, metrics } = loadAccountingFixtures();
+  const res = validateAccounting({
+    ledger, dag, metrics,
+    checkGitHistory: true, requireFullHistory: true,
+    shallowCheckFn: () => false, gitCheckFn: () => true, headCheckFn: () => true,
+    mergedPrsFn: () => [{ sha: 'e'.repeat(40), prNumber: 29, subject: 'feat(reality): reality-7 (#29)' }]
+  });
+  assert.equal(res.ok, false);
+  assert(res.errors.some(e => e.includes('Post-merge reconciliation mismatch') && e.includes('PR #29')));
+});
+
+check('Post-merge reconciliation: missing/corrupt baseline or git log failure fails closed (AUD-PR32-002)', () => {
+  const { ledger, dag, metrics } = loadAccountingFixtures();
+  const badBaseLedger = { ...ledger, baseline: '0'.repeat(40) };
+  const r1 = validateAccounting({
+    ledger: badBaseLedger, dag, metrics,
+    checkGitHistory: true, requireFullHistory: true,
+    shallowCheckFn: () => false,
+    gitCheckFn: sha => sha !== '0'.repeat(40),
+    headCheckFn: () => true
+  });
+  assert.equal(r1.ok, false);
+  assert.equal(r1.gitHistoryVerification, 'FAILED');
+
+  const noBaseLedger = { ...ledger, baseline: undefined };
+  const r2 = validateAccounting({
+    ledger: noBaseLedger, dag, metrics,
+    checkGitHistory: true, requireFullHistory: true,
+    shallowCheckFn: () => false, gitCheckFn: () => true, headCheckFn: () => true
+  });
+  assert.equal(r2.ok, false);
+  assert.equal(r2.gitHistoryVerification, 'FAILED');
+});
+
 console.log(`All ${passed} gate regression tests passed cleanly.`);
+
+

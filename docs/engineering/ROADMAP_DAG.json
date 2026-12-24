@@ -12,8 +12,8 @@
         4
       ],
       "totalMilestones": 28,
-      "completedMilestones": 25,
-      "completionPercent": 89.3,
+      "completedMilestones": 26,
+      "completionPercent": 92.9,
       "note": "Tracked independently from deferred cross-platform release readiness; never reset or diluted by Phase 5 tasks."
     },
     "crossPlatformReleaseReadiness": {
@@ -481,7 +481,7 @@
         "Analytical, constrained and contact lab with tolerances",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "motionscope-7",

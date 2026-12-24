@@ -733,8 +733,10 @@ function fetchLiveSnapshot() {
   };
 }
 
+const REQUIRED_CI_CHECKS = ['core', 'accounting', 'browser', 'unit', 'monitor'];
+
 function checkGateForPr(prNumber, options = {}) {
-  const pr = runGhJson(['pr', 'view', String(prNumber), '--json', 'number,headRefOid']);
+  const pr = runGhJson(['pr', 'view', String(prNumber), '--json', 'number,headRefOid,state,isDraft']);
   const headSha = pr.headRefOid;
   const comments = runGhApiPaginatedArray(`repos/Z3PHYR-LABS/ZEPHYR-LABS/issues/${prNumber}/comments`);
   const reviews = runGhApiPaginatedArray(`repos/Z3PHYR-LABS/ZEPHYR-LABS/pulls/${prNumber}/reviews`);
@@ -742,7 +744,7 @@ function checkGateForPr(prNumber, options = {}) {
   const checkRuns = runGhApiPaginatedCheckRuns(`repos/Z3PHYR-LABS/ZEPHYR-LABS/commits/${headSha}/check-runs`);
 
   // True live-head recheck AFTER collecting all comments, reviews, and check-runs
-  const livePr = runGhJson(['pr', 'view', String(prNumber), '--json', 'number,headRefOid']);
+  const livePr = runGhJson(['pr', 'view', String(prNumber), '--json', 'number,headRefOid,state,isDraft']);
   const currentHeadSha = livePr.headRefOid;
 
   const nonSkippedChecks = checkRuns.filter(c => String(c.conclusion || '').toLowerCase() !== 'skipped');
@@ -761,7 +763,7 @@ function checkGateForPr(prNumber, options = {}) {
     currentHeadSha,
     ciPassed,
     ciHeadSha: headSha,
-    requiredCiChecks: ['core', 'accounting', 'browser'],
+    requiredCiChecks: Array.isArray(options.requiredCiChecks) ? options.requiredCiChecks : REQUIRED_CI_CHECKS,
     ciChecks,
     trustedBotId: 199175422,
     ownerId: 372746122,
@@ -773,7 +775,101 @@ function checkGateForPr(prNumber, options = {}) {
   };
 
   const passed = verifyReviewGate(payload);
-  return { prNumber: Number(prNumber), headSha, currentHeadSha, ciPassed, checkCount: ciChecks.length, gatePassed: passed };
+  return {
+    prNumber: Number(prNumber),
+    prState: livePr.state || pr.state || 'UNKNOWN',
+    isDraft: Boolean(livePr.isDraft ?? pr.isDraft),
+    headSha,
+    currentHeadSha,
+    ciPassed,
+    checkCount: ciChecks.length,
+    requiredCiChecks: payload.requiredCiChecks,
+    gatePassed: passed
+  };
+}
+
+/**
+ * Deterministic gated merge executor (HD-2026-12-25-05).
+ * Refuses to execute gh pr merge unless PR is OPEN & non-draft and verify-review-gate.cjs passes
+ * on exact live headSha with all required CI checks completed/success and both separate auditor artifacts.
+ */
+function executeGatedMerge(prNumber, options = {}) {
+  if (!Number.isInteger(prNumber) || prNumber <= 0) {
+    return { merged: false, blocked: true, reason: 'INVALID_PR_NUMBER' };
+  }
+  const gateCheckFn = typeof options.gateCheckFn === 'function' ? options.gateCheckFn : checkGateForPr;
+  const mergeExecFn = typeof options.mergeExecFn === 'function'
+    ? options.mergeExecFn
+    : (num, sha) => execFileSync(
+        'gh',
+        ['pr', 'merge', String(num), '--squash', '--delete-branch', '--match-head-commit', sha],
+        { cwd: REPO_ROOT, encoding: 'utf8' }
+      );
+
+  const gateResult = gateCheckFn(prNumber, {
+    allowTriadArbiterAttestation: options.allowTriadArbiterAttestation === true,
+    requiredCiChecks: options.requiredCiChecks
+  });
+
+  if (
+    !gateResult ||
+    (gateResult.prState !== undefined && gateResult.prState !== 'OPEN') ||
+    gateResult.isDraft === true ||
+    gateResult.gatePassed !== true ||
+    gateResult.ciPassed !== true ||
+    !gateResult.headSha ||
+    gateResult.headSha !== gateResult.currentHeadSha
+  ) {
+    return {
+      merged: false,
+      blocked: true,
+      reason: 'REVIEW_GATE_FAILED',
+      gateResult
+    };
+  }
+
+  if (options.dryRun === true) {
+    return {
+      merged: false,
+      blocked: false,
+      dryRun: true,
+      wouldMerge: true,
+      gateResult
+    };
+  }
+
+  const mergeOutput = mergeExecFn(prNumber, gateResult.currentHeadSha);
+  return {
+    merged: true,
+    blocked: false,
+    gateResult,
+    mergeOutput: typeof mergeOutput === 'string' ? mergeOutput.trim() : mergeOutput
+  };
+}
+
+function syncCoordinationState(state, snapshot, options = {}) {
+  const next = JSON.parse(JSON.stringify(state));
+  next.mainSha = snapshot.mainSha || null;
+  next.providers.codex.quotaExhausted = Boolean(snapshot.codexLimitDetected);
+  next.openPrSummary = (Array.isArray(snapshot.openPrs) ? snapshot.openPrs : []).map(p => ({
+    number: p.number,
+    headSha: p.headSha,
+    ciState: p.ciState,
+    auditorStatus: p.auditorStatus,
+    arbiterVerdict: p.arbiterVerdict
+  }));
+  for (const pr of snapshot.openPrs || []) {
+    if (pr.auditorStatus === 'clean' && pr.arbiterVerdict === 'VERIFIED') {
+      next.auditedShas[pr.number] = pr.headSha;
+    }
+  }
+  // Only persist lastStateDigest when no actionable work remains (prevents NOOP deadlock per AUD-PR30-008 / ARB-PR32-P1-01)
+  const previewState = { ...next, lastStateDigest: null };
+  const previewPlan = planNextAction(snapshot, previewState, {
+    allowTriadArbiterAttestation: options.allowTriadArbiterAttestation !== false
+  });
+  next.lastStateDigest = previewPlan.action === 'NOOP' ? previewPlan.digest : null;
+  return next;
 }
 
 function main() {
@@ -781,6 +877,7 @@ function main() {
   const args = process.argv.slice(3);
   const allowTriad = args.includes('--allow-triad');
   const force = args.includes('--force');
+  const dryRun = args.includes('--dry-run');
 
   if (cmd === 'quota-report') {
     console.log(JSON.stringify(estimateQuotaSavings(), null, 2));
@@ -798,6 +895,31 @@ function main() {
     const result = checkGateForPr(prNum, { allowTriadArbiterAttestation: allowTriad });
     console.log(JSON.stringify(result, null, 2));
     if (!result.gatePassed) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'merge') {
+    const prIdx = args.indexOf('--pr');
+    const prNum = prIdx >= 0 ? Number(args[prIdx + 1]) : NaN;
+    if (!Number.isInteger(prNum) || prNum <= 0) {
+      console.error('Usage: node scripts/orchestrator.cjs merge --pr <number> [--allow-triad] [--dry-run]');
+      process.exitCode = 1;
+      return;
+    }
+    const result = executeGatedMerge(prNum, {
+      allowTriadArbiterAttestation: allowTriad,
+      dryRun
+    });
+    console.log(JSON.stringify(result, null, 2));
+    if (result.blocked) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'sync-state') {
+    const state = loadState();
+    const snapshot = fetchLiveSnapshot();
+    const updated = saveState(syncCoordinationState(state, snapshot));
+    console.log(JSON.stringify({ cmd, synced: true, updatedAt: updated.updatedAt, mainSha: updated.mainSha, openPrCount: (updated.openPrSummary || []).length }, null, 2));
     return;
   }
 
@@ -849,6 +971,7 @@ function main() {
 module.exports = {
   ENGINEERING_CYCLE_STEPS,
   DEFAULT_PROVIDER_REGISTRY,
+  REQUIRED_CI_CHECKS,
   createInitialState,
   loadState,
   saveState,
@@ -864,7 +987,9 @@ module.exports = {
   flattenPaginatedCheckRuns,
   parsePrCommentsSnapshot,
   applyPlanStateUpdate,
-  checkGateForPr
+  checkGateForPr,
+  executeGatedMerge,
+  syncCoordinationState
 };
 
 if (require.main === module) {
