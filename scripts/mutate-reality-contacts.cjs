@@ -45,7 +45,7 @@ const mutations = [
   },
   {
     name: 'Disable revolute joint angular locked axes torque',
-    find: 'const tau = Vec3.scale(axis, deltaLambdaAng);',
+    find: 'const tau = Vec3.add(\n              Vec3.scale(j.lockedAxes[0], deltaLambda0),\n              Vec3.scale(j.lockedAxes[1], deltaLambda1)\n            );',
     replace: 'const tau = [0, 0, 0];'
   },
   {

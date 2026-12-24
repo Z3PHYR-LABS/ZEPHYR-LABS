@@ -642,6 +642,107 @@
     return K > EPSILON ? 1.0 / K : 0;
   }
 
+  function invert3x3(m) {
+    const a00 = m[0][0], a01 = m[0][1], a02 = m[0][2];
+    const a10 = m[1][0], a11 = m[1][1], a12 = m[1][2];
+    const a20 = m[2][0], a21 = m[2][1], a22 = m[2][2];
+
+    const c00 = a11 * a22 - a12 * a21;
+    const c01 = a12 * a20 - a10 * a22;
+    const c02 = a10 * a21 - a11 * a20;
+
+    const det = a00 * c00 + a01 * c01 + a02 * c02;
+    if (Math.abs(det) < 1e-15) return null;
+    const invDet = 1.0 / det;
+
+    return [
+      [c00 * invDet, (a02 * a21 - a01 * a22) * invDet, (a01 * a12 - a02 * a11) * invDet],
+      [c01 * invDet, (a00 * a22 - a02 * a20) * invDet, (a02 * a10 - a00 * a12) * invDet],
+      [c02 * invDet, (a01 * a20 - a00 * a21) * invDet, (a00 * a11 - a01 * a10) * invDet]
+    ];
+  }
+
+  function mult3x3Vec(m, v) {
+    return [
+      m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+      m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+      m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2]
+    ];
+  }
+
+  function invert2x2(m) {
+    const det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
+    if (Math.abs(det) < 1e-15) return null;
+    const invDet = 1.0 / det;
+    return [
+      [m[1][1] * invDet, -m[0][1] * invDet],
+      [-m[1][0] * invDet, m[0][0] * invDet]
+    ];
+  }
+
+  function computeEffectiveMassMatrix3x3(bodyA, bodyB, rA, rB) {
+    const axes = [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1]
+    ];
+    const K = [
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0]
+    ];
+
+    for (let i = 0; i < 3; i++) {
+      const ei = axes[i];
+      const rAxEi = bodyA && !bodyA.fixed ? Vec3.cross(rA, ei) : null;
+      const rBxEi = bodyB && !bodyB.fixed ? Vec3.cross(rB, ei) : null;
+
+      for (let j = i; j < 3; j++) {
+        const ej = axes[j];
+        let term = 0;
+        if (i === j) {
+          if (bodyA && !bodyA.fixed) term += bodyA.invMass;
+          if (bodyB && !bodyB.fixed) term += bodyB.invMass;
+        }
+        if (bodyA && !bodyA.fixed) {
+          const rAxEj = Vec3.cross(rA, ej);
+          term += Vec3.dot(rAxEi, Inertia.transformVector(bodyA.invI_world, rAxEj));
+        }
+        if (bodyB && !bodyB.fixed) {
+          const rBxEj = Vec3.cross(rB, ej);
+          term += Vec3.dot(rBxEi, Inertia.transformVector(bodyB.invI_world, rBxEj));
+        }
+        K[i][j] = term;
+        K[j][i] = term;
+      }
+    }
+    const invK = invert3x3(K);
+    return { K, invK };
+  }
+
+  function computeAngularEffectiveMassMatrix2x2(bodyA, bodyB, axis1, axis2) {
+    const axes = [axis1, axis2];
+    const K = [
+      [0, 0],
+      [0, 0]
+    ];
+    for (let i = 0; i < 2; i++) {
+      for (let j = i; j < 2; j++) {
+        let term = 0;
+        if (bodyA && !bodyA.fixed) {
+          term += Vec3.dot(axes[i], Inertia.transformVector(bodyA.invI_world, axes[j]));
+        }
+        if (bodyB && !bodyB.fixed) {
+          term += Vec3.dot(axes[i], Inertia.transformVector(bodyB.invI_world, axes[j]));
+        }
+        K[i][j] = term;
+        K[j][i] = term;
+      }
+    }
+    const invK = invert2x2(K);
+    return { K, invK };
+  }
+
   /**
    * Main Physics Step with PGS Constraint Resolution
    */
@@ -810,6 +911,9 @@
       } else if (j.type === 'spherical') {
         const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
         j.effMasses = axes.map(u => computeEffectiveMass(bA, bB, j.rA, j.rB, u));
+        const { K, invK } = computeEffectiveMassMatrix3x3(bA, bB, j.rA, j.rB);
+        j.K = K;
+        j.invK = invK;
         j.biases = [
           (baumgarte / dt) * (pB[0] - pA[0]),
           (baumgarte / dt) * (pB[1] - pA[1]),
@@ -825,6 +929,9 @@
         // Linear anchor coincidence
         const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
         j.linearEffMasses = axes.map(u => computeEffectiveMass(bA, bB, j.rA, j.rB, u));
+        const { K: linearK, invK: linearInvK } = computeEffectiveMassMatrix3x3(bA, bB, j.rA, j.rB);
+        j.linearK = linearK;
+        j.linearInvK = linearInvK;
         j.linearBiases = [
           (baumgarte / dt) * (pB[0] - pA[0]),
           (baumgarte / dt) * (pB[1] - pA[1]),
@@ -841,6 +948,27 @@
           if (!bB.fixed) K += Vec3.dot(b, Inertia.transformVector(bB.invI_world, b));
           return K > EPSILON ? 1.0 / K : 0;
         });
+        const { K: angK, invK: angInvK } = computeAngularEffectiveMassMatrix2x2(bA, bB, b1, b2);
+        j.angK = angK;
+        j.angInvK = angInvK;
+
+        if (warmStarting && isFiniteVec3(j.accumLinearImpulse)) {
+          applyImpulse(bB, j.accumLinearImpulse, j.rB);
+          applyImpulse(bA, Vec3.scale(j.accumLinearImpulse, -1), j.rA);
+        } else {
+          j.accumLinearImpulse = [0, 0, 0];
+        }
+
+        if (warmStarting && Array.isArray(j.accumAngularImpulse) && isFiniteNumber(j.accumAngularImpulse[0]) && isFiniteNumber(j.accumAngularImpulse[1])) {
+          const tau_warm = Vec3.add(
+            Vec3.scale(j.lockedAxes[0], j.accumAngularImpulse[0]),
+            Vec3.scale(j.lockedAxes[1], j.accumAngularImpulse[1])
+          );
+          if (!bB.fixed) bB.omega = Vec3.add(bB.omega, Inertia.transformVector(bB.invI_world, tau_warm));
+          if (!bA.fixed) bA.omega = Vec3.sub(bA.omega, Inertia.transformVector(bA.invI_world, tau_warm));
+        } else {
+          j.accumAngularImpulse = [0, 0];
+        }
       }
     }
 
@@ -863,49 +991,87 @@
           applyImpulse(bB, J, j.rB);
           applyImpulse(bA, Vec3.scale(J, -1), j.rA);
         } else if (j.type === 'spherical') {
-          const vA = Vec3.add(bA.v, Vec3.cross(bA.omega, j.rA));
-          const vB = Vec3.add(bB.v, Vec3.cross(bB.omega, j.rB));
-          const vRel = Vec3.sub(vB, vA);
+          if (j.invK) {
+            const vA = Vec3.add(bA.v, Vec3.cross(bA.omega, j.rA));
+            const vB = Vec3.add(bB.v, Vec3.cross(bB.omega, j.rB));
+            const vRel = Vec3.sub(vB, vA);
+            const Cdot = Vec3.add(vRel, j.biases);
+            const deltaLambda = mult3x3Vec(j.invK, Vec3.scale(Cdot, -1));
+            j.accumImpulse = Vec3.add(j.accumImpulse, deltaLambda);
+            applyImpulse(bB, deltaLambda, j.rB);
+            applyImpulse(bA, Vec3.scale(deltaLambda, -1), j.rA);
+          } else {
+            const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+            for (let k = 0; k < 3; k++) {
+              const vA = Vec3.add(bA.v, Vec3.cross(bA.omega, j.rA));
+              const vB = Vec3.add(bB.v, Vec3.cross(bB.omega, j.rB));
+              const vRelK = vB[k] - vA[k];
+              const deltaLambda = -(vRelK + j.biases[k]) * j.effMasses[k];
+              j.accumImpulse[k] += deltaLambda;
 
-          const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-          for (let k = 0; k < 3; k++) {
-            const vRelK = vRel[k];
-            const deltaLambda = -(vRelK + j.biases[k]) * j.effMasses[k];
-            j.accumImpulse[k] += deltaLambda;
-
-            const J = Vec3.scale(axes[k], deltaLambda);
-            applyImpulse(bB, J, j.rB);
-            applyImpulse(bA, Vec3.scale(J, -1), j.rA);
+              const J = Vec3.scale(axes[k], deltaLambda);
+              applyImpulse(bB, J, j.rB);
+              applyImpulse(bA, Vec3.scale(J, -1), j.rA);
+            }
           }
         } else if (j.type === 'revolute') {
-          // Linear anchors
-          const vA = Vec3.add(bA.v, Vec3.cross(bA.omega, j.rA));
-          const vB = Vec3.add(bB.v, Vec3.cross(bB.omega, j.rB));
-          const vRel = Vec3.sub(vB, vA);
-          const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-
-          for (let k = 0; k < 3; k++) {
-            const deltaLambda = -(vRel[k] + j.linearBiases[k]) * j.linearEffMasses[k];
-            j.accumLinearImpulse[k] += deltaLambda;
-            const J = Vec3.scale(axes[k], deltaLambda);
-            applyImpulse(bB, J, j.rB);
-            applyImpulse(bA, Vec3.scale(J, -1), j.rA);
+          // Linear anchor coincidence
+          if (j.linearInvK) {
+            const vA = Vec3.add(bA.v, Vec3.cross(bA.omega, j.rA));
+            const vB = Vec3.add(bB.v, Vec3.cross(bB.omega, j.rB));
+            const vRel = Vec3.sub(vB, vA);
+            const Cdot = Vec3.add(vRel, j.linearBiases);
+            const deltaLambda = mult3x3Vec(j.linearInvK, Vec3.scale(Cdot, -1));
+            j.accumLinearImpulse = Vec3.add(j.accumLinearImpulse, deltaLambda);
+            applyImpulse(bB, deltaLambda, j.rB);
+            applyImpulse(bA, Vec3.scale(deltaLambda, -1), j.rA);
+          } else {
+            const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+            for (let k = 0; k < 3; k++) {
+              const vA = Vec3.add(bA.v, Vec3.cross(bA.omega, j.rA));
+              const vB = Vec3.add(bB.v, Vec3.cross(bB.omega, j.rB));
+              const deltaLambda = -(vB[k] - vA[k] + j.linearBiases[k]) * j.linearEffMasses[k];
+              j.accumLinearImpulse[k] += deltaLambda;
+              const J = Vec3.scale(axes[k], deltaLambda);
+              applyImpulse(bB, J, j.rB);
+              applyImpulse(bA, Vec3.scale(J, -1), j.rA);
+            }
           }
 
           // Angular locked axes
-          const omegaRel = Vec3.sub(bB.omega, bA.omega);
-          for (let k = 0; k < 2; k++) {
-            const axis = j.lockedAxes[k];
-            const wRelAxis = Vec3.dot(omegaRel, axis);
-            const deltaLambdaAng = -wRelAxis * j.angularEffMasses[k];
-            j.accumAngularImpulse[k] += deltaLambdaAng;
-
-            const tau = Vec3.scale(axis, deltaLambdaAng);
+          if (j.angInvK) {
+            const omegaRel = Vec3.sub(bB.omega, bA.omega);
+            const w0 = Vec3.dot(omegaRel, j.lockedAxes[0]);
+            const w1 = Vec3.dot(omegaRel, j.lockedAxes[1]);
+            const deltaLambda0 = -(j.angInvK[0][0] * w0 + j.angInvK[0][1] * w1);
+            const deltaLambda1 = -(j.angInvK[1][0] * w0 + j.angInvK[1][1] * w1);
+            j.accumAngularImpulse[0] += deltaLambda0;
+            j.accumAngularImpulse[1] += deltaLambda1;
+            const tau = Vec3.add(
+              Vec3.scale(j.lockedAxes[0], deltaLambda0),
+              Vec3.scale(j.lockedAxes[1], deltaLambda1)
+            );
             if (!bB.fixed) {
               bB.omega = Vec3.add(bB.omega, Inertia.transformVector(bB.invI_world, tau));
             }
             if (!bA.fixed) {
               bA.omega = Vec3.sub(bA.omega, Inertia.transformVector(bA.invI_world, tau));
+            }
+          } else {
+            for (let k = 0; k < 2; k++) {
+              const axis = j.lockedAxes[k];
+              const omegaRel = Vec3.sub(bB.omega, bA.omega);
+              const wRelAxis = Vec3.dot(omegaRel, axis);
+              const deltaLambdaAng = -wRelAxis * j.angularEffMasses[k];
+              j.accumAngularImpulse[k] += deltaLambdaAng;
+
+              const tau = Vec3.scale(axis, deltaLambdaAng);
+              if (!bB.fixed) {
+                bB.omega = Vec3.add(bB.omega, Inertia.transformVector(bB.invI_world, tau));
+              }
+              if (!bA.fixed) {
+                bA.omega = Vec3.sub(bA.omega, Inertia.transformVector(bA.invI_world, tau));
+              }
             }
           }
         }

@@ -492,3 +492,88 @@ test('Defensive Validation & Limits: Rejects non-finite configs and prototype po
   stepRigidScene(malicious, 0.01);
   assert.equal(Object.prototype.polluted, undefined, 'Prototype must not be polluted');
 });
+
+test('Joint Constraint Stability: Off-center spherical and revolute anchors with anisotropic inertia cannot inject energy', () => {
+  // Codex reproduction case: box with highly anisotropic inertia and off-center anchor
+  const q = Quaternion.fromAxisAngle(Vec3.normalize([1, 1, 1]), 1.0);
+  const localAnchor = [0, 1, 1];
+  const worldAnchor = Quaternion.rotateVector(q, localAnchor);
+
+  const makeScene = (iters) => {
+    const box = createColliderBody({
+      id: 'aniso_box',
+      shape: { type: 'box', halfExtents: [1, 0.1, 0.1] },
+      p: [0, 0, 0],
+      q: q.slice(),
+      v: [1, 2, 3],
+      omega: [0, 0, 0],
+      m: 1.0
+    });
+
+    const fixedBody = createColliderBody({
+      id: 'aniso_anchor',
+      fixed: true,
+      shape: { type: 'sphere', radius: 0.05 },
+      p: worldAnchor.slice()
+    });
+
+    const joint = createSphericalJoint(fixedBody, box, {
+      localAnchorA: [0, 0, 0],
+      localAnchorB: localAnchor.slice()
+    });
+
+    return {
+      scene: {
+        bodies: [box, fixedBody],
+        joints: [joint],
+        gravity: [0, 0, 0],
+        solverIterations: iters
+      },
+      box,
+      fixedBody
+    };
+  };
+
+  // Test 10 iterations
+  const { scene: scene10, box: box10, fixedBody: fixed10 } = makeScene(10);
+  const initialE = auditSceneEnergyAndMomentum(scene10).totalEnergy;
+  assert.ok(Math.abs(initialE - 7.0) < 1e-10, `Initial kinetic energy must be 7 J, got ${initialE}`);
+
+  stepRigidScene(scene10, 1 / 120);
+  const energy10 = auditSceneEnergyAndMomentum(scene10).totalEnergy;
+  assert.ok(energy10 <= initialE + 1e-9, `10-iteration energy ${energy10} must not exceed initial energy ${initialE}`);
+
+  const pA10 = fixed10.p;
+  const pB10 = Vec3.add(box10.p, Quaternion.rotateVector(box10.q, localAnchor));
+  const sep10 = Vec3.mag(Vec3.sub(pB10, pA10));
+  assert.ok(sep10 < 1e-3, `Anchor separation ${sep10} must remain < 1mm`);
+
+  // Test 30 iterations: must remain bounded and not diverge
+  const { scene: scene30, box: box30, fixedBody: fixed30 } = makeScene(30);
+  stepRigidScene(scene30, 1 / 120);
+  const energy30 = auditSceneEnergyAndMomentum(scene30).totalEnergy;
+  assert.ok(energy30 <= initialE + 1e-9, `30-iteration energy ${energy30} must not exceed initial energy ${initialE}`);
+
+  const pA30 = fixed30.p;
+  const pB30 = Vec3.add(box30.p, Quaternion.rotateVector(box30.q, localAnchor));
+  const sep30 = Vec3.mag(Vec3.sub(pB30, pA30));
+  assert.ok(sep30 < 1e-3, `Anchor separation ${sep30} under 30 iters must remain < 1mm`);
+  assert.ok(Math.abs(energy30 - energy10) < 1e-6, `Energy must be consistent across iteration counts without divergence`);
+
+  // Analogous Revolute Joint test with off-center anchor
+  const { scene: revScene, box: revBox, fixedBody: revFixed } = makeScene(10);
+  revScene.joints = [
+    createRevoluteJoint(revFixed, revBox, {
+      localAnchorA: [0, 0, 0],
+      localAnchorB: localAnchor.slice(),
+      localAxisA: [0, 0, 1]
+    })
+  ];
+  stepRigidScene(revScene, 1 / 120);
+  const revEnergy = auditSceneEnergyAndMomentum(revScene).totalEnergy;
+  assert.ok(revEnergy <= initialE + 1e-9, `Revolute off-center energy ${revEnergy} must not exceed initial energy ${initialE}`);
+  const pARev = revFixed.p;
+  const pBRev = Vec3.add(revBox.p, Quaternion.rotateVector(revBox.q, localAnchor));
+  assert.ok(Vec3.mag(Vec3.sub(pBRev, pARev)) < 1e-2, `Revolute anchor separation must remain < 1cm`);
+});
+
