@@ -50,6 +50,39 @@
     return Math.max(min, Math.min(max, x));
   }
 
+  function getDefaultParamBounds(param) {
+    switch (param) {
+      case 'spring.k':
+        return { min: 25, max: 250 };
+      case 'spring.damping':
+        return { min: 0.05, max: 1.5 };
+      case 'gravity':
+        return { min: 0, max: 20 };
+      case 'bounce':
+        return { min: 0.1, max: 1.0 };
+      case 'attraction':
+        return { min: 0.5, max: 10 };
+      case 'body.m':
+        return { min: 0.2, max: 5.0 };
+      case 'body.vx':
+        return { min: -10, max: 10 };
+      default:
+        return { min: 0, max: 100 };
+    }
+  }
+
+  function parseBound(val, fallback) {
+    if (val === '' || val === null || val === undefined) return fallback;
+    const num = Number(val);
+    return isFiniteNumber(num) ? num : fallback;
+  }
+
+  function parseSamples(val, fallback = 8) {
+    if (val === '' || val === null || val === undefined) return fallback;
+    const num = Number(val);
+    return isFiniteNumber(num) && num >= 2 ? Math.floor(clamp(num, 2, 50)) : fallback;
+  }
+
   function safeClone(obj) {
     if (obj === null || typeof obj !== 'object') return obj;
     if (Array.isArray(obj)) return obj.map(safeClone);
@@ -535,6 +568,9 @@
 
   return {
     SUPPORTED_PARAMS,
+    getDefaultParamBounds,
+    parseBound,
+    parseSamples,
     validateSweepConfig,
     applySweepParameter,
     analyzeTrajectory,

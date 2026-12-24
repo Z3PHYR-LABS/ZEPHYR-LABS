@@ -13,12 +13,188 @@
 
 'use strict';
 
-(function () {
-  const C = globalThis.RealityCore;
-  const G = globalThis.RealityGhost;
-  const S = globalThis.RealitySweeps;
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    const RealityCore = require('./core.js');
+    const RealityGhost = require('./ghost.js');
+    const RealitySweeps = require('./sweep.js');
+    module.exports = factory(root, RealityCore, RealityGhost, RealitySweeps);
+  } else {
+    root.RealityApp = factory(root, root.RealityCore, root.RealityGhost, root.RealitySweeps);
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (root, RealityCore, RealityGhost, RealitySweeps) {
+  const C = RealityCore || (root && root.RealityCore);
+  const G = RealityGhost || (root && root.RealityGhost);
+  const S = RealitySweeps || (root && root.RealitySweeps);
 
-  const $ = id => document.getElementById(id);
+  function getSweepParamDefaults(param) {
+    if (S && typeof S.getDefaultParamBounds === 'function') {
+      return S.getDefaultParamBounds(param);
+    }
+    if (param === 'spring.k') return { min: 25, max: 250 };
+    if (param === 'spring.damping') return { min: 0.05, max: 1.5 };
+    if (param === 'gravity') return { min: 0, max: 20 };
+    if (param === 'bounce') return { min: 0.1, max: 1.0 };
+    if (param === 'attraction') return { min: 0.5, max: 10 };
+    if (param === 'body.m') return { min: 0.2, max: 5.0 };
+    if (param === 'body.vx') return { min: -10, max: 10 };
+    return { min: 0, max: 100 };
+  }
+
+  function parseBoundInput(val, fallback) {
+    if (S && typeof S.parseBound === 'function') {
+      return S.parseBound(val, fallback);
+    }
+    if (val === '' || val === null || val === undefined) return fallback;
+    const num = Number(val);
+    return Number.isFinite(num) ? num : fallback;
+  }
+
+  function parseSamplesInput(val, fallback = 8) {
+    if (S && typeof S.parseSamples === 'function') {
+      return S.parseSamples(val, fallback);
+    }
+    if (val === '' || val === null || val === undefined) return fallback;
+    const num = Number(val);
+    return Number.isFinite(num) && num >= 2 ? Math.floor(num) : fallback;
+  }
+
+  function createSweepUIController(doc, sweepsEngine, getScene, onStatus, getGhostTrail) {
+    const getEl = id => doc.getElementById(id);
+    let activeHandle = null;
+
+    function syncDefaults(param) {
+      const minInput = getEl('sweep-min');
+      const maxInput = getEl('sweep-max');
+      if (!minInput || !maxInput) return;
+      const defs = (sweepsEngine && typeof sweepsEngine.getDefaultParamBounds === 'function')
+        ? sweepsEngine.getDefaultParamBounds(param)
+        : getSweepParamDefaults(param);
+      minInput.value = String(defs.min);
+      maxInput.value = String(defs.max);
+    }
+
+    async function dispatchSweep() {
+      if (!sweepsEngine) return null;
+      const sweepParamEl = getEl('sweep-param');
+      const sweepMinEl = getEl('sweep-min');
+      const sweepMaxEl = getEl('sweep-max');
+      const sweepSamplesEl = getEl('sweep-samples');
+      const sweepRunEl = getEl('sweep-run');
+      const sweepCancelEl = getEl('sweep-cancel');
+      const sweepProgressEl = getEl('sweep-progress');
+      const sweepStatusEl = getEl('sweep-status');
+      const sweepGhostsEl = getEl('sweep-ghosts-toggle');
+
+      const param = sweepParamEl?.value || 'spring.k';
+      const defs = (sweepsEngine && typeof sweepsEngine.getDefaultParamBounds === 'function')
+        ? sweepsEngine.getDefaultParamBounds(param)
+        : getSweepParamDefaults(param);
+
+      const min = (sweepsEngine && typeof sweepsEngine.parseBound === 'function')
+        ? sweepsEngine.parseBound(sweepMinEl?.value, defs.min)
+        : parseBoundInput(sweepMinEl?.value, defs.min);
+
+      const max = (sweepsEngine && typeof sweepsEngine.parseBound === 'function')
+        ? sweepsEngine.parseBound(sweepMaxEl?.value, defs.max)
+        : parseBoundInput(sweepMaxEl?.value, defs.max);
+
+      const samples = (sweepsEngine && typeof sweepsEngine.parseSamples === 'function')
+        ? sweepsEngine.parseSamples(sweepSamplesEl?.value, 8)
+        : parseSamplesInput(sweepSamplesEl?.value, 8);
+
+      if (sweepRunEl) sweepRunEl.disabled = true;
+      if (sweepCancelEl) sweepCancelEl.disabled = false;
+      if (sweepProgressEl) {
+        sweepProgressEl.value = 0;
+        sweepProgressEl.classList.remove('hidden');
+      }
+      if (sweepStatusEl) sweepStatusEl.textContent = 'Starting parameter sweep...';
+
+      try {
+        const currentScene = typeof getScene === 'function' ? getScene() : getScene;
+        const handle = sweepsEngine.runParameterSweep(currentScene, {
+          parameter: param,
+          min,
+          max,
+          samples,
+          duration: 2.5
+        }, {
+          onProgress: ev => {
+            if (sweepProgressEl) sweepProgressEl.value = ev.percent;
+            if (sweepStatusEl) {
+              const cur = ev.currentResult;
+              const periodTxt = cur.period ? `T=${cur.period.toFixed(2)}s` : 'no oscillation';
+              sweepStatusEl.textContent = `Trial ${ev.completed}/${ev.total}: ${param}=${cur.paramValue.toFixed(2)} (${periodTxt})`;
+            }
+          }
+        });
+
+        activeHandle = handle;
+        const result = await handle.promise;
+
+        const trail = typeof getGhostTrail === 'function' ? getGhostTrail() : getGhostTrail;
+        if (trail && sweepGhostsEl && sweepGhostsEl.checked) {
+          const trails = result.results.map(r => r.ghostTrail).filter(Boolean);
+          trail.setSweepTrails(trails);
+        }
+
+        if (sweepStatusEl) {
+          const sm = result.summary;
+          const periodInfo = sm.avgPeriod ? ` | Avg T: ${sm.avgPeriod.toFixed(2)}s` : '';
+          sweepStatusEl.textContent = `Sweep complete (${sm.stableCount}/${sm.samples} stable${periodInfo})`;
+        }
+        if (typeof onStatus === 'function') onStatus(`Sweep complete: ${result.results.length} trials evaluated.`);
+        return result;
+      } catch (err) {
+        if (sweepStatusEl) sweepStatusEl.textContent = `Sweep halted: ${err.message}`;
+        if (typeof onStatus === 'function') onStatus(`Sweep error: ${err.message}`);
+        throw err;
+      } finally {
+        activeHandle = null;
+        if (sweepRunEl) sweepRunEl.disabled = false;
+        if (sweepCancelEl) sweepCancelEl.disabled = true;
+        setTimeout(() => {
+          if (sweepProgressEl) sweepProgressEl.classList.add('hidden');
+        }, 1500);
+      }
+    }
+
+    function cancelCurrentSweep() {
+      if (activeHandle) {
+        activeHandle.cancel();
+        const sweepStatusEl = getEl('sweep-status');
+        if (sweepStatusEl) sweepStatusEl.textContent = 'Cancelling parameter sweep...';
+        const sweepCancelEl = getEl('sweep-cancel');
+        if (sweepCancelEl) sweepCancelEl.disabled = true;
+      }
+    }
+
+    const sweepParamSelect = getEl('sweep-param');
+    if (sweepParamSelect) {
+      sweepParamSelect.onchange = () => syncDefaults(sweepParamSelect.value);
+    }
+    const sweepRunBtn = getEl('sweep-run');
+    if (sweepRunBtn) {
+      sweepRunBtn.onclick = () => dispatchSweep().catch(() => {});
+    }
+    const sweepCancelBtn = getEl('sweep-cancel');
+    if (sweepCancelBtn) {
+      sweepCancelBtn.onclick = () => cancelCurrentSweep();
+    }
+
+    return {
+      updateSweepRangeDefaults: syncDefaults,
+      runSweep: dispatchSweep,
+      cancelSweep: cancelCurrentSweep,
+      getActiveHandle: () => activeHandle
+    };
+  }
+
+  function initApp() {
+    const document = root.document;
+    if (!document) return;
+    const $ = id => document.getElementById(id);
 
   const viewCanvas = $('view');
   const ctx = viewCanvas.getContext('2d');
@@ -36,7 +212,6 @@
   let drag = null;
   let serial = 0;
   let graphMode = 'work-energy'; // 'work-energy' or 'classic'
-  let activeSweepHandle = null;
 
   const dt = 1 / 240;
 
@@ -87,25 +262,9 @@
     const maxInput = $('sweep-max');
     if (!minInput || !maxInput) return;
 
-    if (param === 'spring.k') {
-      minInput.value = '25';
-      maxInput.value = '250';
-    } else if (param === 'spring.damping') {
-      minInput.value = '0.05';
-      maxInput.value = '1.5';
-    } else if (param === 'gravity') {
-      minInput.value = '0';
-      maxInput.value = '20';
-    } else if (param === 'bounce') {
-      minInput.value = '0.1';
-      maxInput.value = '1.0';
-    } else if (param === 'attraction') {
-      minInput.value = '0.5';
-      maxInput.value = '10';
-    } else if (param === 'body.m') {
-      minInput.value = '0.2';
-      maxInput.value = '5.0';
-    }
+    const defs = getSweepParamDefaults(param);
+    minInput.value = String(defs.min);
+    maxInput.value = String(defs.max);
   }
 
   function resetScene(newScene) {
@@ -213,89 +372,8 @@
     };
   }
 
-  // Parameter Sweep UI controls
-  const sweepParamSelect = $('sweep-param');
-  if (sweepParamSelect) {
-    sweepParamSelect.onchange = () => updateSweepRangeDefaults(sweepParamSelect.value);
-  }
-
-  const sweepRunBtn = $('sweep-run');
-  const sweepCancelBtn = $('sweep-cancel');
-  const sweepProgress = $('sweep-progress');
-  const sweepStatus = $('sweep-status');
-  const sweepGhostsToggle = $('sweep-ghosts-toggle');
-
-  if (sweepRunBtn && S) {
-    sweepRunBtn.onclick = async () => {
-      const param = $('sweep-param')?.value || 'spring.k';
-      const min = Number($('sweep-min')?.value) || 25;
-      const max = Number($('sweep-max')?.value) || 250;
-      const samples = Number($('sweep-samples')?.value) || 8;
-
-      sweepRunBtn.disabled = true;
-      if (sweepCancelBtn) sweepCancelBtn.disabled = false;
-      if (sweepProgress) {
-        sweepProgress.value = 0;
-        sweepProgress.classList.remove('hidden');
-      }
-      if (sweepStatus) sweepStatus.textContent = 'Starting parameter sweep...';
-
-      try {
-        const handle = S.runParameterSweep(scene, {
-          parameter: param,
-          min,
-          max,
-          samples,
-          duration: 2.5
-        }, {
-          onProgress: ev => {
-            if (sweepProgress) sweepProgress.value = ev.percent;
-            if (sweepStatus) {
-              const cur = ev.currentResult;
-              const periodTxt = cur.period ? `T=${cur.period.toFixed(2)}s` : 'no oscillation';
-              sweepStatus.textContent = `Trial ${ev.completed}/${ev.total}: ${param}=${cur.paramValue.toFixed(2)} (${periodTxt})`;
-            }
-          }
-        });
-
-        activeSweepHandle = handle;
-        const result = await handle.promise;
-
-        // Apply sweep ghost trails if enabled
-        if (ghostTrail && sweepGhostsToggle && sweepGhostsToggle.checked) {
-          const trails = result.results.map(r => r.ghostTrail).filter(Boolean);
-          ghostTrail.setSweepTrails(trails);
-        }
-
-        if (sweepStatus) {
-          const sm = result.summary;
-          const periodInfo = sm.avgPeriod ? ` | Avg T: ${sm.avgPeriod.toFixed(2)}s` : '';
-          sweepStatus.textContent = `Sweep complete (${sm.stableCount}/${sm.samples} stable${periodInfo})`;
-        }
-        setStatus(`Sweep complete: ${result.results.length} trials evaluated.`);
-      } catch (err) {
-        if (sweepStatus) sweepStatus.textContent = `Sweep halted: ${err.message}`;
-        setStatus(`Sweep error: ${err.message}`);
-      } finally {
-        activeSweepHandle = null;
-        sweepRunBtn.disabled = false;
-        if (sweepCancelBtn) sweepCancelBtn.disabled = true;
-        setTimeout(() => {
-          if (sweepProgress) sweepProgress.classList.add('hidden');
-        }, 1500);
-      }
-    };
-  }
-
-  if (sweepCancelBtn) {
-    sweepCancelBtn.onclick = () => {
-      if (activeSweepHandle) {
-        activeSweepHandle.cancel();
-        if (sweepStatus) sweepStatus.textContent = 'Cancelling parameter sweep...';
-        sweepCancelBtn.disabled = true;
-      }
-    };
-  }
+  // Parameter Sweep UI Controller
+  const sweepController = createSweepUIController(document, S, () => scene, setStatus, () => ghostTrail);
 
   // Work-Energy Graph Mode Toggle & CSV Export
   const graphModeBtn = $('graph-mode');
@@ -561,4 +639,17 @@
   // Initial startup
   syncControls();
   requestAnimationFrame(loop);
-})();
+  }
+
+  if (typeof root !== 'undefined' && root.document) {
+    initApp();
+  }
+
+  return {
+    getSweepParamDefaults,
+    parseBoundInput,
+    parseSamplesInput,
+    createSweepUIController,
+    initApp
+  };
+});

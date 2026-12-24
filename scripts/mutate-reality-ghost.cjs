@@ -67,6 +67,12 @@ const mutations = [
     name: 'Bypass zero-crossings period calculation in analyzeTrajectory',
     find: 'if (zeroCrossings.length >= 2) {',
     replace: 'if (false) {'
+  },
+  {
+    target: 'sweep',
+    name: 'Corrupt zero-valued sweep bounds with fallback falsy coercion (Number(val) || fallback)',
+    find: 'function parseBound(val, fallback) {\n    if (val === \'\' || val === null || val === undefined) return fallback;\n    const num = Number(val);\n    return isFiniteNumber(num) ? num : fallback;\n  }',
+    replace: 'function parseBound(val, fallback) {\n    return Number(val) || fallback;\n  }'
   }
 ];
 

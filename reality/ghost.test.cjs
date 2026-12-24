@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
 const RealityCore = require('./core.js');
 const RealityGhost = require('./ghost.js');
 const RealitySweeps = require('./sweep.js');
+const RealityApp = require('./app.js');
 
 // Helper to construct a mock Canvas 2D context for render testing
 function createMockContext() {
@@ -411,3 +412,144 @@ test('Security & Prototype Pollution: safeClone and parameter injection resistan
   assert.equal(Object.prototype.isAdmin, undefined, 'Must not pollute prototype');
   assert.equal(cloned.gravity, 15);
 });
+
+test('RealitySweeps: parseBound and getDefaultParamBounds preserve valid zero-valued bounds', () => {
+  assert.deepEqual(RealitySweeps.getDefaultParamBounds('gravity'), { min: 0, max: 20 });
+  assert.deepEqual(RealitySweeps.getDefaultParamBounds('spring.damping'), { min: 0.05, max: 1.5 });
+  assert.deepEqual(RealitySweeps.getDefaultParamBounds('bounce'), { min: 0.1, max: 1.0 });
+
+  // Zero preservation: must return 0, not fallback
+  assert.equal(RealitySweeps.parseBound('0', 25), 0);
+  assert.equal(RealitySweeps.parseBound(0, 25), 0);
+  assert.equal(RealitySweeps.parseBound('0.0', 250), 0);
+
+  // Negative values: must return negative number, not fallback
+  assert.equal(RealitySweeps.parseBound('-5', 10), -5);
+
+  // Fallbacks: empty or non-numeric inputs
+  assert.equal(RealitySweeps.parseBound('', 25), 25);
+  assert.equal(RealitySweeps.parseBound(null, 25), 25);
+  assert.equal(RealitySweeps.parseBound(undefined, 25), 25);
+  assert.equal(RealitySweeps.parseBound('invalid', 25), 25);
+  assert.equal(RealitySweeps.parseBound(NaN, 25), 25);
+});
+
+test('RealityApp UI Controller: default gravity sweep dispatches exact bounds [0, 20] without fallback corruption', async () => {
+  const elements = new Map();
+  function getOrCreate(id, initialProps = {}) {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        value: initialProps.value || '',
+        textContent: '',
+        checked: true,
+        disabled: false,
+        classList: {
+          add() {},
+          remove() {},
+          toggle() {}
+        },
+        onclick: null,
+        onchange: null,
+        oninput: null
+      });
+    }
+    return elements.get(id);
+  }
+
+  const mockDoc = {
+    getElementById: id => getOrCreate(id)
+  };
+
+  // Pre-seed elements
+  const sweepParam = getOrCreate('sweep-param', { value: 'spring.k' });
+  const sweepMin = getOrCreate('sweep-min', { value: '25' });
+  const sweepMax = getOrCreate('sweep-max', { value: '250' });
+  const sweepSamples = getOrCreate('sweep-samples', { value: '4' });
+  const sweepRun = getOrCreate('sweep-run');
+  const sweepCancel = getOrCreate('sweep-cancel');
+  const sweepProgress = getOrCreate('sweep-progress');
+  const sweepStatus = getOrCreate('sweep-status');
+  const sweepGhostsToggle = getOrCreate('sweep-ghosts-toggle');
+
+  let dispatchedConfig = null;
+  const mockEngine = {
+    getDefaultParamBounds: RealitySweeps.getDefaultParamBounds,
+    parseBound: RealitySweeps.parseBound,
+    parseSamples: RealitySweeps.parseSamples,
+    runParameterSweep: (scene, config, callbacks) => {
+      dispatchedConfig = config;
+      // Trigger one progress event
+      if (callbacks && callbacks.onProgress) {
+        callbacks.onProgress({
+          completed: 1,
+          total: config.samples,
+          percent: 25,
+          currentResult: { period: null, paramValue: config.min }
+        });
+      }
+      return {
+        promise: Promise.resolve({
+          jobId: 'test-job',
+          config,
+          results: [],
+          summary: { stableCount: 0, samples: config.samples, avgPeriod: null }
+        }),
+        cancel: () => {}
+      };
+    }
+  };
+
+  const scene = {
+    gravity: 9.8,
+    G: 0,
+    bounce: 1,
+    bodies: [{ id: 'b1', x: 0, y: 0, vx: 0, vy: 0, m: 1, r: 0.5 }]
+  };
+
+  let statusMessage = '';
+  const controller = RealityApp.createSweepUIController(
+    mockDoc,
+    mockEngine,
+    () => scene,
+    msg => { statusMessage = msg; }
+  );
+
+  // 1. Simulate changing dropdown to 'gravity'
+  sweepParam.value = 'gravity';
+  sweepParam.onchange();
+
+  // Inputs should now reflect gravity defaults [0, 20]
+  assert.equal(sweepMin.value, '0');
+  assert.equal(sweepMax.value, '20');
+
+  // 2. Click "Run sweep"
+  await sweepRun.onclick();
+
+  // 3. Assert dispatched config preserves 0 and 20 exactly (not corrupted to 25 by Number('0') || 25)
+  assert.notEqual(dispatchedConfig, null, 'Sweep should have dispatched');
+  assert.equal(dispatchedConfig.parameter, 'gravity');
+  assert.equal(dispatchedConfig.min, 0, 'dispatched min must be strictly 0, not corrupted to default 25');
+  assert.equal(dispatchedConfig.max, 20, 'dispatched max must be strictly 20');
+  assert.equal(dispatchedConfig.samples, 4);
+
+  // 4. Assert zero-damping and zero-restitution control trials are also preserved
+  sweepParam.value = 'spring.damping';
+  sweepParam.onchange();
+  sweepMin.value = '0'; // User enters 0 damping
+  sweepMax.value = '1.0';
+  await sweepRun.onclick();
+  assert.equal(dispatchedConfig.parameter, 'spring.damping');
+  assert.equal(dispatchedConfig.min, 0, 'zero damping must be preserved');
+  assert.equal(dispatchedConfig.max, 1.0);
+
+  sweepParam.value = 'bounce';
+  sweepParam.onchange();
+  sweepMin.value = '0'; // User enters 0 restitution
+  sweepMax.value = '0.8';
+  await sweepRun.onclick();
+  assert.equal(dispatchedConfig.parameter, 'bounce');
+  assert.equal(dispatchedConfig.min, 0, 'zero restitution must be preserved');
+  assert.equal(dispatchedConfig.max, 0.8);
+});
+
