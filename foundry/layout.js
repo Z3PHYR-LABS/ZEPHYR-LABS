@@ -1,27 +1,824 @@
-const FoundryLayout=(function layoutFactory(){
- const sizes={led:[6,6,9],button:[6,6,6],i2c:[13,8,5]},finite=(v,a,b)=>typeof v==="number"&&Number.isFinite(v)&&v>=a&&v<=b;
- const settings=p=>({gap:1,boardHeight:9,boardLift:3,...p.layoutSettings});
- const get=x=>({inside:false,x:0,z:0,y:0,w:sizes[x.type]?.[0]??10,l:sizes[x.type]?.[1]??10,h:sizes[x.type]?.[2]??10,turn:false,...x.placement});
- function bounds(p){const s=settings(p),w=p.boardWidth+2*p.clearance,l=p.boardLength+2*p.clearance,top=p.height-p.wall-2;if(!finite(s.gap,0,10)||!finite(s.boardHeight,1.6,40)||!finite(s.boardLift,0,20)||!finite(w,1,220)||!finite(l,1,250)||!finite(top,1,70)||!finite(p.boardWidth,15,100)||!finite(p.boardLength,20,150))throw Error("Invalid board envelope, interior or clearance.");return {w,l,top,...s}}
- const box=(id,x,z,y,w,l,h)=>({id,min:[x-w/2,y,z-l/2],max:[x+w/2,y+h,z+l/2]});
- function component(x){const v=get(x);if(typeof v.inside!=="boolean"||typeof v.turn!=="boolean"||![v.x,v.z,v.y].every(q=>finite(q,-250,250))||![v.w,v.l,v.h].every(q=>finite(q,.5,150)))throw Error(x.id+": invalid placement dimensions.");return box(x.id,v.x,v.z,v.y,v.turn?v.l:v.w,v.turn?v.w:v.l,v.h)}
- function separation(a,b){return {distance:Math.hypot(...a.min.map((v,i)=>Math.max(0,v-b.max[i],b.min[i]-a.max[i]))),overlap:a.min.every((v,i)=>Math.min(a.max[i],b.max[i])-Math.max(v,b.min[i])>1e-8)}}
- const wallMargin=(b,d)=>Math.min(b.min[0]+d.w/2,d.w/2-b.max[0],b.min[2]+d.l/2,d.l/2-b.max[2],b.min[1],d.top-b.max[1]);
- const board=(p,d)=>box("ESP32 board envelope",0,0,d.boardLift,p.boardWidth,p.boardLength,d.boardHeight);
- function inspect(p){const d=bounds(p),boxes=[board(p,d)],findings=[],excluded=[];for(const item of p.parts){const b=component(item);if(get(item).inside)boxes.push(b);else excluded.push(item.id)}
- for(const b of boxes){const m=wallMargin(b,d);if(m< -1e-8)findings.push({severity:"error",a:b.id,message:"Outside usable interior by "+(-m).toFixed(2)+" mm",margin:m});else if(m+1e-8<d.gap)findings.push({severity:"warning",a:b.id,message:"Wall/floor/lid clearance "+m.toFixed(2)+" mm below target "+d.gap+" mm",margin:m})}
- for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++){const a=boxes[i],b=boxes[j],s=separation(a,b);if(s.overlap)findings.push({severity:"error",a:a.id,b:b.id,message:"Envelope interference",margin:0});else if(s.distance+1e-8<d.gap)findings.push({severity:"warning",a:a.id,b:b.id,message:"Component clearance "+s.distance.toFixed(2)+" mm below target "+d.gap+" mm",margin:s.distance})}
- return {dimensions:d,boxes,excluded,findings,pass:findings.length===0,scope:"Axis-aligned measured or estimated envelopes only; excludes wires, connector insertion, thermal and mounting checks."}}
- function pack(p){const result=JSON.parse(JSON.stringify(p)),d=bounds(result),placed=[board(result,d)],unplaced=[];for(const item of result.parts)component(item);
- const items=result.parts.filter(x=>get(x).inside).sort((a,b)=>{const x=get(a),y=get(b);return y.w*y.l*y.h-x.w*x.l*x.h||a.id.localeCompare(b.id)});
- // Previously failed items remain in place and obstruct later candidates.
- 
- for(const item of items){const q=get(item);let best=null;
- for(const turn of [false,true]){const w=turn?q.l:q.w,l=turn?q.w:q.l,y=d.gap;if(y+q.h+d.gap>d.top+1e-8)continue;
- const minX=-d.w/2+w/2+d.gap,maxX=d.w/2-w/2-d.gap,minZ=-d.l/2+l/2+d.gap,maxZ=d.l/2-l/2-d.gap;
- // Limit search cost on large projects: 1 mm grid, largest first; only already placed and previously failed bodies obstruct candidates.
- for(let z=minZ;z<=maxZ+1e-8;z+=1)for(let x=minX;x<=maxX+1e-8;x+=1){const b=box(item.id,x,z,y,w,l,q.h);if(placed.some(a=>{const s=separation(a,b);return s.overlap||s.distance+1e-8<d.gap}))continue;const score=x*x+z*z;if(!best||score<best.score-1e-8)best={x,z,y,turn,score,b}}}
- if(best){item.placement={...q,x:best.x,z:best.z,y:best.y,turn:best.turn};placed.push(best.b)}else{unplaced.push(item.id);placed.push(component(item))}}
- return {project:result,unplaced,report:inspect(result)}}
- return {settings,get,bounds,component,separation,inspect,pack};
-})();if(typeof module==="object")module.exports=FoundryLayout;else globalThis.FoundryLayout=FoundryLayout;
+const FoundryLayout = (function layoutFactory() {
+  const sizes = { led: [6, 6, 9], button: [6, 6, 6], i2c: [13, 8, 5] };
+  const finite = (v, a, b) => typeof v === "number" && Number.isFinite(v) && v >= a && v <= b;
+
+  const safeClone = obj => {
+    if (!obj || typeof obj !== "object") return obj;
+    return JSON.parse(JSON.stringify(obj));
+  };
+
+  const settings = p => {
+    const ls = (p && typeof p === "object" && p.layoutSettings && typeof p.layoutSettings === "object") ? p.layoutSettings : {};
+    return {
+      gap: 1,
+      boardHeight: 9,
+      boardLift: 3,
+      lipDepth: 2,
+      lipWidth: 2,
+      enableBoardKeepouts: false,
+      enableRfKeepout: false,
+      enableThermalKeepout: false,
+      ...ls
+    };
+  };
+
+  const mechanicalSettings = p => {
+    const m = (p && typeof p === "object" && p.mechanical && typeof p.mechanical === "object") ? p.mechanical : {};
+    return {
+      port: true,
+      portWidth: 12,
+      portHeight: 8,
+      portBottom: 4,
+      portOffset: 0,
+      fit: 0.35,
+      ...m
+    };
+  };
+
+  const get = x => {
+    const pl = (x && typeof x === "object" && x.placement && typeof x.placement === "object") ? x.placement : {};
+    const keepouts = (Array.isArray(pl.keepouts) && pl.keepouts.length > 0)
+      ? pl.keepouts
+      : (Array.isArray(x?.keepouts) && x.keepouts.length > 0 ? x.keepouts : (pl.keepouts || []));
+    return {
+      inside: false,
+      x: 0,
+      z: 0,
+      y: 0,
+      w: sizes[x?.type]?.[0] ?? 10,
+      l: sizes[x?.type]?.[1] ?? 10,
+      h: sizes[x?.type]?.[2] ?? 10,
+      turn: false,
+      rotation: [0, 0, 0],
+      ...pl,
+      keepouts
+    };
+  };
+
+  function bounds(p) {
+    if (!p || typeof p !== "object") throw Error("Invalid project definition.");
+    const s = settings(p);
+    const wall = (typeof p.wall === "number" && finite(p.wall, 1.2, 5)) ? p.wall : 2;
+    const w = p.boardWidth + 2 * p.clearance;
+    const l = p.boardLength + 2 * p.clearance;
+    const top = p.height - wall - 2;
+    if (
+      !finite(s.gap, 0, 10) ||
+      !finite(s.boardHeight, 1.6, 40) ||
+      !finite(s.boardLift, 0, 20) ||
+      !finite(w, 1, 220) ||
+      !finite(l, 1, 250) ||
+      !finite(top, 1, 70) ||
+      !finite(p.boardWidth, 15, 100) ||
+      !finite(p.boardLength, 20, 150)
+    ) {
+      throw Error("Invalid board envelope, interior or clearance.");
+    }
+    return { w, l, top, wall, ...s };
+  }
+
+  // --- 3D Vector and Rotation Math ---
+  const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const len3 = v => Math.hypot(v[0], v[1], v[2]);
+  const norm3 = v => {
+    const d = len3(v);
+    return d > 1e-12 ? [v[0] / d, v[1] / d, v[2] / d] : [0, 0, 0];
+  };
+
+  function eulerToMatrix(rot) {
+    const rad = Array.isArray(rot)
+      ? rot.map(deg => (Number.isFinite(deg) ? (deg * Math.PI) / 180 : 0))
+      : [0, (Number(rot) * Math.PI) / 180 || 0, 0];
+    const [rx, ry, rz] = rad;
+    const cx = Math.cos(rx), sx = Math.sin(rx);
+    const cy = Math.cos(ry), sy = Math.sin(ry);
+    const cz = Math.cos(rz), sz = Math.sin(rz);
+
+    // Composite Euler rotation R = Ry * Rx * Rz
+    // Columns of R are the rotated local basis vectors u0 (X), u1 (Y), u2 (Z)
+    const u0 = [
+      cy * cz + sy * sx * sz,
+      cx * sz,
+      -sy * cz + cy * sx * sz
+    ];
+    const u1 = [
+      -cy * sz + sy * sx * cz,
+      cx * cz,
+      sy * sz + cy * sx * cz
+    ];
+    const u2 = [
+      sy * cx,
+      -sx,
+      cy * cx
+    ];
+
+    return [norm3(u0), norm3(u1), norm3(u2)];
+  }
+
+  // --- Oriented Bounding Box (OBB) Construction ---
+  function obb(id, center, halfExtents, rotation = [0, 0, 0], metadata = {}) {
+    if (!Array.isArray(center) || center.length !== 3 || !center.every(Number.isFinite)) {
+      throw Error(`${id}: invalid OBB center.`);
+    }
+    if (!Array.isArray(halfExtents) || halfExtents.length !== 3 || !halfExtents.every(v => finite(v, 0.05, 300))) {
+      throw Error(`${id}: invalid OBB half-extents.`);
+    }
+
+    const [u0, u1, u2] = eulerToMatrix(rotation);
+    const [e0, e1, e2] = halfExtents;
+
+    // 8 Corner vertices
+    const corners = [];
+    for (const s0 of [-1, 1]) {
+      for (const s1 of [-1, 1]) {
+        for (const s2 of [-1, 1]) {
+          corners.push([
+            center[0] + s0 * e0 * u0[0] + s1 * e1 * u1[0] + s2 * e2 * u2[0],
+            center[1] + s0 * e0 * u0[1] + s1 * e1 * u1[1] + s2 * e2 * u2[1],
+            center[2] + s0 * e0 * u0[2] + s1 * e1 * u1[2] + s2 * e2 * u2[2]
+          ]);
+        }
+      }
+    }
+
+    // Enclosing AABB for backward-compatibility
+    const r0 = e0 * Math.abs(u0[0]) + e1 * Math.abs(u1[0]) + e2 * Math.abs(u2[0]);
+    const r1 = e0 * Math.abs(u0[1]) + e1 * Math.abs(u1[1]) + e2 * Math.abs(u2[1]);
+    const r2 = e0 * Math.abs(u0[2]) + e1 * Math.abs(u1[2]) + e2 * Math.abs(u2[2]);
+
+    const min = [center[0] - r0, center[1] - r1, center[2] - r2];
+    const max = [center[0] + r0, center[1] + r1, center[2] + r2];
+
+    return {
+      id,
+      center: [...center],
+      halfExtents: [...halfExtents],
+      axes: [u0, u1, u2],
+      rotation: Array.isArray(rotation) ? [...rotation] : [0, rotation, 0],
+      corners,
+      min,
+      max,
+      isOBB: true,
+      metadata
+    };
+  }
+
+  // Legacy helper wrapping obb as an axis-aligned box
+  const box = (id, x, z, y, w, l, h, rot = [0, 0, 0]) =>
+    obb(id, [x, y + h / 2, z], [w / 2, h / 2, l / 2], rot);
+
+  function component(x) {
+    const v = get(x);
+    if (
+      typeof v.inside !== "boolean" ||
+      typeof v.turn !== "boolean" ||
+      ![v.x, v.z, v.y].every(q => finite(q, -250, 250)) ||
+      ![v.w, v.l, v.h].every(q => finite(q, 0.5, 150))
+    ) {
+      throw Error(x.id + ": invalid placement dimensions.");
+    }
+
+    let rot = [0, 0, 0];
+    if (Array.isArray(v.rotation) && v.rotation.length === 3 && v.rotation.every(Number.isFinite)) {
+      rot = [...v.rotation];
+    } else if (typeof v.yaw === "number" && Number.isFinite(v.yaw)) {
+      rot = [0, v.yaw, 0];
+    } else if (v.turn) {
+      // Legacy turn flag: 90 degree yaw rotation
+      rot = [0, 90, 0];
+    }
+
+    return obb(x.id, [v.x, v.y + v.h / 2, v.z], [v.w / 2, v.h / 2, v.l / 2], rot, {
+      type: x.type,
+      keepouts: (Array.isArray(v.keepouts) && v.keepouts.length > 0) ? v.keepouts : (x.keepouts || v.keepouts || [])
+    });
+  }
+
+  // --- 3D Separating Axis Theorem (SAT) Interference & Distance ---
+  function satTest(a, b) {
+    const obbA = a.isOBB ? a : obb(a.id || "boxA", [(a.min[0] + a.max[0]) / 2, (a.min[1] + a.max[1]) / 2, (a.min[2] + a.max[2]) / 2], [(a.max[0] - a.min[0]) / 2, (a.max[1] - a.min[1]) / 2, (a.max[2] - a.min[2]) / 2], [0, 0, 0]);
+    const obbB = b.isOBB ? b : obb(b.id || "boxB", [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2], [(b.max[0] - b.min[0]) / 2, (b.max[1] - b.min[1]) / 2, (b.max[2] - b.min[2]) / 2], [0, 0, 0]);
+
+    const D = [
+      obbB.center[0] - obbA.center[0],
+      obbB.center[1] - obbA.center[1],
+      obbB.center[2] - obbA.center[2]
+    ];
+
+    const [uA0, uA1, uA2] = obbA.axes;
+    const [uB0, uB1, uB2] = obbB.axes;
+    const [eA0, eA1, eA2] = obbA.halfExtents;
+    const [eB0, eB1, eB2] = obbB.halfExtents;
+
+    // Rotation matrix between frames: Rij = uAi . uBj
+    const R00 = dot3(uA0, uB0), R01 = dot3(uA0, uB1), R02 = dot3(uA0, uB2);
+    const R10 = dot3(uA1, uB0), R11 = dot3(uA1, uB1), R12 = dot3(uA1, uB2);
+    const R20 = dot3(uA2, uB0), R21 = dot3(uA2, uB1), R22 = dot3(uA2, uB2);
+
+    // Numerical epsilon to guard degenerate cross products of parallel edges
+    const EPS = 1e-7;
+    const Q00 = Math.abs(R00) + EPS, Q01 = Math.abs(R01) + EPS, Q02 = Math.abs(R02) + EPS;
+    const Q10 = Math.abs(R10) + EPS, Q11 = Math.abs(R11) + EPS, Q12 = Math.abs(R12) + EPS;
+    const Q20 = Math.abs(R20) + EPS, Q21 = Math.abs(R21) + EPS, Q22 = Math.abs(R22) + EPS;
+
+    // Translation vector in A's basis
+    const t0 = dot3(D, uA0);
+    const t1 = dot3(D, uA1);
+    const t2 = dot3(D, uA2);
+
+    let maxSeparation = -Infinity;
+
+    const checkAxis = (d, r, len = 1) => {
+      const sep = (d - r) / len;
+      if (sep > maxSeparation) maxSeparation = sep;
+      return sep > 1e-8;
+    };
+
+    // 15 Gottschalk et al. (1996) candidate axes:
+    // 3 axes of A
+    if (checkAxis(Math.abs(t0), eA0 + (eB0 * Q00 + eB1 * Q01 + eB2 * Q02))) return { overlap: false, distance: Math.max(0, maxSeparation) };
+    if (checkAxis(Math.abs(t1), eA1 + (eB0 * Q10 + eB1 * Q11 + eB2 * Q12))) return { overlap: false, distance: Math.max(0, maxSeparation) };
+    if (checkAxis(Math.abs(t2), eA2 + (eB0 * Q20 + eB1 * Q21 + eB2 * Q22))) return { overlap: false, distance: Math.max(0, maxSeparation) };
+
+    // 3 axes of B
+    if (checkAxis(Math.abs(dot3(D, uB0)), (eA0 * Q00 + eA1 * Q10 + eA2 * Q20) + eB0)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+    if (checkAxis(Math.abs(dot3(D, uB1)), (eA0 * Q01 + eA1 * Q11 + eA2 * Q21) + eB1)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+    if (checkAxis(Math.abs(dot3(D, uB2)), (eA0 * Q02 + eA1 * Q12 + eA2 * Q22) + eB2)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+
+    // 9 edge cross-product axes: uAi x uBj
+    let len;
+
+    // uA0 x uB0
+    len = Math.hypot(R10, R20);
+    if (len >= 1e-6 && checkAxis(Math.abs(t2 * R10 - t1 * R20), eA1 * Q20 + eA2 * Q10 + eB1 * Q02 + eB2 * Q01, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+
+    // uA0 x uB1
+    len = Math.hypot(R11, R21);
+    if (len >= 1e-6 && checkAxis(Math.abs(t2 * R11 - t1 * R21), eA1 * Q21 + eA2 * Q11 + eB0 * Q02 + eB2 * Q00, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+
+    // uA0 x uB2
+    len = Math.hypot(R12, R22);
+    if (len >= 1e-6 && checkAxis(Math.abs(t2 * R12 - t1 * R22), eA1 * Q22 + eA2 * Q12 + eB0 * Q01 + eB1 * Q00, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+
+    // uA1 x uB0
+    len = Math.hypot(R00, R20);
+    if (len >= 1e-6 && checkAxis(Math.abs(t0 * R20 - t2 * R00), eA0 * Q20 + eA2 * Q00 + eB1 * Q12 + eB2 * Q11, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+
+    // uA1 x uB1
+    len = Math.hypot(R01, R21);
+    if (len >= 1e-6 && checkAxis(Math.abs(t0 * R21 - t2 * R01), eA0 * Q21 + eA2 * Q01 + eB0 * Q12 + eB2 * Q10, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+
+    // uA1 x uB2
+    len = Math.hypot(R02, R22);
+    if (len >= 1e-6 && checkAxis(Math.abs(t0 * R22 - t2 * R02), eA0 * Q22 + eA2 * Q02 + eB0 * Q11 + eB1 * Q10, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+
+    // uA2 x uB0
+    len = Math.hypot(R00, R10);
+    if (len >= 1e-6 && checkAxis(Math.abs(t1 * R00 - t0 * R10), eA0 * Q10 + eA1 * Q00 + eB1 * Q22 + eB2 * Q21, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+
+    // uA2 x uB1
+    len = Math.hypot(R01, R11);
+    if (len >= 1e-6 && checkAxis(Math.abs(t1 * R01 - t0 * R11), eA0 * Q11 + eA1 * Q01 + eB0 * Q22 + eB2 * Q20, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+
+    // uA2 x uB2
+    len = Math.hypot(R02, R12);
+    if (len >= 1e-6 && checkAxis(Math.abs(t1 * R02 - t0 * R12), eA0 * Q12 + eA1 * Q02 + eB0 * Q21 + eB1 * Q20, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+
+    // If maxSeparation <= 1e-8 on all 15 axes, boxes overlap
+    if (maxSeparation > 1e-8) {
+      return { overlap: false, distance: maxSeparation };
+    }
+    return {
+      overlap: maxSeparation > -1e-8 ? false : true,
+      distance: 0
+    };
+  }
+
+  function separation(a, b) {
+    // If both boxes are axis-aligned, preserve exact AABB distance and touching boundary semantics
+    const isAAligned = !a.isOBB || (a.axes[0][0] === 1 && a.axes[1][1] === 1 && a.axes[2][2] === 1);
+    const isBAligned = !b.isOBB || (b.axes[0][0] === 1 && b.axes[1][1] === 1 && b.axes[2][2] === 1);
+
+    if (isAAligned && isBAligned) {
+      const aMin = a.min, aMax = a.max;
+      const bMin = b.min, bMax = b.max;
+      const overlap = aMin.every((v, i) => Math.min(aMax[i], bMax[i]) - Math.max(v, bMin[i]) > 1e-8);
+      const distance = Math.hypot(
+        Math.max(0, aMin[0] - bMax[0], bMin[0] - aMax[0]),
+        Math.max(0, aMin[1] - bMax[1], bMin[1] - aMax[1]),
+        Math.max(0, aMin[2] - bMax[2], bMin[2] - aMax[2])
+      );
+      return { distance, overlap };
+    }
+
+    return satTest(a, b);
+  }
+
+  // --- Wall Margins & Lid Locating Lip Clearance ---
+  function wallMargin(b, d) {
+    if (!b.isOBB) {
+      return Math.min(b.min[0] + d.w / 2, d.w / 2 - b.max[0], b.min[2] + d.l / 2, d.l / 2 - b.max[2], b.min[1], d.top - b.max[1]);
+    }
+    let minMargin = Infinity;
+    for (const [vx, vy, vz] of b.corners) {
+      const mx = Math.min(vx + d.w / 2, d.w / 2 - vx);
+      const mz = Math.min(vz + d.l / 2, d.l / 2 - vz);
+      const myBottom = vy;
+      const myTop = d.top - vy;
+      const m = Math.min(mx, mz, myBottom, myTop);
+      if (m < minMargin) minMargin = m;
+    }
+    return minMargin;
+  }
+
+  function checkLidLocatingLip(b, d) {
+    const lipWidth = d.lipWidth ?? 2;
+    const lipDepth = d.lipDepth ?? 2;
+    const perimeterX = d.w / 2 - (lipWidth + 0.5);
+    const perimeterZ = d.l / 2 - (lipWidth + 0.5);
+    const loweredCeiling = d.top - lipDepth;
+
+    const corners = b.isOBB ? b.corners : [
+      [b.min[0], b.max[1], b.min[2]],
+      [b.max[0], b.max[1], b.min[2]],
+      [b.min[0], b.max[1], b.max[2]],
+      [b.max[0], b.max[1], b.max[2]]
+    ];
+
+    for (const [vx, vy, vz] of corners) {
+      const isPerimeter = Math.abs(vx) > perimeterX || Math.abs(vz) > perimeterZ;
+      if (isPerimeter && vy > loweredCeiling + 1e-8) {
+        return {
+          interferes: true,
+          excess: vy - loweredCeiling,
+          ceiling: loweredCeiling
+        };
+      }
+    }
+    return { interferes: false, excess: 0 };
+  }
+
+  function checkPlugWallAperture(ko, d, p) {
+    const m = wallMargin(ko, d);
+    if (m >= -1e-8) {
+      return { valid: true, margin: m };
+    }
+
+    const corners = ko.corners;
+    const breachesNegX = corners.some(v => v[0] < -d.w / 2 - 1e-8);
+    const breachesPosX = corners.some(v => v[0] > d.w / 2 + 1e-8);
+    const breachesNegZ = corners.some(v => v[2] < -d.l / 2 - 1e-8);
+    const breachesFloor = corners.some(v => v[1] < -1e-8);
+    const breachesCeiling = corners.some(v => v[1] > d.top + 1e-8);
+    const breachesPosZ = corners.some(v => v[2] > d.l / 2 + 1e-8);
+
+    if (breachesNegX || breachesPosX || breachesNegZ || breachesFloor || breachesCeiling || !breachesPosZ) {
+      return {
+        valid: false,
+        reason: "no_cutout",
+        message: "Connector insertion blocked by enclosure wall (no port cutout)",
+        margin: m
+      };
+    }
+
+    const mech = mechanicalSettings(p);
+    if (!mech.port) {
+      return {
+        valid: false,
+        reason: "port_disabled",
+        message: "Connector insertion blocked by enclosure wall (no port cutout)",
+        margin: m
+      };
+    }
+
+    const wallThickness = typeof p?.wall === "number" && Number.isFinite(p.wall) ? p.wall : (d.wall ?? 2);
+    const portMinX = mech.portOffset - mech.portWidth / 2;
+    const portMaxX = mech.portOffset + mech.portWidth / 2;
+    const portMinY = mech.portBottom - wallThickness;
+    const portMaxY = mech.portBottom - wallThickness + mech.portHeight;
+
+    for (const [vx, vy, vz] of corners) {
+      if (vz >= d.l / 2 - 1e-8) {
+        if (vx < portMinX - 1e-8 || vx > portMaxX + 1e-8 || vy < portMinY - 1e-8 || vy > portMaxY + 1e-8) {
+          return {
+            valid: false,
+            reason: "exceeds_aperture",
+            message: "Connector insertion blocked by enclosure wall (no port cutout)",
+            margin: m
+          };
+        }
+      }
+    }
+
+    const edgeIndices = [
+      [0, 1], [2, 3], [4, 5], [6, 7],
+      [0, 2], [1, 3], [4, 6], [5, 7],
+      [0, 4], [1, 5], [2, 6], [3, 7]
+    ];
+    const zPlane = d.l / 2;
+    for (const [i1, i2] of edgeIndices) {
+      const v1 = corners[i1], v2 = corners[i2];
+      const z1 = v1[2], z2 = v2[2];
+      if ((z1 < zPlane && z2 > zPlane) || (z1 > zPlane && z2 < zPlane)) {
+        const t = (zPlane - z1) / (z2 - z1);
+        const ix = v1[0] + t * (v2[0] - v1[0]);
+        const iy = v1[1] + t * (v2[1] - v1[1]);
+        if (ix < portMinX - 1e-8 || ix > portMaxX + 1e-8 || iy < portMinY - 1e-8 || iy > portMaxY + 1e-8) {
+          return {
+            valid: false,
+            reason: "exceeds_aperture",
+            message: "Connector insertion blocked by enclosure wall (no port cutout)",
+            margin: m
+          };
+        }
+      }
+    }
+
+    return { valid: true, margin: m };
+  }
+
+  // --- Parametric Keep-Out Zones ---
+  function getKeepouts(item, componentOBB, d) {
+    const keepouts = [];
+    const itemKeepouts = (Array.isArray(item.placement?.keepouts) && item.placement.keepouts.length > 0)
+      ? item.placement.keepouts
+      : (Array.isArray(item.keepouts) && item.keepouts.length > 0 ? item.keepouts : (item.placement?.keepouts || item.keepouts || []));
+
+    // 1. User-specified or part-specific keepouts
+    for (const ko of itemKeepouts) {
+      if (!ko || typeof ko !== "object") continue;
+      const type = ko.type || "generic";
+      const size = ko.size || [10, 6, 8];
+      const offset = ko.offset || [0, 0, 0];
+      const rot = ko.rotation || [0, 0, 0];
+
+      // Transform local keepout offset to world coordinates
+      const [u0, u1, u2] = componentOBB.axes;
+      const worldCenter = [
+        componentOBB.center[0] + offset[0] * u0[0] + offset[1] * u1[0] + offset[2] * u2[0],
+        componentOBB.center[1] + offset[0] * u0[1] + offset[1] * u1[1] + offset[2] * u2[1],
+        componentOBB.center[2] + offset[0] * u0[2] + offset[1] * u1[2] + offset[2] * u2[2]
+      ];
+
+      const koOBB = obb(
+        `${item.id}:${ko.id || type}`,
+        worldCenter,
+        [size[0] / 2, size[1] / 2, size[2] / 2],
+        rot,
+        { parentId: item.id, type, direction: ko.direction || [0, 0, 1] }
+      );
+      keepouts.push(koOBB);
+    }
+
+    return keepouts;
+  }
+
+  function board(p, d) {
+    const obbBoard = box("ESP32 board envelope", 0, 0, d.boardLift, p.boardWidth, p.boardLength, d.boardHeight);
+    obbBoard.keepouts = [];
+
+    const pcbY = d.boardLift + 0.8;
+    const l = p.boardLength;
+    const w = p.boardWidth;
+
+    // ESP32 USB connector plug keepout (faces +Z towards front wall)
+    if (d.enableBoardKeepouts) {
+      obbBoard.keepouts.push(
+        obb(
+          "ESP32:usb-plug",
+          [0, pcbY + 2.6, l * 0.43 + 7.5],
+          [6, 4, 7.5],
+          [0, 0, 0],
+          { parentId: "ESP32 board envelope", type: "plug", direction: [0, 0, 1] }
+        )
+      );
+    }
+
+    // ESP32 PCB Antenna RF Keepout (at -Z towards back wall)
+    if (d.enableRfKeepout) {
+      obbBoard.keepouts.push(
+        obb(
+          "ESP32:rf-antenna",
+          [0, pcbY + 2, -l * 0.41 - 4],
+          [w * 0.45, 6, 7.5],
+          [0, 0, 0],
+          { parentId: "ESP32 board envelope", type: "rf" }
+        )
+      );
+    }
+
+    // Voltage regulator thermal keepout
+    if (d.enableThermalKeepout) {
+      obbBoard.keepouts.push(
+        obb(
+          "ESP32:regulator-thermal",
+          [-w * 0.2, pcbY + 3.5, l * 0.18],
+          [4, 4, 4],
+          [0, 0, 0],
+          { parentId: "ESP32 board envelope", type: "thermal" }
+        )
+      );
+    }
+
+    return obbBoard;
+  }
+
+  // --- Full System Inspection ---
+  function inspect(p) {
+    const d = bounds(p);
+    const espBoard = board(p, d);
+    const boxes = [espBoard];
+    const keepouts = [...(espBoard.keepouts || [])];
+    const findings = [];
+    const excluded = [];
+
+    for (const item of p.parts) {
+      const b = component(item);
+      if (get(item).inside) {
+        boxes.push(b);
+        const itemKeepouts = getKeepouts(item, b, d);
+        keepouts.push(...itemKeepouts);
+      } else {
+        excluded.push(item.id);
+      }
+    }
+
+    // 1. Wall and Ceiling Clearance
+    for (const b of boxes) {
+      const m = wallMargin(b, d);
+      if (m < -1e-8) {
+        findings.push({
+          severity: "error",
+          a: b.id,
+          message: "Outside usable interior by " + (-m).toFixed(2) + " mm",
+          margin: m
+        });
+      } else if (m + 1e-8 < d.gap) {
+        findings.push({
+          severity: "warning",
+          a: b.id,
+          message: "Wall/floor/lid clearance " + m.toFixed(2) + " mm below target " + d.gap + " mm",
+          margin: m
+        });
+      }
+
+      // Lid locating lip perimeter check
+      if (b.id !== "ESP32 board envelope") {
+        const lip = checkLidLocatingLip(b, d);
+        if (lip.interferes) {
+          findings.push({
+            severity: "error",
+            a: b.id,
+            message: `Lid locating lip interference: exceeds lowered perimeter clearance by ${lip.excess.toFixed(2)} mm`,
+            margin: -lip.excess
+          });
+        }
+      }
+    }
+
+    // 2. Solid Body Pairwise Interference (3D OBB SAT)
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], b = boxes[j];
+        const s = separation(a, b);
+        if (s.overlap) {
+          findings.push({
+            severity: "error",
+            a: a.id,
+            b: b.id,
+            message: "Envelope interference",
+            margin: 0
+          });
+        } else if (s.distance + 1e-8 < d.gap) {
+          findings.push({
+            severity: "warning",
+            a: a.id,
+            b: b.id,
+            message: "Component clearance " + s.distance.toFixed(2) + " mm below target " + d.gap + " mm",
+            margin: s.distance
+          });
+        }
+      }
+    }
+
+    // 3. Keep-Out Zone Violations
+    for (const ko of keepouts) {
+      const parentId = ko.metadata?.parentId;
+      const type = ko.metadata?.type;
+
+      // Check keep-out against other solid component bodies
+      for (const b of boxes) {
+        if (b.id === parentId) continue;
+        const s = separation(ko, b);
+        if (s.overlap) {
+          if (type === "plug") {
+            findings.push({
+              severity: "error",
+              a: parentId,
+              b: b.id,
+              message: `Connector insertion path obstructed by ${b.id}`,
+              margin: 0
+            });
+          } else if (type === "rf") {
+            findings.push({
+              severity: "warning",
+              a: parentId,
+              b: b.id,
+              message: `RF antenna keep-out violation by ${b.id}`,
+              margin: 0
+            });
+          } else if (type === "thermal") {
+            findings.push({
+              severity: "warning",
+              a: parentId,
+              b: b.id,
+              message: `Thermal dissipation keep-out violation by ${b.id}`,
+              margin: 0
+            });
+          } else if (type === "bend") {
+            findings.push({
+              severity: "warning",
+              a: parentId,
+              b: b.id,
+              message: `Cable bend keep-out obstructed by ${b.id}`,
+              margin: 0
+            });
+          }
+        }
+      }
+
+      // Check plug insertion keep-outs against enclosure perimeter walls and port cutout aperture
+      if (type === "plug") {
+        const m = wallMargin(ko, d);
+        if (m < -1e-8) {
+          const aperture = checkPlugWallAperture(ko, d, p);
+          if (!aperture.valid) {
+            findings.push({
+              severity: "error",
+              a: parentId,
+              message: `Connector insertion blocked by enclosure wall (no port cutout)`,
+              margin: m
+            });
+          }
+        }
+      }
+    }
+
+    return {
+      dimensions: d,
+      boxes,
+      keepouts,
+      excluded,
+      findings,
+      pass: findings.length === 0,
+      scope: "3D Oriented Bounding Box (OBB) SAT interference, lid lip clearance, and parametric keep-out zones."
+    };
+  }
+
+  // --- Multi-Angle Deterministic Auto-Placement ---
+  function pack(p) {
+    const result = safeClone(p);
+    const d = bounds(result);
+    const espBoard = board(result, d);
+    const placedBoxes = [espBoard];
+    const placedKeepouts = [...(espBoard.keepouts || [])];
+    const unplaced = [];
+
+    // Pre-validate all components
+    for (const item of result.parts) component(item);
+
+    // Sort unplaced parts by volume descending, breaking ties by id
+    const items = result.parts
+      .filter(x => get(x).inside)
+      .sort((a, b) => {
+        const x = get(a), y = get(b);
+        return y.w * y.l * y.h - x.w * x.l * x.h || a.id.localeCompare(b.id);
+      });
+
+    for (const item of items) {
+      const q = get(item);
+      let best = null;
+
+      // Evaluate 4 orthogonal yaw angles: 0, 90, 180, 270
+      const angles = [0, 90, 180, 270];
+
+      for (const yaw of angles) {
+        const turn = yaw === 90 || yaw === 270;
+        const w = turn ? q.l : q.w;
+        const l = turn ? q.w : q.l;
+        const y = d.gap;
+
+        // Skip if component exceeds usable interior height
+        if (y + q.h + d.gap > d.top + 1e-8) continue;
+
+        const minX = -d.w / 2 + w / 2 + d.gap;
+        const maxX = d.w / 2 - w / 2 - d.gap;
+        const minZ = -d.l / 2 + l / 2 + d.gap;
+        const maxZ = d.l / 2 - l / 2 - d.gap;
+
+        // Search 1 mm grid
+        for (let z = minZ; z <= maxZ + 1e-8; z += 1) {
+          for (let x = minX; x <= maxX + 1e-8; x += 1) {
+            const candidateOBB = obb(
+              item.id,
+              [x, y + q.h / 2, z],
+              [q.w / 2, q.h / 2, q.l / 2],
+              [0, yaw, 0],
+              { type: item.type }
+            );
+
+            // 1. Lid locating lip check
+            const lip = checkLidLocatingLip(candidateOBB, d);
+            if (lip.interferes) continue;
+
+            // 2. Collision with placed solid bodies
+            const solidCollision = placedBoxes.some(placed => {
+              const s = separation(placed, candidateOBB);
+              return s.overlap || s.distance + 1e-8 < d.gap;
+            });
+            if (solidCollision) continue;
+
+            // 3. Keepouts evaluation
+            const itemKeepouts = getKeepouts({ ...item, placement: { ...q, x, z, y, rotation: [0, yaw, 0] } }, candidateOBB, d);
+
+            // Candidate must not violate existing keep-outs
+            const violatesPlacedKeepouts = placedKeepouts.some(ko => {
+              const s = separation(ko, candidateOBB);
+              return s.overlap;
+            });
+            if (violatesPlacedKeepouts) continue;
+
+            // Candidate's own keep-outs must not violate placed boxes or walls
+            let candidateKeepoutsValid = true;
+            for (const ko of itemKeepouts) {
+              const hitsSolid = placedBoxes.some(b => separation(ko, b).overlap);
+              if (hitsSolid) {
+                candidateKeepoutsValid = false;
+                break;
+              }
+              if (ko.metadata?.type === "plug") {
+                const aperture = checkPlugWallAperture(ko, d, result);
+                if (!aperture.valid) {
+                  candidateKeepoutsValid = false;
+                  break;
+                }
+              }
+            }
+            if (!candidateKeepoutsValid) continue;
+
+            // Preference score: distance from center (compactness)
+            const score = x * x + z * z;
+            if (!best || score < best.score - 1e-8) {
+              best = { x, z, y, yaw, turn, score, b: candidateOBB, keepouts: itemKeepouts };
+            }
+          }
+        }
+      }
+
+      if (best) {
+        item.placement = {
+          ...q,
+          x: best.x,
+          z: best.z,
+          y: best.y,
+          turn: best.turn,
+          rotation: [0, best.yaw, 0],
+          keepouts: (Array.isArray(q.keepouts) && q.keepouts.length > 0) ? q.keepouts : (item.keepouts || [])
+        };
+        placedBoxes.push(best.b);
+        placedKeepouts.push(...best.keepouts);
+      } else {
+        unplaced.push(item.id);
+        placedBoxes.push(component(item));
+        placedKeepouts.push(...getKeepouts(item, component(item), d));
+      }
+    }
+
+    return {
+      project: result,
+      unplaced,
+      report: inspect(result)
+    };
+  }
+
+  return {
+    settings,
+    mechanicalSettings,
+    get,
+    bounds,
+    component,
+    separation,
+    satTest,
+    obb,
+    box,
+    wallMargin,
+    checkLidLocatingLip,
+    checkPlugWallAperture,
+    getKeepouts,
+    inspect,
+    pack
+  };
+})();
+
+if (typeof module === "object") module.exports = FoundryLayout;
+else globalThis.FoundryLayout = FoundryLayout;
