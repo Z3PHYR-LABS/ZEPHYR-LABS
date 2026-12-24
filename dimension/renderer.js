@@ -30,6 +30,16 @@
   }
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (DimensionCore) {
 
+  const getStory = () => {
+    if (typeof DimensionStory !== 'undefined') return DimensionStory;
+    if (typeof globalThis !== 'undefined' && globalThis.DimensionStory) return globalThis.DimensionStory;
+    if (DimensionCore && DimensionCore.story) return DimensionCore.story;
+    if (typeof require === 'function') {
+      try { return require('./story.js'); } catch (_) {}
+    }
+    return null;
+  };
+
   // -------------------------------------------------------------
   // 1. PixelDiffEngine: Offline Headless Verification & Comparison
   // -------------------------------------------------------------
@@ -261,7 +271,7 @@
 
     _initGL() {
       const gl = this.gl;
-      const vs = 'attribute vec3 aPos,aNormal; uniform vec3 uPos,uRot,uColor; uniform vec3 uScale; uniform float uYaw,uPitch,uDist,uAspect; varying vec3 vN,vWorld; varying float vDepth; mat3 rx(float a){float c=cos(a),s=sin(a);return mat3(1.,0.,0.,0.,c,s,0.,-s,c);} mat3 ry(float a){float c=cos(a),s=sin(a);return mat3(c,0.,-s,0.,1.,0.,s,0.,c);} mat3 rz(float a){float c=cos(a),s=sin(a);return mat3(c,s,0.,-s,c,0.,0.,0.,1.);} void main(){mat3 model=rz(uRot.z)*ry(uRot.y)*rx(uRot.x); vec3 w=model*(aPos*uScale)+uPos; vN=model*(aNormal/max(uScale,vec3(.001))); vWorld=w; vec3 p=rx(-uPitch)*ry(-uYaw)*w; p.z-=uDist; vDepth=-p.z; float f=2.1; gl_Position=vec4(p.x*f/uAspect,p.y*f,-1.002*p.z-0.2002,-p.z);}';
+      const vs = 'attribute vec3 aPos,aNormal; uniform vec3 uPos,uRot,uColor,uTarget; uniform vec3 uScale; uniform float uYaw,uPitch,uDist,uAspect,uFov,uNear,uFar; varying vec3 vN,vWorld; varying float vDepth; mat3 rx(float a){float c=cos(a),s=sin(a);return mat3(1.,0.,0.,0.,c,s,0.,-s,c);} mat3 ry(float a){float c=cos(a),s=sin(a);return mat3(c,0.,-s,0.,1.,0.,s,0.,c);} mat3 rz(float a){float c=cos(a),s=sin(a);return mat3(c,s,0.,-s,c,0.,0.,0.,1.);} void main(){mat3 model=rz(uRot.z)*ry(uRot.y)*rx(uRot.x); vec3 w=model*(aPos*uScale)+uPos; vN=model*(aNormal/max(uScale,vec3(.001))); vWorld=w; vec3 p=rx(-uPitch)*ry(-uYaw)*(w-uTarget); p.z-=uDist; vDepth=-p.z; float f=1./tan(uFov*0.00872664626); float n=uNear; float fFar=uFar; float nf=fFar-n; float zClip=((fFar+n)*(-p.z)-2.0*fFar*n)/nf; gl_Position=vec4(p.x*f/uAspect,p.y*f,zClip,-p.z);}';
       const fs = 'precision mediump float; uniform vec3 uColor,uEye; uniform float uMetal,uRough,uEmission; varying vec3 vN,vWorld; varying float vDepth;\nconst float PI=3.14159265;\nvec3 srgb(vec3 x){return mix(12.92*x,1.055*pow(max(x,vec3(0.)),vec3(1./2.4))-.055,step(vec3(.0031308),x));}\nvec3 lin(vec3 x){return mix(x/12.92,pow((x+.055)/1.055,vec3(2.4)),step(vec3(.04045),x));}\nvec3 studio(vec3 r,float rough){float p=mix(70.,3.,rough);float key=pow(max(dot(r,normalize(vec3(-.6,.8,.5))),0.),p);float fill=pow(max(dot(r,normalize(vec3(.85,.25,-.55))),0.),p*.5);return mix(vec3(.035,.047,.075),vec3(.26,.32,.44),clamp(r.y*.5+.5,0.,1.))+vec3(2.6,2.3,2.0)*key+vec3(.65,1.1,1.8)*fill;}\nvec3 light(vec3 N,vec3 V,vec3 L,vec3 base,vec3 F0,float rough,float metal){vec3 H=normalize(V+L);float nv=max(dot(N,V),.001),nl=max(dot(N,L),0.),nh=max(dot(N,H),0.),vh=max(dot(V,H),0.);float a=rough*rough,a2=a*a,den=nh*nh*(a2-1.)+1.;float D=a2/max(PI*den*den,.00001);float k=(rough+1.)*(rough+1.)/8.;float G=nv/(nv*(1.-k)+k)*nl/max(nl*(1.-k)+k,.001);vec3 F=F0+(1.-F0)*pow(1.-vh,5.);return ((1.-F)*(1.-metal)*base/PI+D*G*F/max(4.*nv*nl,.001))*nl;}\nvoid main(){vec3 N=normalize(vN),V=normalize(uEye-vWorld),base=lin(uColor);float rough=max(uRough,.08),metal=uMetal;vec3 F0=mix(vec3(.04),base,metal);vec3 F=F0+(1.-F0)*pow(1.-max(dot(N,V),0.),5.);vec3 c=light(N,V,normalize(vec3(-.6,.8,.5)),base,F0,rough,metal)*3.0+light(N,V,normalize(vec3(.85,.25,-.55)),base,F0,rough,metal)*vec3(.9,1.4,2.1)+base*(1.-metal)*.18+studio(reflect(-V,N),rough)*F+base*uEmission;c=c/(1.+c);gl_FragColor=vec4(srgb(clamp(c,0.,1.)),1.);}';
 
       const compile = (type, src) => {
@@ -288,7 +298,7 @@
       gl.enable(gl.DEPTH_TEST);
 
       this.loc = {};
-      for (const n of ['uPos', 'uRot', 'uColor', 'uScale', 'uYaw', 'uPitch', 'uDist', 'uAspect', 'uEye', 'uMetal', 'uRough', 'uEmission']) {
+      for (const n of ['uPos', 'uRot', 'uColor', 'uTarget', 'uScale', 'uYaw', 'uPitch', 'uDist', 'uAspect', 'uFov', 'uNear', 'uFar', 'uEye', 'uMetal', 'uRough', 'uEmission']) {
         this.loc[n] = gl.getUniformLocation(this.prog, n);
       }
 
@@ -339,7 +349,7 @@
       return b;
     }
 
-    render(scene, progress) {
+    render(scene, progress, options = {}) {
       if (this._disposed) {
         throw new Error('Renderer has been disposed.');
       }
@@ -360,16 +370,51 @@
       gl.clearColor(...this._rgb(scene.background), 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-      gl.uniform1f(this.loc.uAspect, w / h);
-      gl.uniform1f(this.loc.uYaw, scene.camera.yaw);
-      gl.uniform1f(this.loc.uPitch, scene.camera.pitch);
-      gl.uniform1f(this.loc.uDist, scene.camera.distance);
+      let cam = scene.camera;
+      const storyEngine = getStory();
+      const reducedMotion = (options && typeof options.reducedMotion === 'boolean')
+        ? options.reducedMotion
+        : (scene.reducedMotion !== undefined
+          ? !!scene.reducedMotion
+          : (typeof globalThis !== 'undefined' && typeof globalThis.matchMedia === 'function'
+            ? !!globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches
+            : false));
+      let objectProgress = progress;
+      if (scene.story && storyEngine) {
+        cam = storyEngine.sampleCamera(scene.story, progress, {
+          viewportWidth: w,
+          viewportHeight: h,
+          reducedMotion
+        });
+        if (reducedMotion) {
+          const snapCh = scene.story.chapters && scene.story.chapters[cam.activeChapterIndex];
+          objectProgress = snapCh ? snapCh.progress : 0;
+        }
+      } else if (reducedMotion) {
+        objectProgress = 0;
+      }
+      const effDist = cam.effectiveDistance || cam.distance;
+      const near = (cam && typeof cam.near === 'number' && Number.isFinite(cam.near)) ? cam.near : 0.1;
+      const far = (cam && typeof cam.far === 'number' && Number.isFinite(cam.far)) ? cam.far : Math.max(100.0, (effDist + 20) * 2.0);
 
-      const { yaw, pitch, distance } = scene.camera;
+      gl.uniform1f(this.loc.uAspect, w / h);
+      gl.uniform1f(this.loc.uYaw, cam.yaw);
+      gl.uniform1f(this.loc.uPitch, cam.pitch);
+      gl.uniform1f(this.loc.uDist, effDist);
+      const fov = (cam && typeof cam.fov === 'number' && Number.isFinite(cam.fov))
+        ? cam.fov
+        : (2 * Math.atan(1 / 2.1) * (180 / Math.PI));
+      gl.uniform1f(this.loc.uFov, fov);
+      gl.uniform1f(this.loc.uNear, near);
+      gl.uniform1f(this.loc.uFar, far);
+
+      const { yaw, pitch } = cam;
+      const tgt = cam.target || [0, 0, 0];
+      gl.uniform3fv(this.loc.uTarget, tgt);
       gl.uniform3fv(this.loc.uEye, [
-        Math.sin(yaw) * Math.cos(pitch) * distance,
-        -Math.sin(pitch) * distance,
-        Math.cos(yaw) * Math.cos(pitch) * distance
+        tgt[0] + Math.sin(yaw) * Math.cos(pitch) * effDist,
+        tgt[1] - Math.sin(pitch) * effDist,
+        tgt[2] + Math.cos(yaw) * Math.cos(pitch) * effDist
       ]);
 
       // Evict stale imported mesh buffers
@@ -393,7 +438,7 @@
         const b = this._getBuffer(o);
         if (!b) continue;
 
-        const p = DimensionCore.pose(o, progress);
+        const p = DimensionCore.pose(o, objectProgress);
         const m = DimensionCore.assets ? DimensionCore.assets.material(o) : { metalness: o.metalness ?? 0.15, roughness: o.roughness ?? 0.42, emission: o.emission ?? 0 };
 
         gl.uniform1f(this.loc.uMetal, m.metalness);
@@ -608,7 +653,7 @@
       return geom;
     }
 
-    render(scene, progress) {
+    render(scene, progress, options = {}) {
       if (this._disposed) throw new Error('Renderer has been disposed.');
       const THREE = this.THREE;
 
@@ -631,17 +676,54 @@
         this.renderer.setSize(w, h, false);
       }
 
+      let cam = scene.camera;
+      const storyEngine = getStory();
+      const reducedMotion = (options && typeof options.reducedMotion === 'boolean')
+        ? options.reducedMotion
+        : (scene.reducedMotion !== undefined
+          ? !!scene.reducedMotion
+          : (typeof globalThis !== 'undefined' && typeof globalThis.matchMedia === 'function'
+            ? !!globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches
+            : false));
+      let objectProgress = progress;
+      if (scene.story && storyEngine) {
+        cam = storyEngine.sampleCamera(scene.story, progress, {
+          viewportWidth: w,
+          viewportHeight: h,
+          reducedMotion
+        });
+        if (reducedMotion) {
+          const snapCh = scene.story.chapters && scene.story.chapters[cam.activeChapterIndex];
+          objectProgress = snapCh ? snapCh.progress : 0;
+        }
+      } else if (reducedMotion) {
+        objectProgress = 0;
+      }
+      const effDist = cam.effectiveDistance || cam.distance;
+      const near = (cam && typeof cam.near === 'number' && Number.isFinite(cam.near)) ? cam.near : 0.1;
+      const far = (cam && typeof cam.far === 'number' && Number.isFinite(cam.far)) ? cam.far : Math.max(100.0, (effDist + 20) * 2.0);
+
       this.camera.aspect = w / h;
+      if (cam.fov && this.camera.fov !== cam.fov) {
+        this.camera.fov = cam.fov;
+      }
+      if (this.camera.near !== near) {
+        this.camera.near = near;
+      }
+      if (this.camera.far !== far) {
+        this.camera.far = far;
+      }
       if (typeof this.camera.updateProjectionMatrix === 'function') {
         this.camera.updateProjectionMatrix();
       }
 
-      const { yaw, pitch, distance } = scene.camera;
-      const eyeX = Math.sin(yaw) * Math.cos(pitch) * distance;
-      const eyeY = -Math.sin(pitch) * distance;
-      const eyeZ = Math.cos(yaw) * Math.cos(pitch) * distance;
+      const { yaw, pitch } = cam;
+      const tgt = cam.target || [0, 0, 0];
+      const eyeX = tgt[0] + Math.sin(yaw) * Math.cos(pitch) * effDist;
+      const eyeY = tgt[1] - Math.sin(pitch) * effDist;
+      const eyeZ = tgt[2] + Math.cos(yaw) * Math.cos(pitch) * effDist;
       this.camera.position.set(eyeX, eyeY, eyeZ);
-      this.camera.lookAt(0, 0, 0);
+      this.camera.lookAt(tgt[0], tgt[1], tgt[2]);
 
       // Track active object IDs
       const activeIds = new Set(scene.objects.map(o => o.id));
@@ -666,7 +748,7 @@
       for (const o of scene.objects) {
         let mesh = this.meshMap.get(o.id);
         const geom = this._getGeometry(o);
-        const p = DimensionCore.pose(o, progress);
+        const p = DimensionCore.pose(o, objectProgress);
         const mat = DimensionCore.assets ? DimensionCore.assets.material(o) : { metalness: o.metalness ?? 0.15, roughness: o.roughness ?? 0.42, emission: o.emission ?? 0 };
 
         // Clamp roughness >= 0.08 matching Dimension shader

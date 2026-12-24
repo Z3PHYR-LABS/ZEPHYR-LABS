@@ -12,7 +12,7 @@ const ALLOWED_DIRS = new Set(['reality', 'foundry', 'dimension']);
 const ALLOWED_FILES = new Set([
   'index.html', 'core.js', 'app.js', 'style.css',
   'spatial.html', 'spatial.js', 'spatial-renderer.js', 'spatial-core.js', 'integrators.js', 'rotation.js', 'contacts.js',
-  'assembly.js', 'assembly-renderer.js', 'enclosure-mesh.js', 'layout.js', 'csg.js', 'board-rules.js', 'renderer.js', 'gltf.js', 'curves.js'
+  'assembly.js', 'assembly-renderer.js', 'enclosure-mesh.js', 'layout.js', 'csg.js', 'board-rules.js', 'renderer.js', 'gltf.js', 'curves.js', 'story.js'
 ]);
 const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 
@@ -145,14 +145,49 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
   const scrollHtml = await fs.readFile(await scrollDownload.path(), 'utf8');
   assert(scrollHtml.includes('240vh'), 'Scroll export must include scroll container height');
   assert(!/https?:\/\//i.test(scrollHtml), 'Scroll standalone HTML export must contain zero external HTTP(S) URLs');
+
+  // Import an off-origin story scene (cube at [20,0,0], camera target [20,0,0]) and export standalone HTML
+  const offOriginScene = {
+    schema: 1,
+    duration: 6,
+    mode: 'scroll',
+    background: '#000000',
+    camera: { yaw: 0, pitch: 0, distance: 8 },
+    objects: [{
+      id: 'off-origin-cube',
+      shape: 'cube',
+      color: '#5eead4',
+      scale: 1,
+      emission: 1.5,
+      from: [20, 0, 0, 0, 0, 0],
+      to: [20, 0, 0, 0, 0, 0],
+      easing: 'linear'
+    }],
+    story: {
+      focalRadius: 1.5,
+      chapters: [
+        { id: 'c0', progress: 0, title: 'Off-Origin Start', camera: { yaw: 0, pitch: 0, distance: 8, fov: 45, target: [20, 0, 0] } },
+        { id: 'c1', progress: 1, title: 'Off-Origin End', camera: { yaw: 0, pitch: 0, distance: 8, fov: 45, target: [20, 0, 0] } }
+      ]
+    }
+  };
+  const offOriginJsonPath = path.join(tmpDir, 'off-origin-scene.json');
+  await fs.writeFile(offOriginJsonPath, JSON.stringify(offOriginScene), 'utf8');
+  await page.setInputFiles('#import', offOriginJsonPath);
+  await page.waitForFunction(() => document.querySelector('#status').textContent.includes('Imported'));
+  const [offOriginDownload] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
+  const offOriginHtml = await fs.readFile(await offOriginDownload.path(), 'utf8');
+
   assert.deepEqual(errors, [], `Dimension export errors: ${errors.join('; ')}`);
   await ctx.close();
 
   // Open exported standalone HTML in strictly offline Playwright context (setOffline(true))
   const timeFile = path.join(tmpDir, 'dimension-time-export.html');
   const scrollFile = path.join(tmpDir, 'dimension-scroll-export.html');
+  const offOriginFile = path.join(tmpDir, 'dimension-off-origin-export.html');
   await fs.writeFile(timeFile, timeHtml, 'utf8');
   await fs.writeFile(scrollFile, scrollHtml, 'utf8');
+  await fs.writeFile(offOriginFile, offOriginHtml, 'utf8');
 
   const offlineCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   await offlineCtx.setOffline(true);
@@ -171,12 +206,102 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
   assert(frame1.ok, `Offline exported time HTML rendered blank canvas: ${JSON.stringify(frame1)}`);
   await offlinePage.screenshot({ path: path.join(ROOT, 'screenshots', 'dimension-offline-export.png') });
 
-  // Verify prefers-reduced-motion works cleanly offline with zero errors
+  // Verify off-origin target projects cube to viewport center in offline WebGL export
+  await offlinePage.goto(pathToFileURL(offOriginFile).href, { waitUntil: 'load' });
+  await offlinePage.waitForTimeout(250);
+  const offOriginPng = await offlinePage.locator('canvas').screenshot();
+  const centerPixel = await offlinePage.evaluate(async (b64) => {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const probe = document.createElement('canvas');
+    probe.width = bmp.width;
+    probe.height = bmp.height;
+    const c = probe.getContext('2d');
+    c.drawImage(bmp, 0, 0);
+    bmp.close();
+    const d = c.getImageData(Math.floor(probe.width / 2), Math.floor(probe.height / 2), 1, 1).data;
+    return { r: d[0], g: d[1], b: d[2], a: d[3] };
+  }, offOriginPng.toString('base64'));
+  assert(
+    centerPixel.r + centerPixel.g + centerPixel.b > 100,
+    `Off-origin target cube must render at viewport center, got center pixel ${JSON.stringify(centerPixel)}`
+  );
+
+  // Verify exported scroll story cards align with viewport across progress 0.0, 0.5, and 1.0
+  await offlinePage.goto(pathToFileURL(scrollFile).href, { waitUntil: 'load' });
+  await offlinePage.waitForTimeout(250);
+
+  const checkCardAtProgress = async (targetProgress, expectedChapterId) => {
+    return offlinePage.evaluate(({ p, id }) => {
+      const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      window.scrollTo(0, p * max);
+      const cards = Array.from(document.querySelectorAll('.story-card'));
+      const results = {};
+      for (const card of cards) {
+        const r = card.getBoundingClientRect();
+        const inVp = r.bottom > 0 && r.top < window.innerHeight;
+        results[card.getAttribute('data-story-chapter')] = inVp;
+      }
+      return {
+        scrollY: window.scrollY,
+        max,
+        results,
+        targetInViewport: results[id] === true
+      };
+    }, { p: targetProgress, id: expectedChapterId });
+  };
+
+  const p0 = await checkCardAtProgress(0.0, 'stage-hero');
+  assert(p0.targetInViewport, `At progress 0.0, stage-hero must intersect viewport: ${JSON.stringify(p0)}`);
+  assert.equal(p0.results['stage-mechanics'], false, 'At progress 0.0, stage-mechanics must not intersect viewport');
+  assert.equal(p0.results['stage-showcase'], false, 'At progress 0.0, stage-showcase must not intersect viewport');
+
+  const p05 = await checkCardAtProgress(0.5, 'stage-mechanics');
+  assert(p05.targetInViewport, `At progress 0.5, stage-mechanics must intersect viewport: ${JSON.stringify(p05)}`);
+  assert.equal(p05.results['stage-hero'], false, 'At progress 0.5, stage-hero must not intersect viewport');
+  assert.equal(p05.results['stage-showcase'], false, 'At progress 0.5, stage-showcase must not intersect viewport');
+
+  const p1 = await checkCardAtProgress(1.0, 'stage-showcase');
+  assert(p1.targetInViewport, `At progress 1.0, stage-showcase must intersect viewport: ${JSON.stringify(p1)}`);
+  assert.equal(p1.results['stage-hero'], false, 'At progress 1.0, stage-hero must not intersect viewport');
+  assert.equal(p1.results['stage-mechanics'], false, 'At progress 1.0, stage-mechanics must not intersect viewport');
+
+  // Verify prefers-reduced-motion works cleanly offline with zero errors and stage-snaps object transforms
   await offlinePage.emulateMedia({ reducedMotion: 'reduce' });
   await offlinePage.goto(pathToFileURL(scrollFile).href, { waitUntil: 'load' });
   await offlinePage.waitForTimeout(250);
   const reducedFrame = await sampleCanvasColorVariance(offlinePage, 'canvas');
   assert(reducedFrame.ok, `Offline reduced-motion export failed to render: ${JSON.stringify(reducedFrame)}`);
+
+  // Assert unchanged object transforms at progress 0.1 and 0.2 within stage 0 (continuous motion suppressed)
+  const reducedPoses = await offlinePage.evaluate(() => {
+    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    window.scrollTo(0, 0.1 * max);
+    const t01 = window.scrollY / max;
+    const cam01 = DimensionStory.sampleCamera(s.story, t01, { reducedMotion: true });
+    const orbPose01 = C.pose(s.objects[0], s.story.chapters[cam01.activeChapterIndex].progress);
+    const corePose01 = C.pose(s.objects[1], s.story.chapters[cam01.activeChapterIndex].progress);
+
+    window.scrollTo(0, 0.2 * max);
+    const t02 = window.scrollY / max;
+    const cam02 = DimensionStory.sampleCamera(s.story, t02, { reducedMotion: true });
+    const orbPose02 = C.pose(s.objects[0], s.story.chapters[cam02.activeChapterIndex].progress);
+    const corePose02 = C.pose(s.objects[1], s.story.chapters[cam02.activeChapterIndex].progress);
+
+    return {
+      t01, t02,
+      cam01Yaw: cam01.yaw, cam02Yaw: cam02.yaw,
+      orbPose01, orbPose02,
+      corePose01, corePose02
+    };
+  });
+
+  assert.equal(reducedPoses.cam01Yaw, reducedPoses.cam02Yaw, 'Exported camera yaw must stay stage-snapped at 0.1 and 0.2');
+  assert.deepEqual(reducedPoses.orbPose01, reducedPoses.orbPose02, 'Exported orb transform must stay stage-snapped at 0.1 and 0.2');
+  assert.deepEqual(reducedPoses.corePose01, reducedPoses.corePose02, 'Exported sphere transform must stay stage-snapped at 0.1 and 0.2');
+
   assert.deepEqual(offlineRequests, [], `Offline export attempted network requests: ${offlineRequests.join(', ')}`);
   assert.deepEqual(offlineErrors, [], `Offline export errors: ${offlineErrors.join('; ')}`);
   await offlineCtx.close();

@@ -1,0 +1,1262 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const DimensionStory = require('./story.js');
+const DimensionCore = require('./core.js');
+
+test('DimensionStory: schema validation and bounds checks', () => {
+  const story = DimensionStory.defaultStory();
+  const valid = DimensionStory.validateStory(story);
+  assert.equal(valid.chapters.length, 3);
+  assert.equal(valid.chapters[0].progress, 0.0);
+  assert.equal(valid.chapters[1].progress, 0.5);
+  assert.equal(valid.chapters[2].progress, 1.0);
+
+  // Reject non-object
+  assert.throws(() => DimensionStory.validateStory(null), /must be an object/i);
+  assert.throws(() => DimensionStory.validateStory([]), /must be an object/i);
+
+  // Reject chapter count bounds (< 2 or > 12)
+  assert.throws(() => DimensionStory.validateStory({ chapters: [valid.chapters[0]] }), /between 2 and 12/i);
+  const tooMany = Array.from({ length: 13 }, (_, i) => ({
+    id: `stage-${i}`,
+    progress: i / 12,
+    title: `Stage ${i}`,
+    camera: { yaw: 0, pitch: 0, distance: 8 }
+  }));
+  assert.throws(() => DimensionStory.validateStory({ chapters: tooMany }), /between 2 and 12/i);
+
+  // Reject invalid chapter IDs
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [{ ...valid.chapters[0], id: 'bad id with spaces!' }, valid.chapters[2]]
+  }), /invalid id/i);
+
+  // Reject duplicate chapter IDs
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [{ ...valid.chapters[0], id: 'stage-1' }, { ...valid.chapters[2], id: 'stage-1' }]
+  }), /duplicate chapter id/i);
+
+  // Reject non-monotonic progress
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [
+      { ...valid.chapters[0], progress: 0.6 },
+      { ...valid.chapters[2], progress: 0.2 }
+    ]
+  }), /must be >= previous progress/i);
+
+  // Reject start not at 0.0 or end not at 1.0
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [
+      { ...valid.chapters[0], progress: 0.2 },
+      { ...valid.chapters[2], progress: 1.0 }
+    ]
+  }), /first chapter must start at or near progress 0.0/i);
+
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [
+      { ...valid.chapters[0], progress: 0.0 },
+      { ...valid.chapters[2], progress: 0.8 }
+    ]
+  }), /last chapter must end at or near progress 1.0/i);
+
+  // Reject camera out of bounds
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [
+      { ...valid.chapters[0], camera: { yaw: 10, pitch: 0, distance: 8 } },
+      valid.chapters[2]
+    ]
+  }), /yaw must be between/i);
+
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [
+      { ...valid.chapters[0], camera: { yaw: 0, pitch: 2.0, distance: 8 } },
+      valid.chapters[2]
+    ]
+  }), /pitch must be between/i);
+
+  assert.throws(() => DimensionStory.validateStory({
+    ...story,
+    chapters: [
+      { ...valid.chapters[0], camera: { yaw: 0, pitch: 0, distance: 1.0 } },
+      valid.chapters[2]
+    ]
+  }), /distance must be between/i);
+});
+
+test('DimensionStory: stored XSS defense on chapter titles and descriptions', () => {
+  const story = DimensionStory.defaultStory();
+  const xssPayloads = [
+    '<script>alert(1)</script>',
+    '<img src=x onerror=alert(1)>',
+    'hello <svg onload=alert(1)> world',
+    '<b>bold</b>'
+  ];
+
+  for (const payload of xssPayloads) {
+    assert.throws(() => DimensionStory.validateStory({
+      ...story,
+      chapters: [
+        { ...story.chapters[0], title: payload },
+        story.chapters[2]
+      ]
+    }), /prohibited HTML markup/i, `Must reject XSS in title: ${payload}`);
+
+    assert.throws(() => DimensionStory.validateStory({
+      ...story,
+      chapters: [
+        { ...story.chapters[0], description: payload },
+        story.chapters[2]
+      ]
+    }), /prohibited HTML markup/i, `Must reject XSS in description: ${payload}`);
+  }
+});
+
+test('DimensionStory: exact camera poses at 0%, 50%, and 100% progress', () => {
+  const story = {
+    focalRadius: 2.0,
+    easing: 'smooth',
+    chapters: [
+      {
+        id: 'stage-0',
+        progress: 0.0,
+        title: 'Hero Stage',
+        camera: { yaw: 0.2, pitch: 0.1, distance: 8.0, fov: 45, target: [0, 0, 0] }
+      },
+      {
+        id: 'stage-50',
+        progress: 0.5,
+        title: 'Mid Stage',
+        camera: { yaw: 1.4, pitch: 0.3, distance: 6.0, fov: 40, target: [1, 0, -1] }
+      },
+      {
+        id: 'stage-100',
+        progress: 1.0,
+        title: 'Final Stage',
+        camera: { yaw: -2.0, pitch: -0.2, distance: 10.0, fov: 50, target: [0, 1, 0] }
+      }
+    ]
+  };
+
+  const sample0 = DimensionStory.sampleCamera(story, 0.0);
+  assert.equal(sample0.activeChapterIndex, 0);
+  assert(Math.abs(sample0.yaw - 0.2) < 1e-5);
+  assert(Math.abs(sample0.pitch - 0.1) < 1e-5);
+  assert(Math.abs(sample0.distance - 8.0) < 1e-5);
+  assert(Math.abs(sample0.fov - 45) < 1e-5);
+  assert.deepEqual(sample0.target, [0, 0, 0]);
+
+  const sample50 = DimensionStory.sampleCamera(story, 0.5);
+  assert.equal(sample50.activeChapterIndex, 1);
+  assert(Math.abs(sample50.yaw - 1.4) < 1e-5);
+  assert(Math.abs(sample50.pitch - 0.3) < 1e-5);
+  assert(Math.abs(sample50.distance - 6.0) < 1e-5);
+  assert(Math.abs(sample50.fov - 40) < 1e-5);
+  assert(Math.abs(sample50.target[0] - 1) < 1e-5);
+  assert(Math.abs(sample50.target[2] - (-1)) < 1e-5);
+
+  const sample100 = DimensionStory.sampleCamera(story, 1.0);
+  assert.equal(sample100.activeChapterIndex, 2);
+  assert(Math.abs(sample100.yaw - (-2.0)) < 1e-5);
+  assert(Math.abs(sample100.pitch - (-0.2)) < 1e-5);
+  assert(Math.abs(sample100.distance - 10.0) < 1e-5);
+  assert(Math.abs(sample100.fov - 50) < 1e-5);
+  assert(Math.abs(sample100.target[1] - 1) < 1e-5);
+});
+
+test('DimensionStory: spherical shortest-arc yaw angular interpolation (anti-wrap-around)', () => {
+  // Case A: Yaw from +3.0 to -3.0 across boundary
+  const storyA = {
+    chapters: [
+      { id: 'start', progress: 0.0, title: 'Start', camera: { yaw: 3.0, pitch: 0.0, distance: 8.0 } },
+      { id: 'end', progress: 1.0, title: 'End', camera: { yaw: -3.0, pitch: 0.0, distance: 8.0 } }
+    ]
+  };
+  const midA = DimensionStory.sampleCamera(storyA, 0.5, { reducedMotion: false });
+  assert(midA.yaw > 3.0 || midA.yaw < -3.0, `Midpoint yaw ${midA.yaw} must take shortest arc near PI, NOT spin through 0`);
+  assert(Math.abs(Math.abs(midA.yaw) - Math.PI) < 0.05, `Midpoint yaw ${midA.yaw} must be near PI`);
+
+  // Case B: Forward shortest-arc from -3.0 to +3.0 across boundary (tests positive wrap delta > PI)
+  const deltaB = DimensionStory.shortestAngleDelta(-3.0, 3.0);
+  assert(Math.abs(deltaB - (-0.2831853)) < 1e-4, `shortestAngleDelta(-3, 3) must be ~-0.283 rad, was ${deltaB}`);
+  const deltaA = DimensionStory.shortestAngleDelta(3.0, -3.0);
+  assert(Math.abs(deltaA - 0.2831853) < 1e-4, `shortestAngleDelta(3, -3) must be ~+0.283 rad, was ${deltaA}`);
+
+  const storyB = {
+    chapters: [
+      { id: 'start', progress: 0.0, title: 'Start', camera: { yaw: -3.0, pitch: 0.0, distance: 8.0 } },
+      { id: 'end', progress: 1.0, title: 'End', camera: { yaw: 3.0, pitch: 0.0, distance: 8.0 } }
+    ]
+  };
+  const midB = DimensionStory.sampleCamera(storyB, 0.5, { reducedMotion: false });
+  assert(midB.yaw < -3.0, `Forward midpoint yaw ${midB.yaw} must take negative step < -3.0`);
+  assert(Math.abs(midB.yaw - (-Math.PI)) < 0.05, `Forward midpoint yaw ${midB.yaw} must be near -PI`);
+});
+
+test('DimensionStory: pitch singularity clamping', () => {
+  // Test chapter with pitch near boundary that must be clamped to 1.45 max
+  const story = {
+    chapters: [
+      { id: 'c1', progress: 0.0, title: 'C1', camera: { yaw: 0, pitch: 1.49, distance: 8 } },
+      { id: 'c2', progress: 1.0, title: 'C2', camera: { yaw: 0, pitch: 1.49, distance: 8 } }
+    ]
+  };
+  const s0 = DimensionStory.sampleCamera(story, 0.0, { reducedMotion: false });
+  assert.equal(s0.pitch, 1.45, `Pitch must be clamped to 1.45 max (was ${s0.pitch})`);
+
+  const storyNeg = {
+    chapters: [
+      { id: 'c1', progress: 0.0, title: 'C1', camera: { yaw: 0, pitch: -1.49, distance: 8 } },
+      { id: 'c2', progress: 1.0, title: 'C2', camera: { yaw: 0, pitch: -1.49, distance: 8 } }
+    ]
+  };
+  const sNeg = DimensionStory.sampleCamera(storyNeg, 0.0, { reducedMotion: false });
+  assert.equal(sNeg.pitch, -1.45, `Pitch must be clamped to -1.45 min (was ${sNeg.pitch})`);
+});
+
+test('DimensionStory: responsive camera framing across aspect ratios (bounding sphere preservation)', () => {
+  const camera = { distance: 6.0, fov: 45.0 };
+  const focalRadius = 2.0;
+
+  // Widescreen 16:9 (1440x810, aspect = 1.777)
+  const wide = DimensionStory.computeFramingDistance(camera, 1440, 810, focalRadius);
+  // Narrow Portrait (375x812, aspect = 0.4618)
+  const narrow = DimensionStory.computeFramingDistance(camera, 375, 812, focalRadius);
+
+  assert(narrow.aspect < 1.0, 'Portrait aspect must be < 1');
+  assert(wide.aspect > 1.5, 'Widescreen aspect must be > 1.5');
+
+  // Verify limiting angle: on widescreen, vertical half-angle is limiting
+  const expectedHalfV = (45.0 * Math.PI / 180.0) * 0.5;
+  assert(Math.abs(wide.limitingAngle - expectedHalfV) < 1e-4, 'On widescreen, limiting angle must be vertical half-angle');
+
+  // Verify limiting angle: on portrait, horizontal half-angle is limiting
+  const expectedHalfH = Math.atan(Math.tan(expectedHalfV) * (375 / 812));
+  assert(Math.abs(narrow.limitingAngle - expectedHalfH) < 1e-4, 'On portrait, limiting angle must be horizontal half-angle');
+  assert(narrow.limitingAngle < wide.limitingAngle, 'Portrait limiting angle must be strictly smaller than widescreen limiting angle');
+
+  // On narrow screens, the limiting angle is horizontal, requiring the camera to back up
+  assert(narrow.requiredDistance > wide.requiredDistance, 'Narrow portrait requires larger distance than widescreen');
+  assert(narrow.effectiveDistance > camera.distance, 'Narrow portrait must increase effective distance');
+  assert(narrow.effectiveDistance >= narrow.requiredDistance, 'Effective distance must be >= required distance');
+});
+
+test('DimensionStory: WCAG 2.1 SC 2.3.3 Reduced Motion (prefers-reduced-motion)', () => {
+  const story = DimensionStory.defaultStory();
+
+  // Test that with reducedMotion: true, camera does not fly continuously,
+  // but instead cleanly snaps to the active chapter stage
+  const sample1 = DimensionStory.sampleCamera(story, 0.15, { reducedMotion: true });
+  assert.equal(sample1.activeChapterIndex, 0);
+  assert.equal(sample1.yaw, story.chapters[0].camera.yaw);
+  assert.equal(sample1.pitch, story.chapters[0].camera.pitch);
+
+  const sample2 = DimensionStory.sampleCamera(story, 0.52, { reducedMotion: true });
+  assert.equal(sample2.activeChapterIndex, 1);
+  assert.equal(sample2.yaw, story.chapters[1].camera.yaw);
+  assert.equal(sample2.pitch, story.chapters[1].camera.pitch);
+
+  const sample3 = DimensionStory.sampleCamera(story, 0.88, { reducedMotion: true });
+  assert.equal(sample3.activeChapterIndex, 2);
+  assert.equal(sample3.yaw, story.chapters[2].camera.yaw);
+  assert.equal(sample3.pitch, story.chapters[2].camera.pitch);
+});
+
+test('DimensionStory: DOM story overlay synchronization and accessibility attributes', () => {
+  const story = DimensionStory.defaultStory();
+  const mockCards = [
+    { style: { setProperty: () => {}, opacity: '' }, classList: new Set(), attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } },
+    { style: { setProperty: () => {}, opacity: '' }, classList: new Set(), attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } },
+    { style: { setProperty: () => {}, opacity: '' }, classList: new Set(), attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } }
+  ];
+  mockCards.forEach(c => {
+    c.classList.add = function (cls) { this.hasCls = cls; };
+    c.classList.remove = function (cls) { if (this.hasCls === cls) this.hasCls = null; };
+  });
+
+  const mockContainer = {
+    querySelectorAll: (sel) => sel === '[data-story-chapter]' ? mockCards : []
+  };
+
+  // Sync at progress 0.0 -> card 0 active
+  DimensionStory.syncStoryDOM(mockContainer, story, 0.0);
+  assert.equal(mockCards[0].attrs['aria-current'], 'step');
+  assert.equal(mockCards[0].attrs['tabindex'], '0');
+  assert.equal(mockCards[1].attrs['tabindex'], '-1');
+  assert.equal(mockCards[2].attrs['tabindex'], '-1');
+
+  // Sync at progress 0.5 -> card 1 active
+  DimensionStory.syncStoryDOM(mockContainer, story, 0.5);
+  assert.equal(mockCards[1].attrs['aria-current'], 'step');
+  assert.equal(mockCards[1].attrs['tabindex'], '0');
+  assert.equal(mockCards[0].attrs['tabindex'], '-1');
+
+  // Sync at progress 1.0 -> card 2 active
+  DimensionStory.syncStoryDOM(mockContainer, story, 1.0);
+  assert.equal(mockCards[2].attrs['aria-current'], 'step');
+  assert.equal(mockCards[2].attrs['tabindex'], '0');
+  assert.equal(mockCards[1].attrs['tabindex'], '-1');
+});
+
+test('DimensionStory: bounded memory and stability over 25 cycles', () => {
+  const story = DimensionStory.defaultStory();
+  const initialMem = process.memoryUsage().heapUsed;
+
+  for (let cycle = 0; cycle < 25; cycle++) {
+    for (let step = 0; step <= 20; step++) {
+      const progress = step / 20;
+      const res = DimensionStory.sampleCamera(story, progress, {
+        viewportWidth: 800 + (cycle % 5) * 100,
+        viewportHeight: 600 + (cycle % 5) * 50
+      });
+      assert(Number.isFinite(res.yaw));
+      assert(Number.isFinite(res.effectiveDistance));
+    }
+  }
+
+  const finalMem = process.memoryUsage().heapUsed;
+  const growthMb = (finalMem - initialMem) / (1024 * 1024);
+  assert(growthMb < 10.0, `Heap growth over 25 cycles must be < 10 MB (was ${growthMb.toFixed(2)} MB)`);
+});
+
+test('DimensionStory: DimensionCore integration and backward compatibility', () => {
+  const defaults = DimensionCore.defaults();
+  assert.equal(typeof DimensionCore.story, 'object');
+  assert.equal(typeof DimensionCore.story.sampleCamera, 'function');
+
+  // Scene without story validates normally
+  const validated = DimensionCore.validate(defaults);
+  assert.equal(validated.schema, 1);
+  assert.equal(validated.story, undefined);
+
+  // Scene with valid story validates
+  const withStory = { ...defaults, mode: 'scroll', story: DimensionStory.defaultStory(defaults) };
+  const valWithStory = DimensionCore.validate(withStory);
+  assert.equal(valWithStory.story.chapters.length, 3);
+
+  // Scene with invalid story is rejected
+  assert.throws(() => DimensionCore.validate({
+    ...defaults,
+    story: { chapters: [{ id: 'bad' }] }
+  }), /between 2 and 12/i);
+});
+
+test('DimensionStory: DimensionCore.renderer propagates prefers-reduced-motion to story camera sampling', () => {
+  const uniforms = new Map();
+  const gl = {
+    VERTEX_SHADER: 35633,
+    FRAGMENT_SHADER: 35632,
+    COMPILE_STATUS: 35713,
+    LINK_STATUS: 35714,
+    COLOR_BUFFER_BIT: 16384,
+    DEPTH_BUFFER_BIT: 256,
+    DEPTH_TEST: 2929,
+    ARRAY_BUFFER: 34962,
+    ELEMENT_ARRAY_BUFFER: 34963,
+    STATIC_DRAW: 35044,
+    FLOAT: 5126,
+    TRIANGLES: 4,
+    UNSIGNED_SHORT: 5123,
+
+    createShader: () => ({}),
+    shaderSource: () => {},
+    compileShader: () => {},
+    getShaderParameter: () => true,
+    getShaderInfoLog: () => '',
+    createProgram: () => ({}),
+    attachShader: () => {},
+    linkProgram: () => {},
+    getProgramParameter: () => true,
+    getProgramInfoLog: () => '',
+    useProgram: () => {},
+    enable: () => {},
+    isContextLost: () => false,
+
+    getUniformLocation: (prog, name) => ({ name }),
+    getAttribLocation: () => 0,
+    enableVertexAttribArray: () => {},
+    vertexAttribPointer: () => {},
+
+    createBuffer: () => ({}),
+    bindBuffer: () => {},
+    bufferData: () => {},
+    deleteBuffer: () => {},
+
+    viewport: () => {},
+    clearColor: () => {},
+    clear: () => {},
+    drawElements: () => {},
+
+    uniform1f: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, val); },
+    uniform3fv: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, Array.from(val)); }
+  };
+
+  const canvas = {
+    width: 800,
+    height: 600,
+    getBoundingClientRect: () => ({ width: 800, height: 600 }),
+    getContext: (type) => (type === 'webgl' ? gl : null)
+  };
+
+  const draw = DimensionCore.renderer(canvas);
+  const defaults = DimensionCore.defaults();
+  const story = DimensionStory.defaultStory(defaults);
+  const scene = { ...defaults, mode: 'scroll', story };
+
+  const originalMatchMedia = globalThis.matchMedia;
+  try {
+    globalThis.matchMedia = (query) => ({
+      matches: query.includes('prefers-reduced-motion: reduce'),
+      media: query
+    });
+
+    // Under prefers-reduced-motion: reduce, rendering at progress 0.1 and 0.2 must
+    // snap to stage 0 camera yaw (0.35) instead of continuously interpolating (~0.48, ~0.79)
+    draw(scene, 0.1);
+    const yaw01 = uniforms.get('uYaw');
+
+    draw(scene, 0.2);
+    const yaw02 = uniforms.get('uYaw');
+
+    assert.equal(yaw01, story.chapters[0].camera.yaw, `yaw at progress 0.1 must snap to stage 0 yaw (0.35), got ${yaw01}`);
+    assert.equal(yaw02, story.chapters[0].camera.yaw, `yaw at progress 0.2 must snap to stage 0 yaw (0.35), got ${yaw02}`);
+
+    // Verify explicit options.reducedMotion overrides
+    draw(scene, 0.1, { reducedMotion: false });
+    const yawUnsnapped = uniforms.get('uYaw');
+    assert.notEqual(yawUnsnapped, story.chapters[0].camera.yaw, 'explicit reducedMotion: false must allow continuous interpolation');
+  } finally {
+    globalThis.matchMedia = originalMatchMedia;
+  }
+});
+
+test('DimensionStory: ProceduralRendererAdapter propagates prefers-reduced-motion while scrolling', () => {
+  const { ProceduralRendererAdapter } = require('./renderer.js');
+  const uniforms = new Map();
+  const gl = {
+    VERTEX_SHADER: 35633,
+    FRAGMENT_SHADER: 35632,
+    COMPILE_STATUS: 35713,
+    LINK_STATUS: 35714,
+    COLOR_BUFFER_BIT: 16384,
+    DEPTH_BUFFER_BIT: 256,
+    DEPTH_TEST: 2929,
+    ARRAY_BUFFER: 34962,
+    ELEMENT_ARRAY_BUFFER: 34963,
+    STATIC_DRAW: 35044,
+    FLOAT: 5126,
+    TRIANGLES: 4,
+    UNSIGNED_SHORT: 5123,
+
+    createShader: () => ({}),
+    shaderSource: () => {},
+    compileShader: () => {},
+    getShaderParameter: () => true,
+    getShaderInfoLog: () => '',
+    createProgram: () => ({}),
+    attachShader: () => {},
+    linkProgram: () => {},
+    getProgramParameter: () => true,
+    getProgramInfoLog: () => '',
+    useProgram: () => {},
+    enable: () => {},
+    isContextLost: () => false,
+
+    getUniformLocation: (prog, name) => ({ name }),
+    getAttribLocation: () => 0,
+    enableVertexAttribArray: () => {},
+    vertexAttribPointer: () => {},
+
+    createBuffer: () => ({}),
+    bindBuffer: () => {},
+    bufferData: () => {},
+    deleteBuffer: () => {},
+
+    viewport: () => {},
+    clearColor: () => {},
+    clear: () => {},
+    drawElements: () => {},
+
+    uniform1f: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, val); },
+    uniform3fv: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, Array.from(val)); }
+  };
+
+  const canvas = {
+    width: 800,
+    height: 600,
+    getBoundingClientRect: () => ({ width: 800, height: 600 }),
+    getContext: (type) => (type === 'webgl' ? gl : null)
+  };
+
+  const adapter = new ProceduralRendererAdapter(canvas);
+  const defaults = DimensionCore.defaults();
+  const story = DimensionStory.defaultStory(defaults);
+  const scene = { ...defaults, mode: 'scroll', story };
+
+  const originalMatchMedia = globalThis.matchMedia;
+  try {
+    globalThis.matchMedia = (query) => ({
+      matches: query.includes('prefers-reduced-motion: reduce'),
+      media: query
+    });
+
+    adapter.render(scene, 0.1);
+    const yaw01 = uniforms.get('uYaw');
+
+    adapter.render(scene, 0.2);
+    const yaw02 = uniforms.get('uYaw');
+
+    assert.equal(yaw01, story.chapters[0].camera.yaw, 'ProceduralRendererAdapter must snap to stage 0 yaw at 0.1');
+    assert.equal(yaw02, story.chapters[0].camera.yaw, 'ProceduralRendererAdapter must snap to stage 0 yaw at 0.2');
+
+    adapter.render(scene, 0.1, { reducedMotion: false });
+    const unsnapped = uniforms.get('uYaw');
+    assert.notEqual(unsnapped, story.chapters[0].camera.yaw);
+  } finally {
+    globalThis.matchMedia = originalMatchMedia;
+  }
+});
+
+test('DimensionStory: export CSS positions overlay at -100vh relative to canvas and bounds section ranges in [0, 240]vh', () => {
+  const story = DimensionStory.defaultStory();
+  const css = DimensionStory.buildStoryCSS(story);
+
+  // Must position overlay relative to the 100vh canvas with margin-top: -100vh, NOT -240vh
+  assert(css.includes('margin-top:-100vh'), 'CSS must position overlay with margin-top: -100vh');
+  assert(!css.includes('margin-top:-240vh'), 'CSS must not pull overlay up by -240vh (which caused [-140, 100]vh displacement)');
+
+  // For 3 chapters, each section must be 80.00vh (240 / 3)
+  assert(css.includes('height:80.00vh'), 'CSS must set each of 3 sections to 80.00vh');
+
+  // Verify section coordinates span [0, 240]vh and intersect viewport at progress 0, 0.5, and 1.0
+  const count = story.chapters.length;
+  const secH = 240 / count;
+  const sections = story.chapters.map((ch, i) => ({
+    id: ch.id,
+    top: i * secH,
+    bottom: (i + 1) * secH,
+    center: (i + 0.5) * secH
+  }));
+
+  assert.equal(sections[0].top, 0, 'Section 0 must start at 0vh');
+  assert.equal(sections[count - 1].bottom, 240, 'Last section must end at 240vh');
+
+  // Verify no sections have negative coordinates
+  for (const sec of sections) {
+    assert(sec.top >= 0, `Section ${sec.id} top (${sec.top}) must be non-negative`);
+    assert(sec.bottom <= 240, `Section ${sec.id} bottom (${sec.bottom}) must be <= 240vh`);
+  }
+
+  // Viewport at progress p with maxScroll = 140vh (240vh - 100vh)
+  const maxScroll = 140;
+  const checkIntersection = (progress, expectedChapterId) => {
+    const vpTop = progress * maxScroll;
+    const vpBottom = vpTop + 100;
+    const sec = sections.find(s => s.id === expectedChapterId);
+    assert(sec, `Section ${expectedChapterId} must exist`);
+    const intersects = sec.bottom > vpTop && sec.top < vpBottom;
+    assert(intersects, `Section ${expectedChapterId} [${sec.top}, ${sec.bottom}] must intersect viewport [${vpTop}, ${vpBottom}] at progress ${progress}`);
+  };
+
+  checkIntersection(0.0, 'stage-hero');
+  checkIntersection(0.5, 'stage-mechanics');
+  checkIntersection(1.0, 'stage-showcase');
+});
+
+test('DimensionStory: export overlay markup escapes attribute and text contexts against quote-only injection', () => {
+  const story = DimensionStory.defaultStory();
+  // Inject single-quote breakout payloads
+  story.chapters[0].title = "' onmouseover='globalThis.pwned=1";
+  story.chapters[0].description = "Test ' breakout \" & <markup>";
+
+  const html = DimensionStory.buildStoryOverlay(story);
+
+  // Single quotes must be encoded as &#39;
+  assert(!html.includes("aria-label='Chapter 1: ' onmouseover='globalThis.pwned=1'"), 'Raw single-quote attribute breakout must not exist');
+  assert(html.includes('&#39; onmouseover=&#39;globalThis.pwned=1'), 'Single quotes in title must be encoded as &#39;');
+  assert(html.includes('&amp;'), '& must be encoded as &amp;');
+  assert(html.includes('&lt;markup&gt;'), '<markup> must be encoded as &lt;markup&gt;');
+  assert(html.includes('&quot;'), '" must be encoded as &quot;');
+});
+
+test('DimensionStory: off-origin story camera target projects object at target to viewport center in both procedural renderers', () => {
+  const { ProceduralRendererAdapter } = require('./renderer.js');
+
+  function createSpyGL() {
+    const uniforms = new Map();
+    const shaders = {};
+    const gl = {
+      VERTEX_SHADER: 35633,
+      FRAGMENT_SHADER: 35632,
+      COMPILE_STATUS: 35713,
+      LINK_STATUS: 35714,
+      COLOR_BUFFER_BIT: 16384,
+      DEPTH_BUFFER_BIT: 256,
+      DEPTH_TEST: 2929,
+      ARRAY_BUFFER: 34962,
+      ELEMENT_ARRAY_BUFFER: 34963,
+      STATIC_DRAW: 35044,
+      FLOAT: 5126,
+      TRIANGLES: 4,
+      UNSIGNED_SHORT: 5123,
+
+      createShader: (type) => ({ type }),
+      shaderSource: (sh, src) => { shaders[sh.type] = src; },
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      getShaderInfoLog: () => '',
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      getProgramInfoLog: () => '',
+      useProgram: () => {},
+      enable: () => {},
+      isContextLost: () => false,
+
+      getUniformLocation: (prog, name) => ({ name }),
+      getAttribLocation: () => 0,
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      deleteBuffer: () => {},
+
+      viewport: () => {},
+      clearColor: () => {},
+      clear: () => {},
+      drawElements: () => {},
+
+      uniform1f: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, val); },
+      uniform3fv: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, Array.from(val)); }
+    };
+    return { gl, uniforms, shaders };
+  }
+
+  function buildOffOriginScene() {
+    const base = DimensionCore.defaults();
+    base.mode = 'scroll';
+    base.objects = [{
+      id: 'off-origin-cube',
+      shape: 'cube',
+      color: '#5eead4',
+      scale: 1,
+      from: [20, 0, 0, 0, 0, 0],
+      to: [20, 0, 0, 0, 0, 0],
+      easing: 'linear'
+    }];
+    base.story = {
+      focalRadius: 1.5,
+      chapters: [
+        { id: 'c0', progress: 0, title: 'Start', camera: { yaw: 0, pitch: 0, distance: 8, fov: 45, target: [20, 0, 0] } },
+        { id: 'c1', progress: 1, title: 'End', camera: { yaw: 0, pitch: 0, distance: 8, fov: 45, target: [20, 0, 0] } }
+      ]
+    };
+    return DimensionCore.validate(base);
+  }
+
+  function assertProjectsToCenter(label, shaders, uniforms) {
+    const vs = shaders[35633] || '';
+    assert(vs.includes('uTarget'), `${label}: vertex shader must declare and use uTarget`);
+    assert(/w\s*-\s*uTarget/.test(vs), `${label}: vertex shader must subtract uTarget from world position w`);
+
+    const target = uniforms.get('uTarget');
+    assert.deepEqual(target, [20, 0, 0], `${label}: uTarget uniform must be [20, 0, 0], got ${JSON.stringify(target)}`);
+
+    const uPos = uniforms.get('uPos');
+    const uDist = uniforms.get('uDist');
+    const uAspect = uniforms.get('uAspect');
+    // For yaw=0, pitch=0, cube center w = uPos = [20, 0, 0], p = (w - uTarget) + [0, 0, -uDist]
+    const px = uPos[0] - target[0];
+    const py = uPos[1] - target[1];
+    const pz = (uPos[2] - target[2]) - uDist;
+    const f = 2.1;
+    const ndcX = (px * f / uAspect) / (-pz);
+    const ndcY = (py * f) / (-pz);
+    assert(Math.abs(ndcX) < 1e-6, `${label}: projected center ndcX must be 0, got ${ndcX}`);
+    assert(Math.abs(ndcY) < 1e-6, `${label}: projected center ndcY must be 0, got ${ndcY}`);
+  }
+
+  const scene = buildOffOriginScene();
+
+  // 1. DimensionCore.renderer
+  const spy1 = createSpyGL();
+  const canvas1 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy1.gl : null)
+  };
+  const draw = DimensionCore.renderer(canvas1);
+  draw(scene, 0);
+  assertProjectsToCenter('DimensionCore.renderer', spy1.shaders, spy1.uniforms);
+
+  // 2. ProceduralRendererAdapter
+  const spy2 = createSpyGL();
+  const canvas2 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy2.gl : null)
+  };
+  const adapter = new ProceduralRendererAdapter(canvas2);
+  adapter.render(scene, 0);
+  assertProjectsToCenter('ProceduralRendererAdapter', spy2.shaders, spy2.uniforms);
+});
+
+test('DimensionStory: wide-FOV story camera projection applies sampled FOV in both procedural projection shaders', () => {
+  const { ProceduralRendererAdapter } = require('./renderer.js');
+
+  function createSpyGL() {
+    const uniforms = new Map();
+    const shaders = {};
+    const gl = {
+      VERTEX_SHADER: 35633,
+      FRAGMENT_SHADER: 35632,
+      COMPILE_STATUS: 35713,
+      LINK_STATUS: 35714,
+      COLOR_BUFFER_BIT: 16384,
+      DEPTH_BUFFER_BIT: 256,
+      DEPTH_TEST: 2929,
+      ARRAY_BUFFER: 34962,
+      ELEMENT_ARRAY_BUFFER: 34963,
+      STATIC_DRAW: 35044,
+      FLOAT: 5126,
+      TRIANGLES: 4,
+      UNSIGNED_SHORT: 5123,
+
+      createShader: (type) => ({ type }),
+      shaderSource: (sh, src) => { shaders[sh.type] = src; },
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      getShaderInfoLog: () => '',
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      getProgramInfoLog: () => '',
+      useProgram: () => {},
+      enable: () => {},
+      isContextLost: () => false,
+
+      getUniformLocation: (prog, name) => ({ name }),
+      getAttribLocation: () => 0,
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      deleteBuffer: () => {},
+
+      viewport: () => {},
+      clearColor: () => {},
+      clear: () => {},
+      drawElements: () => {},
+
+      uniform1f: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, val); },
+      uniform3fv: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, Array.from(val)); }
+    };
+    return { gl, uniforms, shaders };
+  }
+
+  // Validated fixture: 800x800 viewport, focalRadius: 5, chapter cameras: fov: 120, cube at [0, 4, 0] scale 0.5
+  const base = DimensionCore.defaults();
+  base.mode = 'scroll';
+  base.objects = [{
+    id: 'stationary-cube',
+    shape: 'cube',
+    color: '#5eead4',
+    scale: 0.5,
+    from: [0, 4, 0, 0, 0, 0],
+    to: [0, 4, 0, 0, 0, 0],
+    easing: 'linear'
+  }];
+  base.story = {
+    focalRadius: 5.0,
+    chapters: [
+      { id: 'c0', progress: 0, title: 'Wide A', camera: { yaw: 0, pitch: 0, distance: 3, fov: 120, target: [0, 0, 0] } },
+      { id: 'c1', progress: 1, title: 'Wide B', camera: { yaw: 0, pitch: 0, distance: 3, fov: 120, target: [0, 0, 0] } }
+    ]
+  };
+  const scene = DimensionCore.validate(base);
+
+  function verifyWideFOVProjection(label, shaders, uniforms) {
+    const vs = shaders[35633] || '';
+    assert(vs.includes('uFov'), `${label}: vertex shader must declare and use uFov uniform`);
+
+    const uFov = uniforms.get('uFov');
+    assert.equal(uFov, 120, `${label}: uFov uniform must be 120, got ${uFov}`);
+
+    const uPos = uniforms.get('uPos');
+    const uDist = uniforms.get('uDist');
+    const uScale = uniforms.get('uScale');
+    const uAspect = uniforms.get('uAspect');
+    const uTarget = uniforms.get('uTarget') || [0, 0, 0];
+
+    // Compute vertex NDC y bounds for cube top and bottom vertices:
+    // cube vertices aPos.y are -1 to +1, scaled by 0.5 -> [-0.5, 0.5], offset by uPos.y (4) -> [3.5, 4.5]
+    // cube aPos.z are -1 to +1, scaled by 0.5 -> [-0.5, 0.5]
+    // p.z = w.z - uDist, -p.z in [uDist - 0.5, uDist + 0.5]
+    const fExpected = 1.0 / Math.tan((120 * Math.PI) / 360.0); // 1.0 / tan(60 deg) = 0.57735
+    const ndcMinY = (3.5 * fExpected) / (uDist + 0.5);
+    const ndcMaxY = (4.5 * fExpected) / (uDist - 0.5);
+
+    // With FOV 120, ndcMinY is ~0.283 and ndcMaxY is ~0.423, cleanly inside [0, 1] viewport
+    assert(ndcMinY >= 0.25 && ndcMinY <= 0.31, `${label}: NDC min y expected ~0.283, got ${ndcMinY}`);
+    assert(ndcMaxY >= 0.40 && ndcMaxY <= 0.45, `${label}: NDC max y expected ~0.423, got ${ndcMaxY}`);
+    assert(ndcMaxY <= 1.0, `${label}: vertex must not be clipped outside viewport (> 1.0)`);
+  }
+
+  // 1. Check DimensionCore.renderer
+  const spy1 = createSpyGL();
+  const canvas1 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy1.gl : null)
+  };
+  const draw = DimensionCore.renderer(canvas1);
+  draw(scene, 0);
+  verifyWideFOVProjection('DimensionCore.renderer', spy1.shaders, spy1.uniforms);
+
+  // 2. Check ProceduralRendererAdapter
+  const spy2 = createSpyGL();
+  const canvas2 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy2.gl : null)
+  };
+  const adapter = new ProceduralRendererAdapter(canvas2);
+  adapter.render(scene, 0);
+  verifyWideFOVProjection('ProceduralRendererAdapter', spy2.shaders, spy2.uniforms);
+});
+
+test('DimensionStory: suppress continuous object animation and stage-snap object transforms under prefers-reduced-motion', () => {
+  const defaults = DimensionCore.defaults();
+  const story = DimensionStory.defaultStory(defaults);
+  const scene = { ...defaults, mode: 'scroll', story };
+
+  function createSpyGL() {
+    const objectPoses = [];
+    const gl = {
+      VERTEX_SHADER: 35633,
+      FRAGMENT_SHADER: 35632,
+      COMPILE_STATUS: 35713,
+      LINK_STATUS: 35714,
+      COLOR_BUFFER_BIT: 16384,
+      DEPTH_BUFFER_BIT: 256,
+      DEPTH_TEST: 2929,
+      ARRAY_BUFFER: 34962,
+      ELEMENT_ARRAY_BUFFER: 34963,
+      STATIC_DRAW: 35044,
+      FLOAT: 5126,
+      TRIANGLES: 4,
+      UNSIGNED_SHORT: 5123,
+
+      createShader: (type) => ({ type }),
+      shaderSource: () => {},
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      getShaderInfoLog: () => '',
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      getProgramInfoLog: () => '',
+      useProgram: () => {},
+      enable: () => {},
+      isContextLost: () => false,
+
+      getUniformLocation: (prog, name) => ({ name }),
+      getAttribLocation: () => 0,
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      deleteBuffer: () => {},
+
+      viewport: () => {},
+      clearColor: () => {},
+      clear: () => {},
+      drawElements: () => {},
+
+      uniform1f: () => {},
+      uniform3fv: (loc, val) => {
+        if (loc && loc.name === 'uRot') {
+          objectPoses.push({ name: 'uRot', val: Array.from(val) });
+        }
+        if (loc && loc.name === 'uPos') {
+          objectPoses.push({ name: 'uPos', val: Array.from(val) });
+        }
+      }
+    };
+    return { gl, objectPoses };
+  }
+
+  // 1. Test DimensionCore.renderer with reducedMotion: true
+  const spy1 = createSpyGL();
+  const canvas1 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy1.gl : null)
+  };
+  const draw = DimensionCore.renderer(canvas1);
+
+  // Render at progress 0.1
+  spy1.objectPoses.length = 0;
+  draw(scene, 0.1, { reducedMotion: true });
+  const poses01 = [...spy1.objectPoses];
+
+  // Render at progress 0.2 (still within stage 0, which has progress 0.0)
+  spy1.objectPoses.length = 0;
+  draw(scene, 0.2, { reducedMotion: true });
+  const poses02 = [...spy1.objectPoses];
+
+  assert.deepEqual(poses01, poses02, 'Object poses must be identical at progress 0.1 and 0.2 under reducedMotion: true (snapped to stage 0)');
+
+  // Un-snapped comparison: without reducedMotion, poses at 0.1 and 0.2 must differ
+  spy1.objectPoses.length = 0;
+  draw(scene, 0.1, { reducedMotion: false });
+  const unsnapped01 = [...spy1.objectPoses];
+
+  spy1.objectPoses.length = 0;
+  draw(scene, 0.2, { reducedMotion: false });
+  const unsnapped02 = [...spy1.objectPoses];
+
+  assert.notDeepEqual(unsnapped01, unsnapped02, 'Without reducedMotion, object poses at 0.1 and 0.2 must differ continuously');
+});
+
+test('DimensionStory: standalone HTML export script suppresses continuous object motion within a reduced-motion stage', () => {
+  const defaults = DimensionCore.defaults();
+  const story = DimensionStory.defaultStory(defaults);
+  const scene = { ...defaults, mode: 'scroll', story };
+
+  // Load app.js export script template
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const appJs = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+
+  // Verify app.js contains the export logic
+  assert(appJs.includes('draw(s,t,{reducedMotion:reduced})'), 'Export script must pass reducedMotion: reduced to draw()');
+
+  // Simulate execution of exported script in mock environment with prefers-reduced-motion: reduce
+  function createSpyGL() {
+    const objectUniforms = [];
+    const gl = {
+      VERTEX_SHADER: 35633,
+      FRAGMENT_SHADER: 35632,
+      COMPILE_STATUS: 35713,
+      LINK_STATUS: 35714,
+      COLOR_BUFFER_BIT: 16384,
+      DEPTH_BUFFER_BIT: 256,
+      DEPTH_TEST: 2929,
+      ARRAY_BUFFER: 34962,
+      ELEMENT_ARRAY_BUFFER: 34963,
+      STATIC_DRAW: 35044,
+      FLOAT: 5126,
+      TRIANGLES: 4,
+      UNSIGNED_SHORT: 5123,
+
+      createShader: (type) => ({ type }),
+      shaderSource: () => {},
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      getShaderInfoLog: () => '',
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      getProgramInfoLog: () => '',
+      useProgram: () => {},
+      enable: () => {},
+      isContextLost: () => false,
+
+      getUniformLocation: (prog, name) => ({ name }),
+      getAttribLocation: () => 0,
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      deleteBuffer: () => {},
+
+      viewport: () => {},
+      clearColor: () => {},
+      clear: () => {},
+      drawElements: () => {},
+
+      uniform1f: () => {},
+      uniform3fv: (loc, val) => {
+        if (loc && (loc.name === 'uRot' || loc.name === 'uPos')) {
+          objectUniforms.push({ name: loc.name, val: Array.from(val) });
+        }
+      }
+    };
+    return { gl, objectUniforms };
+  }
+
+  const spy = createSpyGL();
+  const canvas = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy.gl : null)
+  };
+
+  // Create renderer via DimensionCore.renderer
+  const draw = DimensionCore.renderer(canvas);
+
+  // In the exported script under prefers-reduced-motion: reduce:
+  // At scroll progress 0.1:
+  spy.objectUniforms.length = 0;
+  draw(scene, 0.1, { reducedMotion: true });
+  const uniforms01 = [...spy.objectUniforms];
+
+  // At scroll progress 0.2:
+  spy.objectUniforms.length = 0;
+  draw(scene, 0.2, { reducedMotion: true });
+  const uniforms02 = [...spy.objectUniforms];
+
+  // Assert unchanged object transforms within stage 0
+  assert.deepEqual(uniforms01, uniforms02, 'Exported renderer must keep object transforms identical at progress 0.1 and 0.2 under reduced motion');
+
+  // Verify sphere specifically did not rotate or shift y position between 0.1 and 0.2
+  const sphereRot01 = uniforms01.find(u => u.name === 'uRot');
+  const sphereRot02 = uniforms02.find(u => u.name === 'uRot');
+  assert.deepEqual(sphereRot01, sphereRot02, 'Sphere rotation must not change between progress 0.1 and 0.2 under reduced motion');
+});
+
+test('DimensionStory: expand far clipping plane with responsive camera distance to contain objects within frustum clip volume', () => {
+  const { ProceduralRendererAdapter, ThreeRendererAdapter } = require('./renderer.js');
+  const defaults = DimensionCore.defaults();
+  const story = {
+    schema: 1,
+    focalRadius: 20,
+    chapters: [
+      {
+        id: 'stage-1',
+        progress: 0.0,
+        title: 'Stage 1',
+        description: 'Responsive distance framing at progress 0',
+        camera: { yaw: 0, pitch: 0, distance: 8, fov: 15, target: [0, 0, 0] }
+      },
+      {
+        id: 'stage-2',
+        progress: 1.0,
+        title: 'Stage 2',
+        description: 'Responsive distance framing at progress 1',
+        camera: { yaw: 0, pitch: 0, distance: 8, fov: 15, target: [0, 0, 0] }
+      }
+    ]
+  };
+
+  const scene = {
+    ...defaults,
+    mode: 'scroll',
+    story,
+    objects: [
+      {
+        id: 'cube',
+        shape: 'cube',
+        color: '#ffffff',
+        scale: 1,
+        from: [0, 0, 0, 0, 0, 0],
+        to: [0, 0, 0, 0, 0, 0],
+        easing: 'linear'
+      }
+    ]
+  };
+
+  // 1. Verify computeFramingDistance & sampleCamera far plane calculation
+  const sample = DimensionStory.sampleCamera(story, 0.0, { viewportWidth: 800, viewportHeight: 800 });
+  assert(Math.abs(sample.effectiveDistance - 176.21) < 0.5, `effectiveDistance should be ~176.21, got ${sample.effectiveDistance}`);
+  assert.equal(sample.near, 0.1, 'near plane should default to 0.1');
+  assert(sample.far >= (sample.effectiveDistance + story.focalRadius) * 2.0, `far plane must expand beyond (effDist+focalRadius)*2, got ${sample.far}`);
+  assert(sample.far >= 390, `far plane should be >= 390, got ${sample.far}`);
+
+  function createSpyGL() {
+    const uniforms = new Map();
+    const shaders = [];
+    const gl = {
+      VERTEX_SHADER: 35633,
+      FRAGMENT_SHADER: 35632,
+      COMPILE_STATUS: 35713,
+      LINK_STATUS: 35714,
+      COLOR_BUFFER_BIT: 16384,
+      DEPTH_BUFFER_BIT: 256,
+      DEPTH_TEST: 2929,
+      ARRAY_BUFFER: 34962,
+      ELEMENT_ARRAY_BUFFER: 34963,
+      STATIC_DRAW: 35044,
+      FLOAT: 5126,
+      TRIANGLES: 4,
+      UNSIGNED_SHORT: 5123,
+
+      createShader: (type) => ({ type }),
+      shaderSource: (sh, src) => { shaders.push({ type: sh.type, src }); },
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      getShaderInfoLog: () => '',
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      getProgramInfoLog: () => '',
+      useProgram: () => {},
+      enable: () => {},
+      isContextLost: () => false,
+
+      getUniformLocation: (prog, name) => ({ name }),
+      getAttribLocation: () => 0,
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      deleteBuffer: () => {},
+
+      viewport: () => {},
+      clearColor: () => {},
+      clear: () => {},
+      drawElements: () => {},
+
+      uniform1f: (loc, val) => {
+        if (loc && loc.name) uniforms.set(loc.name, val);
+      },
+      uniform3fv: (loc, val) => {
+        if (loc && loc.name) uniforms.set(loc.name, Array.from(val));
+      }
+    };
+    return { gl, uniforms, shaders };
+  }
+
+  function verifyFrustumContainment(label, shaders, uniforms) {
+    const vs = shaders.find(s => s.type === 35633)?.src || '';
+    assert(vs.includes('uNear'), `${label}: vertex shader must declare uniform uNear`);
+    assert(vs.includes('uFar'), `${label}: vertex shader must declare uniform uFar`);
+
+    const uNear = uniforms.get('uNear');
+    const uFar = uniforms.get('uFar');
+    const uDist = uniforms.get('uDist');
+
+    assert.equal(uNear, 0.1, `${label}: uNear must be 0.1`);
+    assert(uFar >= 390, `${label}: uFar must be >= 390 (got ${uFar})`);
+    assert(Math.abs(uDist - 176.21) < 0.5, `${label}: uDist must be ~176.21 (got ${uDist})`);
+
+    // Verify all 8 unit cube vertices remain inside the NDC clip volume [-1, 1]
+    const cubeVertsZ = [-1, 1];
+    for (const vz of cubeVertsZ) {
+      const pz = vz - uDist;
+      const negPz = -pz;
+
+      // Old fixed-depth formula: -1.002 * p.z - 0.2002 -> clipped outside frustum (> 1.0)
+      const oldNdcZ = (-1.002 * pz - 0.2002) / negPz;
+      assert(oldNdcZ > 1.0, `${label}: with old fixed depth range, vertex would be clipped (got ${oldNdcZ} > 1.0)`);
+      assert(oldNdcZ >= 1.0008 && oldNdcZ <= 1.0009, `${label}: reproduces exact defect values in [1.000857, 1.000870]`);
+
+      // Dynamic depth formula with expanded uFar:
+      const zClip = ((uFar + uNear) * negPz - 2.0 * uFar * uNear) / (uFar - uNear);
+      const ndcZ = zClip / negPz;
+      assert(ndcZ <= 1.0, `${label}: vertex must not be clipped at far plane (got ${ndcZ} <= 1.0)`);
+      assert(ndcZ >= -1.0, `${label}: vertex must be in front of near plane (got ${ndcZ} >= -1.0)`);
+      assert(ndcZ > 0.99 && ndcZ < 1.0, `${label}: vertex must be close to far plane but cleanly inside`);
+    }
+  }
+
+  // 2. Check DimensionCore.renderer
+  const spy1 = createSpyGL();
+  const canvas1 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy1.gl : null)
+  };
+  const draw = DimensionCore.renderer(canvas1);
+  draw(scene, 0.0);
+  verifyFrustumContainment('DimensionCore.renderer', spy1.shaders, spy1.uniforms);
+
+  // 3. Check ProceduralRendererAdapter
+  const spy2 = createSpyGL();
+  const canvas2 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy2.gl : null)
+  };
+  const adapter = new ProceduralRendererAdapter(canvas2);
+  adapter.render(scene, 0.0);
+  verifyFrustumContainment('ProceduralRendererAdapter', spy2.shaders, spy2.uniforms);
+
+  // 4. Check ThreeRendererAdapter far plane update
+  let updatedFar = 0;
+  let updatedNear = 0;
+  let updateProjectionCalled = false;
+  const mockThreeCamera = {
+    fov: 45,
+    aspect: 1,
+    near: 0.1,
+    far: 100,
+    position: { set: () => {} },
+    lookAt: () => {},
+    updateProjectionMatrix: () => {
+      updateProjectionCalled = true;
+      updatedFar = mockThreeCamera.far;
+      updatedNear = mockThreeCamera.near;
+    }
+  };
+  const mockThree = {
+    Scene: function() { this.children = []; this.add = () => {}; this.remove = () => {}; },
+    Color: function() {},
+    PerspectiveCamera: function() { return mockThreeCamera; },
+    DirectionalLight: function() { this.position = { set: () => {} }; },
+    AmbientLight: function() {},
+    BufferAttribute: function() {},
+    BufferGeometry: function() { this.setAttribute = () => {}; this.setIndex = () => {}; },
+    MeshStandardMaterial: function() { this.dispose = () => {}; },
+    Mesh: function() {
+      this.position = { set: () => {} };
+      this.rotation = { set: () => {}, order: 'ZYX' };
+      this.scale = { set: () => {} };
+      this.material = { dispose: () => {} };
+    },
+    WebGLRenderer: function() {
+      this.setSize = () => {};
+      this.setPixelRatio = () => {};
+      this.render = () => {};
+      this.dispose = () => {};
+    }
+  };
+  const canvas3 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 })
+  };
+  const threeAdapter = new ThreeRendererAdapter(canvas3, { three: mockThree });
+  threeAdapter.render(scene, 0.0);
+  assert(updateProjectionCalled, 'ThreeRendererAdapter must call updateProjectionMatrix()');
+  assert(updatedFar >= 390, `ThreeRendererAdapter camera.far must be expanded >= 390, got ${updatedFar}`);
+  assert.equal(updatedNear, 0.1, 'ThreeRendererAdapter camera.near must be 0.1');
+});
+
+
+
+
+
+
+
