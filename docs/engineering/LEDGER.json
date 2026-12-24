@@ -388,6 +388,23 @@
         "has_unresolved_findings": false
       },
       "completedAt": "2026-12-24T16:08:05Z"
+    },
+    {
+      "round": 26,
+      "taskId": "dimension-7",
+      "prNumber": 28,
+      "headSha": "cd6ab52b3955be7d3e33d0c4c68f548dc0d62202",
+      "mergeCommit": "d60e4238fc1678bb1caa78866e1754bd87de4aa4",
+      "product": "dimension",
+      "verdict": "VERIFIED",
+      "reviewer": "zephyr-final-arbiter",
+      "reviewState": {
+        "commit_sha": "cd6ab52b3955be7d3e33d0c4c68f548dc0d62202",
+        "status": "completed",
+        "has_any_findings": false,
+        "has_unresolved_findings": false
+      },
+      "completedAt": "2026-12-24T23:13:57Z"
     }
   ],
   "activePRs": [],
@@ -665,21 +682,21 @@
   ],
   "rotation": {
     "foundry": 6,
-    "dimension": 6,
+    "dimension": 7,
     "reality": 6,
     "motionscope": 6
   },
   "currentState": {
-    "lastCompletedRound": 25,
-    "nextRound": 26,
-    "nextEligibleCoreMilestone": "foundry-7",
+    "lastCompletedRound": 26,
+    "nextRound": 27,
+    "nextEligibleCoreMilestone": "reality-7",
     "deferredReleasePhaseStatus": "BLOCKED_UNTIL_CORE_28_COMPLETE"
   },
   "progressAccounting": {
     "originalFeatureRoadmap": {
       "totalMilestones": 28,
-      "completedMilestones": 24,
-      "completionPercent": 85.7
+      "completedMilestones": 25,
+      "completionPercent": 89.3
     },
     "crossPlatformReleaseReadiness": {
       "phase": 5,

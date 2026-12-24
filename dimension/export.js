@@ -107,6 +107,8 @@ function createDimensionExport() {
       if (!Array.isArray(validated.objects)) validated.objects = [];
       if (!validated.camera) validated.camera = { yaw: 0.35, pitch: 0.25, distance: 8 };
     }
+    if (typeof scene.name === 'string') validated.name = scene.name;
+    if (typeof scene.description === 'string') validated.description = scene.description;
 
     // Verify no XSS in object identifiers or properties
     for (const obj of validated.objects) {
@@ -578,9 +580,244 @@ function createDimensionExport() {
     }
 
     return {
+      pass: findings.length === 0,
       passed: findings.length === 0,
       violations: findings
     };
+  }
+
+  /**
+   * Generates a fully responsive, standalone 3D product launch landing website.
+   * Includes header, interactive hero 3D canvas, scrollytelling chapters,
+   * technical specifications grid, strict CSP, WCAG 2.1 AA accessibility,
+   * reduced-motion support, and zero external dependencies.
+   */
+  function exportLaunchSite(scene, options = {}) {
+    const s = validateExportScene(scene);
+    const title = escapeHTML(options.title || s.name || 'Zephyr Sentinel-1 · Product Launch');
+    const subtitle = escapeHTML(options.subtitle || s.description || 'Next-generation offline parametric environmental telemetry in a precision-engineered enclosure.');
+    const canvasLabel = escapeHTML(options.canvasLabel || 'Interactive 3D product view');
+    const footnoteText = escapeHTML(
+      options.footnote || 'Zephyr Sentinel-1 · 100% Offline Hardware Architecture · Zero Cloud Required'
+    );
+
+    const engines = getEngineSources();
+    const curveEngine = engines.curves ? `const DimensionCurves = (${engines.curves})();` : '';
+    const storyEngine = engines.story ? `const DimensionStory = (${engines.story})();` : '';
+    const factoryEngine = engines.factory ? `const C = (${engines.factory})();` : 'const C = globalThis.DimensionCore;';
+
+    let storyOverlayHTML = '';
+    let storyCSS = '';
+    const Story = getStory();
+    if (s.mode === 'scroll' && s.story && Story) {
+      storyOverlayHTML = Story.buildStoryOverlay(s.story);
+      storyCSS = Story.buildStoryCSS(s.story);
+    }
+
+    const sceneDataJSON = safeScriptJSON(s);
+    const mainHeight = s.mode === 'scroll' ? '280vh' : '100vh';
+
+    const scriptBody = [
+      curveEngine,
+      storyEngine,
+      factoryEngine,
+      `const s = ${sceneDataJSON};`,
+      `const c = document.querySelector('canvas');`,
+      `const reduced = (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);`,
+      `let player = null;`,
+      `try {`,
+      `  const draw = C.renderer(c);`,
+      `  let start = performance.now();`,
+      `  let running = true;`,
+      `  let animId = null;`,
+      `  let currentStage = 0;`,
+      `  function tick(now) {`,
+      `    if (!running) return;`,
+      `    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);`,
+      `    const t = s.mode === 'scroll'`,
+      `      ? Math.max(0, Math.min(1, window.scrollY / max))`,
+      `      : (reduced ? 0 : ((now - start) / 1000 / s.duration) % 1);`,
+      `    draw(s, t, { reducedMotion: reduced });`,
+      `    if (typeof DimensionStory !== 'undefined' && s.story) {`,
+      `      DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced });`,
+      `    }`,
+      `    if (s.mode !== 'scroll' && !reduced) {`,
+      `      animId = requestAnimationFrame(tick);`,
+      `    }`,
+      `  }`,
+      `  function onScroll() {`,
+      `    if (s.mode === 'scroll') {`,
+      `      const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);`,
+      `      const t = Math.max(0, Math.min(1, window.scrollY / max));`,
+      `      draw(s, t, { reducedMotion: reduced });`,
+      `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
+      `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced });`,
+      `      }`,
+      `    }`,
+      `  }`,
+      `  function onResize() {`,
+      `    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);`,
+      `    const t = s.mode === 'scroll' ? Math.max(0, Math.min(1, window.scrollY / max)) : 0;`,
+      `    draw(s, t, { reducedMotion: reduced });`,
+      `  }`,
+      `  function jumpToStage(idx) {`,
+      `    if (!s.story || !s.story.chapters || !s.story.chapters[idx]) return;`,
+      `    const ch = s.story.chapters[idx];`,
+      `    currentStage = idx;`,
+      `    if (s.mode === 'scroll') {`,
+      `      const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);`,
+      `      window.scrollTo({ top: ch.progress * max, behavior: reduced ? 'auto' : 'smooth' });`,
+      `    } else {`,
+      `      draw(s, ch.progress, { reducedMotion: reduced });`,
+      `    }`,
+      `  }`,
+      `  window.jumpToStage = jumpToStage;`,
+      `  document.querySelectorAll('[data-stage-idx]').forEach(btn => {`,
+      `    btn.addEventListener('click', (e) => {`,
+      `      const idx = Number(e.currentTarget.getAttribute('data-stage-idx'));`,
+      `      jumpToStage(idx);`,
+      `    });`,
+      `  });`,
+      `  if (s.mode === 'scroll') {`,
+      `    window.addEventListener('scroll', onScroll, { passive: true });`,
+      `    onScroll();`,
+      `  } else {`,
+      `    animId = requestAnimationFrame(tick);`,
+      `  }`,
+      `  window.addEventListener('resize', onResize, { passive: true });`,
+      `  player = {`,
+      `    draw,`,
+      `    canvas: c,`,
+      `    jumpToStage,`,
+      `    stop: () => { running = false; if (animId) cancelAnimationFrame(animId); },`,
+      `    destroy: () => {`,
+      `      running = false;`,
+      `      if (animId) cancelAnimationFrame(animId);`,
+      `      window.removeEventListener('scroll', onScroll);`,
+      `      window.removeEventListener('resize', onResize);`,
+      `      try {`,
+      `        const gl = c.getContext('webgl') || c.getContext('experimental-webgl');`,
+      `        if (gl) {`,
+      `          const ext = gl.getExtension('WEBGL_lose_context');`,
+      `          if (ext && typeof ext.loseContext === 'function') ext.loseContext();`,
+      `        }`,
+      `      } catch (_) {}`,
+      `    }`,
+      `  };`,
+      `  window.__dimensionPlayer = player;`,
+      `} catch (err) {`,
+      `  const fallback = document.querySelector('.webgl-fallback');`,
+      `  if (fallback) fallback.textContent = 'WebGL Unavailable: ' + err.message;`,
+      `}`
+    ].join('\n');
+
+    const html = [
+      '<!doctype html><html lang="en">',
+      '<head>',
+      '  <meta charset="utf-8">',
+      '  <meta name="viewport" content="width=device-width, initial-scale=1">',
+      '  <meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; img-src data: blob:; connect-src \'none\'; object-src \'none\';">',
+      `  <title>${title}</title>`,
+      '  <style>',
+      `    :root { --bg: ${s.background}; --text: #f2eefc; --accent: #5eead4; --card-bg: rgba(16, 16, 29, 0.85); --border: rgba(94, 234, 212, 0.2); }`,
+      '    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, sans-serif; overflow-x: hidden; }',
+      '    .skip-link { position: absolute; top: -50px; left: 16px; background: var(--accent); color: #10101d; padding: 10px 16px; font-weight: 700; border-radius: 6px; z-index: 1000; text-decoration: none; transition: top .2s ease; }',
+      '    .skip-link:focus { top: 16px; outline: 3px solid #ffffff; }',
+      '    header.site-header { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; justify-content: space-between; padding: 14px 24px; background: rgba(10, 11, 20, 0.85); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }',
+      '    header .brand { font-size: 14px; font-weight: 800; letter-spacing: 0.1em; color: var(--accent); display: flex; align-items: center; gap: 8px; }',
+      '    header .badge { font-size: 11px; padding: 3px 8px; background: rgba(94, 234, 212, 0.15); border: 1px solid var(--border); border-radius: 999px; text-transform: uppercase; color: var(--accent); }',
+      '    header nav { display: flex; gap: 16px; }',
+      '    header nav a { color: #bcb3cd; text-decoration: none; font-size: 13px; font-weight: 600; }',
+      '    header nav a:hover { color: var(--accent); }',
+      `    main { height: ${mainHeight}; position: relative; }`,
+      '    canvas { position: sticky; top: 60px; width: 100%; height: calc(100vh - 60px); display: block; outline: none; }',
+      '    canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }',
+      '    .hero-banner { position: absolute; top: 32px; left: 32px; z-index: 20; max-width: 480px; pointer-events: none; }',
+      '    .hero-banner h1 { margin: 0 0 10px 0; font-size: 32px; font-weight: 900; line-height: 1.2; letter-spacing: -0.02em; color: #ffffff; text-shadow: 0 2px 10px rgba(0,0,0,0.8); }',
+      '    .hero-banner p { margin: 0; font-size: 15px; color: #d1c7e8; line-height: 1.5; text-shadow: 0 1px 6px rgba(0,0,0,0.8); }',
+      '    .stage-nav { position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; background: var(--card-bg); padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); box-shadow: 0 8px 32px rgba(0,0,0,0.6); backdrop-filter: blur(8px); }',
+      '    .stage-btn { background: transparent; border: 1px solid transparent; color: #bcb3cd; font-size: 12px; font-weight: 700; padding: 6px 14px; border-radius: 999px; cursor: pointer; transition: all .2s; }',
+      '    .stage-btn:hover { color: #ffffff; background: rgba(255,255,255,0.08); }',
+      '    .stage-btn:focus-visible { outline: 2px solid var(--accent); }',
+      '    .specs-section { position: relative; z-index: 20; background: rgba(10, 11, 20, 0.95); padding: 64px 32px; border-top: 1px solid var(--border); margin-top: -1px; }',
+      '    .specs-container { max-width: 1000px; margin: 0 auto; }',
+      '    .specs-section h2 { font-size: 24px; font-weight: 800; color: #ffffff; margin-top: 0; margin-bottom: 24px; letter-spacing: -0.01em; }',
+      '    .specs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; }',
+      '    .spec-card { background: rgba(22, 24, 38, 0.8); padding: 18px 20px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.08); }',
+      '    .spec-card .label { font-size: 12px; text-transform: uppercase; color: #9a90b3; letter-spacing: 0.05em; font-weight: 700; }',
+      '    .spec-card .val { font-size: 16px; font-weight: 700; color: #ffffff; margin-top: 6px; }',
+      '    footer { padding: 32px; text-align: center; font-size: 13px; color: #887e9c; background: #07080e; border-top: 1px solid rgba(255,255,255,0.05); }',
+      '    @media (max-width: 768px) { .hero-banner { top: 16px; left: 16px; right: 16px; } .hero-banner h1 { font-size: 24px; } .stage-nav { width: 90%; overflow-x: auto; justify-content: center; } }',
+      '    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }',
+      `    ${storyCSS}`,
+      '  </style>',
+      '</head>',
+      '<body>',
+      '  <a href="#main" class="skip-link">Skip to 3D scene</a>',
+      '  <header class="site-header" role="banner">',
+      '    <div class="brand">',
+      '      <span>✳ ZEPHYR</span>',
+      '      <span class="badge">FLAGSHIP · OFFLINE 3D</span>',
+      '    </div>',
+      '    <nav aria-label="Product navigation">',
+      '      <a href="#main">Interactive 3D</a>',
+      '      <a href="#specs">Specifications</a>',
+      '    </nav>',
+      '  </header>',
+      '  <main role="main" id="main">',
+      '    <div class="hero-banner">',
+      `      <h1>${title}</h1>`,
+      `      <p>${subtitle}</p>`,
+      '    </div>',
+      `    <canvas role="img" aria-label="${canvasLabel}" tabindex="0"></canvas>`,
+      `    ${storyOverlayHTML}`,
+      '  </main>',
+      '  <div class="stage-nav" role="toolbar" aria-label="Story chapter controls">',
+      '    <button class="stage-btn" type="button" data-stage-idx="0">01 Hero</button>',
+      '    <button class="stage-btn" type="button" data-stage-idx="1">02 Exploded</button>',
+      '    <button class="stage-btn" type="button" data-stage-idx="2">03 Telemetry</button>',
+      '    <button class="stage-btn" type="button" data-stage-idx="3">04 Deploy</button>',
+      '  </div>',
+      '  <section id="specs" class="specs-section" aria-labelledby="specs-heading">',
+      '    <div class="specs-container">',
+      '      <h2 id="specs-heading">Technical Specifications</h2>',
+      '      <div class="specs-grid">',
+      '        <div class="spec-card">',
+      '          <div class="label">Enclosure Form Factor</div>',
+      '          <div class="val">80 × 40 × 24 mm (IP67 Snap-Fit)</div>',
+      '        </div>',
+      '        <div class="spec-card">',
+      '          <div class="label">Sensing Payload</div>',
+      '          <div class="val">Bosch BME280 (Temp, RH, Baro)</div>',
+      '        </div>',
+      '        <div class="spec-card">',
+      '          <div class="label">Microcontroller</div>',
+      '          <div class="val">ESP32 Dual-Core 240 MHz Xtensa</div>',
+      '        </div>',
+      '        <div class="spec-card">',
+      '          <div class="label">Sleep Power Consumption</div>',
+      '          <div class="val">&lt; 15 µA Deep Sleep</div>',
+      '        </div>',
+      '        <div class="spec-card">',
+      '          <div class="label">Wake Interface</div>',
+      '          <div class="val">4.0 mm Actuator Finger Aperture</div>',
+      '        </div>',
+      '        <div class="spec-card">',
+      '          <div class="label">Data Governance</div>',
+      '          <div class="val">100% Offline · Zero Cloud · Zero PII</div>',
+      '        </div>',
+      '      </div>',
+      '    </div>',
+      '  </section>',
+      '  <footer role="contentinfo">',
+      `    <p>${footnoteText}</p>`,
+      '  </footer>',
+      `  <script>${scriptBody}</script>`,
+      '</body>',
+      '</html>'
+    ].join('\n');
+
+    return html;
   }
 
   return {
@@ -591,6 +828,7 @@ function createDimensionExport() {
     exportHTML,
     exportESM,
     exportESMHTML,
+    exportLaunchSite,
     auditAccessibility
   };
 }

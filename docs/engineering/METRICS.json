@@ -2,19 +2,19 @@
   "schemaVersion": 1,
   "window": 24,
   "summary": {
-    "totalRoundsCompleted": 25,
-    "featureRoundsCompleted": 24,
+    "totalRoundsCompleted": 26,
+    "featureRoundsCompleted": 25,
     "remediationRounds": 1,
     "roundsPerProduct": {
       "foundry": 6,
-      "dimension": 6,
+      "dimension": 7,
       "reality": 6,
       "motionscope": 6
     },
     "rotationParity": "EQUAL_OR_TARGETING_PARITY",
     "verificationRate": "100%",
     "unresolvedP0P1Defects": 0,
-    "epistemicGatedMerges": 25
+    "epistemicGatedMerges": 26
   },
   "rounds": [
     {
@@ -165,6 +165,12 @@
       "round": 25,
       "taskId": "motionscope-6",
       "product": "motionscope",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 26,
+      "taskId": "dimension-7",
+      "product": "dimension",
       "verdict": "VERIFIED"
     }
   ]

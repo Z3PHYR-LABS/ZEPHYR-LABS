@@ -12,8 +12,8 @@
         4
       ],
       "totalMilestones": 28,
-      "completedMilestones": 24,
-      "completionPercent": 85.7,
+      "completedMilestones": 25,
+      "completionPercent": 89.3,
       "note": "Tracked independently from deferred cross-platform release readiness; never reset or diluted by Phase 5 tasks."
     },
     "crossPlatformReleaseReadiness": {
@@ -464,7 +464,7 @@
         "Editable launch site with actual screenshots and no manual edits",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "reality-7",

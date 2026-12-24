@@ -328,17 +328,16 @@
       "verifiedAt": "2026-12-24"
     },
     {
-      "id": "KB-0025",
-      "product": "foundry",
-      "taskId": "foundry-7",
-      "title": "Foundry Measured Sensor Node: Analytical Slicing, Divergence Theorem Parity, C++ Compilation & Human Fit Evidence",
-      "path": "docs/intelligence/cards/KB-0025-foundry-measured-sensor-node-slicer-compile-human-fit.md",
+      "id": "KB-0027",
+      "product": "reality",
+      "taskId": "reality-7",
+      "title": "Physical Verification Laboratory: Analytical Benchmarks, Constrained Dynamics & Contact Tolerances",
+      "path": "docs/intelligence/cards/KB-0027-reality-analytical-constrained-contact-verification.md",
       "sources": [
-        "https://www.iso.org/standard/74528.html",
-        "https://www.espressif.com/sites/default/files/documentation/esp32_hardware_design_guidelines_en.pdf",
-        "https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme280-ds002.pdf",
-        "https://help.prusa3d.com/article/layers-and-perimeters_1748",
-        "https://www.usb.org/document-library/usb-type-cr-cable-and-connector-specification-release-22"
+        "https://doi.org/10.1007/3-540-30666-8",
+        "https://doi.org/10.1145/192161.192168",
+        "https://box2d.org/files/ErinCatto_SequentialImpulses_GDC2006.pdf",
+        "https://dlmf.nist.gov/19.8"
       ],
       "verifiedAt": "2026-12-24"
     }

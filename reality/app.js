@@ -18,14 +18,16 @@
     const RealityCore = require('./core.js');
     const RealityGhost = require('./ghost.js');
     const RealitySweeps = require('./sweep.js');
-    module.exports = factory(root, RealityCore, RealityGhost, RealitySweeps);
+    const RealityVerification = require('./verification.js');
+    module.exports = factory(root, RealityCore, RealityGhost, RealitySweeps, RealityVerification);
   } else {
-    root.RealityApp = factory(root, root.RealityCore, root.RealityGhost, root.RealitySweeps);
+    root.RealityApp = factory(root, root.RealityCore, root.RealityGhost, root.RealitySweeps, root.RealityVerification);
   }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (root, RealityCore, RealityGhost, RealitySweeps) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (root, RealityCore, RealityGhost, RealitySweeps, RealityVerification) {
   const C = RealityCore || (root && root.RealityCore);
   const G = RealityGhost || (root && root.RealityGhost);
   const S = RealitySweeps || (root && root.RealitySweeps);
+  const V = RealityVerification || (root && root.RealityVerification) || (C && C.Verification);
 
   function getSweepParamDefaults(param) {
     if (S && typeof S.getDefaultParamBounds === 'function') {
@@ -666,6 +668,52 @@
         setStatus(err.message);
       }
       e.target.value = '';
+    };
+  }
+
+  const runVerifBtn = $('run-verification');
+  const verifStatusEl = $('verification-status');
+  let latestVerifReport = null;
+
+  if (runVerifBtn) {
+    runVerifBtn.onclick = () => {
+      const verifEngine = V || (RealityCore && RealityCore.Verification) || (root && root.RealityVerification);
+      if (!verifEngine) {
+        if (verifStatusEl) verifStatusEl.textContent = 'Verification engine not available.';
+        return;
+      }
+      try {
+        if (verifStatusEl) verifStatusEl.textContent = 'Running verification benchmarks...';
+        const labConfig = verifEngine.loadLab ? verifEngine.loadLab() : null;
+        const res = verifEngine.verifyAll(labConfig);
+        latestVerifReport = verifEngine.generateReport(res, 'markdown');
+        if (verifStatusEl) {
+          verifStatusEl.textContent = `Verification ${res.allPassed ? 'PASSED' : 'FAILED'}: ${res.passedCount}/${res.totalCount} benchmarks compliant.`;
+        }
+      } catch (err) {
+        if (verifStatusEl) verifStatusEl.textContent = 'Verification error: ' + err.message;
+      }
+    };
+  }
+
+  const exportVerifBtn = $('export-verif-report');
+  if (exportVerifBtn) {
+    exportVerifBtn.onclick = () => {
+      const verifEngine = V || (RealityCore && RealityCore.Verification) || (root && root.RealityVerification);
+      if (!latestVerifReport && verifEngine) {
+        const labConfig = verifEngine.loadLab ? verifEngine.loadLab() : null;
+        const res = verifEngine.verifyAll(labConfig);
+        latestVerifReport = verifEngine.generateReport(res, 'markdown');
+      }
+      if (latestVerifReport) {
+        const blob = new Blob([latestVerifReport], { type: 'text/markdown' });
+        const url = URL.createObjectURL(blob);
+        const a = doc.createElement('a');
+        a.href = url;
+        a.download = 'reality-verification-report.md';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 500);
+      }
     };
   }
 

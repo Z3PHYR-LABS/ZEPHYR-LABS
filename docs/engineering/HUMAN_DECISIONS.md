@@ -85,19 +85,31 @@ Durable governance amendment strengthening orchestration, review gates, continui
    - Complete all 28 original core milestones (Phases 0–4) before starting the 6 deferred cross-platform release milestones (Phase 5, `HD-2026-12-24-01`).
    - Preserve all 4 products, free open-source commitments, zero-cost infrastructure, and builder/auditor independence.
 
-## HD-2026-12-24-04 — Codex Review Quota Exhaustion Escalation (Round 26 / PR #27) (Escalation, 2026-12-24)
-- **Context & Scope:** During Round 26 feature verification for milestone `foundry-7` on PR #27 (`zephyr/round-026-foundry-challenge`), all technical deliverables and test suites were completed with 100% pass rates (62/62 gate regression tests, 27/27 sensor-node tests, 13/13 mutants killed, all product suites passing).
-- **Remediation Status:** All prior Codex review findings across Cycles 1–5 were fully resolved and verified with falsification tests:
-  1. Enclosed button actuation under solid lid -> Modeled physical aperture cutout with `hasSolidFaceAt` mesh verification.
-  2. Bridge span subdivision bypass -> Regional connected-component clustering via Disjoint-Set union-find.
-  3. Declarative metadata alone -> Through-aperture mesh generation in `EnclosureMesh.build`.
-  4. Undersized aperture forms -> Normalized dimension extraction and 4.0 mm finger access minimum enforcement.
-  5. Multi-format CAD parity -> Synchronized matching rectilinear square cutouts in OpenSCAD and CadQuery.
-  6. Out-of-envelope boundary -> Clamped aperture partitions to `[0, w]` and `[0, l]` with lid mesh boundary guards.
-  7. Gate wrapper pagination, check preservation, and PR identity -> Implemented `--paginate --slurp`, preserved non-skipped checks, and passed `prNumber`.
-- **Quota Exhaustion:** On commit `31dc63d098ebb79ccdd4c5028ef240785c0e0c58`, `chatgpt-codex-connector[bot]` posted: `You have reached your Codex usage limits for code reviews.` with status `failed`.
-- **Fail-Closed Gate Enforcement:** In strict accordance with `HD-2026-12-24-03` and `scripts/verify-review-gate.cjs`, the automated review gate strictly failed closed (`Result: BLOCKED (not authorized)`). The removed 3-hour preview fallback is not invoked.
-- **Operating Disposition:** PR #27 remains on isolated preview branch `zephyr/round-026-foundry-challenge` with 100% green exact-head CI. Work will be merged to `main` only after fresh authenticated clean review completes upon quota reset or owner attestation.
+## HD-2026-12-24-04 — Provider-Independent Three-Agent Review Architecture & Dual-Artifact Gate (Owner Decision — AUTHORIZED, 2026-12-24)
+Explicitly authorized by owner directive on 2026-12-24 following confirmed Codex weekly quota exhaustion:
+
+1. **Three-Agent Structure (Antigravity / Gemini Permitted)**
+   - Exactly **1 developer** (`zephyr-principal-builder`, write-enabled) and **2 independent read-only auditors** (`zephyr-adversarial-auditor` and `zephyr-final-arbiter`).
+   - All three may use Antigravity/Gemini in isolated subagent contexts; cross-vendor independence is not required. Authenticated external identities must still be explicitly distinguished from `same_account_attestation`.
+
+2. **Mandatory Dual-Artifact Review Gate (`scripts/verify-review-gate.cjs` Path C)**
+   - Codex (`chatgpt-codex-connector[bot]`) is optional when available rather than a mandatory dependency.
+   - Merging under Path C (`allowTriadArbiterAttestation: true`) requires ALL of the following on the exact current 40-char `headSha`:
+     1. Exact-head CI 100% green (`ciPassed === true`, `ciHeadSha === headSha`, non-empty `requiredCiChecks` all `completed`/`success`).
+     2. **Two separately retrieved and independently validated PR comments** (never combined in one comment; distinct comment IDs):
+        - **Agent B (`<!-- ZEPHYR_AUDIT_REPORT_V1 -->`):** `auditorIdentity: "zephyr-adversarial-auditor"`, `prNumber`, exact `reviewedHeadSha`, `status: "clean"`, zero blocking findings, honest `attestationType`, unique `reportId`.
+        - **Agent C (`<!-- ZEPHYR_AI_VERDICT_V3 -->`):** `reviewerIdentity: "zephyr-final-arbiter"`, `builderIdentity: "zephyr-principal-builder"`, `auditorIdentity: "zephyr-adversarial-auditor"`, `prNumber`, exact `reviewedHeadSha`, `verdict: "VERIFIED"`, zero blocking findings, honest `attestationType` & `modelProvider`/`modelFamily`/`independenceLevel`, unique `verdictId`, explicit `clearedFindingIds` for any prior-commit unresolved Codex findings.
+     3. Agent C's embedded claims about Agent B **never** substitute for Agent B's separate `ZEPHYR_AUDIT_REPORT_V1` comment.
+     4. Self-approval, fabricated auditor identities, stale verdicts, replayed `reportId`/`verdictId` or cross-PR reports, malformed JSON, conflicting exact-head reports, and modified code without renewed verification from BOTH auditors fail closed.
+
+3. **Independent Initial Assessment & Dual Reverification Protocol**
+   - Both Agent B and Agent C conduct **independent initial assessments** on the exact `headSha` before sharing findings.
+   - After any Agent A remediation commit, **both** Agent B and Agent C independently re-verify the new exact `headSha` and post fresh separate PR comments.
+
+4. **Fresh-Session Autonomous Dispatch & Antigravity Quota Protection**
+   - Single scheduled trigger `a9fa2f09-ddf4-508c-902a-ca8e55dbc978` (`cron "*/20 * * * *" UTC`, `model_tier: "flash_lite"`, zero duplicates) runs `node scripts/orchestrator.cjs plan` first, exits immediately on `NOOP`, and recreates the 3 isolated subagents from `docs/engineering/AGENTS_TRIAD.md` whenever actionable work exists.
+   - Preserves all 28 original core milestones (Phases 0–4) before deferred Phase 5 zero-cost cross-platform packaging (`HD-2026-12-24-01`), equal 4-product rotation, and strict full-history progress accounting (`HD-2026-12-24-03`).
+
 
 
 

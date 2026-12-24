@@ -1,0 +1,730 @@
+'use strict';
+
+/**
+ * ZEPHYR LABS — Orchestration & Dual-Artifact Review Gate Validation Suite (HD-2026-12-24-04)
+ *
+ * Proves that missing, conflicting, stale, malformed, replayed, self-approved,
+ * or combined-comment auditor reports ALWAYS fail closed, while exact-head CI +
+ * two separate validated exact-head comments (Agent B ZEPHYR_AUDIT_REPORT_V1 and
+ * Agent C ZEPHYR_AI_VERDICT_V3) authorize merges when HD-2026-12-24-04 is enabled.
+ */
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const gate = require('./verify-review-gate.cjs');
+const orch = require('./orchestrator.cjs');
+
+let passed = 0;
+function test(name, fn) {
+  try {
+    fn();
+    passed += 1;
+    console.log(`  PASS: ${name}`);
+  } catch (err) {
+    console.error(`  FAIL: ${name}`);
+    console.error(err);
+    process.exitCode = 1;
+  }
+}
+
+const HEAD_SHA = '1a22c98267a6bbd50f668d6be203605ef4164dc1';
+const PRIOR_SHA = '7c9cda90bdd7fc0f28d25d1188f82a66a6a2eb90';
+const NEXT_SHA = '9999999999999999999999999999999999999999';
+const OWNER_ID = 372746122;
+const BOT_ID = 199175422;
+
+function makeBasePayload(overrides = {}) {
+  return {
+    prNumber: 27,
+    headSha: HEAD_SHA,
+    prHeadSha: HEAD_SHA,
+    currentHeadSha: HEAD_SHA,
+    ciPassed: true,
+    ciHeadSha: HEAD_SHA,
+    requiredCiChecks: ['core', 'accounting', 'browser'],
+    ciChecks: [
+      { name: 'core', head_sha: HEAD_SHA, status: 'completed', conclusion: 'success' },
+      { name: 'accounting', head_sha: HEAD_SHA, status: 'completed', conclusion: 'success' },
+      { name: 'browser', head_sha: HEAD_SHA, status: 'completed', conclusion: 'success' }
+    ],
+    trustedBotId: BOT_ID,
+    ownerId: OWNER_ID,
+    allowSameAccountAttestation: false,
+    allowTriadArbiterAttestation: false,
+    comments: [],
+    reviews: [],
+    reviewComments: [],
+    ...overrides
+  };
+}
+
+function makeAgentBReportComment(reportOverrides = {}, commentOverrides = {}) {
+  const payload = {
+    schema: 'ZEPHYR_AUDIT_REPORT_V1',
+    reportId: 'AUD-RPT-27-1',
+    auditorIdentity: 'zephyr-adversarial-auditor',
+    attestationType: 'same_account_attestation',
+    assessmentPhase: 'initial',
+    prNumber: 27,
+    reviewedHeadSha: HEAD_SHA,
+    status: 'clean',
+    findings: [],
+    summary: 'Independent adversarial audit verified exact head.',
+    ...reportOverrides
+  };
+  return {
+    id: 1001,
+    user: { login: 'Z3PHYR-LABS', id: OWNER_ID, type: 'User' },
+    author_association: 'OWNER',
+    created_at: '2026-12-24T19:50:00Z',
+    body: `<!-- ZEPHYR_AUDIT_REPORT_V1 -->\n\`\`\`json\n${JSON.stringify(payload, null, 2)}\n\`\`\``,
+    ...commentOverrides
+  };
+}
+
+function makeAgentCVerdictComment(verdictOverrides = {}, commentOverrides = {}) {
+  const payload = {
+    protocolVersion: '3.4',
+    verdictId: 'ARB-VRD-27-1',
+    reviewerIdentity: 'zephyr-final-arbiter',
+    builderIdentity: 'zephyr-principal-builder',
+    auditorIdentity: 'zephyr-adversarial-auditor',
+    modelProvider: 'google-antigravity',
+    builderModelProvider: 'google-antigravity',
+    modelFamily: 'gemini-4',
+    independenceLevel: 'same_provider_isolated_context',
+    attestationType: 'same_account_attestation',
+    prNumber: 27,
+    reviewedHeadSha: HEAD_SHA,
+    clearedFindingIds: ['5048955846'],
+    verdict: 'VERIFIED',
+    summary: 'Independent final arbiter verified exact head and CI.',
+    findings: [],
+    ...verdictOverrides
+  };
+  return {
+    id: 1002,
+    user: { login: 'Z3PHYR-LABS', id: OWNER_ID, type: 'User' },
+    author_association: 'OWNER',
+    created_at: '2026-12-24T19:55:00Z',
+    body: `<!-- ZEPHYR_AI_VERDICT_V3 -->\n\`\`\`json\n${JSON.stringify(payload, null, 2)}\n\`\`\``,
+    ...commentOverrides
+  };
+}
+
+function makeCodexLimitComment(createdAt = '2026-12-24T19:40:09Z') {
+  return {
+    id: 900,
+    user: { login: 'chatgpt-codex-connector[bot]', id: BOT_ID, type: 'Bot' },
+    created_at: createdAt,
+    body: 'You have reached your Codex usage limits for code reviews.'
+  };
+}
+
+function makeCodexFailedStateComment(createdAt = '2026-12-24T19:40:07Z') {
+  return {
+    id: 899,
+    user: { login: 'chatgpt-codex-connector[bot]', id: BOT_ID, type: 'Bot' },
+    created_at: createdAt,
+    body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD_SHA}","has_any_findings":true,"has_unresolved_findings":true,"status":"failed"}} -->`
+  };
+}
+
+console.log('Running Zephyr Dual-Artifact Review Gate & Orchestration Tests...');
+
+// 1. Default fail-closed when Path C not enabled
+test('Path C fails closed by default when allowTriadArbiterAttestation is false', () => {
+  const payload = makeBasePayload({
+    allowTriadArbiterAttestation: false,
+    comments: [makeCodexFailedStateComment(), makeCodexLimitComment(), makeAgentBReportComment(), makeAgentCVerdictComment()]
+  });
+  assert.equal(gate(payload), false);
+});
+
+// 2. Authorized Path C passes ONLY with BOTH separate Agent B & Agent C exact-head comments
+test('Path C authorizes merge when enabled with separate exact-head Agent B report and Agent C verdict', () => {
+  const payload = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [makeCodexFailedStateComment(), makeCodexLimitComment(), makeAgentBReportComment(), makeAgentCVerdictComment()]
+  });
+  assert.equal(gate(payload), true);
+});
+
+// 3. Missing Agent B report fails closed even if Agent C embeds auditorStatus: clean
+test('Missing Agent B ZEPHYR_AUDIT_REPORT_V1 fails closed even when Agent C claims auditorStatus clean', () => {
+  const payload = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentCVerdictComment({ auditorReviewedHeadSha: HEAD_SHA, auditorStatus: 'clean' })
+    ]
+  });
+  assert.equal(gate(payload), false);
+});
+
+// 4. Missing Agent C verdict fails closed even when Agent B report is clean
+test('Missing Agent C ZEPHYR_AI_VERDICT_V3 fails closed even when Agent B report is clean', () => {
+  const payload = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [makeCodexLimitComment(), makeAgentBReportComment()]
+  });
+  assert.equal(gate(payload), false);
+});
+
+// 5. Combined single comment containing both markers fails closed (anti-stuffing)
+test('Single comment containing both ZEPHYR_AUDIT_REPORT_V1 and ZEPHYR_AI_VERDICT_V3 fails closed', () => {
+  const b = makeAgentBReportComment();
+  const c = makeAgentCVerdictComment();
+  const combined = { ...b, id: 1005, body: `${b.body}\n\n${c.body}` };
+  const payload = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [makeCodexLimitComment(), combined]
+  });
+  assert.equal(gate(payload), false);
+});
+
+// 6. Duplicate comment ID across Agent B and Agent C fails closed
+test('Duplicate comment ID shared by Agent B and Agent C fails closed', () => {
+  const payload = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment({}, { id: 7777 }),
+      makeAgentCVerdictComment({}, { id: 7777 })
+    ]
+  });
+  assert.equal(gate(payload), false);
+});
+
+// 7. Conflicting reports on exact head (Agent B findings_raised + Agent C VERIFIED) fail closed
+test('Conflicting exact-head reports (Agent B findings_raised + Agent C VERIFIED) fail closed', () => {
+  const payload = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment({ status: 'findings_raised', findings: [{ id: 'AUD-1', severity: 'P1' }] }),
+      makeAgentCVerdictComment()
+    ]
+  });
+  assert.equal(gate(payload), false);
+});
+
+// 8. Conflicting reports on exact head (Agent B clean + Agent C CHANGES_REQUIRED) fail closed
+test('Conflicting exact-head reports (Agent B clean + Agent C CHANGES_REQUIRED) fail closed', () => {
+  const payload = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment(),
+      makeAgentCVerdictComment({ verdict: 'CHANGES_REQUIRED' })
+    ]
+  });
+  assert.equal(gate(payload), false);
+});
+
+// 9. Stale Agent B report with fresh Agent C verdict fails closed
+test('Stale-SHA Agent B report fails closed even with exact-head Agent C verdict', () => {
+  const payload = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment({ reviewedHeadSha: PRIOR_SHA }),
+      makeAgentCVerdictComment()
+    ]
+  });
+  assert.equal(gate(payload), false);
+});
+
+// 10. Stale Agent C verdict with fresh Agent B report fails closed
+test('Stale-SHA Agent C verdict fails closed even with exact-head Agent B report', () => {
+  const payload = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment(),
+      makeAgentCVerdictComment({ reviewedHeadSha: PRIOR_SHA })
+    ]
+  });
+  assert.equal(gate(payload), false);
+});
+
+// 11. Modified code (new headSha) invalidates prior clean reports until both re-verify
+test('Modified code (new headSha) fails closed until both auditors re-verify new headSha', () => {
+  const payload = makeBasePayload({
+    headSha: NEXT_SHA,
+    prHeadSha: NEXT_SHA,
+    currentHeadSha: NEXT_SHA,
+    ciHeadSha: NEXT_SHA,
+    ciChecks: [
+      { name: 'core', head_sha: NEXT_SHA, status: 'completed', conclusion: 'success' },
+      { name: 'accounting', head_sha: NEXT_SHA, status: 'completed', conclusion: 'success' },
+      { name: 'browser', head_sha: NEXT_SHA, status: 'completed', conclusion: 'success' }
+    ],
+    allowTriadArbiterAttestation: true,
+    comments: [makeCodexLimitComment(), makeAgentBReportComment(), makeAgentCVerdictComment()]
+  });
+  assert.equal(gate(payload), false);
+});
+
+// 12. Malformed Agent B JSON fails closed
+test('Malformed Agent B ZEPHYR_AUDIT_REPORT_V1 JSON fails closed', () => {
+  const bad = makeAgentBReportComment({}, { body: '<!-- ZEPHYR_AUDIT_REPORT_V1 -->\n```json\n{not-json}\n```' });
+  const payload = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [makeCodexLimitComment(), bad, makeAgentCVerdictComment()]
+  });
+  assert.equal(gate(payload), false);
+});
+
+// 13. Replayed reportId across two comments fails closed
+test('Duplicated/replayed reportId across two Agent B comments fails closed', () => {
+  const payload = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment({ reportId: 'REPLAY-1' }, { id: 2001 }),
+      makeAgentBReportComment({ reportId: 'REPLAY-1' }, { id: 2002 }),
+      makeAgentCVerdictComment()
+    ]
+  });
+  assert.equal(gate(payload), false);
+});
+
+// 14. Replayed report from another PR (prNumber mismatch) fails closed
+test('Replayed Agent B report from another PR fails closed', () => {
+  const payload = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment({ prNumber: 999 }),
+      makeAgentCVerdictComment()
+    ]
+  });
+  assert.equal(gate(payload), false);
+});
+
+// 15. Self-approval / fabricated auditor identity fails closed
+test('Self-approval (builder posing as auditor or arbiter) fails closed', () => {
+  const p1 = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment({ auditorIdentity: 'zephyr-principal-builder' }),
+      makeAgentCVerdictComment()
+    ]
+  });
+  const p2 = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment(),
+      makeAgentCVerdictComment({ reviewerIdentity: 'zephyr-principal-builder' })
+    ]
+  });
+  assert.equal(gate(p1), false);
+  assert.equal(gate(p2), false);
+});
+
+// 16. False authenticated_external attestation on same-account OWNER comment fails closed
+test('Same-account OWNER comment falsely claiming authenticated_external fails closed', () => {
+  const p1 = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment({ attestationType: 'authenticated_external' }),
+      makeAgentCVerdictComment()
+    ]
+  });
+  const p2 = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment(),
+      makeAgentCVerdictComment({ attestationType: 'authenticated_external' })
+    ]
+  });
+  assert.equal(gate(p1), false);
+  assert.equal(gate(p2), false);
+});
+
+// 17. False cross_provider_verified claim with same provider fails closed
+test('Triad Arbiter falsely claiming cross_provider_verified with same provider fails closed', () => {
+  const payload = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment(),
+      makeAgentCVerdictComment({
+        independenceLevel: 'cross_provider_verified',
+        modelProvider: 'google-antigravity',
+        builderModelProvider: 'google-antigravity'
+      })
+    ]
+  });
+  assert.equal(gate(payload), false);
+});
+
+// 18. Exact-head CI enforcement preserved even with valid dual auditor reports
+test('Missing or failed exact-head CI fails closed even with valid Agent B and Agent C reports', () => {
+  const payload = makeBasePayload({
+    ciPassed: false,
+    allowTriadArbiterAttestation: true,
+    comments: [makeCodexLimitComment(), makeAgentBReportComment(), makeAgentCVerdictComment()]
+  });
+  assert.equal(gate(payload), false);
+});
+
+// 19. Prior-commit Codex inline P1 requires explicit enumeration in Agent C clearedFindingIds + newer Agent B clean
+test('Prior-commit Codex P1 finding blocked unless explicitly enumerated in clearedFindingIds with newer Agent B clean', () => {
+  const priorInline = {
+    id: 5048955846,
+    user: { login: 'chatgpt-codex-connector[bot]', id: BOT_ID, type: 'Bot' },
+    commit_id: PRIOR_SHA,
+    original_commit_id: PRIOR_SHA,
+    created_at: '2026-12-24T17:59:31Z',
+    body: '![P1 Badge] Preserve failed checks in gate payload'
+  };
+  const missingEnum = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [makeCodexLimitComment(), makeAgentBReportComment(), makeAgentCVerdictComment({ clearedFindingIds: [] })],
+    reviewComments: [priorInline]
+  });
+  const withEnum = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [makeCodexLimitComment(), makeAgentBReportComment(), makeAgentCVerdictComment({ clearedFindingIds: ['5048955846'] })],
+    reviewComments: [priorInline]
+  });
+  assert.equal(gate(missingEnum), false);
+  assert.equal(gate(withEnum), true);
+});
+
+// 20. Prior-SHA Agent B blocking report requires BOTH strictly newer Agent B clean AND Agent C verified
+test('Prior-SHA Agent B blocking report requires strictly newer re-verification from both auditors', () => {
+  const priorB = makeAgentBReportComment(
+    { reportId: 'AUD-PRIOR', reviewedHeadSha: PRIOR_SHA, status: 'findings_raised', findings: [{ id: 'AUD-1', severity: 'P1' }] },
+    { id: 1000, created_at: '2026-12-24T19:45:00Z' }
+  );
+  const olderCleanB = makeAgentBReportComment({ reportId: 'AUD-OLD-CLEAN' }, { id: 1001, created_at: '2026-12-24T19:44:00Z' });
+  const newerCleanB = makeAgentBReportComment({ reportId: 'AUD-NEW-CLEAN' }, { id: 1001, created_at: '2026-12-24T19:50:00Z' });
+  const newerC = makeAgentCVerdictComment({}, { id: 1002, created_at: '2026-12-24T19:55:00Z' });
+
+  assert.equal(gate(makeBasePayload({ allowTriadArbiterAttestation: true, comments: [priorB, olderCleanB, newerC] })), false);
+  assert.equal(gate(makeBasePayload({ allowTriadArbiterAttestation: true, comments: [priorB, newerCleanB, newerC] })), true);
+});
+
+// 21. Exhausted auditor/arbiter quota fails closed
+test('Exhausted arbiterQuotaExhausted or auditorQuotaExhausted fails closed', () => {
+  assert.equal(gate(makeBasePayload({ allowTriadArbiterAttestation: true, arbiterQuotaExhausted: true, comments: [makeAgentBReportComment(), makeAgentCVerdictComment()] })), false);
+  assert.equal(gate(makeBasePayload({ allowTriadArbiterAttestation: true, auditorQuotaExhausted: true, comments: [makeAgentBReportComment(), makeAgentCVerdictComment()] })), false);
+});
+
+// 22. Duplicate execution lock prevents overlapping runs and recovers stale locks
+test('Duplicate execution lock blocks concurrent run and reclaims expired lock', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zephyr-orch-'));
+  const lockFile = path.join(tmpDir, 'orchestrator.lock');
+  const t0 = Date.parse('2026-12-24T19:00:00Z');
+  assert.equal(orch.acquireRunLock(lockFile, { owner: 'run-A', nowMs: t0, ttlMs: 60000 }).acquired, true);
+  assert.equal(orch.acquireRunLock(lockFile, { owner: 'run-B', nowMs: t0 + 10000, ttlMs: 60000 }).acquired, false);
+  assert.equal(orch.acquireRunLock(lockFile, { owner: 'run-C', nowMs: t0 + 70000, ttlMs: 60000 }).acquired, true);
+  assert.equal(orch.releaseRunLock(lockFile, 'run-C'), true);
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+// 23. SHA-based NOOP fast exit & interrupted-round resume
+test('planNextAction NOOP cache and interrupted-round stale-SHA reset', () => {
+  const state = orch.createInitialState();
+  const snapshot = {
+    mainSha: '768824d8ac9d2abc317505e2fc1e4dc99b42c8f9',
+    openPrs: [{ number: 27, headSha: HEAD_SHA, ciState: 'passed', codexQuotaExhausted: true, auditorStatus: 'none', arbiterVerdict: 'none' }],
+    nextEligibleTask: null
+  };
+  const firstPlan = orch.planNextAction(snapshot, state);
+  assert.equal(firstPlan.action, 'AUDIT_PR');
+  state.lastStateDigest = firstPlan.digest;
+  state.auditedShas[27] = HEAD_SHA;
+  assert.equal(orch.planNextAction(snapshot, state).action, 'NOOP');
+
+  orch.recordHandoff(state, {
+    prNumber: 27, headSha: PRIOR_SHA,
+    fromAgent: 'zephyr-principal-builder', toAgent: 'zephyr-adversarial-auditor',
+    stage: '3_automated_ci', summary: 'CI passed'
+  });
+  assert.equal(orch.resumeRoundState(state, 27, PRIOR_SHA).nextStep, '4_auditor_challenge');
+  assert.equal(orch.resumeRoundState(state, 27, HEAD_SHA).staleReset, true);
+});
+
+// 24. Measurable Antigravity quota reduction >80%
+test('estimateQuotaSavings proves measurable >80% reduction vs legacy 20m heavy polling', () => {
+  const savings = orch.estimateQuotaSavings();
+  assert.ok(savings.githubActionsReductionPct > 80);
+  assert.ok(savings.liteTriggerReductionPct > 80);
+});
+
+// 25. Falsification (AUD-PR30-001 / ARB-INIT-P1-01): Invalid/missing prNumber fails closed and prNumber: null cannot drop blocking report
+test('Falsification: invalid prNumber on payload or prNumber:null on blocking report fails closed', () => {
+  const cleanCodex = {
+    id: 901,
+    user: { login: 'chatgpt-codex-connector[bot]', id: BOT_ID, type: 'Bot' },
+    created_at: '2026-12-24T19:50:00Z',
+    body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD_SHA}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`
+  };
+  // Top-level payload with missing/null/non-integer prNumber fails closed
+  assert.equal(gate(makeBasePayload({ prNumber: null, comments: [cleanCodex] })), false);
+  assert.equal(gate(makeBasePayload({ prNumber: 0, comments: [cleanCodex] })), false);
+  assert.equal(gate(makeBasePayload({ prNumber: '27', comments: [cleanCodex] })), false);
+
+  // Blocking Agent B report with prNumber: null must NOT be silently skipped
+  const nullPrReport = makeAgentBReportComment(
+    { reportId: 'AUD-NULL-PR', prNumber: null, status: 'findings_raised', findings: [{ id: 'AUD-1', severity: 'P1' }] },
+    { id: 3001, created_at: '2026-12-24T19:55:00Z' }
+  );
+  assert.equal(gate(makeBasePayload({ comments: [cleanCodex, nullPrReport] })), false);
+
+  // Blocking verdict with prNumber: null must NOT be silently skipped
+  const nullPrVerdict = makeAgentCVerdictComment(
+    { verdictId: 'ARB-NULL-PR', prNumber: null, verdict: 'CHANGES_REQUIRED', findings: [{ id: 'ARB-1', severity: 'P1' }] },
+    { id: 3002, created_at: '2026-12-24T19:56:00Z' }
+  );
+  assert.equal(gate(makeBasePayload({ comments: [cleanCodex, nullPrVerdict] })), false);
+});
+
+// 26. Falsification (AUD-PR30-002): Missing or empty reportId / verdictId fails closed
+test('Falsification: missing or blank reportId / verdictId in Triad artifacts fails closed', () => {
+  const noReportId = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment({ reportId: '' }),
+      makeAgentCVerdictComment()
+    ]
+  });
+  const missingReportId = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment({ reportId: undefined }),
+      makeAgentCVerdictComment()
+    ]
+  });
+  const noVerdictId = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment(),
+      makeAgentCVerdictComment({ verdictId: '   ' })
+    ]
+  });
+  const missingVerdictId = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeCodexLimitComment(),
+      makeAgentBReportComment(),
+      makeAgentCVerdictComment({ verdictId: undefined })
+    ]
+  });
+  assert.equal(gate(noReportId), false);
+  assert.equal(gate(missingReportId), false);
+  assert.equal(gate(noVerdictId), false);
+  assert.equal(gate(missingVerdictId), false);
+});
+
+// 27. Falsification (AUD-PR30-003): Multi-marker comment hiding trailing findings_raised or CHANGES_REQUIRED fails closed
+test('Falsification: multi-marker comment hiding trailing findings_raised or CHANGES_REQUIRED fails closed', () => {
+  const cleanB = makeAgentBReportComment({ reportId: 'AUD-MULTI-1', status: 'clean' });
+  const blockingB = makeAgentBReportComment({
+    reportId: 'AUD-MULTI-2',
+    status: 'findings_raised',
+    findings: [{ id: 'AUD-P1', severity: 'P1' }]
+  });
+  const multiAuditComment = {
+    ...cleanB,
+    id: 4001,
+    body: `${cleanB.body}\n\n${blockingB.body}`
+  };
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [makeCodexLimitComment(), multiAuditComment, makeAgentCVerdictComment()]
+  })), false);
+
+  const verifiedC = makeAgentCVerdictComment({ verdictId: 'ARB-MULTI-1', verdict: 'VERIFIED' });
+  const blockingC = makeAgentCVerdictComment({
+    verdictId: 'ARB-MULTI-2',
+    verdict: 'CHANGES_REQUIRED',
+    findings: [{ id: 'ARB-P1', severity: 'P1' }]
+  });
+  const multiVerdictComment = {
+    ...verifiedC,
+    id: 4002,
+    body: `${verifiedC.body}\n\n${blockingC.body}`
+  };
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [makeCodexLimitComment(), makeAgentBReportComment(), multiVerdictComment]
+  })), false);
+});
+
+// 28. Falsification (AUD-PR30-004 / ARB-INIT-P1-02): Lone Agent C CANNOT clear prior blocker when Path C is disabled or Agent B is missing
+test('Falsification: lone Agent C verdict cannot clear prior blocking verdict when Path C is off or Agent B is absent', () => {
+  const cleanCodexOld = {
+    id: 901,
+    user: { login: 'chatgpt-codex-connector[bot]', id: BOT_ID, type: 'Bot' },
+    created_at: '2026-12-24T19:40:00Z',
+    body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD_SHA}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`
+  };
+  const priorBlockingVerdict = makeAgentCVerdictComment(
+    { verdictId: 'ARB-PRIOR-BLK', reviewedHeadSha: PRIOR_SHA, verdict: 'CHANGES_REQUIRED', findings: [{ id: 'P1-X', severity: 'P1' }] },
+    { id: 4100, created_at: '2026-12-24T19:45:00Z' }
+  );
+  const loneNewerAgentC = makeAgentCVerdictComment(
+    { verdictId: 'ARB-LONE-CLEAR', reviewedHeadSha: HEAD_SHA, verdict: 'VERIFIED', findings: [] },
+    { id: 4101, created_at: '2026-12-24T19:55:00Z' }
+  );
+
+  // Path C disabled: lone Agent C must NOT clear priorBlockingVerdict
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: false,
+    comments: [cleanCodexOld, priorBlockingVerdict, loneNewerAgentC]
+  })), false);
+
+  // Path C enabled but Agent B missing: lone Agent C must NOT clear priorBlockingVerdict
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [cleanCodexOld, priorBlockingVerdict, loneNewerAgentC]
+  })), false);
+
+  // Path C enabled with older Agent B (19:44Z < 19:45Z): must STILL fail closed
+  const olderAgentB = makeAgentBReportComment(
+    { reportId: 'AUD-OLD-CLEAR' },
+    { id: 4102, created_at: '2026-12-24T19:44:00Z' }
+  );
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [cleanCodexOld, priorBlockingVerdict, olderAgentB, loneNewerAgentC]
+  })), false);
+
+  // Path C enabled with BOTH Agent B (19:50Z > 19:45Z) and Agent C (19:55Z > 19:45Z): passes
+  const newerAgentB = makeAgentBReportComment(
+    { reportId: 'AUD-NEW-CLEAR' },
+    { id: 4103, created_at: '2026-12-24T19:50:00Z' }
+  );
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [cleanCodexOld, priorBlockingVerdict, newerAgentB, loneNewerAgentC]
+  })), true);
+});
+
+// 29. Falsification (AUD-PR30-005): Older or untimestamped Codex review cannot clear newer prior-SHA Agent B blocking report
+test('Falsification: older or untimestamped Codex review cannot clear newer Agent B blocking report', () => {
+  const newerPriorAgentB = makeAgentBReportComment(
+    { reportId: 'AUD-NEWER-PRIOR', reviewedHeadSha: PRIOR_SHA, status: 'findings_raised', findings: [{ id: 'AUD-1', severity: 'P1' }] },
+    { id: 4200, created_at: '2026-12-24T19:55:00Z' }
+  );
+  const olderCleanCodex = {
+    id: 4201,
+    user: { login: 'chatgpt-codex-connector[bot]', id: BOT_ID, type: 'Bot' },
+    created_at: '2026-12-24T19:50:00Z',
+    body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD_SHA}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`
+  };
+  const untimestampedCodex = {
+    id: 4202,
+    user: { login: 'chatgpt-codex-connector[bot]', id: BOT_ID, type: 'Bot' },
+    body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD_SHA}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`
+  };
+  const strictlyNewerCodex = {
+    id: 4203,
+    user: { login: 'chatgpt-codex-connector[bot]', id: BOT_ID, type: 'Bot' },
+    created_at: '2026-12-24T19:59:00Z',
+    body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD_SHA}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->`
+  };
+
+  assert.equal(gate(makeBasePayload({ comments: [olderCleanCodex, newerPriorAgentB] })), false);
+  assert.equal(gate(makeBasePayload({ comments: [untimestampedCodex, newerPriorAgentB] })), false);
+  assert.equal(gate(makeBasePayload({ comments: [strictlyNewerCodex, newerPriorAgentB] })), true);
+});
+
+// 30. Falsification (AUD-PR30-006 / ARB-INIT-P1-03): Untrusted external user spoofing comments in snapshot parser rejected
+test('Falsification: orchestrator snapshot parser authenticates authors, prNumber, and rejects multi-marker comments', () => {
+  assert.equal(typeof orch.parsePrCommentsSnapshot, 'function', 'parsePrCommentsSnapshot helper must be exported');
+
+  const spoofedCodexLimit = {
+    id: 5001,
+    user: { login: 'random-external-user', id: 999999, type: 'User' },
+    author_association: 'NONE',
+    body: 'You have reached your Codex usage limits for code reviews.'
+  };
+  const spoofedAgentB = makeAgentBReportComment(
+    { reportId: 'SPOOF-B', prNumber: 27, status: 'clean' },
+    { id: 5002, user: { login: 'external-attacker', id: 888888, type: 'User' }, author_association: 'NONE' }
+  );
+  const spoofedAgentC = makeAgentCVerdictComment(
+    { verdictId: 'SPOOF-C', prNumber: 27, verdict: 'VERIFIED' },
+    { id: 5003, user: { login: 'external-attacker', id: 888888, type: 'User' }, author_association: 'NONE' }
+  );
+  const wrongPrAgentB = makeAgentBReportComment({ reportId: 'WRONG-PR', prNumber: 99, status: 'clean' }, { id: 5004 });
+  const multiMarkerAgentB = {
+    ...makeAgentBReportComment({ reportId: 'MULTI-1', prNumber: 27, status: 'clean' }, { id: 5005 }),
+    body: `${makeAgentBReportComment({ reportId: 'MULTI-1', status: 'clean' }).body}\n${makeAgentBReportComment({ reportId: 'MULTI-2', status: 'findings_raised' }).body}`
+  };
+
+  const resSpoof = orch.parsePrCommentsSnapshot(
+    [spoofedCodexLimit, spoofedAgentB, spoofedAgentC, wrongPrAgentB, multiMarkerAgentB],
+    27,
+    HEAD_SHA
+  );
+  assert.equal(resSpoof.hasCodexLimit, false);
+  assert.equal(resSpoof.auditorStatus, 'none');
+  assert.equal(resSpoof.arbiterVerdict, 'none');
+
+  const resValid = orch.parsePrCommentsSnapshot(
+    [makeCodexLimitComment(), makeAgentBReportComment(), makeAgentCVerdictComment()],
+    27,
+    HEAD_SHA
+  );
+  assert.equal(resValid.hasCodexLimit, true);
+  assert.equal(resValid.auditorStatus, 'clean');
+  assert.equal(resValid.arbiterVerdict, 'VERIFIED');
+});
+
+// 31. Falsification (AUD-PR30-007 / ARB-INIT-P1-04): Paginated --slurp flattening for arrays and check-runs
+test('Falsification: paginated --slurp flattening handles multi-page arrays and check-runs cleanly', () => {
+  assert.equal(typeof orch.flattenPaginatedArray, 'function', 'flattenPaginatedArray helper must be exported');
+  assert.equal(typeof orch.flattenPaginatedCheckRuns, 'function', 'flattenPaginatedCheckRuns helper must be exported');
+
+  const slurpedComments = [
+    [{ id: 1 }, { id: 2 }],
+    [{ id: 3 }]
+  ];
+  assert.deepEqual(orch.flattenPaginatedArray(slurpedComments), [{ id: 1 }, { id: 2 }, { id: 3 }]);
+
+  const slurpedCheckRuns = [
+    { total_count: 3, check_runs: [{ name: 'core' }, { name: 'accounting' }] },
+    { total_count: 3, check_runs: [{ name: 'browser' }] }
+  ];
+  assert.deepEqual(orch.flattenPaginatedCheckRuns(slurpedCheckRuns), [
+    { name: 'core' },
+    { name: 'accounting' },
+    { name: 'browser' }
+  ]);
+});
+
+// 32. Falsification (AUD-PR30-008): status is strictly read-only and plan only persists lastStateDigest on NOOP
+test('Falsification: applyPlanStateUpdate only persists lastStateDigest on NOOP and never mutates on read-only status', () => {
+  assert.equal(typeof orch.applyPlanStateUpdate, 'function', 'applyPlanStateUpdate helper must be exported');
+
+  const state = orch.createInitialState();
+  state.lastStateDigest = 'prior-digest';
+  const actionablePlan = { action: 'AUDIT_PR', invokeAi: true, digest: 'new-digest' };
+  orch.applyPlanStateUpdate(state, actionablePlan);
+  assert.equal(state.lastStateDigest, 'prior-digest', 'Actionable plan must NOT prematurely overwrite lastStateDigest');
+  assert.equal(state.metrics.aiInvocationsTriggered, 1);
+
+  const noopPlan = { action: 'NOOP', invokeAi: false, digest: 'noop-digest' };
+  orch.applyPlanStateUpdate(state, noopPlan);
+  assert.equal(state.lastStateDigest, 'noop-digest', 'NOOP plan must persist lastStateDigest');
+  assert.equal(state.metrics.noopPollsSkipped, 1);
+});
+
+console.log(`\nOrchestration validation summary: ${passed} passed, ${process.exitCode ? 'FAILURES DETECTED' : '0 failed'}.`);
+

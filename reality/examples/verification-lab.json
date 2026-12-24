@@ -1,0 +1,232 @@
+{
+  "schemaVersion": 1,
+  "id": "reality-verification-lab",
+  "name": "Zephyr Reality Physical Verification Laboratory",
+  "description": "Comprehensive physical verification suite comparing Reality numerical integrators, multi-body constraints, and non-smooth contact solvers against analytical closed-form solutions and rigorous mathematical invariants.",
+  "units": "SI",
+  "created": "2026-12-24T19:30:00Z",
+  "benchmarks": {
+    "analytical": [
+      {
+        "id": "harmonic-oscillator",
+        "name": "Undamped Simple Harmonic Oscillator",
+        "type": "closed-form",
+        "integrator": "verlet",
+        "parameters": {
+          "mass": 1.5,
+          "stiffness": 60.0,
+          "initialPosition": 0.8,
+          "initialVelocity": 0.0,
+          "dt": 0.002,
+          "duration": 5.0
+        },
+        "tolerances": {
+          "atol": 0.0005,
+          "vtol": 0.002,
+          "rtol": 0.001,
+          "energyDriftMax": 0.0001
+        },
+        "description": "Analytical solution x(t) = x0*cos(omega*t) with exact energy conservation E = 0.5*k*x0^2."
+      },
+      {
+        "id": "damped-oscillator",
+        "name": "Viscous Damped Harmonic Oscillator",
+        "type": "closed-form",
+        "integrator": "rk4",
+        "parameters": {
+          "mass": 1.0,
+          "stiffness": 40.0,
+          "damping": 0.8,
+          "initialPosition": 1.2,
+          "initialVelocity": 0.0,
+          "dt": 0.002,
+          "duration": 4.0
+        },
+        "tolerances": {
+          "atol": 0.0008,
+          "rtol": 0.002,
+          "workEnergyBalanceMax": 0.0001
+        },
+        "description": "Analytical underdamped solution x(t) = exp(-gamma*t)*(x0*cos(omega_d*t) + ...), verifying Work-Energy theorem conservation: E(t) + W_diss(t) = E(0)."
+      },
+      {
+        "id": "ballistic-drag",
+        "name": "Ballistic Fall with Quadratic Aerodynamic Drag",
+        "type": "closed-form",
+        "integrator": "rk4",
+        "parameters": {
+          "mass": 2.0,
+          "gravity": 9.80665,
+          "dragCoefficient": 0.12,
+          "initialVelocity": 0.0,
+          "dt": 0.002,
+          "duration": 4.0
+        },
+        "tolerances": {
+          "atol": 0.001,
+          "rtol": 0.002,
+          "terminalVelocityTolerance": 0.0005
+        },
+        "description": "Closed-form velocity v(t) = v_term * tanh(g*t / v_term), converging asymptotically to terminal velocity v_term = sqrt(m*g/k_drag)."
+      },
+      {
+        "id": "kepler-orbit",
+        "name": "Keplerian Two-Body Gravitational Orbit",
+        "type": "invariant",
+        "integrator": "yoshida4",
+        "parameters": {
+          "primaryMass": 100.0,
+          "secondaryMass": 1.0,
+          "G": 1.0,
+          "initialRadius": 5.0,
+          "initialSpeed": 4.0,
+          "dt": 0.002,
+          "duration": 8.0
+        },
+        "tolerances": {
+          "energyDriftMax": 0.00005,
+          "angularMomentumDriftMax": 0.000001,
+          "semiMajorAxisTolerance": 0.001
+        },
+        "description": "Symplectic 4th-order integration of central-force orbit verifying exact energy conservation and Runge-Lenz eccentricity vector constancy."
+      },
+      {
+        "id": "rigid-top-precession",
+        "name": "Torque-Free Symmetrical Rigid Body Precession",
+        "type": "invariant",
+        "integrator": "stepYoshida4",
+        "parameters": {
+          "inertia": [2.0, 2.0, 5.0],
+          "initialAngularVelocity": [1.5, 0.0, 4.0],
+          "dt": 0.002,
+          "duration": 6.0
+        },
+        "tolerances": {
+          "energyDriftMax": 0.00005,
+          "momentumMagnitudeDriftMax": 0.000001,
+          "precessionFrequencyTolerance": 0.001
+        },
+        "description": "Analytical Euler equations for symmetric top (I1 = I2 != I3) verifying steady body precession frequency Omega_p = (I3 - I1)/I1 * omega3 and exact L conservation."
+      }
+    ],
+    "constrained": [
+      {
+        "id": "simple-pendulum-large-amplitude",
+        "name": "Large-Angle Simple Pendulum (Elliptic Period)",
+        "type": "semi-analytical",
+        "integrator": "verlet",
+        "parameters": {
+          "length": 1.5,
+          "gravity": 9.80665,
+          "initialAngleDeg": 60.0,
+          "dt": 0.001,
+          "periods": 3
+        },
+        "tolerances": {
+          "periodRelativeTolerance": 0.0015,
+          "energyDriftMax": 0.0001
+        },
+        "description": "Verifies numerical oscillation period against exact Jacobi complete elliptic integral of the first kind K(sin^2(theta0/2))."
+      },
+      {
+        "id": "double-pendulum-baumgarte",
+        "name": "Constrained Double Pendulum with Baumgarte Stabilization",
+        "type": "constraint-drift",
+        "parameters": {
+          "link1Length": 1.0,
+          "link2Length": 1.0,
+          "mass1": 1.0,
+          "mass2": 1.0,
+          "gravity": 9.80665,
+          "baumgarteBeta": 0.2,
+          "dt": 0.002,
+          "duration": 5.0
+        },
+        "tolerances": {
+          "maxJointDrift": 0.0001,
+          "rmsJointDrift": 0.00002
+        },
+        "description": "Evaluates bilateral distance constraints under chaotic motion, bounding joint separation drift |Phi(q)| < 0.1 mm over 2500 integration steps."
+      },
+      {
+        "id": "revolute-joint-hinge",
+        "name": "Revolute Hinge Joint Orthogonality & Alignment",
+        "type": "constraint-drift",
+        "parameters": {
+          "mass": 2.0,
+          "hingeAxis": [0.0, 1.0, 0.0],
+          "initialAngularVelocity": [0.0, 3.0, 0.0],
+          "transverseTorqueDisturbance": [10.0, 0.0, 10.0],
+          "dt": 0.002,
+          "duration": 4.0
+        },
+        "tolerances": {
+          "maxTransverseAngularDrift": 0.0001,
+          "maxAnchorLinearDrift": 0.00005
+        },
+        "description": "Verifies 5-DOF constraint locking (3 linear + 2 angular) under transverse disturbance torque, locking rotation strictly around specified hinge axis."
+      }
+    ],
+    "contact": [
+      {
+        "id": "oblique-elastic-impact",
+        "name": "3D Oblique Elastic Collision (Restitution & Momentum)",
+        "type": "impact-mechanics",
+        "parameters": {
+          "massA": 2.0,
+          "massB": 3.0,
+          "velocityA": [3.0, 1.5, 0.0],
+          "velocityB": [-2.0, 0.5, 0.0],
+          "restitution": 1.0,
+          "friction": 0.0,
+          "contactNormal": [1.0, 0.0, 0.0]
+        },
+        "tolerances": {
+          "postCollisionNormalVelocityTolerance": 0.0001,
+          "linearMomentumConservationTolerance": 0.000001,
+          "kineticEnergyConservationTolerance": 0.000001
+        },
+        "description": "Newton's impact law verification: relative normal velocity post-collision v_rel^+ = -e * v_rel^- with strict machine-precision momentum conservation."
+      },
+      {
+        "id": "coulomb-incline-plane",
+        "name": "Coulomb Friction Incline (Stick-Slip Transition)",
+        "type": "friction-mechanics",
+        "parameters": {
+          "mass": 1.5,
+          "gravity": 9.80665,
+          "staticFriction": 0.57735,
+          "kineticFriction": 0.35,
+          "subcriticalAngleDeg": 25.0,
+          "supercriticalAngleDeg": 35.0,
+          "dt": 0.002,
+          "duration": 2.0
+        },
+        "tolerances": {
+          "subcriticalPositionDriftMax": 0.00001,
+          "supercriticalAccelerationTolerance": 0.001
+        },
+        "description": "Tests critical slip threshold theta_c = atan(mu_s) = 30 deg: zero creep below threshold, exact analytical acceleration a = g*(sin(theta) - mu_k*cos(theta)) above threshold."
+      },
+      {
+        "id": "stacking-equilibrium",
+        "name": "Multi-Body Stacking Normal Equilibrium & Penetration",
+        "type": "equilibrium-mechanics",
+        "parameters": {
+          "stackCount": 3,
+          "boxMass": 2.0,
+          "boxHalfExtents": [0.5, 0.25, 0.5],
+          "gravity": 9.80665,
+          "dt": 0.002,
+          "steps": 1000
+        },
+        "tolerances": {
+          "maxPenetrationDepth": 0.0005,
+          "normalForceEquilibriumTolerance": 0.001,
+          "maxRestingVelocity": 0.0001
+        },
+        "description": "Evaluates vertical 3-box stack on rigid ground plane under gravity: normal reaction force equals total weight (M_total * g), max penetration < 0.5 mm, resting velocity < 0.1 mm/s."
+      }
+    ]
+  }
+}
