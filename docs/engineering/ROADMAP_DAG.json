@@ -4,19 +4,30 @@
   "progressAccounting": {
     "originalFeatureRoadmap": {
       "track": "core-features",
-      "phases": [0, 1, 2, 3, 4],
+      "phases": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
       "totalMilestones": 28,
-      "completedMilestones": 21,
-      "completionPercent": 75.0,
+      "completedMilestones": 22,
+      "completionPercent": 78.6,
       "note": "Tracked independently from deferred cross-platform release readiness; never reset or diluted by Phase 5 tasks."
     },
     "crossPlatformReleaseReadiness": {
       "track": "cross-platform-release",
       "phase": 5,
-      "deferredUntil": ["foundry-7", "dimension-7", "reality-7", "motionscope-7"],
+      "deferredUntil": [
+        "foundry-7",
+        "dimension-7",
+        "reality-7",
+        "motionscope-7"
+      ],
       "totalMilestones": 6,
       "completedMilestones": 0,
-      "completionPercent": 0.0,
+      "completionPercent": 0,
       "zeroCostPolicy": "Free public-repository GitHub Actions, GitHub Releases, and GitHub Pages only; no paid Apple Developer memberships, certificates, hosting, subscriptions, or commercial services."
     }
   },
@@ -385,7 +396,7 @@
         "Offline HTML/ESM XSS, axe, reduced motion and 25 load cycles",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "reality-6",

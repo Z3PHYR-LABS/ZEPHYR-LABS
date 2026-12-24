@@ -342,6 +342,23 @@
         "has_unresolved_findings": false
       },
       "completedAt": "2026-12-24T12:51:00Z"
+    },
+    {
+      "round": 23,
+      "taskId": "dimension-6",
+      "prNumber": 23,
+      "headSha": "0bcf11c6711369de025f9953ebae776a555527fa",
+      "mergeCommit": "f2f184151ab76512fd48288e31db32b61bcd39c5",
+      "product": "dimension",
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "reviewState": {
+        "commit_sha": "0bcf11c6711369de025f9953ebae776a555527fa",
+        "status": "completed",
+        "has_any_findings": false,
+        "has_unresolved_findings": false
+      },
+      "completedAt": "2026-12-24T13:41:09Z"
     }
   ],
   "activePRs": [],
@@ -589,32 +606,42 @@
       "remediationHeadSha": "aa15eb71e4723c45c5df79cae5eab7f228a64ad3",
       "remediationMergeCommit": "f7920a4",
       "remediationBranch": "zephyr/round-022-foundry-exports"
+    },
+    {
+      "id": "dimension-export-browser-lifecycle-loop-noop-and-context-loss",
+      "severity": "P1",
+      "round": 23,
+      "prNumber": 23,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "0bcf11c6711369de025f9953ebae776a555527fa",
+      "remediationMergeCommit": "f2f184151ab76512fd48288e31db32b61bcd39c5",
+      "remediationBranch": "zephyr/round-023-dimension-export"
     }
   ],
   "rotation": {
     "foundry": 6,
-    "dimension": 5,
+    "dimension": 6,
     "reality": 5,
     "motionscope": 5
   },
   "currentState": {
-    "lastCompletedRound": 22,
-    "nextRound": 23,
-    "nextEligibleCoreMilestone": "dimension-6",
+    "lastCompletedRound": 23,
+    "nextRound": 24,
+    "nextEligibleCoreMilestone": "reality-6",
     "deferredReleasePhaseStatus": "BLOCKED_UNTIL_CORE_28_COMPLETE"
   },
   "progressAccounting": {
     "originalFeatureRoadmap": {
       "totalMilestones": 28,
-      "completedMilestones": 21,
-      "completionPercent": 75.0
+      "completedMilestones": 22,
+      "completionPercent": 78.6
     },
     "crossPlatformReleaseReadiness": {
       "phase": 5,
       "status": "DEFERRED_UNTIL_CORE_28_COMPLETE",
       "totalMilestones": 6,
       "completedMilestones": 0,
-      "completionPercent": 0.0,
+      "completionPercent": 0,
       "decisionRef": "HD-2026-12-24-01"
     }
   },
