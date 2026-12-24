@@ -253,11 +253,19 @@ function createDimensionStory() {
     const requiredDistance = (focalRadius * 1.15) / Math.sin(limitingAngle);
     const effectiveDistance = Math.max(camera.distance, requiredDistance);
 
+    // Dynamic depth clipping range: near plane 0.1, far plane expanded
+    // to enclose the required effective distance and focal radius
+    const near = (camera && typeof camera.near === 'number' && Number.isFinite(camera.near)) ? camera.near : 0.1;
+    const baseFar = (camera && typeof camera.far === 'number' && Number.isFinite(camera.far)) ? camera.far : 100.0;
+    const far = Math.max(baseFar, (effectiveDistance + focalRadius) * 2.0);
+
     return {
       aspect,
       limitingAngle,
       requiredDistance,
-      effectiveDistance
+      effectiveDistance,
+      near,
+      far
     };
   }
 
@@ -346,8 +354,10 @@ function createDimensionStory() {
     }
 
     // Responsive aspect-ratio framing calculation
-    const framing = computeFramingDistance({ distance, fov }, width, height, focalRadius);
+    const framing = computeFramingDistance({ distance, fov, near: options.near, far: options.far }, width, height, focalRadius);
     const effectiveDistance = framing.effectiveDistance;
+    const near = framing.near;
+    const far = framing.far;
 
     // 3D Cartesian Eye position centered around target
     const eye = [
@@ -361,6 +371,8 @@ function createDimensionStory() {
       pitch,
       distance,
       effectiveDistance,
+      near,
+      far,
       fov,
       target,
       eye,

@@ -1041,6 +1041,220 @@ test('DimensionStory: standalone HTML export script suppresses continuous object
   assert.deepEqual(sphereRot01, sphereRot02, 'Sphere rotation must not change between progress 0.1 and 0.2 under reduced motion');
 });
 
+test('DimensionStory: expand far clipping plane with responsive camera distance to contain objects within frustum clip volume', () => {
+  const { ProceduralRendererAdapter, ThreeRendererAdapter } = require('./renderer.js');
+  const defaults = DimensionCore.defaults();
+  const story = {
+    schema: 1,
+    focalRadius: 20,
+    chapters: [
+      {
+        id: 'stage-1',
+        progress: 0.0,
+        title: 'Stage 1',
+        description: 'Responsive distance framing at progress 0',
+        camera: { yaw: 0, pitch: 0, distance: 8, fov: 15, target: [0, 0, 0] }
+      },
+      {
+        id: 'stage-2',
+        progress: 1.0,
+        title: 'Stage 2',
+        description: 'Responsive distance framing at progress 1',
+        camera: { yaw: 0, pitch: 0, distance: 8, fov: 15, target: [0, 0, 0] }
+      }
+    ]
+  };
+
+  const scene = {
+    ...defaults,
+    mode: 'scroll',
+    story,
+    objects: [
+      {
+        id: 'cube',
+        shape: 'cube',
+        color: '#ffffff',
+        scale: 1,
+        from: [0, 0, 0, 0, 0, 0],
+        to: [0, 0, 0, 0, 0, 0],
+        easing: 'linear'
+      }
+    ]
+  };
+
+  // 1. Verify computeFramingDistance & sampleCamera far plane calculation
+  const sample = DimensionStory.sampleCamera(story, 0.0, { viewportWidth: 800, viewportHeight: 800 });
+  assert(Math.abs(sample.effectiveDistance - 176.21) < 0.5, `effectiveDistance should be ~176.21, got ${sample.effectiveDistance}`);
+  assert.equal(sample.near, 0.1, 'near plane should default to 0.1');
+  assert(sample.far >= (sample.effectiveDistance + story.focalRadius) * 2.0, `far plane must expand beyond (effDist+focalRadius)*2, got ${sample.far}`);
+  assert(sample.far >= 390, `far plane should be >= 390, got ${sample.far}`);
+
+  function createSpyGL() {
+    const uniforms = new Map();
+    const shaders = [];
+    const gl = {
+      VERTEX_SHADER: 35633,
+      FRAGMENT_SHADER: 35632,
+      COMPILE_STATUS: 35713,
+      LINK_STATUS: 35714,
+      COLOR_BUFFER_BIT: 16384,
+      DEPTH_BUFFER_BIT: 256,
+      DEPTH_TEST: 2929,
+      ARRAY_BUFFER: 34962,
+      ELEMENT_ARRAY_BUFFER: 34963,
+      STATIC_DRAW: 35044,
+      FLOAT: 5126,
+      TRIANGLES: 4,
+      UNSIGNED_SHORT: 5123,
+
+      createShader: (type) => ({ type }),
+      shaderSource: (sh, src) => { shaders.push({ type: sh.type, src }); },
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      getShaderInfoLog: () => '',
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      getProgramInfoLog: () => '',
+      useProgram: () => {},
+      enable: () => {},
+      isContextLost: () => false,
+
+      getUniformLocation: (prog, name) => ({ name }),
+      getAttribLocation: () => 0,
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      deleteBuffer: () => {},
+
+      viewport: () => {},
+      clearColor: () => {},
+      clear: () => {},
+      drawElements: () => {},
+
+      uniform1f: (loc, val) => {
+        if (loc && loc.name) uniforms.set(loc.name, val);
+      },
+      uniform3fv: (loc, val) => {
+        if (loc && loc.name) uniforms.set(loc.name, Array.from(val));
+      }
+    };
+    return { gl, uniforms, shaders };
+  }
+
+  function verifyFrustumContainment(label, shaders, uniforms) {
+    const vs = shaders.find(s => s.type === 35633)?.src || '';
+    assert(vs.includes('uNear'), `${label}: vertex shader must declare uniform uNear`);
+    assert(vs.includes('uFar'), `${label}: vertex shader must declare uniform uFar`);
+
+    const uNear = uniforms.get('uNear');
+    const uFar = uniforms.get('uFar');
+    const uDist = uniforms.get('uDist');
+
+    assert.equal(uNear, 0.1, `${label}: uNear must be 0.1`);
+    assert(uFar >= 390, `${label}: uFar must be >= 390 (got ${uFar})`);
+    assert(Math.abs(uDist - 176.21) < 0.5, `${label}: uDist must be ~176.21 (got ${uDist})`);
+
+    // Verify all 8 unit cube vertices remain inside the NDC clip volume [-1, 1]
+    const cubeVertsZ = [-1, 1];
+    for (const vz of cubeVertsZ) {
+      const pz = vz - uDist;
+      const negPz = -pz;
+
+      // Old fixed-depth formula: -1.002 * p.z - 0.2002 -> clipped outside frustum (> 1.0)
+      const oldNdcZ = (-1.002 * pz - 0.2002) / negPz;
+      assert(oldNdcZ > 1.0, `${label}: with old fixed depth range, vertex would be clipped (got ${oldNdcZ} > 1.0)`);
+      assert(oldNdcZ >= 1.0008 && oldNdcZ <= 1.0009, `${label}: reproduces exact defect values in [1.000857, 1.000870]`);
+
+      // Dynamic depth formula with expanded uFar:
+      const zClip = ((uFar + uNear) * negPz - 2.0 * uFar * uNear) / (uFar - uNear);
+      const ndcZ = zClip / negPz;
+      assert(ndcZ <= 1.0, `${label}: vertex must not be clipped at far plane (got ${ndcZ} <= 1.0)`);
+      assert(ndcZ >= -1.0, `${label}: vertex must be in front of near plane (got ${ndcZ} >= -1.0)`);
+      assert(ndcZ > 0.99 && ndcZ < 1.0, `${label}: vertex must be close to far plane but cleanly inside`);
+    }
+  }
+
+  // 2. Check DimensionCore.renderer
+  const spy1 = createSpyGL();
+  const canvas1 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy1.gl : null)
+  };
+  const draw = DimensionCore.renderer(canvas1);
+  draw(scene, 0.0);
+  verifyFrustumContainment('DimensionCore.renderer', spy1.shaders, spy1.uniforms);
+
+  // 3. Check ProceduralRendererAdapter
+  const spy2 = createSpyGL();
+  const canvas2 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy2.gl : null)
+  };
+  const adapter = new ProceduralRendererAdapter(canvas2);
+  adapter.render(scene, 0.0);
+  verifyFrustumContainment('ProceduralRendererAdapter', spy2.shaders, spy2.uniforms);
+
+  // 4. Check ThreeRendererAdapter far plane update
+  let updatedFar = 0;
+  let updatedNear = 0;
+  let updateProjectionCalled = false;
+  const mockThreeCamera = {
+    fov: 45,
+    aspect: 1,
+    near: 0.1,
+    far: 100,
+    position: { set: () => {} },
+    lookAt: () => {},
+    updateProjectionMatrix: () => {
+      updateProjectionCalled = true;
+      updatedFar = mockThreeCamera.far;
+      updatedNear = mockThreeCamera.near;
+    }
+  };
+  const mockThree = {
+    Scene: function() { this.children = []; this.add = () => {}; this.remove = () => {}; },
+    Color: function() {},
+    PerspectiveCamera: function() { return mockThreeCamera; },
+    DirectionalLight: function() { this.position = { set: () => {} }; },
+    AmbientLight: function() {},
+    BufferAttribute: function() {},
+    BufferGeometry: function() { this.setAttribute = () => {}; this.setIndex = () => {}; },
+    MeshStandardMaterial: function() { this.dispose = () => {}; },
+    Mesh: function() {
+      this.position = { set: () => {} };
+      this.rotation = { set: () => {}, order: 'ZYX' };
+      this.scale = { set: () => {} };
+      this.material = { dispose: () => {} };
+    },
+    WebGLRenderer: function() {
+      this.setSize = () => {};
+      this.setPixelRatio = () => {};
+      this.render = () => {};
+      this.dispose = () => {};
+    }
+  };
+  const canvas3 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 })
+  };
+  const threeAdapter = new ThreeRendererAdapter(canvas3, { three: mockThree });
+  threeAdapter.render(scene, 0.0);
+  assert(updateProjectionCalled, 'ThreeRendererAdapter must call updateProjectionMatrix()');
+  assert(updatedFar >= 390, `ThreeRendererAdapter camera.far must be expanded >= 390, got ${updatedFar}`);
+  assert.equal(updatedNear, 0.1, 'ThreeRendererAdapter camera.near must be 0.1');
+});
+
+
 
 
 

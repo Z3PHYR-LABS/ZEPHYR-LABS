@@ -90,6 +90,13 @@ const mutants = [
       'const title = escapeHTML(ch.title);',
       'const title = ch.title;'
     )
+  },
+  {
+    name: 'Mutant 12: Disable responsive far clipping plane expansion in computeFramingDistance',
+    mutate: (src) => src.replace(
+      'const far = Math.max(baseFar, (effectiveDistance + focalRadius) * 2.0);',
+      'const far = 100.0;'
+    )
   }
 ];
 
