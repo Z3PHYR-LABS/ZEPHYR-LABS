@@ -532,4 +532,129 @@ assert.throws(() => {
   assert(DimensionCore.assets.validMaterial(p));
 }
 
-console.log('Passed all 21 Dimension glTF 2.0 falsification checks cleanly.');
+// ---------------------------------------------------------------------------
+// 7. Remediation Tests: Codex P1 Defect Falsification
+// ---------------------------------------------------------------------------
+
+// Check 22: Normal matrix column-major layout under node rotation compared against geometric cross-product
+{
+  // Triangle in XY plane: [0,0,0], [1,0,0], [0,1,0]. Un-transformed normal is [0, 0, 1].
+  // Node rotation: 45 degrees around Y axis -> q = [0, sin(pi/8), 0, cos(pi/8)]
+  const qy45 = [0, Math.sin(Math.PI / 8), 0, Math.cos(Math.PI / 8)];
+  const m = Matrix4.fromTRS([0, 0, 0], qy45, [1, 1, 1]);
+  const nMat = Matrix4.computeNormalMatrix(m);
+  const transformedNormal = Matrix4.transformNormal(nMat, [0, 0, 1]);
+
+  // Transform triangle vertices to world space and compute face geometric normal via cross product
+  const tv0 = Matrix4.transformPoint(m, [0, 0, 0]);
+  const tv1 = Matrix4.transformPoint(m, [1, 0, 0]);
+  const tv2 = Matrix4.transformPoint(m, [0, 1, 0]);
+  const e1 = [tv1[0] - tv0[0], tv1[1] - tv0[1], tv1[2] - tv0[2]];
+  const e2 = [tv2[0] - tv0[0], tv2[1] - tv0[1], tv2[2] - tv0[2]];
+  const cross = [
+    e1[1] * e2[2] - e1[2] * e2[1],
+    e1[2] * e2[0] - e1[0] * e2[2],
+    e1[0] * e2[1] - e1[1] * e2[0]
+  ];
+  const clen = Math.hypot(...cross);
+  const geomNormal = cross.map(x => x / clen);
+
+  // Assert transformed normal matches geometric normal perpendicular to transformed triangle face
+  assert(Math.abs(transformedNormal[0] - geomNormal[0]) < 1e-6, `Normal X: ${transformedNormal[0]} vs ${geomNormal[0]}`);
+  assert(Math.abs(transformedNormal[1] - geomNormal[1]) < 1e-6, `Normal Y: ${transformedNormal[1]} vs ${geomNormal[1]}`);
+  assert(Math.abs(transformedNormal[2] - geomNormal[2]) < 1e-6, `Normal Z: ${transformedNormal[2]} vs ${geomNormal[2]}`);
+  // Specifically assert X component is positive (~ +0.7071), not negative (~ -0.7071)
+  assert(transformedNormal[0] > 0.7, `Transformed normal X must be positive (+0.7071), got ${transformedNormal[0]}`);
+}
+
+// Check 23: Parser geometry limits compatibility with downstream consumers
+// 1) Assets exceeding vertex/triangle budget (66,000 vertices from 22,000 triangles) are rejected before insertion
+{
+  const triangleCount = 22000;
+  const vertexCount = triangleCount * 3; // 66,000 vertices > 60,000 limit
+  const bin = Buffer.alloc(vertexCount * 3 * 4);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  for (let t = 0; t < triangleCount; t++) {
+    const base = t * 3 * 3;
+    view.setFloat32((base + 0) * 4, 0, true);
+    view.setFloat32((base + 1) * 4, 0, true);
+    view.setFloat32((base + 2) * 4, 0, true);
+    view.setFloat32((base + 3) * 4, 1, true);
+    view.setFloat32((base + 4) * 4, 0, true);
+    view.setFloat32((base + 5) * 4, 0, true);
+    view.setFloat32((base + 6) * 4, 0, true);
+    view.setFloat32((base + 7) * 4, 1, true);
+    view.setFloat32((base + 8) * 4, 0, true);
+  }
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    buffers: [{ byteLength: bin.byteLength }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: bin.byteLength }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: vertexCount, type: 'VEC3' }]
+  }, bin);
+
+  assert.throws(() => parseGLB(glb), /exceeds limit/i);
+}
+
+// 2) Parse-to-validate round-trip: verified that accepted meshes pass DimensionCore.assets.validMesh and scene validation
+{
+  const triangleCount = 100;
+  const vertexCount = triangleCount * 3;
+  const bin = Buffer.alloc(vertexCount * 3 * 4);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  for (let t = 0; t < triangleCount; t++) {
+    const base = t * 3 * 3;
+    view.setFloat32((base + 0) * 4, 0, true);
+    view.setFloat32((base + 1) * 4, 0, true);
+    view.setFloat32((base + 2) * 4, 0, true);
+    view.setFloat32((base + 3) * 4, 1, true);
+    view.setFloat32((base + 4) * 4, 0, true);
+    view.setFloat32((base + 5) * 4, 0, true);
+    view.setFloat32((base + 6) * 4, 0, true);
+    view.setFloat32((base + 7) * 4, 1, true);
+    view.setFloat32((base + 8) * 4, 0, true);
+  }
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    buffers: [{ byteLength: bin.byteLength }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: bin.byteLength }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: vertexCount, type: 'VEC3' }]
+  }, bin);
+
+  const parsed = parseGLB(glb);
+  assert(DimensionCore.assets.validMesh(parsed.mesh), 'Parsed mesh must satisfy DimensionCore.assets.validMesh');
+  assert(parsed.mesh.indices.every(idx => idx < 65536), 'Indices must not overflow Uint16Array bounds');
+
+  // Verify scene validation and export round-trip with imported asset
+  const scene = {
+    schema: 1,
+    duration: 6,
+    mode: 'time',
+    background: '#000000',
+    camera: { yaw: 0, pitch: 0, distance: 5 },
+    objects: [{
+      id: 'imported-mesh-test',
+      shape: 'imported',
+      scale: 1,
+      from: [0, 0, 0, 0, 0, 0],
+      to: [0, 0, 0, 0, 6.28, 0],
+      easing: 'smooth',
+      ...parsed
+    }]
+  };
+  const validated = DimensionCore.validate(scene);
+  assert.equal(validated.objects.length, 1);
+  assert.equal(validated.objects[0].shape, 'imported');
+}
+
+console.log('Passed all 23 Dimension glTF 2.0 falsification checks cleanly.');

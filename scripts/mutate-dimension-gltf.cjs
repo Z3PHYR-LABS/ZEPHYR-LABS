@@ -36,6 +36,16 @@ const mutations = [
     name: 'Disable XSS sanitization in sanitizeString',
     find: 'return str\n      .replace(/&/g, \'&amp;\')',
     replace: 'return str;\n    return str\n      .replace(/&/g, \'&amp;\')'
+  },
+  {
+    name: 'Transpose normal matrix multiplication in transformNormal (row-major bug)',
+    find: 'const rx = nMat[0] * nx + nMat[3] * ny + nMat[6] * nz;',
+    replace: 'const rx = nMat[0] * nx + nMat[1] * ny + nMat[2] * nz;'
+  },
+  {
+    name: 'Relax vertex budget in MAX_TOTAL_VERTICES',
+    find: 'const MAX_TOTAL_VERTICES = 60000;',
+    replace: 'const MAX_TOTAL_VERTICES = 70000;'
   }
 ];
 

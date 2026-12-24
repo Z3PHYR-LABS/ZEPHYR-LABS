@@ -33,8 +33,8 @@
 
   const MAX_FILE_SIZE_BYTES = 12 * 1024 * 1024; // 12 MB
   const MAX_JSON_SIZE_BYTES = 4 * 1024 * 1024;  // 4 MB
-  const MAX_TOTAL_VERTICES = 360000;
-  const MAX_TOTAL_TRIANGLES = 180000;
+  const MAX_TOTAL_VERTICES = 60000;
+  const MAX_TOTAL_TRIANGLES = 60000;
   const MAX_NODE_DEPTH = 32;
   const MAX_NODE_COUNT = 512;
   const MAX_TEXTURE_DIMENSION = 2048;
@@ -209,9 +209,9 @@
 
     transformNormal(nMat, n) {
       const nx = n[0], ny = n[1], nz = n[2];
-      const rx = nMat[0] * nx + nMat[1] * ny + nMat[2] * nz;
-      const ry = nMat[3] * nx + nMat[4] * ny + nMat[5] * nz;
-      const rz = nMat[6] * nx + nMat[7] * ny + nMat[8] * nz;
+      const rx = nMat[0] * nx + nMat[3] * ny + nMat[6] * nz;
+      const ry = nMat[1] * nx + nMat[4] * ny + nMat[7] * nz;
+      const rz = nMat[2] * nx + nMat[5] * ny + nMat[8] * nz;
 
       const len = Math.hypot(rx, ry, rz);
       if (len > 1e-12) {
@@ -720,6 +720,10 @@
         }
 
         currentVertexOffset += count;
+      }
+
+      if (compositeVertices.length > 360000 || compositeIndices.length > 180000) {
+        throw new Error(`Assembled composite mesh (${compositeVertices.length} floats, ${compositeIndices.length} indices) exceeds downstream consumer limits (360000 floats, 180000 indices).`);
       }
 
       // Primary material from the first primitive
