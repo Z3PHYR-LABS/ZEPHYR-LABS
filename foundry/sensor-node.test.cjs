@@ -223,10 +223,11 @@ test('Sensor Node: Human fit evidence — port clearance, friction fit, wire rou
   assert.equal(closedFit.checks.fingerReach.status, 'unverified_lid_off_only');
   assert.ok(closedFit.findings.some(f => f.includes('unperforated lid')));
 
-  // Modeled external actuator aperture path verifies human actuation
+  // Modeled external actuator aperture path verifies human actuation when manufactured in lid mesh
   const projectWithAperture = JSON.parse(JSON.stringify(project));
   projectWithAperture.parts.find(p => p.type === 'button').placement.actuatorPath = { diameter: 6.0 };
-  const humanFitWithAperture = Slicer.auditHumanFit(projectWithAperture, layoutReport);
+  const meshesWithAperture = EnclosureMesh.build(projectWithAperture);
+  const humanFitWithAperture = Slicer.auditHumanFit(projectWithAperture, layoutReport, { assemblyState: 'closed' }, meshesWithAperture);
 
   assert.equal(humanFitWithAperture.pass, true);
   assert.equal(humanFitWithAperture.findings.length, 0);
@@ -236,10 +237,21 @@ test('Sensor Node: Human fit evidence — port clearance, friction fit, wire rou
   assert.ok(humanFitWithAperture.checks.connectorShroud.portWidthMargin >= 3.0);
   assert.ok(humanFitWithAperture.checks.connectorShroud.portHeightMargin >= 3.0);
 
-  // 2. Button reach with modeled actuator aperture
+  // 2. Button reach with modeled and manufactured actuator aperture
   assert.equal(humanFitWithAperture.checks.fingerReach.pass, true);
-  assert.equal(humanFitWithAperture.checks.fingerReach.status, 'verified');
+  assert.equal(humanFitWithAperture.checks.fingerReach.status, 'aperture_verified');
   assert.equal(humanFitWithAperture.checks.fingerReach.buttonCount, 1);
+
+  // Verify manufactured lid STL is actually perforated (not byte-identical, reduced volume)
+  const solidStl = EnclosureMesh.parseSTL(EnclosureMesh.stl(EnclosureMesh.build(project).lid.tris));
+  const apStl = EnclosureMesh.parseSTL(EnclosureMesh.stl(meshesWithAperture.lid.tris));
+  assert.equal(apStl.watertight, true);
+  assert.ok(solidStl.volume - apStl.volume >= 70, 'Manufactured aperture must reduce lid volume by through-hole volume');
+
+  // auditAll positive check with manufactured aperture
+  const auditAllWithAperture = Slicer.auditAll(projectWithAperture, meshesWithAperture, layoutReport, { assemblyState: 'closed' });
+  assert.equal(auditAllWithAperture.pass, true);
+  assert.equal(auditAllWithAperture.humanFit.checks.fingerReach.status, 'aperture_verified');
 
   // 3. Friction fit
   assert.equal(humanFitWithAperture.checks.frictionFit.pass, true);
@@ -445,6 +457,26 @@ test('Falsification: closed assembly with unperforated lid rejects external butt
   assert.equal(fit.checks.fingerReach.pass, false);
   assert.equal(fit.checks.fingerReach.status, 'unverified_lid_off_only');
   assert.ok(fit.findings.some(f => f.includes('unperforated lid') && f.includes('AGENTS.md')));
+});
+
+test('Falsification: actuator metadata alone without manufactured aperture in lid mesh must fail external actuation verification', () => {
+  const projectWithMeta = JSON.parse(fs.readFileSync(SENSOR_NODE_PATH, 'utf8'));
+  projectWithMeta.parts.find(p => p.type === 'button').placement.actuatorPath = { diameter: 6.0 };
+  const layoutReport = Layout.inspect(projectWithMeta);
+
+  // Supply solid, unperforated lid mesh (simulating metadata bypass where lid mesh was not pierced)
+  const solidMeshes = EnclosureMesh.build(JSON.parse(fs.readFileSync(SENSOR_NODE_PATH, 'utf8')));
+  const fit = Slicer.auditHumanFit(projectWithMeta, layoutReport, { assemblyState: 'closed' }, solidMeshes);
+
+  assert.equal(fit.pass, false, 'Metadata alone without pierced mesh must fail human fit audit');
+  assert.equal(fit.checks.fingerReach.pass, false);
+  assert.equal(fit.checks.fingerReach.status, 'mesh_lacks_aperture');
+  assert.ok(fit.findings.some(f => f.includes('manufactured lid mesh contains no through-aperture') && f.includes('AGENTS.md')));
+
+  // auditAll must also fail closed
+  const auditAllRes = Slicer.auditAll(projectWithMeta, solidMeshes, layoutReport, { assemblyState: 'closed' });
+  assert.equal(auditAllRes.pass, false, 'auditAll must fail closed when lid mesh lacks manufactured aperture');
+  assert.equal(auditAllRes.humanFit.checks.fingerReach.status, 'mesh_lacks_aperture');
 });
 
 test('Falsification: button ceiling penetration fails finger reach with ceiling collision error', () => {

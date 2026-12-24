@@ -472,11 +472,29 @@
     };
   }
 
+  function pointInTri2D(px, py, [x1, y1], [x2, y2], [x3, y3]) {
+    const d1 = (px - x2) * (y1 - y2) - (x1 - x2) * (py - y2);
+    const d2 = (px - x3) * (y2 - y3) - (x2 - x3) * (py - y3);
+    const d3 = (px - x1) * (y3 - y1) - (x3 - x1) * (py - y1);
+    const hasNeg = (d1 < -1e-7) || (d2 < -1e-7) || (d3 < -1e-7);
+    const hasPos = (d1 > 1e-7) || (d2 > 1e-7) || (d3 > 1e-7);
+    return !(hasNeg && hasPos);
+  }
+
+  function hasSolidFaceAt(tris, px, py, targetZ) {
+    for (const [v0, v1, v2] of tris) {
+      if (Math.abs(v0[2] - targetZ) < 1e-3 && Math.abs(v1[2] - targetZ) < 1e-3 && Math.abs(v2[2] - targetZ) < 1e-3) {
+        if (pointInTri2D(px, py, v0, v1, v2)) return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Human Fit Evidence: validates tactile accessibility, port shroud clearance,
    * friction-fit retention, and internal wiring channels.
    */
-  function auditHumanFit(project, layoutReport, options = {}) {
+  function auditHumanFit(project, layoutReport, options = {}, meshes = null) {
     const findings = [];
     const checks = {};
     const assemblyState = options.assemblyState || 'closed';
@@ -527,8 +545,9 @@
         }
 
         // External actuation path verification (HD-2026-12-24-03 / AGENTS.md):
-        // EnclosureMesh generates an unperforated solid lid. In the closed assembly,
-        // enclosed buttons cannot be actuated externally unless a modeled access aperture/plunger path exists.
+        // EnclosureMesh generates an unperforated solid lid by default. In the closed assembly,
+        // enclosed buttons cannot be actuated externally unless a modeled access aperture/plunger path exists
+        // AND produces an actual through-opening in the manufactured lid mesh (not metadata alone).
         const hasAperture = Boolean(pl.actuatorPath || pl.aperture || mech.buttonAperture || (mech.buttonApertures && mech.buttonApertures.some(a => a.id === btn.id)));
         if (!hasAperture) {
           if (assemblyState === 'closed' && !allowLidOffService) {
@@ -546,6 +565,30 @@
             buttonPass = false;
             buttonStatus = 'aperture_too_small';
             findings.push(`Button '${btn.id}' actuator aperture diameter (${dia} mm) is below 4.0 mm finger access minimum.`);
+          } else if (assemblyState === 'closed' && !allowLidOffService) {
+            // Require manufactured aperture in enclosure mesh (HD-2026-12-24-03 / AGENTS.md)
+            // Metadata alone cannot certify actuation without real through-opening in lid mesh
+            const lidTris = meshes?.lid?.tris || options.meshes?.lid?.tris;
+            if (!lidTris) {
+              buttonPass = false;
+              buttonStatus = 'mesh_unverified';
+              findings.push(`Tactile button '${btn.id}' declares actuator metadata, but enclosure lid mesh was not provided to verify manufactured physical opening (external actuation unverified per AGENTS.md).`);
+            } else {
+              const w = (typeof project?.boardWidth === 'number' ? project.boardWidth : 28) + 2 * ((typeof project?.clearance === 'number' ? project.clearance : 6) + (typeof project?.wall === 'number' ? project.wall : 2));
+              const l = (typeof project?.boardLength === 'number' ? project.boardLength : 52) + 2 * ((typeof project?.clearance === 'number' ? project.clearance : 6) + (typeof project?.wall === 'number' ? project.wall : 2));
+              const bx = w / 2 + (pl.x || 0);
+              const by = l / 2 + (pl.z !== undefined ? pl.z : (pl.y || 0));
+              const solidAtButton = hasSolidFaceAt(lidTris, bx, by, 0);
+              if (solidAtButton) {
+                buttonPass = false;
+                buttonStatus = 'mesh_lacks_aperture';
+                findings.push(`Actuator metadata declared on button '${btn.id}', but manufactured lid mesh contains no through-aperture aligned with button (exported lid mesh remains solid; external actuation unverified per AGENTS.md).`);
+              } else {
+                buttonStatus = 'aperture_verified';
+              }
+            }
+          } else {
+            buttonStatus = 'lid_off_service_only';
           }
         }
       }
@@ -560,10 +603,12 @@
             ? 'No tactile buttons in project.'
             : buttonStatus === 'lid_off_service_only'
               ? 'Tactile button accessible for lid-off service/commissioning only (external actuation unverified per AGENTS.md).'
-              : 'Tactile buttons verified with positive human actuation clearance.')
+              : 'Tactile buttons verified with manufactured through-lid aperture aligned with button.')
         : (buttonStatus === 'unverified_lid_off_only'
             ? 'Tactile button external actuation unverified: enclosed under unperforated lid with no modeled access path (lid-off service access only per AGENTS.md).'
-            : 'Button clearance violation detected.')
+            : buttonStatus === 'mesh_lacks_aperture'
+              ? 'Actuator metadata declared on button, but manufactured lid mesh contains no through-aperture aligned with button (exported lid mesh remains solid; external actuation unverified per AGENTS.md).'
+              : 'Button clearance violation detected.')
     };
 
     // 3. Friction-Fit Lid Assembly Tolerance
@@ -634,7 +679,7 @@
     const lidOverhang = auditOverhangs(meshes.lid.tris);
     const overhangPass = baseOverhang.pass && lidOverhang.pass;
 
-    const humanFit = auditHumanFit(project, layoutReport, options);
+    const humanFit = auditHumanFit(project, layoutReport, options, meshes);
 
     const slicerPass = baseSlice.allContoursClosed &&
                        lidSlice.allContoursClosed &&

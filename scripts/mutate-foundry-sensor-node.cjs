@@ -56,6 +56,11 @@ const mutations = [
     name: 'Corrupt regional overhang connected bbox accumulation (subdivision bypass vulnerability)',
     find: 'r.minX = Math.min(r.minX, t.minX);',
     replace: 'r.minX = t.minX; r.maxX = t.maxX; r.minY = t.minY; r.maxY = t.maxY; //'
+  },
+  {
+    name: 'Bypass physical lid mesh aperture verification (metadata alone bypass vulnerability)',
+    find: 'if (solidAtButton) {',
+    replace: 'if (false) {'
   }
 ];
 

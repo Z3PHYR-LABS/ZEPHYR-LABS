@@ -23,8 +23,32 @@ const EnclosureMesh=(function makeEnclosure(){
  if(Z<t)return true;const wall=X<t||X>w-t||Y<t||Y>l-t;
  const hole=m.port&&Y>l-t&&X>x&&X<x+m.portWidth&&Z>z&&Z<z+m.portHeight;return wall&&!hole;});
  const a=t+m.fit,b=w-a,c=l-a;
- const lid=mesh(range(0,a,a+lip,b-lip,b,w),range(0,a,a+lip,c-lip,c,l),range(0,t,t+depth),(X,Y,Z)=>Z<t||(X>a&&X<b&&Y>a&&Y<c&&(X<a+lip||X>b-lip||Y<a+lip||Y>c-lip)));
- return {d,base,lid};}
+ const buttonApertures=[];
+ if(Array.isArray(p?.parts)){
+   for(const part of p.parts){
+     if(part.type==='button'&&part.placement&&part.placement.inside){
+       const pl=part.placement,pathInfo=pl.actuatorPath||pl.aperture;
+       if(pathInfo&&(typeof pathInfo.diameter==='number'||typeof pathInfo.width==='number')){
+         const dia=typeof pathInfo.diameter==='number'?pathInfo.diameter:(pathInfo.width||6);
+         const rad=dia/2,bx=w/2+(pl.x||0),by=l/2+(pl.z!==undefined?pl.z:(pl.y||0));
+         buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:part.id,bx,by});
+       }
+     }
+   }
+ }
+ if(p?.mechanical?.buttonAperture){
+   const ba=p.mechanical.buttonAperture,dia=ba.diameter||ba.width||6,rad=dia/2;
+   const bx=ba.x!==undefined?ba.x:w/2,by=ba.y!==undefined?ba.y:l/2;
+   buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:'mech-button',bx,by});
+ }
+ const lidXs=range(0,a,a+lip,b-lip,b,w,...buttonApertures.flatMap(ap=>[ap.x1,ap.x2]));
+ const lidYs=range(0,a,a+lip,c-lip,c,l,...buttonApertures.flatMap(ap=>[ap.y1,ap.y2]));
+ const lid=mesh(lidXs,lidYs,range(0,t,t+depth),(X,Y,Z)=>{
+   const inHole=buttonApertures.some(ap=>X>ap.x1&&X<ap.x2&&Y>ap.y1&&Y<ap.y2);
+   if(inHole)return false;
+   return Z<t||(X>a&&X<b&&Y>a&&Y<c&&(X<a+lip||X>b-lip||Y<a+lip||Y>c-lip));
+ });
+ return {d,base,lid,buttonApertures};}
  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],sub=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
  function audit(tris){const edges=new Map();let volume=0,area=0;const bounds=[[Infinity,Infinity,Infinity],[-Infinity,-Infinity,-Infinity]];
  const key=p=>p.join(",");
