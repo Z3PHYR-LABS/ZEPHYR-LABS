@@ -19,7 +19,7 @@ const mutations = [
   },
   {
     name: 'Corrupt overhang steep angle check',
-    find: 'const pass = steepOverhangFacets === 0;',
+    find: 'const pass = steepOverhangRegions === 0;',
     replace: 'const pass = true;'
   },
   {
@@ -51,6 +51,11 @@ const mutations = [
     name: 'Bypass closed assembly unperforated lid external actuation check',
     find: "if (assemblyState === 'closed' && !allowLidOffService) {",
     replace: "if (false) {"
+  },
+  {
+    name: 'Corrupt regional overhang connected bbox accumulation (subdivision bypass vulnerability)',
+    find: 'r.minX = Math.min(r.minX, t.minX);',
+    replace: 'r.minX = t.minX; r.maxX = t.maxX; r.minY = t.minY; r.maxY = t.maxY; //'
   }
 ];
 

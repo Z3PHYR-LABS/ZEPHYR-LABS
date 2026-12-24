@@ -285,6 +285,8 @@
     let downwardFacets = 0;
     let steepOverhangFacets = 0;
     let maxBridgeDetected = 0;
+    const overhangTris = [];
+    const eps = 0.05;
 
     for (let i = 0; i < tris.length; i++) {
       const [a, b, c] = tris[i];
@@ -304,31 +306,130 @@
         // If touching the build platform (z ~ 0), it's supported by the build plate
         if (zLevel > 0.1) {
           if (overhangAngleDeg > maxOverhangAngleDeg) {
-            // Horizontal bridging span check
-            const spanX = Math.max(a[0], b[0], c[0]) - Math.min(a[0], b[0], c[0]);
-            const spanY = Math.max(a[1], b[1], c[1]) - Math.min(a[1], b[1], c[1]);
-            const span = Math.hypot(spanX, spanY);
-            if (span > maxBridgeDetected) maxBridgeDetected = span;
-
-            if (span > maxBridgeSpanMm) {
-              steepOverhangFacets++;
-            }
+            overhangTris.push({
+              z: (a[2] + b[2] + c[2]) / 3,
+              minX: Math.min(a[0], b[0], c[0]),
+              maxX: Math.max(a[0], b[0], c[0]),
+              minY: Math.min(a[1], b[1], c[1]),
+              maxY: Math.max(a[1], b[1], c[1]),
+              vertices: [a, b, c]
+            });
           }
         }
       }
     }
 
-    const pass = steepOverhangFacets === 0;
+    if (overhangTris.length === 0) {
+      return {
+        pass: true,
+        totalFacets,
+        downwardFacets,
+        steepOverhangFacets: 0,
+        steepOverhangRegions: 0,
+        unsupportedRegions: 0,
+        maxBridgeSpanMm,
+        maxBridgeDetected: 0,
+        message: `Overhang audit passed: zero unsupported overhangs exceeding ${maxOverhangAngleDeg}° or bridging ${maxBridgeSpanMm} mm.`
+      };
+    }
+
+    // Cluster overhang facets into connected regions (invariant to triangle subdivision)
+    const parent = new Int32Array(overhangTris.length);
+    for (let i = 0; i < parent.length; i++) parent[i] = i;
+    function find(i) {
+      while (parent[i] !== i) {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+      }
+      return i;
+    }
+    function union(i, j) {
+      const rootI = find(i);
+      const rootJ = find(j);
+      if (rootI !== rootJ) parent[rootI] = rootJ;
+    }
+
+    // Vertex spatial quantization to link shared vertices
+    const qKey = (x, y, z) => `${Math.round(x / eps)},${Math.round(y / eps)},${Math.round(z / eps)}`;
+    const vertexMap = new Map();
+
+    for (let i = 0; i < overhangTris.length; i++) {
+      for (const p of overhangTris[i].vertices) {
+        const k = qKey(p[0], p[1], p[2]);
+        if (!vertexMap.has(k)) vertexMap.set(k, []);
+        vertexMap.get(k).push(i);
+      }
+    }
+
+    for (const group of vertexMap.values()) {
+      for (let j = 1; j < group.length; j++) {
+        union(group[0], group[j]);
+      }
+    }
+
+    // Also link coplanar adjacent facets whose bounding boxes touch within eps
+    for (let i = 0; i < overhangTris.length; i++) {
+      for (let j = i + 1; j < overhangTris.length; j++) {
+        if (find(i) === find(j)) continue;
+        const A = overhangTris[i];
+        const B = overhangTris[j];
+        if (Math.abs(A.z - B.z) < eps &&
+            A.minX <= B.maxX + eps && A.maxX >= B.minX - eps &&
+            A.minY <= B.maxY + eps && A.maxY >= B.minY - eps) {
+          union(i, j);
+        }
+      }
+    }
+
+    // Aggregate regional bounding spans
+    const regions = new Map();
+    for (let i = 0; i < overhangTris.length; i++) {
+      const root = find(i);
+      if (!regions.has(root)) {
+        regions.set(root, {
+          minX: Infinity,
+          maxX: -Infinity,
+          minY: Infinity,
+          maxY: -Infinity,
+          facetCount: 0
+        });
+      }
+      const r = regions.get(root);
+      const t = overhangTris[i];
+      r.minX = Math.min(r.minX, t.minX);
+      r.maxX = Math.max(r.maxX, t.maxX);
+      r.minY = Math.min(r.minY, t.minY);
+      r.maxY = Math.max(r.maxY, t.maxY);
+      r.facetCount++;
+    }
+
+    let steepOverhangRegions = 0;
+
+    for (const r of regions.values()) {
+      const spanX = r.maxX - r.minX;
+      const spanY = r.maxY - r.minY;
+      const span = Math.hypot(spanX, spanY);
+      if (span > maxBridgeDetected) maxBridgeDetected = span;
+
+      if (span > maxBridgeSpanMm) {
+        steepOverhangRegions++;
+        steepOverhangFacets += r.facetCount;
+      }
+    }
+
+    const pass = steepOverhangRegions === 0;
     return {
       pass,
       totalFacets,
       downwardFacets,
       steepOverhangFacets,
+      steepOverhangRegions,
+      unsupportedRegions: regions.size,
       maxBridgeSpanMm,
       maxBridgeDetected: Math.round(maxBridgeDetected * 100) / 100,
       message: pass
         ? `Overhang audit passed: zero unsupported overhangs exceeding ${maxOverhangAngleDeg}° or bridging ${maxBridgeSpanMm} mm.`
-        : `Overhang audit warning: ${steepOverhangFacets} facets exceed ${maxOverhangAngleDeg}° unsupported overhang limit.`
+        : `Overhang audit warning: ${steepOverhangRegions} connected overhang region(s) (${steepOverhangFacets} facets) exceed ${maxBridgeSpanMm} mm bridge limit (max span ${maxBridgeDetected.toFixed(2)} mm).`
     };
   }
 

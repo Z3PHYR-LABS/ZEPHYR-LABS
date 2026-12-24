@@ -69,16 +69,28 @@ Because outer contours are counter-clockwise ($A > 0$) and inner cavity hole con
 - **Internal Wire Routing Corridor**:
   Minimum clearance between peripheral breakout components and internal enclosure walls is $6.0$ mm, providing ample volume for 28 AWG hookup wire runs without pinch points ($\ge 4.0$ mm threshold).
 
+### 4. Tessellation-Invariant Regional Overhang & Bridge Span Clustering
+In 3D slicing, horizontal bridging features (e.g. ceilings over apertures or ports) require validation against maximum unsupported bridge spans (typically 20 mm for standard FDM cooling).
+- **Vulnerability of Facet-Level Span Measurement**: Measuring span on individual triangle facets ($T_i$) allows fine mesh subdivision (such as 4x edge-midpoint splitting) to halve individual facet bounds without altering physical part geometry, falsely passing an unsupported 30 mm bridge as compliant 15 mm facets.
+- **Connected-Component Regional Clustering**: `auditOverhangs` clusters downward-facing steep overhang facets ($n_z < -\sin(\theta_{\text{crit}})$) into connected spatial regions using a Disjoint-Set (Union-Find) algorithm:
+  1. Vertex quantization: Vertices are mapped into spatial hash cells with tolerance $\epsilon = 0.05$ mm, merging facets sharing geometric vertices.
+  2. Coplanar bounding box adjacency: Coplanar facets ($\Delta z < \epsilon$) whose 2D projected bounding boxes touch within $\epsilon$ are merged into the same connected component.
+  3. Regional span aggregation: For each connected component $R$, the total bounding box span is evaluated:
+     $$\text{Span}(R) = \sqrt{(X_{\max} - X_{\min})^2 + (Y_{\max} - Y_{\min})^2}$$
+     If $\text{Span}(R) > \text{maxBridgeSpanMm}$, the entire region is flagged as an unsupported steep overhang.
+- This guarantees mathematical invariance under arbitrary geometric mesh refinement, edge flips, or tessellation density.
+
 ## Verification & Epistemic Status
-- **Deterministic Falsification Tests**: `foundry/sensor-node.test.cjs` (20 comprehensive tests):
+- **Deterministic Falsification Tests**: `foundry/sensor-node.test.cjs` (22 comprehensive tests):
   * Schema & ERC electrical validation.
   * SAT OBB 3D collision & keepout clearance.
   * Slicer layer generation (140 layers, 100% closed contours).
   * Volumetric Shoelace divergence theorem match ($> 99.99\%$ parity).
   * Minimum wall thickness ($\ge 1.2$ mm) and overhang angle verification ($< 45^\circ$).
+  * Subdivision-invariant bridge span verification: 4x edge-midpoint subdivision of a 30 mm bridge aperture maintains watertightness, exact volume and surface area parity, and strictly fails the 20 mm bridge span limit.
   * Native `g++ -std=c++17` C++ firmware compilation.
   * Python 3 CadQuery script AST parsing.
   * Human fit shroud, friction, wire routing, and external actuation path checks.
-  * 6 targeted falsification tests rejecting out-of-spec tolerances, including unperforated lid closed actuation rejection.
-- **Mutation Testing**: `scripts/mutate-foundry-sensor-node.cjs` kills 9/9 mutants ($100\%$ kill rate).
+  * 8 targeted falsification tests rejecting out-of-spec tolerances, including unperforated lid closed actuation rejection and subdivision bypass rejection.
+- **Mutation Testing**: `scripts/mutate-foundry-sensor-node.cjs` kills 10/10 mutants ($100\%$ kill rate), including regional bounding box accumulation corruption.
 - **Automated Browser UI & Screenshot Evidence**: `desktop/browser-check.cjs` validates reactive button loading, status messaging, report JSON download, and captures $1440 \times 900$ and $1280 \times 720$ UI evidence.

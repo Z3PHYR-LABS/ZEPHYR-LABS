@@ -366,6 +366,46 @@ test('Falsification: steep unsupported overhang fails overhang audit', () => {
   assert.ok(overhang.steepOverhangFacets > 0);
 });
 
+test('Falsification: geometry-preserving 4x subdivision of portWidth=30 overhang must remain failed', () => {
+  const project = Core.sensorNode();
+  project.mechanical.portWidth = 30; // Creates ~30 mm bridge across port aperture
+  const meshes = EnclosureMesh.build(project);
+
+  // Original mesh overhang check
+  const origOverhang = Slicer.auditOverhangs(meshes.base.tris, { maxOverhangDeg: 45, maxBridgeSpan: 20 });
+  assert.equal(origOverhang.pass, false, '30 mm aperture bridge must fail 20 mm bridge span limit');
+  assert.ok(origOverhang.maxBridgeDetected >= 30.0);
+
+  // 4x edge-midpoint triangle subdivision
+  function subdivide4x(tris) {
+    const out = [];
+    for (const [a, b, c] of tris) {
+      const mab = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+      const mbc = [(b[0] + c[0]) / 2, (b[1] + c[1]) / 2, (b[2] + c[2]) / 2];
+      const mca = [(c[0] + a[0]) / 2, (c[1] + a[1]) / 2, (c[2] + a[2]) / 2];
+      out.push([a, mab, mca], [b, mbc, mab], [c, mca, mbc], [mab, mbc, mca]);
+    }
+    return out;
+  }
+
+  const subTris = subdivide4x(meshes.base.tris);
+  assert.equal(subTris.length, meshes.base.tris.length * 4);
+
+  // Geometry preservation checks via float32 STL export & parse
+  const origStl = EnclosureMesh.parseSTL(EnclosureMesh.stl(meshes.base.tris));
+  const subStl = EnclosureMesh.parseSTL(EnclosureMesh.stl(subTris));
+  assert.equal(origStl.watertight, true);
+  assert.equal(subStl.watertight, true);
+  assert.ok(Math.abs(origStl.volume - subStl.volume) < 0.01, 'Volume must be invariant under 4x subdivision');
+  assert.ok(Math.abs(origStl.area - subStl.area) < 0.01, 'Surface area must be invariant under 4x subdivision');
+
+  // Subdivided overhang check: regional clustering must prevent subdivision bypass
+  const subOverhang = Slicer.auditOverhangs(subTris, { maxOverhangDeg: 45, maxBridgeSpan: 20 });
+  assert.equal(subOverhang.pass, false, 'Subdivided 30 mm bridge must NOT falsely pass via smaller individual facets');
+  assert.ok(subOverhang.maxBridgeDetected >= 30.0, `Detected bridge span ${subOverhang.maxBridgeDetected} mm must match physical geometry`);
+  assert.equal(subOverhang.steepOverhangRegions, 1);
+});
+
 test('Falsification: width-only undersized aperture fails shroud check', () => {
   const project = JSON.parse(fs.readFileSync(SENSOR_NODE_PATH, 'utf8'));
   project.mechanical.portWidth = 10.0; // Margin is 10.0 - 10.5 = -0.5 < 0.5

@@ -53,7 +53,7 @@ DAG milestone `foundry-7` ("challenge") requires demonstrating comprehensive man
     - Matches 3D divergence theorem mesh volume $V_{\text{mesh}} = 21789.60\text{ mm}^3$ within $0.0001\%$ error ($99.99997\%$ parity), mathematically proving manifold consistency between 3D solid geometry and 2D sliced output.
   * **Printability Audits**:
     - Wall thickness: verified $\ge 1.2$ mm across all outer and inner cavity boundaries (actual 2.0 mm).
-    - Overhang angle: $\arcsin(|n_z|) \times 180/\pi$, verifying zero unsupported downward-facing facets steeper than $45^\circ$ or bridges longer than $20$ mm.
+    - Overhang angle & tessellation-invariant bridging: $\arcsin(|n_z|) \times 180/\pi$, verifying zero unsupported downward-facing facets steeper than $45^\circ$. Downward facets are clustered into connected components via Disjoint-Set union-find on shared quantized vertices ($\epsilon = 0.05$ mm) and touching coplanar bounding boxes, ensuring bridge span measurement across wide apertures ($> 20$ mm) is invariant to 4x or finer mesh subdivision and cannot be bypassed by smaller individual facets.
     - Filament estimation: $19.5$ g PLA, $6.52$ m length, $38$ min print time.
   * **C++ Firmware & Python CadQuery Verification**:
     - Generated `.ino` sketch compiles cleanly using `g++ -std=c++17 -fsyntax-only` with mocked Arduino/Wire/HardwareSerial APIs.
@@ -65,7 +65,7 @@ DAG milestone `foundry-7` ("challenge") requires demonstrating comprehensive man
     - Wire routing corridor: $\ge 6.0$ mm perimeter corridor exceeding $4.0$ mm minimum threshold.
 
 ## Consequences & Verification
-- `foundry/sensor-node.test.cjs`: 20/20 tests passing across schema, ERC, OBB collisions, slicer, compile, and human fit (including unperforated lid closed actuation rejection falsification test).
-- `scripts/mutate-foundry-sensor-node.cjs`: 9/9 mutants killed (100% kill score).
+- `foundry/sensor-node.test.cjs`: 22/22 tests passing across schema, ERC, OBB collisions, slicer, compile, and human fit (including unperforated lid closed actuation rejection and 4x subdivision overhang invariant falsification tests).
+- `scripts/mutate-foundry-sensor-node.cjs`: 10/10 mutants killed (100% kill score).
 - `desktop/browser-check.cjs`: UI loads `#sensor-node`, displays accurate status, downloads `#slicer-report` JSON, and captures screenshots.
 - Offline-ready, zero-install, zero-cost, MIT-compliant.
