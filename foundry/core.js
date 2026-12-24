@@ -173,7 +173,33 @@ const FoundryCore = (function makeFoundry() {
     }
     warnings.push("Generic classic ESP32 DevKit only. Verify your exact board pinout, dimensions and USB clearance before wiring or printing. No electrical or thermal simulation.");
 
-    return { errors, warnings };
+    // Run datasheet-backed Electrical Rule Checks (ERC)
+    let BoardRulesModule = null;
+    if (typeof require === "function") {
+      try {
+        BoardRulesModule = require("./board-rules.cjs");
+      } catch {}
+    }
+    if (!BoardRulesModule && typeof globalThis !== "undefined" && (globalThis.FoundryBoardRules || globalThis.BoardRules)) {
+      BoardRulesModule = globalThis.FoundryBoardRules || globalThis.BoardRules;
+    }
+
+    let erc = null;
+    if (BoardRulesModule && typeof BoardRulesModule.checkRules === "function") {
+      erc = BoardRulesModule.checkRules(p);
+      for (const err of erc.errors) {
+        if (!errors.includes(err.message)) {
+          errors.push(err.message);
+        }
+      }
+      for (const warn of erc.warnings) {
+        if (!warnings.includes(warn.message)) {
+          warnings.push(warn.message);
+        }
+      }
+    }
+
+    return { errors, warnings, erc };
   }
 
   function requireValid(p) {

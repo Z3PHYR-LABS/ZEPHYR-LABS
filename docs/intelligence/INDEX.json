@@ -213,6 +213,19 @@
         "https://cheatsheetseries.owasp.org/cheatsheets/CSV_Injection_Cheat_Sheet.html"
       ],
       "verifiedAt": "2026-12-24"
+    },
+    {
+      "id": "KB-0017",
+      "product": "foundry",
+      "taskId": "foundry-5",
+      "title": "ESP32 Datasheet-Backed Strapping, Voltage Domain, and Electrical Current Rules",
+      "path": "docs/intelligence/cards/KB-0017-esp32-datasheet-strapping-voltage-current-rules.md",
+      "sources": [
+        "https://www.espressif.com/sites/default/files/documentation/esp32_datasheet_en.pdf",
+        "https://www.espressif.com/sites/default/files/documentation/esp32_hardware_design_guidelines_en.pdf",
+        "https://www.ti.com/lit/an/slva689/slva689.pdf"
+      ],
+      "verifiedAt": "2026-12-24"
     }
   ],
   "status": "Active compound intelligence index"

@@ -259,7 +259,15 @@
       "completedAt": "2026-12-24T06:17:48Z"
     }
   ],
-  "activePRs": [],
+  "activePRs": [
+    {
+      "round": 18,
+      "taskId": "foundry-5",
+      "product": "foundry",
+      "branch": "zephyr/round-018-foundry-board-rules",
+      "status": "IN_REVIEW"
+    }
+  ],
   "pendingExternalAudits": [],
   "defects": [
     {
