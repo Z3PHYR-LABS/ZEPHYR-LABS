@@ -924,7 +924,7 @@
       const muB = bB ? bB.friction : (c.planeFriction !== undefined ? c.planeFriction : (bA ? bA.friction : 0.3));
       c.friction = Math.sqrt(muA * muB);
 
-      // Warm start
+      // Warm start: prepare cached accumulated impulses
       const warm = scene._warmMap.get(c.id);
       if (warmStarting && warm) {
         c.accumNormal = warm.normal;
@@ -938,13 +938,6 @@
           c.accumTangent1 *= s;
           c.accumTangent2 *= s;
         }
-
-        const J_warm = Vec3.add(
-          Vec3.scale(n, c.accumNormal),
-          Vec3.add(Vec3.scale(t1, c.accumTangent1), Vec3.scale(t2, c.accumTangent2))
-        );
-        applyImpulse(bB, J_warm, c.rB);
-        if (bA) applyImpulse(bA, Vec3.scale(J_warm, -1), c.rA);
       } else {
         c.accumNormal = 0;
         c.accumTangent1 = 0;
@@ -968,11 +961,7 @@
         j.effMass = computeEffectiveMass(bA, bB, j.rA, j.rB, j.u);
         j.bias = (baumgarte / dt) * (curLen - j.distance);
 
-        if (warmStarting && isFiniteNumber(j.accumImpulse)) {
-          const J_warm = Vec3.scale(j.u, j.accumImpulse);
-          applyImpulse(bB, J_warm, j.rB);
-          applyImpulse(bA, Vec3.scale(J_warm, -1), j.rA);
-        } else {
+        if (!warmStarting || !isFiniteNumber(j.accumImpulse)) {
           j.accumImpulse = 0;
         }
       } else if (j.type === 'spherical') {
@@ -986,10 +975,7 @@
           (baumgarte / dt) * (pB[1] - pA[1]),
           (baumgarte / dt) * (pB[2] - pA[2])
         ];
-        if (warmStarting && isFiniteVec3(j.accumImpulse)) {
-          applyImpulse(bB, j.accumImpulse, j.rB);
-          applyImpulse(bA, Vec3.scale(j.accumImpulse, -1), j.rA);
-        } else {
+        if (!warmStarting || !isFiniteVec3(j.accumImpulse)) {
           j.accumImpulse = [0, 0, 0];
         }
       } else if (j.type === 'revolute') {
@@ -1019,22 +1005,58 @@
         j.angK = angK;
         j.angInvK = angInvK;
 
-        if (warmStarting && isFiniteVec3(j.accumLinearImpulse)) {
-          applyImpulse(bB, j.accumLinearImpulse, j.rB);
-          applyImpulse(bA, Vec3.scale(j.accumLinearImpulse, -1), j.rA);
-        } else {
+        if (!warmStarting || !isFiniteVec3(j.accumLinearImpulse)) {
           j.accumLinearImpulse = [0, 0, 0];
         }
 
-        if (warmStarting && Array.isArray(j.accumAngularImpulse) && isFiniteNumber(j.accumAngularImpulse[0]) && isFiniteNumber(j.accumAngularImpulse[1])) {
-          const tau_warm = Vec3.add(
-            Vec3.scale(j.lockedAxes[0], j.accumAngularImpulse[0]),
-            Vec3.scale(j.lockedAxes[1], j.accumAngularImpulse[1])
-          );
-          if (!bB.fixed) bB.omega = Vec3.add(bB.omega, Inertia.transformVector(bB.invI_world, tau_warm));
-          if (!bA.fixed) bA.omega = Vec3.sub(bA.omega, Inertia.transformVector(bA.invI_world, tau_warm));
-        } else {
+        if (!warmStarting || !Array.isArray(j.accumAngularImpulse) || !isFiniteNumber(j.accumAngularImpulse[0]) || !isFiniteNumber(j.accumAngularImpulse[1])) {
           j.accumAngularImpulse = [0, 0];
+        }
+      }
+    }
+
+    // Deferred Warm-Start Application Pass:
+    // Apply warm-start impulses only after all contact restitution biases and joint constraints
+    // have been evaluated against incoming pre-step velocities.
+    if (warmStarting) {
+      for (const c of contacts) {
+        if (c.accumNormal > 0 || c.accumTangent1 !== 0 || c.accumTangent2 !== 0) {
+          const bA = c.bodyA;
+          const bB = c.bodyB;
+          const J_warm = Vec3.add(
+            Vec3.scale(c.normal, c.accumNormal),
+            Vec3.add(Vec3.scale(c.t1, c.accumTangent1), Vec3.scale(c.t2, c.accumTangent2))
+          );
+          if (bB) applyImpulse(bB, J_warm, c.rB);
+          if (bA) applyImpulse(bA, Vec3.scale(J_warm, -1), c.rA);
+        }
+      }
+
+      for (const j of joints) {
+        const bA = j.bodyA;
+        const bB = j.bodyB;
+        if (j.type === 'distance' && j.accumImpulse !== 0) {
+          const J_warm = Vec3.scale(j.u, j.accumImpulse);
+          applyImpulse(bB, J_warm, j.rB);
+          applyImpulse(bA, Vec3.scale(J_warm, -1), j.rA);
+        } else if (j.type === 'spherical') {
+          if (j.accumImpulse[0] !== 0 || j.accumImpulse[1] !== 0 || j.accumImpulse[2] !== 0) {
+            applyImpulse(bB, j.accumImpulse, j.rB);
+            applyImpulse(bA, Vec3.scale(j.accumImpulse, -1), j.rA);
+          }
+        } else if (j.type === 'revolute') {
+          if (j.accumLinearImpulse[0] !== 0 || j.accumLinearImpulse[1] !== 0 || j.accumLinearImpulse[2] !== 0) {
+            applyImpulse(bB, j.accumLinearImpulse, j.rB);
+            applyImpulse(bA, Vec3.scale(j.accumLinearImpulse, -1), j.rA);
+          }
+          if (j.accumAngularImpulse[0] !== 0 || j.accumAngularImpulse[1] !== 0) {
+            const tau_warm = Vec3.add(
+              Vec3.scale(j.lockedAxes[0], j.accumAngularImpulse[0]),
+              Vec3.scale(j.lockedAxes[1], j.accumAngularImpulse[1])
+            );
+            if (!bB.fixed) bB.omega = Vec3.add(bB.omega, Inertia.transformVector(bB.invI_world, tau_warm));
+            if (!bA.fixed) bA.omega = Vec3.sub(bA.omega, Inertia.transformVector(bA.invI_world, tau_warm));
+          }
         }
       }
     }

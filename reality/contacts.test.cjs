@@ -681,5 +681,38 @@ test('Edge-Edge Collision Manifold: Closest points on supporting edges impart an
   assert.ok(omegaMag > 0.5, `Off-center impact must impart angular velocity to boxA, got omega = ${omegaMag}`);
 });
 
+test('Multi-Contact Restitution Stability: Restitution biases computed before applying warm-start impulses', () => {
+  const sphere = createColliderBody({
+    id: 'sphere',
+    shape: { type: 'sphere', radius: 0.5 },
+    p: [0, 0.49, 0],
+    v: [-1, -1, 0],
+    m: 1.0,
+    restitution: 1.0,
+    friction: 0
+  });
+
+  const planes = [
+    { normal: [0, 1, 0], offset: 0 },
+    { normal: [Math.sin(2.5), Math.cos(2.5), 0], offset: Math.cos(2.5) * 0.49 - 0.49 }
+  ];
+
+  const scene = {
+    bodies: [sphere],
+    planes,
+    gravity: [0, 0, 0]
+  };
+
+  stepRigidScene(scene, 1 / 120, { baumgarte: 0, warmStarting: true });
+  const energyStep1 = auditSceneEnergyAndMomentum(scene).totalEnergy;
+
+  stepRigidScene(scene, 1 / 120, { baumgarte: 0, warmStarting: true });
+  const energyStep2 = auditSceneEnergyAndMomentum(scene).totalEnergy;
+
+  // Energy on step 2 must not explode due to warm-start restitution contamination (previously exploded from ~1.39 J to ~13.64 J)
+  assert.ok(energyStep2 <= energyStep1 + 1e-4, `Step 2 energy ${energyStep2} J must not exceed Step 1 energy ${energyStep1} J`);
+});
+
+
 
 
