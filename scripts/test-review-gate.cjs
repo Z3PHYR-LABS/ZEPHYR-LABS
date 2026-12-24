@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const gate = require('./verify-review-gate.cjs');
+const { buildPayload } = require('./run-gate-check.cjs');
 
 console.log('Testing verify-review-gate falsification and regression suite...');
 
@@ -1342,4 +1343,70 @@ check('HD-2026-12-24-03 accounting: incorrect or projected progress totals are r
   assert(metricsRes.errors.some(e => e.includes('featureRoundsCompleted')));
 });
 
+// 60. Codex PR #27 P1 (Finding 5048955846): Preserve failed and pending checks in the gate payload
+check('Codex PR #27 P1: failed check run in ciChecks blocks gate authorization', () => {
+  const payloadFailedBrowser = buildPayload({
+    prNum: '27',
+    pr: { head: { sha: HEAD_PR8 }, created_at: '2026-12-24T17:00:00Z' },
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-24T18:00:00Z')],
+    reviews: [],
+    reviewComments: [],
+    checkRuns: [
+      { name: 'core', head_sha: HEAD_PR8, status: 'completed', conclusion: 'success' },
+      { name: 'browser', head_sha: HEAD_PR8, status: 'completed', conclusion: 'failure' }
+    ]
+  });
+  assert.equal(payloadFailedBrowser.ciPassed, false);
+  assert.equal(gate(payloadFailedBrowser), false);
+});
+
+// 61. Codex PR #27 P1 (Finding 5048955853): Paginate review evidence before invoking the merge gate
+check('Codex PR #27 P1: multi-page review comments with unresolved exact-head P1 on later page blocks gate', () => {
+  const page1Comments = [];
+  const page2Comments = [{
+    user: trustedBotUser(),
+    commit_id: HEAD_PR8,
+    updated_at: '2026-12-24T18:05:00Z',
+    body: '![P1 Badge](https://img.shields.io/badge/P1-orange) Unresolved issue'
+  }];
+  const paginatedReviewComments = [page1Comments, page2Comments].flat();
+  const payloadPaginated = buildPayload({
+    prNum: '27',
+    pr: { head: { sha: HEAD_PR8 }, created_at: '2026-12-24T17:00:00Z' },
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-24T18:00:00Z')],
+    reviews: [],
+    reviewComments: paginatedReviewComments,
+    checkRuns: [{ name: 'core', head_sha: HEAD_PR8, status: 'completed', conclusion: 'success' }]
+  });
+  assert.equal(gate(payloadPaginated), false);
+});
+
+// 62. Codex PR #27 P1 (Finding 5048955861): Include the PR number in the gate payload
+check('Codex PR #27 P1: owner/auditor ZEPHYR_AI_VERDICT_V3 CHANGES_REQUIRED blocks gate when prNumber included', () => {
+  const verdictComment = {
+    user: ownerUser(),
+    author_association: 'OWNER',
+    updated_at: '2026-12-24T18:00:00Z',
+    body: '<!-- ZEPHYR_AI_VERDICT_V3 -->\n```json\n' + JSON.stringify({
+      schemaVersion: '3.4',
+      prNumber: 27,
+      reviewedHeadSha: HEAD_PR8,
+      verdict: 'CHANGES_REQUIRED',
+      reviewerIdentity: 'chatgpt-principal-auditor',
+      findings: [{ severity: 'P1', message: 'blocking issue' }]
+    }) + '\n```'
+  };
+  const payloadVerdict = buildPayload({
+    prNum: '27',
+    pr: { head: { sha: HEAD_PR8 }, created_at: '2026-12-24T17:00:00Z' },
+    comments: [verdictComment, botStateComment(HEAD_PR8, {}, '2026-12-24T18:00:00Z')],
+    reviews: [],
+    reviewComments: [],
+    checkRuns: [{ name: 'core', head_sha: HEAD_PR8, status: 'completed', conclusion: 'success' }]
+  });
+  assert.equal(payloadVerdict.prNumber, 27);
+  assert.equal(gate(payloadVerdict), false);
+});
+
 console.log(`All ${passed} gate regression tests passed cleanly.`);
+
