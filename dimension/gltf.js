@@ -1,0 +1,764 @@
+/**
+ * Zephyr Dimension - glTF 2.0 Scene Hierarchy, Matrix Transforms & PBR Engine
+ *
+ * Implements a pure-JavaScript, zero-dependency glTF 2.0 / GLB parser:
+ * - Binary GLB container unpacking with chunk boundary validation
+ * - JSON sanitization and prototype pollution defense
+ * - Hierarchical node transform accumulation (TRS and 4x4 matrix)
+ * - Exact normal transformation via cofactor/inverse-transpose matrix
+ * - Multi-primitive and multi-mesh composite assembly with index remapping
+ * - PBR metallic-roughness material extraction and embedded image validation
+ * - Strict defense against stored XSS and memory resource exhaustion
+ *
+ * License: MIT
+ */
+
+'use strict';
+
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory();
+  } else {
+    root.DimensionGLTF = factory();
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+
+  // -------------------------------------------------------------
+  // 1. Constants & Resource Limits
+  // -------------------------------------------------------------
+
+  const GLB_MAGIC = 0x46546c67; // "glTF"
+  const CHUNK_TYPE_JSON = 0x4e4f534a; // "JSON"
+  const CHUNK_TYPE_BIN = 0x004e4942; // "BIN\0"
+
+  const MAX_FILE_SIZE_BYTES = 12 * 1024 * 1024; // 12 MB
+  const MAX_JSON_SIZE_BYTES = 4 * 1024 * 1024;  // 4 MB
+  const MAX_TOTAL_VERTICES = 360000;
+  const MAX_TOTAL_TRIANGLES = 180000;
+  const MAX_NODE_DEPTH = 32;
+  const MAX_NODE_COUNT = 512;
+  const MAX_TEXTURE_DIMENSION = 2048;
+
+  const SUPPORTED_REQUIRED_EXTENSIONS = new Set([
+    'KHR_materials_unlit'
+  ]);
+
+  // -------------------------------------------------------------
+  // 2. Security & Sanitization Helpers
+  // -------------------------------------------------------------
+
+  function sanitizeString(str) {
+    if (typeof str !== 'string') return '';
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function safeJsonParse(jsonString) {
+    return JSON.parse(jsonString, (key, value) => {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        return undefined;
+      }
+      return value;
+    });
+  }
+
+  function isFiniteNumber(v) {
+    return typeof v === 'number' && Number.isFinite(v);
+  }
+
+  function srgbToLinear(c) {
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  }
+
+  function linearToSrgb(c) {
+    return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  }
+
+  function rgbToHex(rgb) {
+    const r = Math.max(0, Math.min(255, Math.round(linearToSrgb(rgb[0]) * 255)));
+    const g = Math.max(0, Math.min(255, Math.round(linearToSrgb(rgb[1]) * 255)));
+    const b = Math.max(0, Math.min(255, Math.round(linearToSrgb(rgb[2]) * 255)));
+    return '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
+  }
+
+  // -------------------------------------------------------------
+  // 3. Matrix4 & Transform Math
+  // -------------------------------------------------------------
+
+  const Matrix4 = {
+    identity() {
+      return [
+        1, 0, 0, 0,
+        0, 1, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1
+      ];
+    },
+
+    multiply(a, b) {
+      const out = new Array(16);
+      for (let c = 0; c < 4; c++) {
+        for (let r = 0; r < 4; r++) {
+          out[c * 4 + r] =
+            a[0 * 4 + r] * b[c * 4 + 0] +
+            a[1 * 4 + r] * b[c * 4 + 1] +
+            a[2 * 4 + r] * b[c * 4 + 2] +
+            a[3 * 4 + r] * b[c * 4 + 3];
+        }
+      }
+      return out;
+    },
+
+    fromTRS(translation, rotation, scale) {
+      const tx = translation ? translation[0] : 0;
+      const ty = translation ? translation[1] : 0;
+      const tz = translation ? translation[2] : 0;
+
+      const qx = rotation ? rotation[0] : 0;
+      const qy = rotation ? rotation[1] : 0;
+      const qz = rotation ? rotation[2] : 0;
+      const qw = rotation ? rotation[3] : 1;
+
+      const sx = scale ? scale[0] : 1;
+      const sy = scale ? scale[1] : 1;
+      const sz = scale ? scale[2] : 1;
+
+      if (![tx, ty, tz, qx, qy, qz, qw, sx, sy, sz].every(isFiniteNumber)) {
+        throw new Error('Invalid non-finite TRS components in glTF node transform.');
+      }
+
+      // Normalize quaternion
+      let qlen = Math.hypot(qx, qy, qz, qw);
+      if (qlen < 1e-12) {
+        qlen = 1;
+      }
+      const x = qx / qlen;
+      const y = qy / qlen;
+      const z = qz / qlen;
+      const w = qw / qlen;
+
+      const x2 = x + x, y2 = y + y, z2 = z + z;
+      const xx = x * x2, xy = x * y2, xz = x * z2;
+      const yy = y * y2, yz = y * z2, zz = z * z2;
+      const wx = w * x2, wy = w * y2, wz = w * z2;
+
+      return [
+        (1 - (yy + zz)) * sx,
+        (xy + wz) * sx,
+        (xz - wy) * sx,
+        0,
+
+        (xy - wz) * sy,
+        (1 - (xx + zz)) * sy,
+        (yz + wx) * sy,
+        0,
+
+        (xz + wy) * sz,
+        (yz - wx) * sz,
+        (1 - (xx + yy)) * sz,
+        0,
+
+        tx,
+        ty,
+        tz,
+        1
+      ];
+    },
+
+    transformPoint(m, p) {
+      const x = p[0], y = p[1], z = p[2];
+      const rx = m[0] * x + m[4] * y + m[8] * z + m[12];
+      const ry = m[1] * x + m[5] * y + m[9] * z + m[13];
+      const rz = m[2] * x + m[6] * y + m[10] * z + m[14];
+      const rw = m[3] * x + m[7] * y + m[11] * z + m[15];
+
+      if (Math.abs(rw - 1) > 1e-7 && Math.abs(rw) > 1e-12) {
+        return [rx / rw, ry / rw, rz / rw];
+      }
+      return [rx, ry, rz];
+    },
+
+    computeNormalMatrix(m) {
+      // 3x3 cofactor matrix of the upper-left 3x3 of m
+      const a00 = m[0], a01 = m[4], a02 = m[8];
+      const a10 = m[1], a11 = m[5], a12 = m[9];
+      const a20 = m[2], a21 = m[6], a22 = m[10];
+
+      const c00 = a11 * a22 - a12 * a21;
+      const c01 = -(a10 * a22 - a12 * a20);
+      const c02 = a10 * a21 - a11 * a20;
+
+      const c10 = -(a01 * a22 - a02 * a21);
+      const c11 = a00 * a22 - a02 * a20;
+      const c12 = -(a00 * a21 - a01 * a20);
+
+      const c20 = a01 * a12 - a02 * a11;
+      const c21 = -(a00 * a12 - a02 * a10);
+      const c22 = a00 * a11 - a01 * a10;
+
+      return [
+        c00, c10, c20,
+        c01, c11, c21,
+        c02, c12, c22
+      ];
+    },
+
+    transformNormal(nMat, n) {
+      const nx = n[0], ny = n[1], nz = n[2];
+      const rx = nMat[0] * nx + nMat[1] * ny + nMat[2] * nz;
+      const ry = nMat[3] * nx + nMat[4] * ny + nMat[5] * nz;
+      const rz = nMat[6] * nx + nMat[7] * ny + nMat[8] * nz;
+
+      const len = Math.hypot(rx, ry, rz);
+      if (len > 1e-12) {
+        return [rx / len, ry / len, rz / len];
+      }
+      return [0, 1, 0];
+    }
+  };
+
+  // -------------------------------------------------------------
+  // 4. Image Header Validation
+  // -------------------------------------------------------------
+
+  const ImageValidator = {
+    inspectImage(view, offset, length) {
+      if (length < 8) return null;
+      // PNG magic: 0x89 0x50 0x4E 0x47 0x0D 0x0A 0x1A 0x0A
+      if (view.getUint32(offset, false) === 0x89504e47 &&
+          view.getUint32(offset + 4, false) === 0x0d0a1a0a) {
+        if (length < 24) throw new Error('Truncated PNG image buffer.');
+        // IHDR chunk length is at offset+8 (4 bytes), type at offset+12 (0x49484452)
+        const chunkType = view.getUint32(offset + 12, false);
+        if (chunkType !== 0x49484452) throw new Error('Invalid PNG IHDR chunk.');
+        const width = view.getUint32(offset + 16, false);
+        const height = view.getUint32(offset + 20, false);
+        if (width > MAX_TEXTURE_DIMENSION || height > MAX_TEXTURE_DIMENSION) {
+          throw new Error(`Texture dimensions ${width}x${height} exceed limit of ${MAX_TEXTURE_DIMENSION}.`);
+        }
+        return { mimeType: 'image/png', width, height, byteLength: length };
+      }
+
+      // JPEG magic: 0xFFD8
+      if (view.getUint16(offset, false) === 0xffd8) {
+        let cur = offset + 2;
+        const end = offset + length;
+        while (cur + 4 < end) {
+          if (view.getUint8(cur) !== 0xff) break;
+          const marker = view.getUint8(cur + 1);
+          cur += 2;
+          if (marker === 0xd9 || marker === 0xda) break; // EOI or SOS
+          const segmentLen = view.getUint16(cur, false);
+          if (cur + segmentLen > end) break;
+          // SOF0 (0xC0) or SOF2 (0xC2)
+          if (marker === 0xc0 || marker === 0xc2) {
+            const height = view.getUint16(cur + 3, false);
+            const width = view.getUint16(cur + 5, false);
+            if (width > MAX_TEXTURE_DIMENSION || height > MAX_TEXTURE_DIMENSION) {
+              throw new Error(`Texture dimensions ${width}x${height} exceed limit of ${MAX_TEXTURE_DIMENSION}.`);
+            }
+            return { mimeType: 'image/jpeg', width, height, byteLength: length };
+          }
+          cur += segmentLen;
+        }
+        return { mimeType: 'image/jpeg', width: 0, height: 0, byteLength: length };
+      }
+
+      return null;
+    }
+  };
+
+  // -------------------------------------------------------------
+  // 5. glTF Parser & Scene Graph Flattener
+  // -------------------------------------------------------------
+
+  class GLTFParser {
+    static parseGLB(buffer, options = {}) {
+      if (!(buffer instanceof ArrayBuffer)) {
+        throw new Error('GLB input must be an ArrayBuffer instance.');
+      }
+      if (buffer.byteLength < 28 || buffer.byteLength > MAX_FILE_SIZE_BYTES) {
+        throw new Error(`GLB size must be between 28 bytes and ${MAX_FILE_SIZE_BYTES / (1024 * 1024)} MB.`);
+      }
+
+      const view = new DataView(buffer);
+      const magic = view.getUint32(0, true);
+      const version = view.getUint32(4, true);
+      const length = view.getUint32(8, true);
+
+      if (magic !== GLB_MAGIC) {
+        throw new Error('Invalid GLB magic header: expected 0x46546c67 ("glTF").');
+      }
+      if (version !== 2) {
+        throw new Error(`Unsupported glTF version: ${version}. Expected 2.0.`);
+      }
+      if (length !== buffer.byteLength) {
+        throw new Error(`GLB length header mismatch: expected ${length}, received ${buffer.byteLength}.`);
+      }
+
+      let offset = 12;
+      let jsonDoc = null;
+      let binChunk = null;
+
+      while (offset < buffer.byteLength) {
+        if (offset + 8 > buffer.byteLength) {
+          throw new Error('Truncated GLB chunk header.');
+        }
+        const chunkLen = view.getUint32(offset, true);
+        const chunkType = view.getUint32(offset + 4, true);
+        offset += 8;
+
+        if (chunkLen % 4 !== 0 || offset + chunkLen > buffer.byteLength) {
+          throw new Error('Invalid or misaligned GLB chunk size.');
+        }
+
+        if (chunkType === CHUNK_TYPE_JSON) {
+          if (jsonDoc !== null || binChunk !== null) {
+            throw new Error('Invalid GLB structure: JSON chunk must be first.');
+          }
+          if (chunkLen > MAX_JSON_SIZE_BYTES) {
+            throw new Error(`JSON chunk size ${chunkLen} exceeds limit of ${MAX_JSON_SIZE_BYTES} bytes.`);
+          }
+          const u8 = new Uint8Array(buffer, offset, chunkLen);
+          let jsonStr = '';
+          if (typeof TextDecoder !== 'undefined') {
+            jsonStr = new TextDecoder('utf-8').decode(u8);
+          } else {
+            for (let i = 0; i < u8.length; i++) {
+              jsonStr += String.fromCharCode(u8[i]);
+            }
+          }
+          jsonDoc = safeJsonParse(jsonStr.trim());
+        } else if (chunkType === CHUNK_TYPE_BIN) {
+          if (jsonDoc === null || binChunk !== null) {
+            throw new Error('Invalid GLB structure: BIN chunk must follow JSON chunk.');
+          }
+          binChunk = new DataView(buffer, offset, chunkLen);
+        }
+
+        offset += chunkLen;
+      }
+
+      if (!jsonDoc) {
+        throw new Error('Missing glTF JSON chunk in GLB container.');
+      }
+
+      // Check required extensions
+      if (Array.isArray(jsonDoc.extensionsRequired)) {
+        for (const ext of jsonDoc.extensionsRequired) {
+          if (!SUPPORTED_REQUIRED_EXTENSIONS.has(ext)) {
+            throw new Error(`Unsupported required extension: ${ext}`);
+          }
+        }
+      }
+
+      return new GLTFParser(jsonDoc, binChunk, options).flatten();
+    }
+
+    constructor(doc, bin, options = {}) {
+      this.doc = doc;
+      this.bin = bin;
+      this.options = options;
+      this.visitedNodes = new Set();
+    }
+
+    _accessBuffer(accessorId, expectedType, maxCount) {
+      const a = this.doc.accessors?.[accessorId];
+      if (!a) throw new Error(`Accessor ${accessorId} not found.`);
+      const v = this.doc.bufferViews?.[a.bufferView];
+      if (!v) throw new Error(`BufferView ${a.bufferView} not found for accessor ${accessorId}.`);
+
+      const count = a.count;
+      if (!Number.isInteger(count) || count < 0 || count > maxCount) {
+        throw new Error(`Accessor count ${count} invalid or exceeds limit ${maxCount}.`);
+      }
+
+      const typeComponents = {
+        SCALAR: 1,
+        VEC2: 2,
+        VEC3: 3,
+        VEC4: 4,
+        MAT4: 16
+      };
+      const numComp = typeComponents[a.type];
+      if (!numComp || (expectedType && a.type !== expectedType)) {
+        throw new Error(`Unexpected accessor type: ${a.type}, expected: ${expectedType}.`);
+      }
+
+      const compSizes = {
+        5120: 1, // BYTE
+        5121: 1, // UNSIGNED_BYTE
+        5122: 2, // SHORT
+        5123: 2, // UNSIGNED_SHORT
+        5125: 4, // UNSIGNED_INT
+        5126: 4  // FLOAT
+      };
+      const compSize = compSizes[a.componentType];
+      if (!compSize) {
+        throw new Error(`Unsupported component type: ${a.componentType}.`);
+      }
+
+      const baseOffset = (v.byteOffset ?? 0) + (a.byteOffset ?? 0);
+      const stride = v.byteStride ?? (numComp * compSize);
+
+      if (stride < numComp * compSize || stride % compSize !== 0) {
+        throw new Error('Invalid bufferView stride.');
+      }
+
+      if (!this.bin) {
+        throw new Error('Binary buffer data missing for accessor lookup.');
+      }
+
+      const maxByteNeeded = baseOffset + (count > 0 ? (count - 1) * stride + numComp * compSize : 0);
+      if (maxByteNeeded > this.bin.byteLength) {
+        throw new Error('Accessor read exceeds binary buffer bounds.');
+      }
+
+      const out = new Array(count * numComp);
+      let outIdx = 0;
+      const normalized = a.normalized === true;
+
+      for (let i = 0; i < count; i++) {
+        const itemOffset = baseOffset + i * stride;
+        for (let c = 0; c < numComp; c++) {
+          const bytePos = itemOffset + c * compSize;
+          let val = 0;
+          switch (a.componentType) {
+            case 5126: // FLOAT
+              val = this.bin.getFloat32(bytePos, true);
+              break;
+            case 5125: // UNSIGNED_INT
+              val = this.bin.getUint32(bytePos, true);
+              break;
+            case 5123: // UNSIGNED_SHORT
+              val = this.bin.getUint16(bytePos, true);
+              if (normalized) val /= 65535.0;
+              break;
+            case 5122: // SHORT
+              val = this.bin.getInt16(bytePos, true);
+              if (normalized) val = Math.max(-1.0, val / 32767.0);
+              break;
+            case 5121: // UNSIGNED_BYTE
+              val = this.bin.getUint8(bytePos);
+              if (normalized) val /= 255.0;
+              break;
+            case 5120: // BYTE
+              val = this.bin.getInt8(bytePos);
+              if (normalized) val = Math.max(-1.0, val / 127.0);
+              break;
+          }
+          out[outIdx++] = val;
+        }
+      }
+
+      return out;
+    }
+
+    _extractMaterial(matIndex) {
+      if (matIndex === undefined || matIndex === null || !this.doc.materials?.[matIndex]) {
+        return {
+          name: 'default',
+          color: '#ffffff',
+          baseColorFactor: [1, 1, 1, 1],
+          metalness: 0.15,
+          roughness: 0.42,
+          emission: 0,
+          unlit: false
+        };
+      }
+
+      const mat = this.doc.materials[matIndex];
+      const pbr = mat.pbrMetallicRoughness || {};
+      const bc = pbr.baseColorFactor ?? [1, 1, 1, 1];
+      const metalness = isFiniteNumber(pbr.metallicFactor) ? Math.max(0, Math.min(1, pbr.metallicFactor)) : 1.0;
+      const roughness = isFiniteNumber(pbr.roughnessFactor) ? Math.max(0.08, Math.min(1, pbr.roughnessFactor)) : 1.0;
+
+      const emissiveFactor = mat.emissiveFactor ?? [0, 0, 0];
+      let emission = 0;
+      if (Array.isArray(emissiveFactor) && emissiveFactor.length >= 3) {
+        emission = Math.min(3, Math.max(0, Math.hypot(emissiveFactor[0], emissiveFactor[1], emissiveFactor[2])));
+      }
+
+      const unlit = !!(mat.extensions?.KHR_materials_unlit);
+      if (unlit) {
+        emission = 1.0;
+      }
+
+      return {
+        name: sanitizeString(mat.name || `material-${matIndex}`),
+        color: rgbToHex(bc.slice(0, 3)),
+        baseColorFactor: [bc[0], bc[1], bc[2], bc[3] ?? 1],
+        metalness,
+        roughness,
+        emission,
+        unlit
+      };
+    }
+
+    flatten() {
+      const activeSceneIdx = this.doc.scene ?? 0;
+      const scene = this.doc.scenes?.[activeSceneIdx] || (this.doc.scenes && this.doc.scenes[0]);
+      if (!scene) {
+        throw new Error('No scene defined in glTF document.');
+      }
+
+      const rootNodeIndices = Array.isArray(scene.nodes) ? scene.nodes : [];
+      if (rootNodeIndices.length === 0) {
+        throw new Error('Scene contains no root nodes.');
+      }
+
+      const primitiveRecords = [];
+      let totalTriangles = 0;
+      let totalVertices = 0;
+
+      const traverse = (nodeIndex, parentWorldMatrix, depth) => {
+        if (depth > MAX_NODE_DEPTH) {
+          throw new Error(`Node hierarchy exceeds maximum depth of ${MAX_NODE_DEPTH}.`);
+        }
+        if (this.visitedNodes.has(nodeIndex)) {
+          throw new Error(`Cyclic node hierarchy detected at node ${nodeIndex}.`);
+        }
+        if (this.visitedNodes.size >= MAX_NODE_COUNT) {
+          throw new Error(`Scene exceeds maximum node count of ${MAX_NODE_COUNT}.`);
+        }
+
+        this.visitedNodes.add(nodeIndex);
+        const node = this.doc.nodes?.[nodeIndex];
+        if (!node) return;
+
+        let localMatrix;
+        if (Array.isArray(node.matrix) && node.matrix.length === 16) {
+          if (!node.matrix.every(isFiniteNumber)) {
+            throw new Error(`Invalid non-finite matrix at node ${nodeIndex}.`);
+          }
+          localMatrix = node.matrix.slice();
+        } else {
+          localMatrix = Matrix4.fromTRS(node.translation, node.rotation, node.scale);
+        }
+
+        const worldMatrix = Matrix4.multiply(parentWorldMatrix, localMatrix);
+        const normalMatrix = Matrix4.computeNormalMatrix(worldMatrix);
+
+        if (node.mesh !== undefined && this.doc.meshes?.[node.mesh]) {
+          const mesh = this.doc.meshes[node.mesh];
+          const primitives = mesh.primitives || [];
+
+          for (const prim of primitives) {
+            const mode = prim.mode ?? 4; // 4 = TRIANGLES
+            if (mode !== 4) {
+              throw new Error(`Unsupported primitive mode: ${mode}. Only TRIANGLES (4) supported.`);
+            }
+
+            const posAccessor = prim.attributes?.POSITION;
+            if (posAccessor === undefined) {
+              throw new Error('Primitive missing required POSITION attribute.');
+            }
+
+            const rawPositions = this._accessBuffer(posAccessor, 'VEC3', MAX_TOTAL_VERTICES);
+            const vertexCount = rawPositions.length / 3;
+            if (vertexCount < 3) {
+              throw new Error('Primitive must contain at least 3 vertices.');
+            }
+
+            // Normal attribute
+            let rawNormals = null;
+            if (prim.attributes?.NORMAL !== undefined) {
+              rawNormals = this._accessBuffer(prim.attributes.NORMAL, 'VEC3', MAX_TOTAL_VERTICES);
+              if (rawNormals.length !== rawPositions.length) {
+                throw new Error('Primitive NORMAL attribute length mismatch.');
+              }
+            }
+
+            // Indices
+            let rawIndices = null;
+            if (prim.indices !== undefined) {
+              rawIndices = this._accessBuffer(prim.indices, 'SCALAR', MAX_TOTAL_TRIANGLES * 3);
+              if (rawIndices.length % 3 !== 0) {
+                throw new Error('Primitive index count must be divisible by 3.');
+              }
+              for (let i = 0; i < rawIndices.length; i++) {
+                if (rawIndices[i] < 0 || rawIndices[i] >= vertexCount) {
+                  throw new Error(`Primitive index ${rawIndices[i]} out of range [0, ${vertexCount - 1}].`);
+                }
+              }
+            } else {
+              rawIndices = new Array(vertexCount);
+              for (let i = 0; i < vertexCount; i++) rawIndices[i] = i;
+            }
+
+            // Generate normals if missing
+            if (!rawNormals) {
+              rawNormals = new Array(vertexCount * 3).fill(0);
+              for (let i = 0; i < rawIndices.length; i += 3) {
+                const ia = rawIndices[i] * 3;
+                const ib = rawIndices[i + 1] * 3;
+                const ic = rawIndices[i + 2] * 3;
+
+                const ax = rawPositions[ia], ay = rawPositions[ia + 1], az = rawPositions[ia + 2];
+                const bx = rawPositions[ib], by = rawPositions[ib + 1], bz = rawPositions[ib + 2];
+                const cx = rawPositions[ic], cy = rawPositions[ic + 1], cz = rawPositions[ic + 2];
+
+                const abx = bx - ax, aby = by - ay, abz = bz - az;
+                const acx = cx - ax, acy = cy - ay, acz = cz - az;
+
+                const fnx = aby * acz - abz * acy;
+                const fny = abz * acx - abx * acz;
+                const fnz = abx * acy - aby * acx;
+
+                rawNormals[ia] += fnx; rawNormals[ia + 1] += fny; rawNormals[ia + 2] += fnz;
+                rawNormals[ib] += fnx; rawNormals[ib + 1] += fny; rawNormals[ib + 2] += fnz;
+                rawNormals[ic] += fnx; rawNormals[ic + 1] += fny; rawNormals[ic + 2] += fnz;
+              }
+            }
+
+            // Transform positions and normals to world coordinates
+            const worldPositions = new Array(vertexCount * 3);
+            const worldNormals = new Array(vertexCount * 3);
+
+            for (let v = 0; v < vertexCount; v++) {
+              const vi = v * 3;
+              const tp = Matrix4.transformPoint(worldMatrix, [rawPositions[vi], rawPositions[vi + 1], rawPositions[vi + 2]]);
+              const tn = Matrix4.transformNormal(normalMatrix, [rawNormals[vi], rawNormals[vi + 1], rawNormals[vi + 2]]);
+
+              worldPositions[vi] = tp[0];
+              worldPositions[vi + 1] = tp[1];
+              worldPositions[vi + 2] = tp[2];
+
+              worldNormals[vi] = tn[0];
+              worldNormals[vi + 1] = tn[1];
+              worldNormals[vi + 2] = tn[2];
+            }
+
+            const material = this._extractMaterial(prim.material);
+
+            primitiveRecords.push({
+              positions: worldPositions,
+              normals: worldNormals,
+              indices: rawIndices,
+              material
+            });
+
+            totalVertices += vertexCount;
+            totalTriangles += rawIndices.length / 3;
+
+            if (totalVertices > MAX_TOTAL_VERTICES) {
+              throw new Error(`Total scene vertex count ${totalVertices} exceeds limit of ${MAX_TOTAL_VERTICES}.`);
+            }
+            if (totalTriangles > MAX_TOTAL_TRIANGLES) {
+              throw new Error(`Total scene triangle count ${totalTriangles} exceeds limit of ${MAX_TOTAL_TRIANGLES}.`);
+            }
+          }
+        }
+
+        if (Array.isArray(node.children)) {
+          for (const childIdx of node.children) {
+            traverse(childIdx, worldMatrix, depth + 1);
+          }
+        }
+      };
+
+      const rootMatrix = Matrix4.identity();
+      for (const rootIdx of rootNodeIndices) {
+        traverse(rootIdx, rootMatrix, 0);
+      }
+
+      if (primitiveRecords.length === 0) {
+        throw new Error('glTF scene contains no renderable mesh primitives.');
+      }
+
+      // Calculate collective bounding box
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+
+      for (const rec of primitiveRecords) {
+        const p = rec.positions;
+        for (let i = 0; i < p.length; i += 3) {
+          if (p[i] < minX) minX = p[i];
+          if (p[i] > maxX) maxX = p[i];
+          if (p[i + 1] < minY) minY = p[i + 1];
+          if (p[i + 1] > maxY) maxY = p[i + 1];
+          if (p[i + 2] < minZ) minZ = p[i + 2];
+          if (p[i + 2] > maxZ) maxZ = p[i + 2];
+        }
+      }
+
+      const extX = maxX - minX;
+      const extY = maxY - minY;
+      const extZ = maxZ - minZ;
+      const maxExt = Math.max(extX, extY, extZ);
+
+      if (maxExt < 1e-12 || !Number.isFinite(maxExt)) {
+        throw new Error('Degenerate bounding extents for imported glTF model.');
+      }
+
+      // Assemble unified interleaved vertices [x, y, z, nx, ny, nz] and remapped indices
+      const compositeVertices = [];
+      const compositeIndices = [];
+      let currentVertexOffset = 0;
+
+      for (const rec of primitiveRecords) {
+        const p = rec.positions;
+        const n = rec.normals;
+        const count = p.length / 3;
+
+        for (let i = 0; i < count; i++) {
+          const pi = i * 3;
+          // Normalize to [-1, 1] matching Dimension standard coordinate volume
+          const normX = ((p[pi] - minX) / maxExt) * 2 - (extX / maxExt);
+          const normY = ((p[pi + 1] - minY) / maxExt) * 2 - (extY / maxExt);
+          const normZ = ((p[pi + 2] - minZ) / maxExt) * 2 - (extZ / maxExt);
+
+          compositeVertices.push(normX, normY, normZ, n[pi], n[pi + 1], n[pi + 2]);
+        }
+
+        for (let i = 0; i < rec.indices.length; i++) {
+          compositeIndices.push(rec.indices[i] + currentVertexOffset);
+        }
+
+        currentVertexOffset += count;
+      }
+
+      // Primary material from the first primitive
+      const primaryMat = primitiveRecords[0].material;
+
+      return {
+        mesh: {
+          vertices: compositeVertices,
+          indices: compositeIndices
+        },
+        color: primaryMat.color,
+        metalness: primaryMat.metalness,
+        roughness: primaryMat.roughness,
+        emission: primaryMat.emission,
+        submeshes: primitiveRecords.map(r => ({
+          triangleCount: r.indices.length / 3,
+          material: r.material
+        })),
+        bounds: {
+          min: [minX, minY, minZ],
+          max: [maxX, maxY, maxZ],
+          extents: [extX, extY, extZ]
+        },
+        stats: {
+          nodesTraversed: this.visitedNodes.size,
+          primitiveCount: primitiveRecords.length,
+          totalVertices,
+          totalTriangles
+        }
+      };
+    }
+  }
+
+  return {
+    Matrix4,
+    ImageValidator,
+    GLTFParser,
+    safeJsonParse,
+    sanitizeString,
+    parseGLB: GLTFParser.parseGLB
+  };
+});

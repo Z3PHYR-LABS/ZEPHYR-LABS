@@ -120,6 +120,19 @@
         "https://www.geometrictools.com/Documentation/PolyhedralMassProperties.pdf"
       ],
       "verifiedAt": "2026-12-23"
+    },
+    {
+      "id": "KB-0010",
+      "product": "dimension",
+      "taskId": "dimension-3",
+      "title": "Dimension glTF 2.0 Hierarchy, Transforms, PBR Materials, and Security Bounds",
+      "path": "docs/intelligence/cards/KB-0010-dimension-gltf-hierarchy-pbr-and-bounds.md",
+      "sources": [
+        "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html",
+        "https://www.w3.org/TR/png-3/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
+      ],
+      "verifiedAt": "2026-12-23"
     }
   ],
   "status": "Active compound intelligence index"
