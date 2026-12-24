@@ -22,6 +22,19 @@ const FoundryLayout = (function layoutFactory() {
     };
   };
 
+  const mechanicalSettings = p => {
+    const m = (p && typeof p === "object" && p.mechanical && typeof p.mechanical === "object") ? p.mechanical : {};
+    return {
+      port: true,
+      portWidth: 12,
+      portHeight: 8,
+      portBottom: 4,
+      portOffset: 0,
+      fit: 0.35,
+      ...m
+    };
+  };
+
   const get = x => {
     const pl = (x && typeof x === "object" && x.placement && typeof x.placement === "object") ? x.placement : {};
     return {
@@ -42,9 +55,10 @@ const FoundryLayout = (function layoutFactory() {
   function bounds(p) {
     if (!p || typeof p !== "object") throw Error("Invalid project definition.");
     const s = settings(p);
+    const wall = (typeof p.wall === "number" && finite(p.wall, 1.2, 5)) ? p.wall : 2;
     const w = p.boardWidth + 2 * p.clearance;
     const l = p.boardLength + 2 * p.clearance;
-    const top = p.height - p.wall - 2;
+    const top = p.height - wall - 2;
     if (
       !finite(s.gap, 0, 10) ||
       !finite(s.boardHeight, 1.6, 40) ||
@@ -57,7 +71,7 @@ const FoundryLayout = (function layoutFactory() {
     ) {
       throw Error("Invalid board envelope, interior or clearance.");
     }
-    return { w, l, top, ...s };
+    return { w, l, top, wall, ...s };
   }
 
   // --- 3D Vector and Rotation Math ---
@@ -341,6 +355,85 @@ const FoundryLayout = (function layoutFactory() {
     return { interferes: false, excess: 0 };
   }
 
+  function checkPlugWallAperture(ko, d, p) {
+    const m = wallMargin(ko, d);
+    if (m >= -1e-8) {
+      return { valid: true, margin: m };
+    }
+
+    const corners = ko.corners;
+    const breachesNegX = corners.some(v => v[0] < -d.w / 2 - 1e-8);
+    const breachesPosX = corners.some(v => v[0] > d.w / 2 + 1e-8);
+    const breachesNegZ = corners.some(v => v[2] < -d.l / 2 - 1e-8);
+    const breachesFloor = corners.some(v => v[1] < -1e-8);
+    const breachesCeiling = corners.some(v => v[1] > d.top + 1e-8);
+    const breachesPosZ = corners.some(v => v[2] > d.l / 2 + 1e-8);
+
+    if (breachesNegX || breachesPosX || breachesNegZ || breachesFloor || breachesCeiling || !breachesPosZ) {
+      return {
+        valid: false,
+        reason: "no_cutout",
+        message: "Connector insertion blocked by enclosure wall (no port cutout)",
+        margin: m
+      };
+    }
+
+    const mech = mechanicalSettings(p);
+    if (!mech.port) {
+      return {
+        valid: false,
+        reason: "port_disabled",
+        message: "Connector insertion blocked by enclosure wall (no port cutout)",
+        margin: m
+      };
+    }
+
+    const wallThickness = typeof p?.wall === "number" && Number.isFinite(p.wall) ? p.wall : (d.wall ?? 2);
+    const portMinX = mech.portOffset - mech.portWidth / 2;
+    const portMaxX = mech.portOffset + mech.portWidth / 2;
+    const portMinY = mech.portBottom - wallThickness;
+    const portMaxY = mech.portBottom - wallThickness + mech.portHeight;
+
+    for (const [vx, vy, vz] of corners) {
+      if (vz >= d.l / 2 - 1e-8) {
+        if (vx < portMinX - 1e-8 || vx > portMaxX + 1e-8 || vy < portMinY - 1e-8 || vy > portMaxY + 1e-8) {
+          return {
+            valid: false,
+            reason: "exceeds_aperture",
+            message: "Connector insertion blocked by enclosure wall (no port cutout)",
+            margin: m
+          };
+        }
+      }
+    }
+
+    const edgeIndices = [
+      [0, 1], [2, 3], [4, 5], [6, 7],
+      [0, 2], [1, 3], [4, 6], [5, 7],
+      [0, 4], [1, 5], [2, 6], [3, 7]
+    ];
+    const zPlane = d.l / 2;
+    for (const [i1, i2] of edgeIndices) {
+      const v1 = corners[i1], v2 = corners[i2];
+      const z1 = v1[2], z2 = v2[2];
+      if ((z1 < zPlane && z2 > zPlane) || (z1 > zPlane && z2 < zPlane)) {
+        const t = (zPlane - z1) / (z2 - z1);
+        const ix = v1[0] + t * (v2[0] - v1[0]);
+        const iy = v1[1] + t * (v2[1] - v1[1]);
+        if (ix < portMinX - 1e-8 || ix > portMaxX + 1e-8 || iy < portMinY - 1e-8 || iy > portMaxY + 1e-8) {
+          return {
+            valid: false,
+            reason: "exceeds_aperture",
+            message: "Connector insertion blocked by enclosure wall (no port cutout)",
+            margin: m
+          };
+        }
+      }
+    }
+
+    return { valid: true, margin: m };
+  }
+
   // --- Parametric Keep-Out Zones ---
   function getKeepouts(item, componentOBB, d) {
     const keepouts = [];
@@ -549,16 +642,12 @@ const FoundryLayout = (function layoutFactory() {
         }
       }
 
-      // Check plug insertion keep-outs against enclosure perimeter walls
+      // Check plug insertion keep-outs against enclosure perimeter walls and port cutout aperture
       if (type === "plug") {
         const m = wallMargin(ko, d);
         if (m < -1e-8) {
-          // Breaches the wall: check if project defines an aligned port
-          let hasPort = false;
-          if (p.port && typeof p.port === "object") {
-            hasPort = true;
-          }
-          if (!hasPort) {
+          const aperture = checkPlugWallAperture(ko, d, p);
+          if (!aperture.valid) {
             findings.push({
               severity: "error",
               a: parentId,
@@ -663,8 +752,8 @@ const FoundryLayout = (function layoutFactory() {
                 break;
               }
               if (ko.metadata?.type === "plug") {
-                const wm = wallMargin(ko, d);
-                if (wm < -1e-8 && !result.port) {
+                const aperture = checkPlugWallAperture(ko, d, result);
+                if (!aperture.valid) {
                   candidateKeepoutsValid = false;
                   break;
                 }
@@ -707,6 +796,7 @@ const FoundryLayout = (function layoutFactory() {
 
   return {
     settings,
+    mechanicalSettings,
     get,
     bounds,
     component,
@@ -716,6 +806,7 @@ const FoundryLayout = (function layoutFactory() {
     box,
     wallMargin,
     checkLidLocatingLip,
+    checkPlugWallAperture,
     getKeepouts,
     inspect,
     pack

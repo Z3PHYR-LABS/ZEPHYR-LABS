@@ -336,7 +336,114 @@ test("Multi-angle auto-placement orients connector outward and preserves keep-ou
   assert.strictEqual(project.parts[0].placement.x, undefined, "Original project must remain unmutated");
 });
 
-// 10. Security: Prototype pollution & non-finite parameter defense
+// 11. Falsification: Validate plug clearance against the actual enclosure cutout
+// Reproduces Codex P1 finding: top-level port object must not exempt plugs breaching closed walls,
+// and plug paths must match actual mechanical cutout aperture dimensions.
+test("Falsification: Top-level port object does not exempt plug breaching closed +X wall with mechanical port disabled", () => {
+  const project = {
+    boardWidth: 28,
+    boardLength: 52,
+    clearance: 14,
+    wall: 2,
+    height: 25,
+    mechanical: { port: false },
+    port: {}, // Dummy top-level port object must NOT suppress wall breach!
+    parts: [
+      {
+        id: "part-breaching-x",
+        type: "i2c",
+        placement: {
+          inside: true,
+          x: 23,
+          z: 0,
+          y: 1,
+          w: 4,
+          l: 4,
+          h: 4,
+          keepouts: [
+            {
+              id: "plug-x",
+              type: "plug",
+              offset: [10, 0, 0], // Extends +X by 16mm (from x=23+2=25 to 41 > interior wall 28)
+              size: [16, 2, 2]
+            }
+          ]
+        }
+      }
+    ]
+  };
+
+  const report = FoundryLayout.inspect(project);
+  assert.strictEqual(report.pass, false, "Must fail inspection when plug breaches closed +X wall");
+  const wallFinding = report.findings.find(
+    f => f.severity === "error" && f.a === "part-breaching-x" && f.message.includes("Connector insertion blocked by enclosure wall")
+  );
+  assert.ok(wallFinding, "Must report wall obstruction error for plug crossing closed +X wall despite top-level port:{}");
+});
+
+test("Aperture validation: Plug through front +Z cutout passes when matching aperture and fails when exceeding dimensions", () => {
+  // Enclosure with standard mechanical port: portWidth=12, portHeight=8, portBottom=4, wall=2
+  // Layout coordinates on +Z wall: X in [-6, 6], Y in [2, 10]
+  const validProject = {
+    boardWidth: 28,
+    boardLength: 52,
+    clearance: 6,
+    wall: 2,
+    height: 25,
+    mechanical: {
+      port: true,
+      portWidth: 12,
+      portHeight: 8,
+      portBottom: 4,
+      portOffset: 0
+    },
+    parts: [
+      {
+        id: "usb-connector-valid",
+        type: "i2c",
+        placement: {
+          inside: true,
+          x: 0,
+          z: 26, // Near front wall (+Z wall at (52+12)/2 = 32)
+          y: 3,
+          w: 8,
+          l: 6,
+          h: 4,
+          keepouts: [
+            {
+              id: "plug-valid",
+              type: "plug",
+              offset: [0, 2, 8], // Plug center at x=0, y=5 (in [2,10]), z=34 (breaches z=32 by 2mm)
+              size: [10, 6, 12]   // Width 10 <= 12, Height 6 <= 8 (fits inside aperture!)
+            }
+          ]
+        }
+      }
+    ]
+  };
+
+  const validRep = FoundryLayout.inspect(validProject);
+  const validPlugErr = validRep.findings.find(f => f.a === "usb-connector-valid" && f.message.includes("Connector insertion"));
+  assert.strictEqual(validPlugErr, undefined, "Plug matching aperture must not report error");
+
+  // Invalid: Plug exceeds aperture width (16mm > 12mm aperture)
+  const wideProject = JSON.parse(JSON.stringify(validProject));
+  wideProject.parts[0].id = "usb-connector-wide";
+  wideProject.parts[0].placement.keepouts[0].size = [16, 6, 12];
+  const wideRep = FoundryLayout.inspect(wideProject);
+  assert.strictEqual(wideRep.pass, false, "Must fail when plug exceeds port aperture width");
+  assert.ok(wideRep.findings.some(f => f.a === "usb-connector-wide" && f.message.includes("Connector insertion blocked by enclosure wall")), "Must flag plug exceeding aperture width");
+
+  // Invalid: Mechanical port disabled (port: false)
+  const closedProject = JSON.parse(JSON.stringify(validProject));
+  closedProject.parts[0].id = "usb-connector-closed";
+  closedProject.mechanical.port = false;
+  const closedRep = FoundryLayout.inspect(closedProject);
+  assert.strictEqual(closedRep.pass, false, "Must fail when mechanical port is disabled");
+  assert.ok(closedRep.findings.some(f => f.a === "usb-connector-closed" && f.message.includes("Connector insertion blocked by enclosure wall")), "Must flag breach when mechanical port is disabled");
+});
+
+// 12. Security: Prototype pollution & non-finite parameter defense
 test("Security: Prototype pollution and invalid non-finite geometry rejection", () => {
   const evilProject = {
     boardWidth: 28,
@@ -367,3 +474,4 @@ test("Security: Prototype pollution and invalid non-finite geometry rejection", 
 });
 
 console.log(`\nAll ${testCount} Foundry 3D OBB & Keep-Out falsification tests passed!`);
+

@@ -56,6 +56,13 @@ const mutants = [
       /else if \(type === "thermal"\) \{/,
       "else if (false && type === 'thermal') {"
     )
+  },
+  {
+    name: "Mutant 8: Bypass port aperture dimension matching in checkPlugWallAperture",
+    modify: src => src.replace(
+      /if \(vx < portMinX - 1e-8[\s\S]*?reason: "exceeds_aperture"[\s\S]*?\}/,
+      "/* bypassed aperture dimension check */"
+    )
   }
 ];
 
