@@ -7,7 +7,7 @@
       "taskId": "motionscope-1",
       "prNumber": 1,
       "headSha": "cf7a22f54a0fb8d9550518d6f9792e2538f5454d",
-      "mergeCommit": "a59ada4",
+      "mergeCommit": "a59ada42bc7075218ded2ed42cb5341c25a87db8",
       "product": "motionscope",
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
@@ -18,7 +18,7 @@
       "taskId": "foundry-1",
       "prNumber": 2,
       "headSha": "1cf21cc9fcf8f753a5ec225be2862eb17cc50f62",
-      "mergeCommit": "7a0139a",
+      "mergeCommit": "7a0139ac055b79ddd32d12dcdb905c72063432ad",
       "product": "foundry",
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
@@ -29,7 +29,7 @@
       "taskId": "dimension-1",
       "prNumber": 3,
       "headSha": "22bca66b55997538f96855c82748e9fca9f45475",
-      "mergeCommit": "3503534",
+      "mergeCommit": "3503534481e489977352bac13ebfefc99b13971b",
       "product": "dimension",
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
@@ -40,7 +40,7 @@
       "taskId": "reality-1",
       "prNumber": 4,
       "headSha": "62555c937e2ccb05e07fbbebd750d62605bc7802",
-      "mergeCommit": "028762a",
+      "mergeCommit": "028762a1577e05fa062195caceb358ee320fbbb5",
       "product": "reality",
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
@@ -51,7 +51,7 @@
       "taskId": "foundry-2",
       "prNumber": 5,
       "headSha": "aa067ca2ec7d49cda2ee8ea778dcb6be6e5da5aa",
-      "mergeCommit": "9448c65",
+      "mergeCommit": "9448c654a67b0a86327739e25f3a0c64f13ba261",
       "product": "foundry",
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
@@ -62,7 +62,7 @@
       "taskId": "dimension-2",
       "prNumber": 6,
       "headSha": "8b9abdca0b05b648e5022741667c7148410c123d",
-      "mergeCommit": "0e25711",
+      "mergeCommit": "0e2571137b566449730274e8150bee07e9a83c43",
       "product": "dimension",
       "recordedVerdictAtMerge": "VERIFIED",
       "auditedVerdict": "MERGED_WITH_UNRESOLVED_P1_DEFECTS",
@@ -72,7 +72,7 @@
       "completedAt": "2026-12-23T19:42:08Z",
       "retrospectiveAudit": {
         "finding": "Interleaved vertex/normal 6-float records assigned directly to Float32BufferAttribute(vertices, 3), doubling vertex count and corrupting normals/lighting (dimension/renderer.js:553).",
-        "finding2": "Evict imported geometries when they leave active scene (dimension/renderer.js:582) \u2014 fixed in 8b9abdca0b05b648e5022741667c7148410c123d.",
+        "finding2": "Evict imported geometries when they leave active scene (dimension/renderer.js:582) — fixed in 8b9abdca0b05b648e5022741667c7148410c123d.",
         "remediation": "Resolved and verified in PR #9 (head 711d52af8172f46233cd76f209dd11fb7764d40c, merged a71864dd2ce825aa7c2f5ef448d538a91563a93b): de-interleaved into separate position and normal BufferAttributes with itemSize 3, restored scene.add(ambientLight), added validation/Uint32Array support; verified by CI, falsification test #19, and clean authenticated Codex review."
       }
     },
@@ -81,7 +81,7 @@
       "taskId": "reality-2",
       "prNumber": 7,
       "headSha": "1cd22edd2b812d10e0079047b59aa943ab65588f",
-      "mergeCommit": "e065f9b",
+      "mergeCommit": "e065f9bc71646f3e73bc4e5f8c1012089e06b24b",
       "product": "reality",
       "recordedVerdictAtMerge": "VERIFIED",
       "auditedVerdict": "MERGED_WITH_UNRESOLVED_P1_DEFECTS",
@@ -99,7 +99,7 @@
       "taskId": "motionscope-2",
       "prNumber": 8,
       "headSha": "5e57e2f423d2d1630a4380b84ce3329a8e0d92fd",
-      "mergeCommit": "e3c452f",
+      "mergeCommit": "e3c452f7a6c3299fdc5e09247eac29e0a0f3f6dd",
       "product": "motionscope",
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
@@ -229,7 +229,7 @@
       "taskId": "reality-4",
       "prNumber": 16,
       "headSha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
-      "mergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
+      "mergeCommit": "04fa79cad3e8ba8d39659098a99c7fcb36b8fc1e",
       "product": "reality",
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
@@ -239,14 +239,15 @@
         "has_any_findings": true,
         "has_unresolved_findings": false
       },
-      "completedAt": "2026-12-24T05:32:54Z"
+      "completedAt": "2026-12-24T05:32:54Z",
+      "originalRecordedMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8"
     },
     {
       "round": 17,
       "taskId": "motionscope-4",
       "prNumber": 17,
       "headSha": "fc3e4a7ee924ec296b1d17a582bc7871e38b3a19",
-      "mergeCommit": "5d4048a",
+      "mergeCommit": "5d4048af2c39fcebf4c112c76a288e777783be59",
       "product": "motionscope",
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
@@ -263,7 +264,7 @@
       "taskId": "foundry-5",
       "prNumber": 18,
       "headSha": "6ff4810565d4b776ae12077ef5444dab2eef4509",
-      "mergeCommit": "1f86a40",
+      "mergeCommit": "1f86a40a772bf80fa83c711e27674efa91e6b74c",
       "product": "foundry",
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
@@ -297,7 +298,7 @@
       "taskId": "reality-5",
       "prNumber": 20,
       "headSha": "44fca83c7040b4df0ea6807d39f3191769200d19",
-      "mergeCommit": "c9d549b",
+      "mergeCommit": "c9d549b5b72639ac39a8ce04c37aac6fcb17725d",
       "product": "reality",
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
@@ -314,7 +315,7 @@
       "taskId": "motionscope-5",
       "prNumber": 21,
       "headSha": "b74605ce98e82758c503ac630a5334437581f8e0",
-      "mergeCommit": "f008bc4",
+      "mergeCommit": "f008bc4fed25388c32b18e411c6aa331f4a2f678",
       "product": "motionscope",
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
@@ -331,7 +332,7 @@
       "taskId": "foundry-6",
       "prNumber": 22,
       "headSha": "aa15eb71e4723c45c5df79cae5eab7f228a64ad3",
-      "mergeCommit": "f7920a4",
+      "mergeCommit": "f7920a4fdd84b36bc9dd3d81576495b83d2e6b85",
       "product": "foundry",
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
@@ -365,7 +366,7 @@
       "taskId": "reality-6",
       "prNumber": 24,
       "headSha": "31eda0fb31f0516b49a549147986f7d12975a304",
-      "mergeCommit": "a1e6167",
+      "mergeCommit": "a1e6167b8c69c784cadd171629116b913984a73f",
       "product": "reality",
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
@@ -515,8 +516,9 @@
       "prNumber": 16,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
-      "remediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
-      "remediationBranch": "zephyr/round-016-reality-contacts"
+      "remediationMergeCommit": "04fa79cad3e8ba8d39659098a99c7fcb36b8fc1e",
+      "remediationBranch": "zephyr/round-016-reality-contacts",
+      "originalRecordedRemediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8"
     },
     {
       "id": "reality-joint-jacobi-anchor-velocity-anisotropic-divergence",
@@ -525,8 +527,9 @@
       "prNumber": 16,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
-      "remediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
-      "remediationBranch": "zephyr/round-016-reality-contacts"
+      "remediationMergeCommit": "04fa79cad3e8ba8d39659098a99c7fcb36b8fc1e",
+      "remediationBranch": "zephyr/round-016-reality-contacts",
+      "originalRecordedRemediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8"
     },
     {
       "id": "reality-body-identity-key-default-id-collision-suppression",
@@ -535,8 +538,9 @@
       "prNumber": 16,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
-      "remediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
-      "remediationBranch": "zephyr/round-016-reality-contacts"
+      "remediationMergeCommit": "04fa79cad3e8ba8d39659098a99c7fcb36b8fc1e",
+      "remediationBranch": "zephyr/round-016-reality-contacts",
+      "originalRecordedRemediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8"
     },
     {
       "id": "reality-sat-edge-edge-contact-lever-arm-collinear-torque-loss",
@@ -545,8 +549,9 @@
       "prNumber": 16,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
-      "remediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
-      "remediationBranch": "zephyr/round-016-reality-contacts"
+      "remediationMergeCommit": "04fa79cad3e8ba8d39659098a99c7fcb36b8fc1e",
+      "remediationBranch": "zephyr/round-016-reality-contacts",
+      "originalRecordedRemediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8"
     },
     {
       "id": "reality-warm-start-restitution-bias-velocity-contamination",
@@ -555,8 +560,9 @@
       "prNumber": 16,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
-      "remediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
-      "remediationBranch": "zephyr/round-016-reality-contacts"
+      "remediationMergeCommit": "04fa79cad3e8ba8d39659098a99c7fcb36b8fc1e",
+      "remediationBranch": "zephyr/round-016-reality-contacts",
+      "originalRecordedRemediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8"
     },
     {
       "id": "reality-step-rigid-scene-unvalidated-dt-nan-corruption",
@@ -565,8 +571,9 @@
       "prNumber": 16,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "c47e2c35970230d051fa121e6e5a66317d6affc0",
-      "remediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
-      "remediationBranch": "zephyr/round-016-reality-contacts"
+      "remediationMergeCommit": "04fa79cad3e8ba8d39659098a99c7fcb36b8fc1e",
+      "remediationBranch": "zephyr/round-016-reality-contacts",
+      "originalRecordedRemediationMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8"
     },
     {
       "id": "motionscope-cadence-harmonic-clustering-vrr-false-positive",
@@ -575,7 +582,7 @@
       "prNumber": 17,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "fc3e4a7ee924ec296b1d17a582bc7871e38b3a19",
-      "remediationMergeCommit": "5d4048a",
+      "remediationMergeCommit": "5d4048af2c39fcebf4c112c76a288e777783be59",
       "remediationBranch": "zephyr/round-017-motionscope-metrics"
     },
     {
@@ -585,7 +592,7 @@
       "prNumber": 21,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "b74605ce98e82758c503ac630a5334437581f8e0",
-      "remediationMergeCommit": "f008bc4",
+      "remediationMergeCommit": "f008bc4fed25388c32b18e411c6aa331f4a2f678",
       "remediationBranch": "zephyr/round-021-motionscope-signals"
     },
     {
@@ -595,7 +602,7 @@
       "prNumber": 21,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "b74605ce98e82758c503ac630a5334437581f8e0",
-      "remediationMergeCommit": "f008bc4",
+      "remediationMergeCommit": "f008bc4fed25388c32b18e411c6aa331f4a2f678",
       "remediationBranch": "zephyr/round-021-motionscope-signals"
     },
     {
@@ -605,7 +612,7 @@
       "prNumber": 22,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "bd7af606df7f9c422d5e429674f50414c7875c82",
-      "remediationMergeCommit": "f7920a4",
+      "remediationMergeCommit": "f7920a4fdd84b36bc9dd3d81576495b83d2e6b85",
       "remediationBranch": "zephyr/round-022-foundry-exports"
     },
     {
@@ -615,7 +622,7 @@
       "prNumber": 22,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "aa15eb71e4723c45c5df79cae5eab7f228a64ad3",
-      "remediationMergeCommit": "f7920a4",
+      "remediationMergeCommit": "f7920a4fdd84b36bc9dd3d81576495b83d2e6b85",
       "remediationBranch": "zephyr/round-022-foundry-exports"
     },
     {
@@ -665,7 +672,7 @@
       "prNumber": 24,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "31eda0fb31f0516b49a549147986f7d12975a304",
-      "remediationMergeCommit": "a1e6167",
+      "remediationMergeCommit": "a1e6167b8c69c784cadd171629116b913984a73f",
       "remediationBranch": "zephyr/round-024-reality-ghost"
     },
     {
@@ -675,7 +682,7 @@
       "prNumber": 24,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "31eda0fb31f0516b49a549147986f7d12975a304",
-      "remediationMergeCommit": "a1e6167",
+      "remediationMergeCommit": "a1e6167b8c69c784cadd171629116b913984a73f",
       "remediationBranch": "zephyr/round-024-reality-ghost"
     },
     {
@@ -685,7 +692,7 @@
       "prNumber": 24,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "31eda0fb31f0516b49a549147986f7d12975a304",
-      "remediationMergeCommit": "a1e6167",
+      "remediationMergeCommit": "a1e6167b8c69c784cadd171629116b913984a73f",
       "remediationBranch": "zephyr/round-024-reality-ghost"
     },
     {
@@ -695,7 +702,7 @@
       "prNumber": 24,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "31eda0fb31f0516b49a549147986f7d12975a304",
-      "remediationMergeCommit": "a1e6167",
+      "remediationMergeCommit": "a1e6167b8c69c784cadd171629116b913984a73f",
       "remediationBranch": "zephyr/round-024-reality-ghost"
     },
     {
@@ -705,8 +712,351 @@
       "prNumber": 24,
       "status": "RESOLVED_AND_VERIFIED",
       "remediationHeadSha": "31eda0fb31f0516b49a549147986f7d12975a304",
-      "remediationMergeCommit": "a1e6167",
+      "remediationMergeCommit": "a1e6167b8c69c784cadd171629116b913984a73f",
       "remediationBranch": "zephyr/round-024-reality-ghost"
+    }
+  ],
+  "historicalShaCorrections": [
+    {
+      "scope": "rounds",
+      "round": 1,
+      "taskId": "motionscope-1",
+      "prNumber": 1,
+      "previousMergeCommit": "a59ada4",
+      "correctedMergeCommit": "a59ada42bc7075218ded2ed42cb5341c25a87db8",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "rounds",
+      "round": 2,
+      "taskId": "foundry-1",
+      "prNumber": 2,
+      "previousMergeCommit": "7a0139a",
+      "correctedMergeCommit": "7a0139ac055b79ddd32d12dcdb905c72063432ad",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "rounds",
+      "round": 3,
+      "taskId": "dimension-1",
+      "prNumber": 3,
+      "previousMergeCommit": "3503534",
+      "correctedMergeCommit": "3503534481e489977352bac13ebfefc99b13971b",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "rounds",
+      "round": 4,
+      "taskId": "reality-1",
+      "prNumber": 4,
+      "previousMergeCommit": "028762a",
+      "correctedMergeCommit": "028762a1577e05fa062195caceb358ee320fbbb5",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "rounds",
+      "round": 5,
+      "taskId": "foundry-2",
+      "prNumber": 5,
+      "previousMergeCommit": "9448c65",
+      "correctedMergeCommit": "9448c654a67b0a86327739e25f3a0c64f13ba261",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "rounds",
+      "round": 6,
+      "taskId": "dimension-2",
+      "prNumber": 6,
+      "previousMergeCommit": "0e25711",
+      "correctedMergeCommit": "0e2571137b566449730274e8150bee07e9a83c43",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "rounds",
+      "round": 7,
+      "taskId": "reality-2",
+      "prNumber": 7,
+      "previousMergeCommit": "e065f9b",
+      "correctedMergeCommit": "e065f9bc71646f3e73bc4e5f8c1012089e06b24b",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "rounds",
+      "round": 8,
+      "taskId": "motionscope-2",
+      "prNumber": 8,
+      "previousMergeCommit": "e3c452f",
+      "correctedMergeCommit": "e3c452f7a6c3299fdc5e09247eac29e0a0f3f6dd",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "rounds",
+      "round": 16,
+      "taskId": "reality-4",
+      "prNumber": 16,
+      "previousMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
+      "correctedMergeCommit": "04fa79cad3e8ba8d39659098a99c7fcb36b8fc1e",
+      "reason": "corrected-corrupted-sha-from-github-and-git-history",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "rounds",
+      "round": 17,
+      "taskId": "motionscope-4",
+      "prNumber": 17,
+      "previousMergeCommit": "5d4048a",
+      "correctedMergeCommit": "5d4048af2c39fcebf4c112c76a288e777783be59",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "rounds",
+      "round": 18,
+      "taskId": "foundry-5",
+      "prNumber": 18,
+      "previousMergeCommit": "1f86a40",
+      "correctedMergeCommit": "1f86a40a772bf80fa83c711e27674efa91e6b74c",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "rounds",
+      "round": 20,
+      "taskId": "reality-5",
+      "prNumber": 20,
+      "previousMergeCommit": "c9d549b",
+      "correctedMergeCommit": "c9d549b5b72639ac39a8ce04c37aac6fcb17725d",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "rounds",
+      "round": 21,
+      "taskId": "motionscope-5",
+      "prNumber": 21,
+      "previousMergeCommit": "f008bc4",
+      "correctedMergeCommit": "f008bc4fed25388c32b18e411c6aa331f4a2f678",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "rounds",
+      "round": 22,
+      "taskId": "foundry-6",
+      "prNumber": 22,
+      "previousMergeCommit": "f7920a4",
+      "correctedMergeCommit": "f7920a4fdd84b36bc9dd3d81576495b83d2e6b85",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "rounds",
+      "round": 24,
+      "taskId": "reality-6",
+      "prNumber": 24,
+      "previousMergeCommit": "a1e6167",
+      "correctedMergeCommit": "a1e6167b8c69c784cadd171629116b913984a73f",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "defects",
+      "id": "reality-square-friction-clamping-diagonal-sliding",
+      "round": 16,
+      "prNumber": 16,
+      "previousMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
+      "correctedMergeCommit": "04fa79cad3e8ba8d39659098a99c7fcb36b8fc1e",
+      "reason": "corrected-corrupted-sha-from-github-and-git-history",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "defects",
+      "id": "reality-joint-jacobi-anchor-velocity-anisotropic-divergence",
+      "round": 16,
+      "prNumber": 16,
+      "previousMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
+      "correctedMergeCommit": "04fa79cad3e8ba8d39659098a99c7fcb36b8fc1e",
+      "reason": "corrected-corrupted-sha-from-github-and-git-history",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "defects",
+      "id": "reality-body-identity-key-default-id-collision-suppression",
+      "round": 16,
+      "prNumber": 16,
+      "previousMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
+      "correctedMergeCommit": "04fa79cad3e8ba8d39659098a99c7fcb36b8fc1e",
+      "reason": "corrected-corrupted-sha-from-github-and-git-history",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "defects",
+      "id": "reality-sat-edge-edge-contact-lever-arm-collinear-torque-loss",
+      "round": 16,
+      "prNumber": 16,
+      "previousMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
+      "correctedMergeCommit": "04fa79cad3e8ba8d39659098a99c7fcb36b8fc1e",
+      "reason": "corrected-corrupted-sha-from-github-and-git-history",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "defects",
+      "id": "reality-warm-start-restitution-bias-velocity-contamination",
+      "round": 16,
+      "prNumber": 16,
+      "previousMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
+      "correctedMergeCommit": "04fa79cad3e8ba8d39659098a99c7fcb36b8fc1e",
+      "reason": "corrected-corrupted-sha-from-github-and-git-history",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "defects",
+      "id": "reality-step-rigid-scene-unvalidated-dt-nan-corruption",
+      "round": 16,
+      "prNumber": 16,
+      "previousMergeCommit": "04fa79c65825287e500ea1e8470a1cb6f5a34ec8",
+      "correctedMergeCommit": "04fa79cad3e8ba8d39659098a99c7fcb36b8fc1e",
+      "reason": "corrected-corrupted-sha-from-github-and-git-history",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "defects",
+      "id": "motionscope-cadence-harmonic-clustering-vrr-false-positive",
+      "round": 17,
+      "prNumber": 17,
+      "previousMergeCommit": "5d4048a",
+      "correctedMergeCommit": "5d4048af2c39fcebf4c112c76a288e777783be59",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "defects",
+      "id": "motionscope-loaf-invoker-pii-leakage",
+      "round": 21,
+      "prNumber": 21,
+      "previousMergeCommit": "f008bc4",
+      "correctedMergeCommit": "f008bc4fed25388c32b18e411c6aa331f4a2f678",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "defects",
+      "id": "motionscope-view-timeline-progress-range-rejection",
+      "round": 21,
+      "prNumber": 21,
+      "previousMergeCommit": "f008bc4",
+      "correctedMergeCommit": "f008bc4fed25388c32b18e411c6aa331f4a2f678",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "defects",
+      "id": "foundry-kicad-mcu-devkit-pinout-parity",
+      "round": 22,
+      "prNumber": 22,
+      "previousMergeCommit": "f7920a4",
+      "correctedMergeCommit": "f7920a4fdd84b36bc9dd3d81576495b83d2e6b85",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "defects",
+      "id": "foundry-kicad-led-polarity-convention",
+      "round": 22,
+      "prNumber": 22,
+      "previousMergeCommit": "f7920a4",
+      "correctedMergeCommit": "f7920a4fdd84b36bc9dd3d81576495b83d2e6b85",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "remediations",
+      "id": "reality-zero-sweep-bound-falsy-coercion",
+      "round": 24,
+      "prNumber": 24,
+      "previousMergeCommit": "a1e6167",
+      "correctedMergeCommit": "a1e6167b8c69c784cadd171629116b913984a73f",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "remediations",
+      "id": "reality-work-energy-parameter-rebase-stale-initial-baseline",
+      "round": 24,
+      "prNumber": 24,
+      "previousMergeCommit": "a1e6167",
+      "correctedMergeCommit": "a1e6167b8c69c784cadd171629116b913984a73f",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "remediations",
+      "id": "reality-parameter-handler-stale-scene-closure",
+      "round": 24,
+      "prNumber": 24,
+      "previousMergeCommit": "a1e6167",
+      "correctedMergeCommit": "a1e6167b8c69c784cadd171629116b913984a73f",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "remediations",
+      "id": "reality-pending-interval-work-retention-on-rebase",
+      "round": 24,
+      "prNumber": 24,
+      "previousMergeCommit": "a1e6167",
+      "correctedMergeCommit": "a1e6167b8c69c784cadd171629116b913984a73f",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
+    },
+    {
+      "scope": "remediations",
+      "id": "reality-live-hud-audit-pending-interval-work-omission",
+      "round": 24,
+      "prNumber": 24,
+      "previousMergeCommit": "a1e6167",
+      "correctedMergeCommit": "a1e6167b8c69c784cadd171629116b913984a73f",
+      "reason": "expanded-abbreviated-sha-to-full-40",
+      "correctedAt": "2026-12-24T15:40:00Z",
+      "decisionRef": "HD-2026-12-24-03"
     }
   ]
 }

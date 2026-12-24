@@ -21,6 +21,14 @@ function ownerUser() {
   return { login: 'Z3PHYR-LABS', id: OWNER_ID, type: 'User' };
 }
 
+function exactCi(sha) {
+  return {
+    ciPassed: true,
+    ciHeadSha: sha,
+    ciChecks: [{ name: 'core', status: 'completed', conclusion: 'success', head_sha: sha }]
+  };
+}
+
 function botStateComment(sha, codeReviewFields, timestamp = '2026-12-23T21:45:00Z') {
   const payload = {
     code_review: {
@@ -237,7 +245,7 @@ check('Usage limit followed by strictly newer clean completion on exact headSha 
   const payload = {
     headSha: HEAD_PR7,
     prNumber: 7,
-    ciPassed: true,
+    ...exactCi(HEAD_PR7),
     trustedBotId: TRUSTED_BOT_ID,
     ownerId: OWNER_ID,
     comments: [
@@ -412,7 +420,7 @@ check('PR #1/#3/#5 shape: clean first-pass trusted Codex review accepted', () =>
   const payload = {
     headSha: HEAD_PR6,
     prNumber: 1,
-    ciPassed: true,
+    ...exactCi(HEAD_PR6),
     trustedBotId: TRUSTED_BOT_ID,
     ownerId: OWNER_ID,
     comments: [botStateComment(HEAD_PR6, { has_any_findings: false, has_unresolved_findings: false, status: 'completed' })],
@@ -427,7 +435,7 @@ check('PR #2/#4/#8 shape: prior-commit P1 cleared by exact-head clean Codex meta
   const payload = {
     headSha: HEAD_PR8,
     prNumber: 8,
-    ciPassed: true,
+    ...exactCi(HEAD_PR8),
     trustedBotId: TRUSTED_BOT_ID,
     ownerId: OWNER_ID,
     comments: [
@@ -453,7 +461,7 @@ check('Legacy reviews[] shape with trustedBotId accepted', () => {
   const payload = {
     headSha: HEAD_PR6,
     prNumber: 5,
-    ciPassed: true,
+    ...exactCi(HEAD_PR6),
     trustedBotId: TRUSTED_BOT_ID,
     ownerId: OWNER_ID,
     comments: [],
@@ -476,7 +484,7 @@ check('Valid owner attestation accepted when enabled and no Codex review exists'
   const payload = {
     headSha: HEAD_PR6,
     prNumber: 9,
-    ciPassed: true,
+    ...exactCi(HEAD_PR6),
     trustedBotId: TRUSTED_BOT_ID,
     ownerId: OWNER_ID,
     allowSameAccountAttestation: true,
@@ -589,7 +597,7 @@ check('PR #9 cycle-1 P1 #1: resolved exact-head inline P1 from OWNER accepted', 
   const payload = {
     headSha: HEAD_PR6,
     prNumber: 9,
-    ciPassed: true,
+    ...exactCi(HEAD_PR6),
     trustedBotId: TRUSTED_BOT_ID,
     ownerId: OWNER_ID,
     comments: [botStateComment(HEAD_PR6, {}, '2026-12-23T21:00:00Z')],
@@ -709,7 +717,7 @@ check('Prior-commit OWNER inline P1 cleared by strictly newer exact-head OWNER V
   const payload = {
     headSha: HEAD_PR8,
     prNumber: 9,
-    ciPassed: true,
+    ...exactCi(HEAD_PR8),
     trustedBotId: TRUSTED_BOT_ID,
     ownerId: OWNER_ID,
     comments: [
@@ -899,7 +907,7 @@ check('Prior-commit collaborator 77 CHANGES_REQUESTED cleared by strictly newer 
   const payload = {
     headSha: HEAD_PR8,
     prNumber: 9,
-    ciPassed: true,
+    ...exactCi(HEAD_PR8),
     trustedBotId: TRUSTED_BOT_ID,
     ownerId: OWNER_ID,
     comments: [botStateComment(HEAD_PR8, {}, '2026-12-23T21:00:00Z')],
@@ -1062,41 +1070,197 @@ check('HD-2026-12-24-03: exact matching prHeadSha, ciHeadSha, ciChecks, and clea
   assert.equal(gate(payload), true);
 });
 
-// 25. HD-2026-12-24-03: Progress accounting validator rejects projected % and short SHAs on round >= 25
+// 25. Codex PR #25 P1 falsification tests: omitted CI evidence & omitted per-check SHA/status MUST fail closed
+check('Codex PR #25 P1: omitted ciHeadSha and ciChecks with ciPassed:true MUST fail closed', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    prNumber: 25,
+    ciPassed: true,
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-24T15:00:00Z')],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('Codex PR #25 P1: ciChecks entry omitting head_sha and status MUST fail closed', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    ciHeadSha: HEAD_PR8,
+    prNumber: 25,
+    ciPassed: true,
+    ciChecks: [{ conclusion: 'success' }],
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-24T15:00:00Z')],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('Codex PR #25 P1: ciChecks entry omitting status MUST fail closed', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    ciHeadSha: HEAD_PR8,
+    prNumber: 25,
+    ciPassed: true,
+    ciChecks: [{ name: 'core', conclusion: 'success', head_sha: HEAD_PR8 }],
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-24T15:00:00Z')],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+check('Codex PR #25 P1: ciChecks entry omitting head_sha MUST fail closed', () => {
+  const payload = {
+    headSha: HEAD_PR8,
+    ciHeadSha: HEAD_PR8,
+    prNumber: 25,
+    ciPassed: true,
+    ciChecks: [{ name: 'core', status: 'completed', conclusion: 'success' }],
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    comments: [botStateComment(HEAD_PR8, {}, '2026-12-24T15:00:00Z')],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(payload), false);
+});
+
+// 26. HD-2026-12-24-03: Comprehensive progress-accounting & governance regression suite
 const { validateAccounting } = require('./verify-progress-accounting.cjs');
-check('HD-2026-12-24-03: progress accounting rejects projected completion percentage and short SHA on round >= 25', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const root = path.resolve(__dirname, '..');
-  const ledger = JSON.parse(fs.readFileSync(path.join(root, 'docs/engineering/LEDGER.json'), 'utf8'));
-  const dag = JSON.parse(fs.readFileSync(path.join(root, 'docs/engineering/ROADMAP_DAG.json'), 'utf8'));
-  const metrics = JSON.parse(fs.readFileSync(path.join(root, 'docs/engineering/METRICS.json'), 'utf8'));
+const fs = require('node:fs');
+const path = require('node:path');
+const REPO_ROOT = path.resolve(__dirname, '..');
+function loadAccountingFixtures() {
+  return {
+    ledger: JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs/engineering/LEDGER.json'), 'utf8')),
+    dag: JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs/engineering/ROADMAP_DAG.json'), 'utf8')),
+    metrics: JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs/engineering/METRICS.json'), 'utf8'))
+  };
+}
 
-  // Current repo state must pass (including git commit history check)
-  const clean = validateAccounting({ ledger, dag, metrics, checkGitHistory: true, repoDir: root });
-  assert.equal(clean.ok, true, 'Live repo accounting failed: ' + clean.errors.join('; '));
+check('HD-2026-12-24-03 accounting: live repo passes strict validation with zero warnings', () => {
+  const { ledger, dag, metrics } = loadAccountingFixtures();
+  const res = validateAccounting({ ledger, dag, metrics, checkGitHistory: true, requireFullHistory: false, repoDir: REPO_ROOT });
+  assert.equal(res.ok, true, 'Live repo accounting failed: ' + res.errors.join('; '));
+  assert(['PASSED', 'SKIPPED_SHALLOW_CHECKOUT'].includes(res.gitHistoryVerification));
+});
 
-  // Projected completion % inflation must fail
-  const badLedger = JSON.parse(JSON.stringify(ledger));
-  badLedger.progressAccounting.originalFeatureRoadmap.completedMilestones += 1;
-  const inflated = validateAccounting({ ledger: badLedger, dag, metrics, checkGitHistory: false });
-  assert.equal(inflated.ok, false);
+check('HD-2026-12-24-03 accounting: historical SHA corruption and short 7-char SHAs fail closed', () => {
+  const { ledger, dag, metrics } = loadAccountingFixtures();
+  // Reproduce Round 16 corrupted 40-char SHA not present in git history
+  const corrupted = JSON.parse(JSON.stringify(ledger));
+  const r16 = corrupted.rounds.find(r => r.round === 16);
+  r16.mergeCommit = '04fa79c65825287e500ea1e8470a1cb6f5a34ec8';
+  const corruptRes = validateAccounting({
+    ledger: corrupted,
+    dag,
+    metrics,
+    checkGitHistory: true,
+    requireFullHistory: true,
+    shallowCheckFn: () => false,
+    gitCheckFn: sha => sha !== '04fa79c65825287e500ea1e8470a1cb6f5a34ec8'
+  });
+  assert.equal(corruptRes.ok, false);
+  assert.equal(corruptRes.gitHistoryVerification, 'FAILED');
+  assert(corruptRes.errors.some(e => e.includes('Round 16') && e.includes('not found in git history')));
 
-  // Short 7-char mergeCommit on round >= 25 must fail
-  const shortShaLedger = JSON.parse(JSON.stringify(ledger));
-  shortShaLedger.rounds.push({
+  // Abbreviated 7-char SHA on any historical round or defect MUST fail
+  const shortLedger = JSON.parse(JSON.stringify(ledger));
+  shortLedger.rounds[0].mergeCommit = 'a59ada4';
+  const shortRes = validateAccounting({ ledger: shortLedger, dag, metrics, checkGitHistory: false });
+  assert.equal(shortRes.ok, false);
+  assert(shortRes.errors.some(e => e.includes('invalid 40-char mergeCommit')));
+});
+
+check('HD-2026-12-24-03 accounting: duplicate milestone records in LEDGER.json are rejected', () => {
+  const { ledger, dag, metrics } = loadAccountingFixtures();
+  const dupLedger = JSON.parse(JSON.stringify(ledger));
+  const dupMetrics = JSON.parse(JSON.stringify(metrics));
+  dupLedger.rounds.push({ ...dupLedger.rounds[0], round: 99, prNumber: 99 });
+  dupMetrics.summary.totalRoundsCompleted += 1;
+  const dupRes = validateAccounting({ ledger: dupLedger, dag, metrics: dupMetrics, checkGitHistory: false });
+  assert.equal(dupRes.ok, false);
+  assert(dupRes.errors.some(e => e.includes('Duplicate completed core milestone record')));
+});
+
+check('HD-2026-12-24-03 accounting: governance-only merges do not inflate product rotation or milestone completion %', () => {
+  const { ledger, dag, metrics } = loadAccountingFixtures();
+  const govLedger = JSON.parse(JSON.stringify(ledger));
+  const govMetrics = JSON.parse(JSON.stringify(metrics));
+  govLedger.rounds.push({
     round: 25,
-    taskId: 'motionscope-6',
+    kind: 'governance',
+    taskId: 'governance-hd-2026-12-24-03',
     prNumber: 25,
     headSha: HEAD_PR8,
-    mergeCommit: 'abc1234',
-    product: 'motionscope',
+    mergeCommit: HEAD_PR8,
+    product: 'governance',
     verdict: 'VERIFIED',
     reviewer: 'chatgpt-codex-connector[bot]'
   });
-  const shortFail = validateAccounting({ ledger: shortShaLedger, dag, metrics, checkGitHistory: false });
-  assert.equal(shortFail.ok, false);
-  assert(shortFail.errors.some(e => e.includes('must be 40-char hex')));
+  govMetrics.summary.totalRoundsCompleted += 1;
+  // Valid governance-only merge leaves product rotation & featureRoundsCompleted unchanged
+  const okRes = validateAccounting({ ledger: govLedger, dag, metrics: govMetrics, checkGitHistory: false });
+  assert.equal(okRes.ok, true, 'Governance-only merge should pass without changing product counts: ' + okRes.errors.join('; '));
+  assert.equal(okRes.summary.coreCompleted, ledger.progressAccounting.originalFeatureRoadmap.completedMilestones);
+
+  // If governance merge erroneously increments completedMilestones or product rotation, validator rejects it
+  const distortedLedger = JSON.parse(JSON.stringify(govLedger));
+  distortedLedger.rotation.foundry += 1;
+  const badRes = validateAccounting({ ledger: distortedLedger, dag, metrics: govMetrics, checkGitHistory: false });
+  assert.equal(badRes.ok, false);
+  assert(badRes.errors.some(e => e.includes('rotation.foundry')));
+});
+
+check('HD-2026-12-24-03 accounting: shallow checkout explicitly reports SKIPPED_SHALLOW_CHECKOUT and fails under requireFullHistory', () => {
+  const { ledger, dag, metrics } = loadAccountingFixtures();
+  const nonStrict = validateAccounting({
+    ledger,
+    dag,
+    metrics,
+    checkGitHistory: true,
+    requireFullHistory: false,
+    shallowCheckFn: () => true
+  });
+  assert.equal(nonStrict.ok, true);
+  assert.equal(nonStrict.gitHistoryVerification, 'SKIPPED_SHALLOW_CHECKOUT');
+  assert.equal(nonStrict.summary.gitHistoryChecked, false);
+
+  const strict = validateAccounting({
+    ledger,
+    dag,
+    metrics,
+    checkGitHistory: true,
+    requireFullHistory: true,
+    shallowCheckFn: () => true
+  });
+  assert.equal(strict.ok, false);
+  assert.equal(strict.gitHistoryVerification, 'FAILED');
+  assert(strict.errors.some(e => e.includes('Shallow git checkout')));
+});
+
+check('HD-2026-12-24-03 accounting: incorrect or projected progress totals are rejected', () => {
+  const { ledger, dag, metrics } = loadAccountingFixtures();
+  const projectedLedger = JSON.parse(JSON.stringify(ledger));
+  projectedLedger.progressAccounting.originalFeatureRoadmap.completedMilestones += 1;
+  projectedLedger.progressAccounting.originalFeatureRoadmap.completionPercent = 85.7;
+  const projRes = validateAccounting({ ledger: projectedLedger, dag, metrics, checkGitHistory: false });
+  assert.equal(projRes.ok, false);
+  assert(projRes.errors.some(e => e.includes('unique merged core milestone count')));
+
+  const badMetrics = JSON.parse(JSON.stringify(metrics));
+  badMetrics.summary.featureRoundsCompleted += 1;
+  const metricsRes = validateAccounting({ ledger, dag, metrics: badMetrics, checkGitHistory: false });
+  assert.equal(metricsRes.ok, false);
+  assert(metricsRes.errors.some(e => e.includes('featureRoundsCompleted')));
 });
 
 console.log(`All ${passed} gate regression tests passed cleanly.`);

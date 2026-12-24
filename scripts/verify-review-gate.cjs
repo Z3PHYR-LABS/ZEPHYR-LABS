@@ -87,7 +87,7 @@ function hasBlockingVerdict(v) {
 function gate(x) {
   if (!x || typeof x !== 'object') return false;
 
-  // 1. Strict SHA, live-head recheck, and exact-head CI validation. Builder ledger fields are strictly ignored.
+  // 1. Strict SHA, live-head recheck, and mandatory exact-head CI validation. Builder ledger fields are strictly ignored.
   if (!/^[a-f0-9]{40}$/.test(x.headSha) || x.ciPassed !== true) {
     return false;
   }
@@ -100,25 +100,23 @@ function gate(x) {
     return false;
   }
 
-  // Exact-head CI evidence verification (rejects mismatched or incomplete CI runs)
-  if (x.ciHeadSha !== undefined && x.ciHeadSha !== x.headSha) {
+  // Mandatory exact-head CI evidence verification (omitted, mismatched, or incomplete CI evidence fails closed)
+  const ciSha = x.ciHeadSha ?? x.ciCommitSha;
+  if (ciSha !== x.headSha) {
     return false;
   }
-  if (x.ciCommitSha !== undefined && x.ciCommitSha !== x.headSha) {
+  if (x.ciHeadSha !== undefined && x.ciCommitSha !== undefined && x.ciHeadSha !== x.ciCommitSha) {
     return false;
   }
-  if (x.ciChecks !== undefined) {
-    if (!Array.isArray(x.ciChecks) || x.ciChecks.length === 0) {
-      return false;
-    }
-    for (const chk of x.ciChecks) {
-      if (!chk || typeof chk !== 'object') return false;
-      const chkSha = chk.headSha ?? chk.head_sha ?? chk.commitSha ?? chk.commit_sha;
-      if (chkSha !== undefined && chkSha !== x.headSha) return false;
-      if (chk.status !== undefined && String(chk.status).toLowerCase() !== 'completed') return false;
-      const conclusion = String(chk.conclusion || '').toLowerCase();
-      if (conclusion !== 'success') return false;
-    }
+  if (!Array.isArray(x.ciChecks) || x.ciChecks.length === 0) {
+    return false;
+  }
+  for (const chk of x.ciChecks) {
+    if (!chk || typeof chk !== 'object') return false;
+    const chkSha = chk.headSha ?? chk.head_sha ?? chk.commitSha ?? chk.commit_sha;
+    if (chkSha !== x.headSha) return false;
+    if (typeof chk.status !== 'string' || chk.status.toLowerCase() !== 'completed') return false;
+    if (typeof chk.conclusion !== 'string' || chk.conclusion.toLowerCase() !== 'success') return false;
   }
 
   const allComments = Array.isArray(x.comments) ? x.comments : [];
