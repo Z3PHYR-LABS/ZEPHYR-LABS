@@ -348,4 +348,24 @@ test('Falsification: Browser editor and standalone export embed curve engine, pr
   assert.ok(near(mid[4], -0.785398, 1e-4), `Slerp midpoint Y rotation must follow shortest path (-0.785398 rad): got ${mid[4]}`);
 });
 
-console.log('All 14 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');
+// 15. Falsification: Procedural renderer shader matrix equivalence before and after sampling constant slerp track at pitch singularity
+test('Falsification: Procedural renderer shader matrix equivalence before and after sampling constant slerp track at pitch singularity', () => {
+  const rotMatrix = (rx, ry, rz) => {
+    const cx = Math.cos(rx), sx = Math.sin(rx);
+    const cy = Math.cos(ry), sy = Math.sin(ry);
+    const cz = Math.cos(rz), sz = Math.sin(rz);
+    return [
+      cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx,
+      sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx,
+      -sy,     cy * sx,                cy * cx
+    ];
+  };
+  const pose = [0, 0, 0, 0.8, Math.PI * 0.5, -0.8];
+  const sampled = DimensionCore.timeline.sample({ from: pose, to: pose, easing: 'slerp' }, 0);
+  const mOrig = rotMatrix(pose[3], pose[4], pose[5]);
+  const mSampled = rotMatrix(sampled[3], sampled[4], sampled[5]);
+  const diff = mOrig.reduce((max, v, i) => Math.max(max, Math.abs(v - mSampled[i])), 0);
+  assert.ok(diff < 1e-4, `Shader rotation matrix diff must be near zero: got ${diff}`);
+});
+
+console.log('All 15 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');

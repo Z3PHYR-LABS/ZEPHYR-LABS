@@ -63,10 +63,10 @@ const mutants = [
     )
   },
   {
-    name: 'Mutant 8: Corrupt Euler XYZ matrix element in toEuler',
+    name: 'Mutant 8: Corrupt Euler shader matrix element in toEuler',
     mutate: (src) => src.replace(
-      'rx = Math.atan2(-m23, m33);',
-      'rx = Math.atan2(m23, m33);'
+      'rx = Math.atan2(2 * (y * z + x * w), 1 - 2 * (x * x + y * y));',
+      'rx = Math.atan2(-2 * (y * z + x * w), 1 - 2 * (x * x + y * y));'
     )
   }
 ];

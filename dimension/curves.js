@@ -111,7 +111,7 @@ function createDimensionCurves() {
     };
   }
 
-  function fromEuler(rx = 0, ry = 0, rz = 0, order = 'XYZ') {
+  function fromEuler(rx = 0, ry = 0, rz = 0) {
     if (![rx, ry, rz].every(isFiniteNumber)) {
       throw new TypeError('Euler angles must be finite numbers');
     }
@@ -119,56 +119,43 @@ function createDimensionCurves() {
     const c2 = Math.cos(ry * 0.5), s2 = Math.sin(ry * 0.5);
     const c3 = Math.cos(rz * 0.5), s3 = Math.sin(rz * 0.5);
 
-    if (order === 'XYZ') {
-      return [
-        s1 * c2 * c3 + c1 * s2 * s3,
-        c1 * s2 * c3 - s1 * c2 * s3,
-        c1 * c2 * s3 + s1 * s2 * c3,
-        c1 * c2 * c3 - s1 * s2 * s3
-      ];
-    }
-    // Default XYZ
+    // Aligns with Dimension procedural renderer shader:
+    // mat3 model = rz(uRot.z) * ry(uRot.y) * rx(uRot.x);
+    // Corresponding quaternion composition is q = qz * qy * qx:
     return [
-      s1 * c2 * c3 + c1 * s2 * s3,
-      c1 * s2 * c3 - s1 * c2 * s3,
-      c1 * c2 * s3 + s1 * s2 * c3,
-      c1 * c2 * c3 - s1 * s2 * s3
+      s1 * c2 * c3 - c1 * s2 * s3,
+      c1 * s2 * c3 + s1 * c2 * s3,
+      c1 * c2 * s3 - s1 * s2 * c3,
+      c1 * c2 * c3 + s1 * s2 * s3
     ];
   }
 
-  function toEuler(q, order = 'XYZ') {
+  function toEuler(q) {
     const nq = normalize(q);
     const x = nq[0], y = nq[1], z = nq[2], w = nq[3];
 
-    if (order === 'XYZ') {
-      const m11 = 1 - 2 * (y * y + z * z);
-      const m12 = 2 * (x * y - z * w);
-      const m13 = 2 * (x * z + y * w);
-      const m23 = 2 * (y * z - x * w);
-      const m33 = 1 - 2 * (x * x + y * y);
+    // Decompose quaternion into Euler angles matching shader model = rz * ry * rx:
+    // M20 = -sin(ry) = 2*(xz - yw) => sin(ry) = 2*(yw - xz)
+    const sinRy = 2 * (w * y - x * z);
+    const clamped = Math.max(-1, Math.min(1, sinRy));
+    let rx, ry, rz;
 
-      const clampedM13 = Math.max(-1, Math.min(1, m13));
-      let rx, ry, rz;
-
-      if (clampedM13 >= 0.999999) {
-        // Gimbal lock singularity at positive pitch +90°
-        ry = Math.PI * 0.5;
-        rx = Math.atan2(2 * (x * y + z * w), 1 - 2 * (x * x + z * z));
-        rz = 0;
-      } else if (clampedM13 <= -0.999999) {
-        // Gimbal lock singularity at negative pitch -90°
-        ry = -Math.PI * 0.5;
-        rx = Math.atan2(-2 * (x * y + z * w), 1 - 2 * (x * x + z * z));
-        rz = 0;
-      } else {
-        ry = Math.asin(clampedM13);
-        rx = Math.atan2(-m23, m33);
-        rz = Math.atan2(-m12, m11);
-      }
-      return [rx, ry, rz];
+    if (clamped >= 0.999999) {
+      // Gimbal lock singularity at positive pitch ry = +pi/2: rz - rx = delta
+      ry = Math.PI * 0.5;
+      rx = Math.atan2(-2 * (y * z - x * w), 1 - 2 * (x * x + z * z));
+      rz = 0;
+    } else if (clamped <= -0.999999) {
+      // Gimbal lock singularity at negative pitch ry = -pi/2: rz + rx = sigma
+      ry = -Math.PI * 0.5;
+      rx = Math.atan2(2 * (z * w - x * y), 1 - 2 * (x * x + z * z));
+      rz = 0;
+    } else {
+      ry = Math.asin(clamped);
+      rx = Math.atan2(2 * (y * z + x * w), 1 - 2 * (x * x + y * y));
+      rz = Math.atan2(2 * (x * y + z * w), 1 - 2 * (y * y + z * z));
     }
-
-    return [0, 0, 0];
+    return [rx, ry, rz];
   }
 
   // --- Shortest-Path SLERP and NLERP ---
