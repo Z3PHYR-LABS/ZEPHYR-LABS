@@ -306,6 +306,56 @@ test('CadQuery: Port cutter dimensions correctly mapped to XZ workplane (rim pre
   assert.equal(h - cutTop, 10, 'Top rim above port cutout must be 10mm intact');
 });
 
+test('CadQuery: Port cutter disabled when mechanical.port is false', () => {
+  const project = FoundryCore.defaults();
+  const pyCodeDisabled = FoundryFabrication.exportCadQuery({
+    ...project,
+    mechanical: { ...project.mechanical, port: false }
+  });
+
+  assert(pyCodeDisabled.includes('PORT_ENABLED = False'), 'CadQuery script must define PORT_ENABLED = False when port is disabled');
+  assert(pyCodeDisabled.includes('if PORT_ENABLED:'), 'Port cutout operation must be guarded by if PORT_ENABLED:');
+
+  const { execFileSync } = require('node:child_process');
+  const output = execFileSync('python3', ['-c', 'import sys; exec(sys.stdin.read())'], {
+    input: pyCodeDisabled,
+    encoding: 'utf8'
+  });
+  assert(output.includes('Port Cutout: Disabled'), 'Script output must indicate Port Cutout: Disabled');
+
+  // Verify enabled case has PORT_ENABLED = True
+  const pyCodeEnabled = FoundryFabrication.exportCadQuery(project);
+  assert(pyCodeEnabled.includes('PORT_ENABLED = True'), 'CadQuery script must define PORT_ENABLED = True when port is enabled');
+  const outputEnabled = execFileSync('python3', ['-c', 'import sys; exec(sys.stdin.read())'], {
+    input: pyCodeEnabled,
+    encoding: 'utf8'
+  });
+  assert(outputEnabled.includes('Port Cutout: 12x8 mm'), 'Script output must indicate active Port Cutout dimensions');
+});
+
+test('CadQuery: Caliper scaling applies 3D transformation matrix to base and lid solids', () => {
+  const project = FoundryCore.defaults();
+  const pyCode = FoundryFabrication.exportCadQuery(project, {
+    caliperScale: { x: 1.2, y: 1.1, z: 1.05 }
+  });
+
+  assert(pyCode.includes('CALIPER_SCALE = (1.2, 1.1, 1.05)'));
+  assert(pyCode.includes('def apply_caliper_scale(solid):'));
+  assert(pyCode.includes('scale_matrix = cq.Matrix('));
+  assert(pyCode.includes('base_obj = apply_caliper_scale(build_base())'));
+  assert(pyCode.includes('lid_obj = apply_caliper_scale(build_lid())'));
+
+  const { execFileSync } = require('node:child_process');
+  const output = execFileSync('python3', ['-c', 'import sys; exec(sys.stdin.read())'], {
+    input: pyCode,
+    encoding: 'utf8'
+  });
+  assert(output.includes('Outer Dimensions (Nominal): 44 x 68 x 22 mm'));
+  assert(output.includes('Outer Dimensions (Caliper Compensated): 52.80 x 74.80 x 23.10 mm'),
+    'Caliper compensation must report 52.80 x 74.80 x 23.10 mm for (1.2, 1.1, 1.05) scale');
+});
+
+
 test('KiCad PCB: 30-pin MCU footprint maps every GPIO to peripheral pad', () => {
   const project = FoundryCore.defaults();
   const kicad = FoundryFabrication.exportKiCad(project);

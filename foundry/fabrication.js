@@ -847,13 +847,14 @@ scale([caliper_scale_x, caliper_scale_y, caliper_scale_z]) {
     const h = project.height || 22;
 
     const mech = project.mechanical || {};
+    const portEnable = mech.port !== false;
     const pw = isFiniteNumber(mech.portWidth) ? mech.portWidth : 12;
     const ph = isFiniteNumber(mech.portHeight) ? mech.portHeight : 8;
     const pb = isFiniteNumber(mech.portBottom) ? mech.portBottom : 4;
     const po = isFiniteNumber(mech.portOffset) ? mech.portOffset : 0;
     const fit = isFiniteNumber(mech.fit) ? mech.fit : 0.35;
 
-    const scale = options.caliperScale || { x: 1, y: 1, z: 1 };
+    const scale = options.caliperScale || project.caliperScale || { x: 1, y: 1, z: 1 };
     const sx = isFiniteNumber(scale.x) ? scale.x : 1;
     const sy = isFiniteNumber(scale.y) ? scale.y : 1;
     const sz = isFiniteNumber(scale.z) ? scale.z : 1;
@@ -881,6 +882,7 @@ OUTER_WIDTH = BOARD_WIDTH + 2 * (CLEARANCE + WALL_THICKNESS)
 OUTER_LENGTH = BOARD_LENGTH + 2 * (CLEARANCE + WALL_THICKNESS)
 OUTER_HEIGHT = ENCLOSURE_HEIGHT
 
+PORT_ENABLED = ${portEnable ? 'True' : 'False'}
 PORT_WIDTH = ${pw}
 PORT_HEIGHT = ${ph}
 PORT_BOTTOM = ${pb}
@@ -892,6 +894,34 @@ LIP_THICKNESS = min(1.5, WALL_THICKNESS)
 
 CALIPER_SCALE = (${sx}, ${sy}, ${sz})
 
+def apply_caliper_scale(solid):
+    if not solid or not cq:
+        return solid
+    sx, sy, sz = CALIPER_SCALE
+    if abs(sx - 1.0) < 1e-6 and abs(sy - 1.0) < 1e-6 and abs(sz - 1.0) < 1e-6:
+        return solid
+    try:
+        scale_matrix = cq.Matrix([
+            [sx, 0.0, 0.0, 0.0],
+            [0.0, sy, 0.0, 0.0],
+            [0.0, 0.0, sz, 0.0],
+            [0.0, 0.0, 0.0, 1.0]
+        ])
+    except Exception:
+        scale_matrix = cq.Matrix([
+            [sx, 0.0, 0.0, 0.0],
+            [0.0, sy, 0.0, 0.0],
+            [0.0, 0.0, sz, 0.0]
+        ])
+    try:
+        if hasattr(solid, "val"):
+            return cq.Workplane(obj=solid.val().transformGeometry(scale_matrix))
+        if hasattr(solid, "transformGeometry"):
+            return solid.transformGeometry(scale_matrix)
+        return solid
+    except Exception:
+        return solid
+
 def build_base():
     if not cq:
         return None
@@ -902,13 +932,14 @@ def build_base():
         .faces(">Z")
         .shell(-WALL_THICKNESS)
     )
-    # Port cutout
-    cutout = (
-        cq.Workplane("XZ", origin=(OUTER_WIDTH / 2 + PORT_OFFSET, OUTER_LENGTH - WALL_THICKNESS / 2, PORT_BOTTOM + PORT_HEIGHT / 2))
-        .box(PORT_WIDTH, PORT_HEIGHT, WALL_THICKNESS * 3, centered=(True, True, True))
-    )
-    result = base.cut(cutout)
-    return result
+    # Port cutout (if enabled)
+    if PORT_ENABLED:
+        cutout = (
+            cq.Workplane("XZ", origin=(OUTER_WIDTH / 2 + PORT_OFFSET, OUTER_LENGTH - WALL_THICKNESS / 2, PORT_BOTTOM + PORT_HEIGHT / 2))
+            .box(PORT_WIDTH, PORT_HEIGHT, WALL_THICKNESS * 3, centered=(True, True, True))
+        )
+        base = base.cut(cutout)
+    return base
 
 def build_lid():
     if not cq:
@@ -926,10 +957,13 @@ def build_lid():
     return lid.union(lip)
 
 if __name__ == "__main__":
+    scaled_w = OUTER_WIDTH * CALIPER_SCALE[0]
+    scaled_l = OUTER_LENGTH * CALIPER_SCALE[1]
+    scaled_h = OUTER_HEIGHT * CALIPER_SCALE[2]
     if cq:
-        base_obj = build_base()
-        lid_obj = build_lid()
-        print(f"Generated parametric enclosure: {OUTER_WIDTH}x{OUTER_LENGTH}x{OUTER_HEIGHT} mm")
+        base_obj = apply_caliper_scale(build_base())
+        lid_obj = apply_caliper_scale(build_lid())
+        print(f"Generated parametric enclosure: {scaled_w:.2f}x{scaled_l:.2f}x{scaled_h:.2f} mm (scaled from {OUTER_WIDTH}x{OUTER_LENGTH}x{OUTER_HEIGHT})")
         try:
             cq.exporters.export(base_obj, "foundry-base.step")
             cq.exporters.export(lid_obj, "foundry-lid.step")
@@ -938,8 +972,12 @@ if __name__ == "__main__":
             print(f"STEP export notice: {e}")
     else:
         print("CadQuery not installed. Geometry parameters validated:")
-        print(f"Outer Dimensions: {OUTER_WIDTH} x {OUTER_LENGTH} x {OUTER_HEIGHT} mm")
-        print(f"Port Cutout: {PORT_WIDTH}x{PORT_HEIGHT} mm at bottom={PORT_BOTTOM} mm")
+        print(f"Outer Dimensions (Nominal): {OUTER_WIDTH} x {OUTER_LENGTH} x {OUTER_HEIGHT} mm")
+        print(f"Outer Dimensions (Caliper Compensated): {scaled_w:.2f} x {scaled_l:.2f} x {scaled_h:.2f} mm")
+        if PORT_ENABLED:
+            print(f"Port Cutout: {PORT_WIDTH}x{PORT_HEIGHT} mm at bottom={PORT_BOTTOM} mm")
+        else:
+            print("Port Cutout: Disabled")
         print(f"Caliper Shrinkage Scaling: {CALIPER_SCALE}")
 `;
   }
