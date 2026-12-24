@@ -375,9 +375,11 @@
    * Human Fit Evidence: validates tactile accessibility, port shroud clearance,
    * friction-fit retention, and internal wiring channels.
    */
-  function auditHumanFit(project, layoutReport) {
+  function auditHumanFit(project, layoutReport, options = {}) {
     const findings = [];
     const checks = {};
+    const assemblyState = options.assemblyState || 'closed';
+    const allowLidOffService = options.allowLidOffService === true;
 
     // 1. USB Connector Shroud Clearance
     const mech = project?.mechanical || {};
@@ -407,9 +409,10 @@
       findings.push(`Connector shroud clearance failed: port size ${portWidth}×${portHeight} mm.`);
     }
 
-    // 2. Tactile Button Finger Access Reach
+    // 2. Tactile Button Finger Access Reach & External Actuation Path
     const buttons = (project?.parts || []).filter(p => p.type === 'button');
     let buttonPass = true;
+    let buttonStatus = 'verified';
     for (const btn of buttons) {
       const pl = btn.placement || {};
       if (pl.inside) {
@@ -417,16 +420,49 @@
         const freeHeadroom = (project.height - project.wall - 2) - (pl.y + (pl.h || 6));
         if (freeHeadroom < 0) {
           buttonPass = false;
-          findings.push(`Button ${btn.id} penetrates upper ceiling / lid.`);
+          buttonStatus = 'ceiling_collision';
+          findings.push(`Button ${btn.id} penetrates upper ceiling / lid (headroom ${freeHeadroom.toFixed(1)} mm < 0 mm).`);
+          continue;
+        }
+
+        // External actuation path verification (HD-2026-12-24-03 / AGENTS.md):
+        // EnclosureMesh generates an unperforated solid lid. In the closed assembly,
+        // enclosed buttons cannot be actuated externally unless a modeled access aperture/plunger path exists.
+        const hasAperture = Boolean(pl.actuatorPath || pl.aperture || mech.buttonAperture || (mech.buttonApertures && mech.buttonApertures.some(a => a.id === btn.id)));
+        if (!hasAperture) {
+          if (assemblyState === 'closed' && !allowLidOffService) {
+            buttonPass = false;
+            buttonStatus = 'unverified_lid_off_only';
+            findings.push(`Tactile button '${btn.id}' lacks modeled external access or actuator aperture through lid (enclosed under unperforated lid; external actuation in closed assembly is unverified; lid-off service access only per AGENTS.md).`);
+          } else {
+            buttonStatus = 'lid_off_service_only';
+          }
+        } else {
+          const dia = typeof (pl.actuatorPath?.diameter || mech.buttonAperture?.diameter) === 'number'
+            ? (pl.actuatorPath?.diameter || mech.buttonAperture?.diameter)
+            : 6.0;
+          if (dia < 4.0) {
+            buttonPass = false;
+            buttonStatus = 'aperture_too_small';
+            findings.push(`Button '${btn.id}' actuator aperture diameter (${dia} mm) is below 4.0 mm finger access minimum.`);
+          }
         }
       }
     }
     checks.fingerReach = {
       pass: buttonPass,
+      status: buttonStatus,
       buttonCount: buttons.length,
+      assemblyState,
       message: buttonPass
-        ? `Tactile buttons verified with positive human actuation clearance.`
-        : `Button clearance violation detected.`
+        ? (buttons.length === 0
+            ? 'No tactile buttons in project.'
+            : buttonStatus === 'lid_off_service_only'
+              ? 'Tactile button accessible for lid-off service/commissioning only (external actuation unverified per AGENTS.md).'
+              : 'Tactile buttons verified with positive human actuation clearance.')
+        : (buttonStatus === 'unverified_lid_off_only'
+            ? 'Tactile button external actuation unverified: enclosed under unperforated lid with no modeled access path (lid-off service access only per AGENTS.md).'
+            : 'Button clearance violation detected.')
     };
 
     // 3. Friction-Fit Lid Assembly Tolerance
@@ -497,7 +533,7 @@
     const lidOverhang = auditOverhangs(meshes.lid.tris);
     const overhangPass = baseOverhang.pass && lidOverhang.pass;
 
-    const humanFit = auditHumanFit(project, layoutReport);
+    const humanFit = auditHumanFit(project, layoutReport, options);
 
     const slicerPass = baseSlice.allContoursClosed &&
                        lidSlice.allContoursClosed &&

@@ -46,6 +46,11 @@ const mutations = [
     name: 'Corrupt material density PLA multiplier in print estimate',
     find: 'DENSITIES[material] || DENSITIES.PLA',
     replace: '0.01'
+  },
+  {
+    name: 'Bypass closed assembly unperforated lid external actuation check',
+    find: "if (assemblyState === 'closed' && !allowLidOffService) {",
+    replace: "if (false) {"
   }
 ];
 

@@ -58,14 +58,19 @@ Because outer contours are counter-clockwise ($A > 0$) and inner cavity hole con
 - **USB Cable Shroud Clearance**:
   $$\text{Margin}_w = \frac{W_{\text{aperture}} - W_{\text{shroud}}}{2} = \frac{14 - 10.5}{2} = 1.75\text{ mm} \ge 1.0\text{ mm}$$
   $$\text{Margin}_h = \frac{H_{\text{aperture}} - H_{\text{shroud}}}{2} = \frac{10 - 6.5}{2} = 1.75\text{ mm} \ge 1.0\text{ mm}$$
+- **Tactile Button External Actuation vs Lid-Off Service Access (AGENTS.md compliance)**:
+  EnclosureMesh generates an unperforated solid lid. For internal buttons (`inside: true`), ceiling clearance alone ($\text{freeHeadroom} \ge 0$) only guarantees that the button does not collide with the lid. It does not certify external finger actuation in the closed state.
+  * *Closed assembly*: Without a modeled through-lid aperture or actuator plunger path (`actuatorPath` or `buttonAperture`), external actuation is strictly reported as `unverified_lid_off_only`, failing the closed-assembly human fit certification per `AGENTS.md` ("no physical certification claims").
+  * *Modeled actuator path*: When an access path is modeled (`actuatorPath` or `buttonAperture`), aperture diameter is verified ($\ge 4.0$ mm) to certify external finger/tool access.
+  * *Lid-off service mode*: In open/service mode (`allowLidOffService: true`), internal headroom is verified for bench commissioning and calibration.
 - **Friction-Fit Lid Snap Tolerance**:
   $$\delta_{\text{snap}} = \frac{W_{\text{lid\_inner}} - W_{\text{cavity}}}{2} = 0.35\text{ mm}$$
   Ensures smooth manual closure without cracking layer lines ($0.20 \le \delta \le 0.50$ mm).
 - **Internal Wire Routing Corridor**:
-  Minimum clearance between peripheral breakout components and internal enclosure walls is $6.0$ mm, providing ample volume for 28 AWG hookup wire runs without pinch points.
+  Minimum clearance between peripheral breakout components and internal enclosure walls is $6.0$ mm, providing ample volume for 28 AWG hookup wire runs without pinch points ($\ge 4.0$ mm threshold).
 
 ## Verification & Epistemic Status
-- **Deterministic Falsification Tests**: `foundry/sensor-node.test.cjs` (19 comprehensive tests):
+- **Deterministic Falsification Tests**: `foundry/sensor-node.test.cjs` (20 comprehensive tests):
   * Schema & ERC electrical validation.
   * SAT OBB 3D collision & keepout clearance.
   * Slicer layer generation (140 layers, 100% closed contours).
@@ -73,7 +78,7 @@ Because outer contours are counter-clockwise ($A > 0$) and inner cavity hole con
   * Minimum wall thickness ($\ge 1.2$ mm) and overhang angle verification ($< 45^\circ$).
   * Native `g++ -std=c++17` C++ firmware compilation.
   * Python 3 CadQuery script AST parsing.
-  * Human fit shroud, reach, friction, and wire routing checks.
-  * 5 targeted falsification tests rejecting out-of-spec tolerances.
-- **Mutation Testing**: `scripts/mutate-foundry-sensor-node.cjs` kills 8/8 mutants ($100\%$ kill rate).
+  * Human fit shroud, friction, wire routing, and external actuation path checks.
+  * 6 targeted falsification tests rejecting out-of-spec tolerances, including unperforated lid closed actuation rejection.
+- **Mutation Testing**: `scripts/mutate-foundry-sensor-node.cjs` kills 9/9 mutants ($100\%$ kill rate).
 - **Automated Browser UI & Screenshot Evidence**: `desktop/browser-check.cjs` validates reactive button loading, status messaging, report JSON download, and captures $1440 \times 900$ and $1280 \times 720$ UI evidence.

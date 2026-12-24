@@ -60,12 +60,12 @@ DAG milestone `foundry-7` ("challenge") requires demonstrating comprehensive man
     - Generated Python CadQuery script parses into an AST via Python 3 `ast.parse`.
   * **Human Fit & Mechanical Clearances**:
     - USB cable shroud aperture clearance: $14 \times 10$ mm vs $10.5 \times 6.5$ mm ($+1.75$ mm margin per side).
-    - Tactile button accessibility: unobstructed top clearance for finger depression.
+    - Tactile button accessibility: validates ceiling headroom, but strictly rejects claiming closed-assembly external finger actuation when enclosed under an unperforated solid lid without a modeled access path (`actuatorPath` or `buttonAperture`). Reports lid-off-only service access as unverified for closed assembly per `AGENTS.md` ("no physical certification claims").
     - Friction-fit snap tolerance: $0.35$ mm clearance within optimal $0.20 - 0.50$ mm FDM range.
     - Wire routing corridor: $\ge 6.0$ mm perimeter corridor exceeding $4.0$ mm minimum threshold.
 
 ## Consequences & Verification
-- `foundry/sensor-node.test.cjs`: 19/19 tests passing across schema, ERC, OBB collisions, slicer, compile, and human fit.
-- `scripts/mutate-foundry-sensor-node.cjs`: 8/8 mutants killed (100% kill score).
-- `desktop/browser-check.cjs`: UI loads `#sensor-node`, displays `#slicer-check` passed status, downloads `#slicer-report` JSON, and captures screenshots.
+- `foundry/sensor-node.test.cjs`: 20/20 tests passing across schema, ERC, OBB collisions, slicer, compile, and human fit (including unperforated lid closed actuation rejection falsification test).
+- `scripts/mutate-foundry-sensor-node.cjs`: 9/9 mutants killed (100% kill score).
+- `desktop/browser-check.cjs`: UI loads `#sensor-node`, displays accurate status, downloads `#slicer-report` JSON, and captures screenshots.
 - Offline-ready, zero-install, zero-cost, MIT-compliant.

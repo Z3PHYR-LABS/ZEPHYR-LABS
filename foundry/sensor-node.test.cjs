@@ -212,30 +212,48 @@ test('Sensor Node: Compiler evidence — Python CAD script syntax parsing', () =
   }
 });
 
-test('Sensor Node: Human fit evidence — port clearance, finger reach, friction fit, wire routing', () => {
+test('Sensor Node: Human fit evidence — port clearance, friction fit, wire routing, and external actuation path', () => {
   const project = JSON.parse(fs.readFileSync(SENSOR_NODE_PATH, 'utf8'));
   const layoutReport = Layout.inspect(project);
-  const humanFit = Slicer.auditHumanFit(project, layoutReport);
 
-  assert.equal(humanFit.pass, true);
-  assert.equal(humanFit.findings.length, 0);
+  // In closed assembly with unperforated lid, external button actuation is unverified per AGENTS.md
+  const closedFit = Slicer.auditHumanFit(project, layoutReport);
+  assert.equal(closedFit.pass, false, 'Closed assembly without modeled button aperture must not certify external actuation');
+  assert.equal(closedFit.checks.fingerReach.pass, false);
+  assert.equal(closedFit.checks.fingerReach.status, 'unverified_lid_off_only');
+  assert.ok(closedFit.findings.some(f => f.includes('unperforated lid')));
+
+  // Modeled external actuator aperture path verifies human actuation
+  const projectWithAperture = JSON.parse(JSON.stringify(project));
+  projectWithAperture.parts.find(p => p.type === 'button').placement.actuatorPath = { diameter: 6.0 };
+  const humanFitWithAperture = Slicer.auditHumanFit(projectWithAperture, layoutReport);
+
+  assert.equal(humanFitWithAperture.pass, true);
+  assert.equal(humanFitWithAperture.findings.length, 0);
 
   // 1. Shroud clearance
-  assert.equal(humanFit.checks.connectorShroud.pass, true);
-  assert.ok(humanFit.checks.connectorShroud.portWidthMargin >= 3.0);
-  assert.ok(humanFit.checks.connectorShroud.portHeightMargin >= 3.0);
+  assert.equal(humanFitWithAperture.checks.connectorShroud.pass, true);
+  assert.ok(humanFitWithAperture.checks.connectorShroud.portWidthMargin >= 3.0);
+  assert.ok(humanFitWithAperture.checks.connectorShroud.portHeightMargin >= 3.0);
 
-  // 2. Button reach
-  assert.equal(humanFit.checks.fingerReach.pass, true);
-  assert.equal(humanFit.checks.fingerReach.buttonCount, 1);
+  // 2. Button reach with modeled actuator aperture
+  assert.equal(humanFitWithAperture.checks.fingerReach.pass, true);
+  assert.equal(humanFitWithAperture.checks.fingerReach.status, 'verified');
+  assert.equal(humanFitWithAperture.checks.fingerReach.buttonCount, 1);
 
   // 3. Friction fit
-  assert.equal(humanFit.checks.frictionFit.pass, true);
-  assert.equal(humanFit.checks.frictionFit.fitToleranceMm, 0.35);
+  assert.equal(humanFitWithAperture.checks.frictionFit.pass, true);
+  assert.equal(humanFitWithAperture.checks.frictionFit.fitToleranceMm, 0.35);
 
   // 4. Wire routing
-  assert.equal(humanFit.checks.wireRouting.pass, true);
-  assert.equal(humanFit.checks.wireRouting.clearanceMm, 6.0);
+  assert.equal(humanFitWithAperture.checks.wireRouting.pass, true);
+  assert.equal(humanFitWithAperture.checks.wireRouting.clearanceMm, 6.0);
+
+  // 5. Lid-off service mode verification
+  const lidOffFit = Slicer.auditHumanFit(project, layoutReport, { allowLidOffService: true });
+  assert.equal(lidOffFit.pass, true);
+  assert.equal(lidOffFit.checks.fingerReach.pass, true);
+  assert.equal(lidOffFit.checks.fingerReach.status, 'lid_off_service_only');
 });
 
 test('Sensor Node: Multi-format fabrication exports round-trip', () => {
@@ -375,9 +393,30 @@ test('Falsification: narrow perimeter clearance fails wire routing check', () =>
   const project = JSON.parse(fs.readFileSync(SENSOR_NODE_PATH, 'utf8'));
   project.clearance = 3.0; // Below 4.0 mm wire routing corridor minimum
 
-  const fit = Slicer.auditHumanFit(project, { pass: true, findings: [] });
+  const fit = Slicer.auditHumanFit(project, { pass: true, findings: [] }, { allowLidOffService: true });
   assert.equal(fit.pass, false, 'Clearance < 4.0 mm must fail wire routing check');
   assert.equal(fit.checks.wireRouting.pass, false);
+});
+
+test('Falsification: closed assembly with unperforated lid rejects external button actuation without modeled aperture', () => {
+  const project = JSON.parse(fs.readFileSync(SENSOR_NODE_PATH, 'utf8'));
+  const fit = Slicer.auditHumanFit(project, { pass: true, findings: [] }, { assemblyState: 'closed' });
+  assert.equal(fit.pass, false, 'Closed assembly without modeled button aperture must fail human fit audit');
+  assert.equal(fit.checks.fingerReach.pass, false);
+  assert.equal(fit.checks.fingerReach.status, 'unverified_lid_off_only');
+  assert.ok(fit.findings.some(f => f.includes('unperforated lid') && f.includes('AGENTS.md')));
+});
+
+test('Falsification: button ceiling penetration fails finger reach with ceiling collision error', () => {
+  const project = JSON.parse(fs.readFileSync(SENSOR_NODE_PATH, 'utf8'));
+  const btn = project.parts.find(p => p.type === 'button');
+  btn.placement.y = 19.0; // Headroom: (24 - 2 - 2) - (19.0 + 5) = -4.0 mm
+
+  const fit = Slicer.auditHumanFit(project, { pass: true, findings: [] }, { allowLidOffService: true });
+  assert.equal(fit.pass, false, 'Button penetrating ceiling must fail finger reach even in lid-off mode');
+  assert.equal(fit.checks.fingerReach.pass, false);
+  assert.equal(fit.checks.fingerReach.status, 'ceiling_collision');
+  assert.ok(fit.findings.some(f => f.includes('penetrates upper ceiling / lid')));
 });
 
 test('Determinism & immutability of sensor node audit', () => {
