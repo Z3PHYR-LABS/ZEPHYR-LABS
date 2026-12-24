@@ -230,7 +230,7 @@
         "Quaternion shortest path and cubic endpoints",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "in_progress"
+      "status": "completed"
     },
     {
       "id": "reality-4",
@@ -247,7 +247,7 @@
         "Compare deterministic Rapier variant and alternative; contact/joint fixtures",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "id": "motionscope-4",
