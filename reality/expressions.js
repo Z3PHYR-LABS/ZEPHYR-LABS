@@ -518,7 +518,7 @@
       // Unary operators: + or -
       if (tok.type === 'OPERATOR' && (tok.value === '+' || tok.value === '-')) {
         consume('OPERATOR');
-        const argument = parsePrefix(depth + 1);
+        const argument = parseSubExpr(BP_UNARY, depth + 1);
         return Object.freeze({
           type: 'UnaryOp',
           op: tok.value,
@@ -675,8 +675,9 @@
         const u = parseCompoundUnit(val);
         res[key] = { dimensions: u.dimensions, scale: u.scale };
       } else if (val && typeof val === 'object') {
-        const d = Array.isArray(val.dimensions) ? val.dimensions : (typeof val.unit === 'string' ? parseCompoundUnit(val.unit).dimensions : DIM_NONE);
-        const s = typeof val.scale === 'number' ? val.scale : 1.0;
+        const parsed = typeof val.unit === 'string' ? parseCompoundUnit(val.unit) : null;
+        const d = Array.isArray(val.dimensions) ? val.dimensions : (parsed ? parsed.dimensions : DIM_NONE);
+        const s = (typeof val.scale === 'number' && Number.isFinite(val.scale)) ? val.scale : (parsed ? parsed.scale : 1.0);
         res[key] = { dimensions: Object.freeze([...d]), scale: s };
       }
     }

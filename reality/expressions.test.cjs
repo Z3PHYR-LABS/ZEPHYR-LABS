@@ -197,6 +197,21 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
   assert.equal(astUnary.left.type, 'UnaryOp');
   assert.equal(astUnary.left.op, '-');
 
+  // Unary minus vs exponentiation (Codex finding 5044269670): -2^2 == -(2^2) == -4
+  const { evaluate, compile } = RealityExpressions;
+  const astUnaryPow = parse('-2^2');
+  assert.equal(astUnaryPow.type, 'UnaryOp');
+  assert.equal(astUnaryPow.argument.type, 'BinaryOp');
+  assert.equal(astUnaryPow.argument.op, '^');
+  assert.equal(evaluate(astUnaryPow), -4);
+  assert.equal(compile(astUnaryPow)(), -4);
+  assert.equal(evaluate(parse('(-2)^2')), 4);
+  assert.equal(compile(parse('(-2)^2'))(), 4);
+  assert.equal(evaluate(parse('2^-2')), 0.25);
+  assert.equal(compile(parse('2^-2'))(), 0.25);
+  assert.equal(evaluate(parse('-x^2'), { x: 3 }), -9);
+  assert.equal(compile(parse('-x^2'), { x: '' })({ x: 3 }), -9);
+
   // Parentheses override precedence
   const astParens = parse('(2 + 3) * 4');
   assert.equal(astParens.op, '*');
@@ -502,6 +517,16 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
   // Compatible unit conversion succeeds
   const compatibleRes = compiledSigUnit({ x: { value: 100, unit: 'cm' } });
   assert.equal(compatibleRes, 2); // 100cm (1m) + 1m = 2m
+
+  // Falsification (Codex finding 5044269684): Signature object unit conversion scale
+  // { x: { unit: 'cm' } } must scale values identically to { x: 'cm' } and evaluate()
+  const objSigAst = parse('x');
+  const compiledObjSig = compile(objSigAst, { x: { unit: 'cm' } });
+  const compiledStrSig = compile(objSigAst, { x: 'cm' });
+  const evalObjSig = evaluate(objSigAst, { x: { value: 100, unit: 'cm' } });
+  assert.equal(compiledObjSig({ x: 100 }), 1); // 100 cm = 1 m
+  assert.equal(compiledStrSig({ x: 100 }), 1);
+  assert.equal(evalObjSig, 1);
 
   console.log(`PASS: Check 10 - Closure compiler throughput (${(50000 / (elapsed / 1000)).toFixed(0)} evals/sec)`);
 }

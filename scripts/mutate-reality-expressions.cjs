@@ -81,6 +81,16 @@ const mutations = [
     name: 'Disable context unit dimension validation in compiled closure',
     find: 'if (!dimsEqual(u.dimensions, sigDims)) {\n                  throw new Error(`Context variable "${name}" supplied unit [${entry.unit}] with dimensions [${formatDimensions(u.dimensions)}], which does not match signature dimensions [${formatDimensions(sigDims)}].`);\n                }',
     replace: 'if (false) {}'
+  },
+  {
+    name: 'Corrupt unary operator binding power in parsePrefix',
+    find: 'const argument = parseSubExpr(BP_UNARY, depth + 1);',
+    replace: 'const argument = parsePrefix(depth + 1);'
+  },
+  {
+    name: 'Discard unit scale in object signature normalization',
+    find: 'const s = (typeof val.scale === \'number\' && Number.isFinite(val.scale)) ? val.scale : (parsed ? parsed.scale : 1.0);',
+    replace: 'const s = typeof val.scale === \'number\' ? val.scale : 1.0;'
   }
 ];
 
