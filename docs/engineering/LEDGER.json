@@ -138,14 +138,31 @@
         "has_unresolved_findings": false
       },
       "completedAt": "2026-12-23T23:53:43Z"
+    },
+    {
+      "round": 11,
+      "taskId": "dimension-3",
+      "prNumber": 11,
+      "headSha": "539ec6d2bc4b8b3c996ce57d9d5e73f0c98a40b7",
+      "mergeCommit": "59ddbf3648802335cb4f6e26f4312c31f82f23da",
+      "product": "dimension",
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "reviewState": {
+        "commit_sha": "539ec6d2bc4b8b3c996ce57d9d5e73f0c98a40b7",
+        "status": "completed",
+        "has_any_findings": false,
+        "has_unresolved_findings": false
+      },
+      "completedAt": "2026-12-24T00:43:40Z"
     }
   ],
   "activePRs": [
     {
-      "round": 10,
-      "taskId": "dimension-3",
-      "product": "dimension",
-      "branch": "zephyr/round-010-dimension-gltf"
+      "round": 12,
+      "taskId": "reality-3",
+      "product": "reality",
+      "branch": "zephyr/round-012-reality-rotation"
     }
   ],
   "pendingExternalAudits": [],
@@ -182,11 +199,29 @@
       "remediationHeadSha": "711d52af8172f46233cd76f209dd11fb7764d40c",
       "remediationMergeCommit": "a71864dd2ce825aa7c2f5ef448d538a91563a93b",
       "remediationBranch": "zephyr/remediation-audit-and-fixes"
+    },
+    {
+      "id": "dimension-gltf-normal-matrix-transpose-and-geometry-limits",
+      "severity": "P1",
+      "round": 11,
+      "prNumber": 11,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "539ec6d2bc4b8b3c996ce57d9d5e73f0c98a40b7",
+      "remediationMergeCommit": "59ddbf3648802335cb4f6e26f4312c31f82f23da",
+      "remediationBranch": "zephyr/round-010-dimension-gltf"
+    },
+    {
+      "id": "reality-rk4-quaternion-order-stage-times-and-damped-resolution",
+      "severity": "P1",
+      "round": 12,
+      "prNumber": 12,
+      "status": "REMEDIATION_COMMITTED",
+      "remediationBranch": "zephyr/round-012-reality-rotation"
     }
   ],
   "rotation": {
     "foundry": 3,
-    "dimension": 2,
+    "dimension": 3,
     "reality": 2,
     "motionscope": 2
   },

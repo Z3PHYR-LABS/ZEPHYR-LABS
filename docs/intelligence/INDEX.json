@@ -133,6 +133,19 @@
         "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
       ],
       "verifiedAt": "2026-12-23"
+    },
+    {
+      "id": "KB-0011",
+      "product": "reality",
+      "taskId": "reality-3",
+      "title": "Reality 3D Rigid-Body Rotational Dynamics, Symplectic Lie-Group Integrators, and Quaternion Invariants",
+      "path": "docs/intelligence/cards/KB-0011-reality-rigid-body-rotation-and-quaternions.md",
+      "sources": [
+        "https://link.springer.com/book/10.1007/3-540-30666-8",
+        "https://doi.org/10.1088/0305-4470/36/17/309",
+        "https://www.cs.cmu.edu/~baraff/sigcourse/notesd1.pdf"
+      ],
+      "verifiedAt": "2026-12-24"
     }
   ],
   "status": "Active compound intelligence index"
