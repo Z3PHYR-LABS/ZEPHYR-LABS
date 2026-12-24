@@ -179,7 +179,7 @@
         "Torque-free angular momentum and quaternion norm",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "id": "motionscope-3",

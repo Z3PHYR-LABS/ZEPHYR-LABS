@@ -157,7 +157,14 @@
       "completedAt": "2026-12-24T00:43:40Z"
     }
   ],
-  "activePRs": [],
+  "activePRs": [
+    {
+      "round": 12,
+      "taskId": "reality-3",
+      "product": "reality",
+      "branch": "zephyr/round-012-reality-rotation"
+    }
+  ],
   "pendingExternalAudits": [],
   "defects": [
     {
