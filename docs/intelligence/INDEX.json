@@ -199,6 +199,20 @@
         "https://rapier.rs"
       ],
       "verifiedAt": "2026-12-24"
+    },
+    {
+      "id": "KB-0016",
+      "product": "motionscope",
+      "taskId": "motionscope-4",
+      "title": "MotionScope Multi-Cadence Display Metrics, Hidden Interval Segregation, LoAF Non-Causal Correlation, and RFC 4180 / Streaming NDJSON Sanitized Export",
+      "path": "docs/intelligence/cards/KB-0016-motionscope-multi-cadence-metrics-and-gap-analysis.md",
+      "sources": [
+        "https://www.w3.org/TR/long-animation-frames/",
+        "https://chromium.googlesource.com/chromium/src/+/main/docs/speed/rendering/",
+        "https://datatracker.ietf.org/doc/html/rfc4180",
+        "https://cheatsheetseries.owasp.org/cheatsheets/CSV_Injection_Cheat_Sheet.html"
+      ],
+      "verifiedAt": "2026-12-24"
     }
   ],
   "status": "Active compound intelligence index"

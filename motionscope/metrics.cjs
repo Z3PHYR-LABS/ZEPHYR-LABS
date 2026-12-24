@@ -1,0 +1,588 @@
+'use strict';
+/* CommonJS wrapper for MotionScope pure metrics and export engine.
+ * Zero external dependencies.
+ */
+
+const { validate, migrate, MotionScopeSchema } = require('./schema.cjs');
+
+const SUPPORTED_CADENCES = [60, 75, 90, 120, 144, 165, 240];
+
+const CADENCE_INTERVALS = {
+  60: 1000 / 60,       // 16.667 ms
+  75: 1000 / 75,       // 13.333 ms
+  90: 1000 / 90,       // 11.111 ms
+  120: 1000 / 120,     // 8.333 ms
+  144: 1000 / 144,     // 6.944 ms
+  165: 1000 / 165,     // 6.061 ms
+  240: 1000 / 240      // 4.167 ms
+};
+
+/**
+ * Standard NIST / R-7 linear interpolation percentile calculation.
+ */
+function percentile(values, p) {
+  if (!Array.isArray(values) || !values.length) return null;
+  if (typeof p !== 'number' || !Number.isFinite(p) || p < 0 || p > 1) return null;
+
+  const valid = [];
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+      valid.push(v);
+    }
+  }
+  if (!valid.length) return null;
+  if (valid.length === 1) return valid[0];
+
+  valid.sort((x, y) => x - y);
+  const index = (valid.length - 1) * p;
+  const lo = Math.floor(index);
+  const hi = Math.ceil(index);
+  const raw = valid[lo] + (valid[hi] - valid[lo]) * (index - lo);
+  return Math.round(raw * 1e6) / 1e6;
+}
+
+/**
+ * Computes multiple percentiles in a single O(N log N) sort pass.
+ */
+function percentiles(values, pList = [0.5, 0.75, 0.9, 0.95, 0.99]) {
+  if (!Array.isArray(values) || !values.length) return {};
+  const valid = [];
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+      valid.push(v);
+    }
+  }
+  if (!valid.length) return {};
+  valid.sort((x, y) => x - y);
+
+  const result = {};
+  for (const p of pList) {
+    if (typeof p !== 'number' || !Number.isFinite(p) || p < 0 || p > 1) continue;
+    const key = `p${Math.round(p * 100)}`;
+    if (valid.length === 1) {
+      result[key] = valid[0];
+      continue;
+    }
+    const index = (valid.length - 1) * p;
+    const lo = Math.floor(index);
+    const hi = Math.ceil(index);
+    const raw = valid[lo] + (valid[hi] - valid[lo]) * (index - lo);
+    result[key] = Math.round(raw * 1e6) / 1e6;
+  }
+  return result;
+}
+
+/**
+ * Detects display refresh rate cadence and evaluates VRR characteristics.
+ */
+function detectCadence(framesOrIntervals, options = {}) {
+  const items = Array.isArray(framesOrIntervals) ? framesOrIntervals : [];
+  const intervals = [];
+  for (let i = 0; i < items.length; i++) {
+    const val = typeof items[i] === 'number' ? items[i] : items[i]?.dt;
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      intervals.push(val);
+    }
+  }
+
+  if (!intervals.length) {
+    return {
+      cadenceHz: null,
+      nominalIntervalMs: null,
+      confidence: 0,
+      isLikelyVRR: false,
+      vrrCaveat: ''
+    };
+  }
+
+  const med = percentile(intervals, 0.5);
+
+  let bestCadence = 60;
+  let minDiff = Infinity;
+
+  for (const cad of SUPPORTED_CADENCES) {
+    const nominal = CADENCE_INTERVALS[cad];
+    const diff = Math.abs(med - nominal);
+    if (diff < minDiff) {
+      minDiff = diff;
+      bestCadence = cad;
+    }
+  }
+
+  const nominalIntervalMs = CADENCE_INTERVALS[bestCadence];
+
+  let harmonicDevSum = 0;
+  let count = 0;
+  let varianceSum = 0;
+  for (let i = 0; i < intervals.length; i++) {
+    const dt = intervals[i];
+    const k = dt / nominalIntervalMs;
+    const dev = Math.abs(k - Math.round(k));
+    harmonicDevSum += dev;
+    varianceSum += Math.abs(dt - med);
+    count++;
+  }
+
+  const avgDev = count > 0 ? harmonicDevSum / count : 0;
+  const avgVariance = count > 0 ? varianceSum / count : 0;
+  const isLikelyVRR = count >= 30 && avgDev > 0.16 && avgVariance > 1.0;
+
+  const vrrCaveat = isLikelyVRR
+    ? 'Variable Refresh Rate (VRR) / ProMotion display detected: frame intervals vary dynamically without fixed vsync locking. Frame intervals between 8.3ms and 16.7ms reflect adaptive display timing rather than dropped compositor frames.'
+    : '';
+
+  return {
+    cadenceHz: bestCadence,
+    nominalIntervalMs: Math.round(nominalIntervalMs * 1000) / 1000,
+    confidence: Math.max(0, 1 - minDiff / nominalIntervalMs),
+    isLikelyVRR,
+    vrrCaveat
+  };
+}
+
+/**
+ * Segregates visible intervals and isolates paused hidden spans.
+ */
+function segmentVisibleIntervals(report, options = {}) {
+  const gapThresholdMs = options.gapThresholdMs || 500;
+  const frames = Array.isArray(report?.frames) ? report.frames : [];
+  const events = Array.isArray(report?.events) ? report.events : [];
+
+  const hiddenGaps = [];
+  const visibleSegments = [];
+
+  const visEvents = events
+    .filter(e => e.kind === 'visibility')
+    .sort((a, b) => a.time - b.time);
+
+  let currentlyHidden = false;
+  let hideStart = null;
+
+  for (const v of visEvents) {
+    if (v.state === 'hidden' && !currentlyHidden) {
+      currentlyHidden = true;
+      hideStart = v.time;
+    } else if (v.state === 'visible' && currentlyHidden) {
+      currentlyHidden = false;
+      hiddenGaps.push({
+        start: hideStart,
+        end: v.time,
+        durationMs: Math.max(0, v.time - hideStart),
+        reason: 'visibility-event'
+      });
+      hideStart = null;
+    }
+  }
+  if (currentlyHidden && hideStart !== null) {
+    const end = report?.durationMs || hideStart;
+    hiddenGaps.push({
+      start: hideStart,
+      end,
+      durationMs: Math.max(0, end - hideStart),
+      reason: 'visibility-event'
+    });
+  }
+
+  let currentSegment = null;
+
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    if (i === 0) {
+      currentSegment = {
+        startIndex: 0,
+        endIndex: 0,
+        start: f.time,
+        end: f.time,
+        frameCount: 1,
+        sumDt: f.dt
+      };
+      continue;
+    }
+
+    const prev = frames[i - 1];
+    const interFrameGap = f.time - (prev.time + f.dt);
+    const insideKnownGap = hiddenGaps.some(g => prev.time <= g.start + 2 && f.time >= g.end - 2);
+
+    if (interFrameGap > gapThresholdMs || insideKnownGap) {
+      if (!insideKnownGap && interFrameGap > gapThresholdMs) {
+        hiddenGaps.push({
+          start: prev.time,
+          end: f.time,
+          durationMs: interFrameGap,
+          reason: 'inactivity-gap'
+        });
+      }
+
+      if (currentSegment) {
+        currentSegment.durationMs = currentSegment.sumDt;
+        currentSegment.fps = currentSegment.durationMs > 0 ? (1000 * currentSegment.frameCount) / currentSegment.durationMs : null;
+        visibleSegments.push(currentSegment);
+      }
+
+      currentSegment = {
+        startIndex: i,
+        endIndex: i,
+        start: f.time,
+        end: f.time,
+        frameCount: 1,
+        sumDt: f.dt
+      };
+    } else {
+      currentSegment.endIndex = i;
+      currentSegment.end = f.time;
+      currentSegment.frameCount++;
+      currentSegment.sumDt += f.dt;
+    }
+  }
+
+  if (currentSegment) {
+    currentSegment.durationMs = currentSegment.sumDt;
+    currentSegment.fps = currentSegment.durationMs > 0 ? (1000 * currentSegment.frameCount) / currentSegment.durationMs : null;
+    visibleSegments.push(currentSegment);
+  }
+
+  const totalHiddenDuration = hiddenGaps.reduce((sum, g) => sum + g.durationMs, 0);
+  const totalVisibleDuration = frames.reduce((sum, f) => sum + f.dt, 0);
+
+  return {
+    visibleDurationMs: totalVisibleDuration,
+    hiddenDurationMs: totalHiddenDuration,
+    hiddenGaps,
+    visibleSegments
+  };
+}
+
+/**
+ * Correlates slow rAF frames with overlapping Long Tasks and LoAF entries.
+ */
+function correlateLongTasks(frames, events, options = {}) {
+  const threshold = options.threshold || 25;
+  const list = [];
+  if (!Array.isArray(frames) || !Array.isArray(events)) return list;
+
+  const candidateTasks = events.filter(e => e.kind === 'longtask' || e.kind === 'loaf');
+
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    if (f.dt <= threshold) continue;
+
+    const frameStart = Math.max(0, f.time - f.dt);
+    const frameEnd = f.time;
+
+    const correlated = [];
+    let maxOverlap = 0;
+
+    for (let j = 0; j < candidateTasks.length; j++) {
+      const task = candidateTasks[j];
+      const taskStart = task.time;
+      const taskEnd = task.time + (task.duration || 50);
+
+      const overlapStart = Math.max(frameStart, taskStart);
+      const overlapEnd = Math.min(frameEnd, taskEnd);
+      if (overlapStart < overlapEnd) {
+        const overlap = overlapEnd - overlapStart;
+        maxOverlap = Math.max(maxOverlap, overlap);
+        correlated.push({
+          kind: task.kind,
+          time: task.time,
+          duration: task.duration,
+          scripts: task.scripts || [],
+          overlapMs: Math.round(overlap * 100) / 100
+        });
+      }
+    }
+
+    if (correlated.length > 0) {
+      list.push({
+        frameIndex: i,
+        time: f.time,
+        dt: f.dt,
+        correlatedEvents: correlated,
+        overlapDurationMs: Math.round(maxOverlap * 100) / 100,
+        disclaimer: 'Correlated main-thread task: long task / LoAF overlaps the frame interval. Main-thread execution correlates with the observed interval, but this indicates correlation not causality (GPU contention, style/layout, and compositor scheduling may contribute).'
+      });
+    }
+  }
+
+  return list;
+}
+
+function sanitizeCSVCell(val) {
+  if (val == null) return '';
+  let str = String(val);
+
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = "'" + str;
+  }
+
+  if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
+    return '"' + str.replace(/"/g, '""') + '"';
+  }
+  return str;
+}
+
+function exportFramesCSV(report, options = {}) {
+  const frames = Array.isArray(report?.frames) ? report.frames : [];
+  const cad = detectCadence(frames);
+  const threshold = options.threshold || 25;
+  const correlations = correlateLongTasks(frames, report?.events || [], { threshold });
+  const correlatedIndices = new Set(correlations.map(c => c.frameIndex));
+
+  const rows = [
+    ['frame_index', 'timestamp_ms', 'interval_dt_ms', 'target_cadence_hz', 'is_slow', 'is_dropped', 'correlated_longtask']
+  ];
+
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    const isSlow = f.dt > threshold;
+    const isDropped = cad.nominalIntervalMs ? f.dt > cad.nominalIntervalMs * 1.5 : false;
+    const hasCorrelated = correlatedIndices.has(i);
+
+    rows.push([
+      i,
+      f.time,
+      f.dt,
+      cad.cadenceHz || '—',
+      isSlow ? 'true' : 'false',
+      isDropped ? 'true' : 'false',
+      hasCorrelated ? 'true' : 'false'
+    ]);
+  }
+
+  return rows.map(r => r.map(sanitizeCSVCell).join(',')).join('\r\n') + '\r\n';
+}
+
+function exportSummaryCSV(summary, options = {}) {
+  const page = options.page || 'MotionScope Recording';
+  const rows = [
+    ['Metric', 'Value', 'Unit', 'Notes'],
+    ['Page', page, '', ''],
+    ['Total Frames', summary.frames ?? '—', 'frames', 'Visible main-thread rAF frames'],
+    ['Average rAF Rate', format(summary.fps), 'Hz', 'Visible intervals only; not compositor FPS'],
+    ['Detected Cadence', summary.detectedCadenceHz ?? '—', 'Hz', 'Nominal display refresh rate'],
+    ['Estimated Dropped Frames', summary.droppedFrames ?? 0, 'frames', 'Missed vsync intervals'],
+    ['Median (P50)', format(summary.median), 'ms', 'Frame interval'],
+    ['90th Percentile (P90)', format(summary.p90), 'ms', 'Frame interval'],
+    ['95th Percentile (P95)', format(summary.p95), 'ms', 'Frame interval'],
+    ['99th Percentile (P99)', format(summary.p99), 'ms', 'Frame interval'],
+    ['Maximum Interval', format(summary.max), 'ms', 'Worst observed frame interval'],
+    ['Slow Intervals', summary.slow ?? 0, 'intervals', `Intervals > threshold ms`],
+    ['Slow Percent', format(summary.slowPercent), '%', 'Slow frame percentage'],
+    ['Hidden Gaps', summary.hiddenGapsCount ?? 0, 'gaps', 'Paused background/hidden spans'],
+    ['Hidden Duration', format(summary.hiddenDurationMs), 'ms', 'Excluded from rAF rate calculation'],
+    ['Visible Duration', format(summary.visibleDurationMs), 'ms', 'Active recording span'],
+    ['Long Tasks / LoAF', summary.longTasks ?? 0, 'entries', 'Main-thread tasks >= 50ms'],
+    ['Correlated Slow Frames', summary.correlatedSlowFramesCount ?? 0, 'frames', 'Slow frames overlapping long tasks'],
+    ['Recorded CLS', format(summary.cls, 4), '', 'Layout shift in capture window'],
+    ['VRR Active', summary.isLikelyVRR ? 'true' : 'false', '', summary.vrrCaveat || 'Fixed display cadence']
+  ];
+
+  return rows.map(r => r.map(sanitizeCSVCell).join(',')).join('\r\n') + '\r\n';
+}
+
+function exportNDJSON(report) {
+  validateReport(report);
+  const lines = [];
+
+  lines.push(JSON.stringify({
+    type: 'metadata',
+    schemaVersion: report.schemaVersion,
+    page: report.page,
+    recordedAt: report.recordedAt,
+    durationMs: report.durationMs,
+    viewport: report.viewport,
+    support: report.support,
+    truncated: !!report.truncated,
+    endReason: report.endReason || null
+  }));
+
+  for (let i = 0; i < report.frames.length; i++) {
+    const f = report.frames[i];
+    lines.push(JSON.stringify({
+      type: 'frame',
+      index: i,
+      time: f.time,
+      dt: f.dt
+    }));
+  }
+
+  for (let i = 0; i < report.events.length; i++) {
+    const e = report.events[i];
+    lines.push(JSON.stringify({
+      type: 'event',
+      index: i,
+      ...e
+    }));
+  }
+
+  for (let i = 0; i < report.animations.length; i++) {
+    const a = report.animations[i];
+    lines.push(JSON.stringify({
+      type: 'animation',
+      index: i,
+      ...a
+    }));
+  }
+
+  return lines.join('\n') + '\n';
+}
+
+function parseNDJSON(ndjson) {
+  if (typeof ndjson !== 'string' || !ndjson.trim()) {
+    throw new Error('Invalid NDJSON payload: string expected');
+  }
+
+  const lines = ndjson.split('\n').map(l => l.trim()).filter(Boolean);
+  if (!lines.length) throw new Error('Empty NDJSON content');
+
+  let metadata = null;
+  const frames = [];
+  const events = [];
+  const animations = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const record = JSON.parse(lines[i]);
+    if (record.type === 'metadata') {
+      metadata = record;
+    } else if (record.type === 'frame') {
+      frames.push({ time: record.time, dt: record.dt });
+    } else if (record.type === 'event') {
+      const { type, index, ...rest } = record;
+      events.push(rest);
+    } else if (record.type === 'animation') {
+      const { type, index, ...rest } = record;
+      animations.push(rest);
+    }
+  }
+
+  if (!metadata) {
+    throw new Error('NDJSON missing metadata header');
+  }
+
+  const assembled = {
+    schemaVersion: metadata.schemaVersion || 1,
+    page: metadata.page,
+    recordedAt: metadata.recordedAt,
+    durationMs: metadata.durationMs,
+    viewport: metadata.viewport,
+    frames,
+    events,
+    animations,
+    support: metadata.support || {},
+    truncated: !!metadata.truncated,
+    endReason: metadata.endReason || null
+  };
+
+  validateReport(assembled);
+  return assembled;
+}
+
+function validateReport(r) {
+  return validate(r);
+}
+
+function summarize(r, threshold = 25, options = {}) {
+  validateReport(r);
+
+  const frames = r.frames || [];
+  const d = new Array(frames.length);
+  let total = 0;
+  let maxInterval = -Infinity;
+
+  for (let i = 0; i < frames.length; i++) {
+    const dt = frames[i].dt;
+    d[i] = dt;
+    total += dt;
+    if (dt > maxInterval) maxInterval = dt;
+  }
+
+  const segments = segmentVisibleIntervals(r, options);
+  const visibleDuration = segments.visibleDurationMs > 0 ? segments.visibleDurationMs : total;
+
+  const cad = detectCadence(frames, options);
+
+  let droppedFrames = 0;
+  if (cad.nominalIntervalMs) {
+    for (let i = 0; i < d.length; i++) {
+      if (d[i] > cad.nominalIntervalMs * 1.5) {
+        droppedFrames += Math.max(0, Math.round(d[i] / cad.nominalIntervalMs) - 1);
+      }
+    }
+  }
+
+  const correlations = correlateLongTasks(frames, r.events || [], { threshold });
+
+  const shifts = (r.events || []).filter(e => e.kind === 'layout-shift' && !e.hadRecentInput && Number.isFinite(e.value));
+  let cls = 0;
+  let windowStart = -Infinity;
+  let last = -Infinity;
+  let sum = 0;
+
+  for (const e of [...shifts].sort((a, b) => a.time - b.time)) {
+    if (e.time - last >= 1000 || e.time - windowStart >= 5000) {
+      sum = 0;
+      windowStart = e.time;
+    }
+    sum += e.value;
+    last = e.time;
+    cls = Math.max(cls, sum);
+  }
+
+  let slow = 0;
+  for (let i = 0; i < d.length; i++) {
+    if (d[i] > threshold) slow++;
+  }
+
+  const ps = percentiles(d, [0.5, 0.9, 0.95, 0.99]);
+
+  return {
+    frames: d.length,
+    fps: visibleDuration > 0 && d.length > 0 ? (1000 * d.length) / visibleDuration : null,
+    median: ps.p50 ?? null,
+    p90: ps.p90 ?? null,
+    p95: ps.p95 ?? null,
+    p99: ps.p99 ?? null,
+    max: d.length ? maxInterval : null,
+    slow,
+    slowPercent: d.length ? (100 * slow) / d.length : null,
+    detectedCadenceHz: cad.cadenceHz,
+    nominalIntervalMs: cad.nominalIntervalMs,
+    droppedFrames,
+    isLikelyVRR: cad.isLikelyVRR,
+    vrrCaveat: cad.vrrCaveat,
+    hiddenGapsCount: segments.hiddenGaps.length,
+    hiddenDurationMs: segments.hiddenDurationMs,
+    visibleDurationMs: visibleDuration,
+    longTasks: (r.events || []).filter(e => e.kind === 'longtask' || e.kind === 'loaf').length,
+    correlatedSlowFramesCount: correlations.length,
+    causalityDisclaimer: 'Correlated main-thread tasks indicate temporal overlap, not compositor causality. Hardware and GPU compositor metrics cannot be directly inferred from main-thread rAF measurements.',
+    cls: r.support?.['layout-shift'] ? cls : null,
+    animations: (r.animations || []).length
+  };
+}
+
+function format(n, d = 1) {
+  return n == null || !Number.isFinite(n) ? '—' : n.toFixed(d);
+}
+
+module.exports = {
+  SUPPORTED_CADENCES,
+  CADENCE_INTERVALS,
+  percentile,
+  percentiles,
+  detectCadence,
+  segmentVisibleIntervals,
+  correlateLongTasks,
+  exportFramesCSV,
+  exportSummaryCSV,
+  exportNDJSON,
+  parseNDJSON,
+  summarize,
+  validateReport,
+  format,
+  validate,
+  migrate,
+  MotionScopeSchema
+};

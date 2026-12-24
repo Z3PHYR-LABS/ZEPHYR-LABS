@@ -242,7 +242,15 @@
       "completedAt": "2026-12-24T05:32:54Z"
     }
   ],
-  "activePRs": [],
+  "activePRs": [
+    {
+      "round": 17,
+      "taskId": "motionscope-4",
+      "product": "motionscope",
+      "branch": "zephyr/round-017-motionscope-metrics",
+      "status": "IN_REVIEW"
+    }
+  ],
   "pendingExternalAudits": [],
   "defects": [
     {
