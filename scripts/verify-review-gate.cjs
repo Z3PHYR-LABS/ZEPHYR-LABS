@@ -231,28 +231,59 @@ function gate(x) {
     if (typeof codexSecurityReviewForHead.has_unresolved_findings !== 'boolean') return false;
   }
 
-  // 4. Independent auditor & Triad Arbiter verdicts (ZEPHYR_AI_VERDICT_V3) & independentAuditFindings
+  // 4. Independent auditor reports (ZEPHYR_AUDIT_REPORT_V1), verdicts (ZEPHYR_AI_VERDICT_V3) & independentAuditFindings
   const exactHeadOwnerVerified = [];
   const exactHeadAnyVerified = [];
+  const exactHeadAuditorClean = [];
   const exactHeadTriadArbiterVerified = [];
   const priorBlockingVerdicts = [];
+  const priorBlockingAuditorReports = [];
+  const seenAuditorReportIds = new Set();
+  const seenArbiterVerdictIds = new Set();
 
-  function isValidTriadArbiterVerdict(v, headSha) {
+  function getCommentKey(c, idx) {
+    if (c && (typeof c.id === 'number' || (typeof c.id === 'string' && c.id.trim()))) {
+      return `id:${String(c.id)}`;
+    }
+    return `idx:${idx}`;
+  }
+
+  function isValidAttestationType(attestationType, comment, x) {
+    if (attestationType !== 'same_account_attestation' && attestationType !== 'authenticated_external') {
+      return false;
+    }
+    // Same-account OWNER comments must honestly declare same_account_attestation (never spoof authenticated_external)
+    if (isTrustedOwner(comment, x.ownerId) && attestationType !== 'same_account_attestation') {
+      return false;
+    }
+    return true;
+  }
+
+  function isValidTriadAuditorReport(r, headSha, comment, x) {
+    if (!r || typeof r !== 'object') return false;
+    if (r.schema !== 'ZEPHYR_AUDIT_REPORT_V1') return false;
+    if (r.auditorIdentity !== 'zephyr-adversarial-auditor') return false;
+    if (r.reviewedHeadSha !== headSha) return false;
+    if (r.status !== 'clean') return false;
+    if (!Array.isArray(r.findings) || r.findings.some(f => f && isBlockingFindingSeverity(f.severity))) return false;
+    if (!isValidAttestationType(r.attestationType, comment, x)) return false;
+    return true;
+  }
+
+  function isValidTriadArbiterVerdict(v, headSha, comment, x) {
     if (!v || typeof v !== 'object') return false;
     if (v.reviewerIdentity !== 'zephyr-final-arbiter') return false;
     if (v.verdict !== 'VERIFIED') return false;
     if (v.reviewedHeadSha !== headSha) return false;
     if (!Array.isArray(v.findings) || v.findings.some(f => f && isBlockingFindingSeverity(f.severity))) return false;
-    // Strict 3-role separation
+    // Strict 3-role separation (no self-approval, no fabricated identities)
     const builder = typeof v.builderIdentity === 'string' ? v.builderIdentity.trim() : '';
     const auditor = typeof v.auditorIdentity === 'string' ? v.auditorIdentity.trim() : '';
     const arbiter = typeof v.reviewerIdentity === 'string' ? v.reviewerIdentity.trim() : '';
-    if (!builder || !auditor || !arbiter) return false;
-    if (builder === auditor || builder === arbiter || auditor === arbiter) return false;
-    // Exact-SHA auditor alignment
-    if (v.auditorReviewedHeadSha !== headSha) return false;
-    if (v.auditorStatus !== 'clean') return false;
-    // Honest model provenance (never allow false cross-provider claims)
+    if (builder !== 'zephyr-principal-builder' || auditor !== 'zephyr-adversarial-auditor' || arbiter !== 'zephyr-final-arbiter') {
+      return false;
+    }
+    // Honest model provenance & attestation distinction (never allow false cross-provider or false external claims)
     const provider = typeof v.modelProvider === 'string' ? v.modelProvider.trim() : '';
     const family = typeof v.modelFamily === 'string' ? v.modelFamily.trim() : '';
     const level = v.independenceLevel;
@@ -262,14 +293,71 @@ function gate(x) {
       const builderProvider = typeof v.builderModelProvider === 'string' ? v.builderModelProvider.trim() : '';
       if (!builderProvider || builderProvider === provider) return false;
     }
+    if (!isValidAttestationType(v.attestationType, comment, x)) return false;
     return true;
   }
 
-  for (const c of allComments) {
+  for (let idx = 0; idx < allComments.length; idx += 1) {
+    const c = allComments[idx];
     if (!isTrustedAuditorComment(c, x)) continue;
     const body = typeof c.body === 'string' ? c.body : '';
-    if (!body.includes('<!-- ZEPHYR_AI_VERDICT_V3 -->')) continue;
+    const hasAuditMarker = body.includes('<!-- ZEPHYR_AUDIT_REPORT_V1 -->');
+    const hasVerdictMarker = body.includes('<!-- ZEPHYR_AI_VERDICT_V3 -->');
+    if (!hasAuditMarker && !hasVerdictMarker) continue;
 
+    // Anti-stuffing / separation rule: Agent B's report and Agent C's verdict must NEVER share one PR comment
+    if (hasAuditMarker && hasVerdictMarker) {
+      return false;
+    }
+
+    const commentKey = getCommentKey(c, idx);
+    const ts = extractTimestamp(c);
+
+    if (hasAuditMarker) {
+      const m = body.match(/<!-- ZEPHYR_AUDIT_REPORT_V1 -->\s*```json\s*([\s\S]*?)```/);
+      if (!m) return false; // Malformed audit report marker from trusted auditor/owner fails closed
+      let r;
+      try {
+        r = JSON.parse(m[1]);
+      } catch {
+        return false; // Malformed audit report JSON fails closed
+      }
+      if (!r || typeof r !== 'object') return false;
+
+      // Reject self-approval or fabricated auditor identity
+      if (r.auditorIdentity === 'zephyr-principal-builder' || (typeof r.auditorIdentity === 'string' && r.auditorIdentity !== 'zephyr-adversarial-auditor')) {
+        return false;
+      }
+
+      // Replay / duplicate reportId detection
+      if (typeof r.reportId === 'string' && r.reportId.trim()) {
+        const rid = r.reportId.trim();
+        if (seenAuditorReportIds.has(rid)) return false;
+        seenAuditorReportIds.add(rid);
+      }
+
+      const rHasBlocking = (
+        r.status === 'findings_raised' ||
+        (Array.isArray(r.findings) && r.findings.some(f => f && isBlockingFindingSeverity(f.severity)))
+      );
+
+      if (r.prNumber === undefined && rHasBlocking) return false;
+      if (r.prNumber !== x.prNumber) continue;
+
+      if (r.reviewedHeadSha === x.headSha) {
+        if (rHasBlocking || r.status !== 'clean' || !Array.isArray(r.findings)) {
+          return false; // Any non-clean or blocking Agent B report on exact headSha fails closed immediately
+        }
+        if (isPinnedAuditor(c, x) && Number.isFinite(ts) && isValidTriadAuditorReport(r, x.headSha, c, x)) {
+          exactHeadAuditorClean.push({ r, ts, commentKey });
+        }
+      } else if (rHasBlocking) {
+        priorBlockingAuditorReports.push({ r, ts, commentKey });
+      }
+      continue;
+    }
+
+    // ZEPHYR_AI_VERDICT_V3 handling
     const m = body.match(/<!-- ZEPHYR_AI_VERDICT_V3 -->\s*```json\s*([\s\S]*?)```/);
     if (!m) return false; // Malformed verdict marker from trusted auditor/owner fails closed
 
@@ -281,7 +369,17 @@ function gate(x) {
     }
     if (!v || typeof v !== 'object') return false;
 
-    const ts = extractTimestamp(c);
+    // Reject self-approval (builder posing as reviewer)
+    if (v.reviewerIdentity === 'zephyr-principal-builder' || (v.builderIdentity && v.reviewerIdentity === v.builderIdentity)) {
+      return false;
+    }
+
+    // Replay / duplicate verdictId detection
+    if (typeof v.verdictId === 'string' && v.verdictId.trim()) {
+      const vid = v.verdictId.trim();
+      if (seenArbiterVerdictIds.has(vid)) return false;
+      seenArbiterVerdictIds.add(vid);
+    }
 
     // Reject if prNumber is missing and verdict is CHANGES_REQUIRED
     if (v.prNumber === undefined && hasBlockingVerdict(v)) {
@@ -295,30 +393,66 @@ function gate(x) {
       }
       if (v.verdict === 'VERIFIED' && v.reviewerIdentity === 'chatgpt-principal-auditor') {
         if (isPinnedAuditor(c, x)) {
-          exactHeadAnyVerified.push({ v, ts });
+          exactHeadAnyVerified.push({ v, ts, commentKey });
         }
         if (isTrustedOwner(c, x.ownerId)) {
-          exactHeadOwnerVerified.push({ v, ts });
+          exactHeadOwnerVerified.push({ v, ts, commentKey });
         }
       } else if (v.verdict === 'VERIFIED' && v.reviewerIdentity === 'zephyr-final-arbiter') {
-        if (isPinnedAuditor(c, x) && Number.isFinite(ts) && isValidTriadArbiterVerdict(v, x.headSha)) {
-          exactHeadTriadArbiterVerified.push({ v, ts });
-          exactHeadAnyVerified.push({ v, ts });
+        if (isPinnedAuditor(c, x) && Number.isFinite(ts) && isValidTriadArbiterVerdict(v, x.headSha, c, x)) {
+          exactHeadTriadArbiterVerified.push({ v, ts, commentKey });
+          exactHeadAnyVerified.push({ v, ts, commentKey });
         }
       }
     } else if (hasBlockingVerdict(v)) {
-      priorBlockingVerdicts.push({ v, ts });
+      priorBlockingVerdicts.push({ v, ts, commentKey });
+    }
+  }
+
+  // Dual-artifact requirement (HD-2026-12-24-04): BOTH Agent B's separate exact-head ZEPHYR_AUDIT_REPORT_V1
+  // AND Agent C's separate exact-head ZEPHYR_AI_VERDICT_V3 must exist in distinct PR comments.
+  // Agent C's embedded claims about Agent B NEVER substitute for Agent B's original report.
+  const hasDistinctDualAuditorPair = exactHeadAuditorClean.some(aud =>
+    exactHeadTriadArbiterVerified.some(arb => arb.commentKey !== aud.commentKey)
+  );
+
+  // If Agent B raised blocking findings on a prior SHA, BOTH Agent B and Agent C must have strictly newer
+  // exact-head clean/verified reports (reverification after remediation).
+  let priorAuditorReportsClearedByTriad = true;
+  if (priorBlockingAuditorReports.length > 0) {
+    const maxAudTs = exactHeadAuditorClean.length > 0
+      ? Math.max(...exactHeadAuditorClean.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity)))
+      : -Infinity;
+    const maxArbTs = exactHeadTriadArbiterVerified.length > 0
+      ? Math.max(...exactHeadTriadArbiterVerified.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity)))
+      : -Infinity;
+    for (const pbr of priorBlockingAuditorReports) {
+      if (!Number.isFinite(pbr.ts) || maxAudTs <= pbr.ts || maxArbTs <= pbr.ts) {
+        priorAuditorReportsClearedByTriad = false;
+      }
     }
   }
 
   // 3b. Codex Usage-Limit Exhaustion Check (Fail Closed unless strictly newer clean completion metadata on headSha,
-  // OR explicitly authorized HD-2026-12-24-04 Triad Arbiter failover with strictly newer exact-head VERIFIED verdict)
+  // OR explicitly authorized HD-2026-12-24-04 dual-artifact Triad verification on exact headSha)
   const triadFailoverAuthorized = (
     x.allowTriadArbiterAttestation === true &&
     x.auditorQuotaExhausted !== true &&
     x.arbiterQuotaExhausted !== true &&
-    exactHeadTriadArbiterVerified.length > 0
+    hasDistinctDualAuditorPair &&
+    priorAuditorReportsClearedByTriad
   );
+
+  if (priorBlockingAuditorReports.length > 0 && !triadFailoverAuthorized) {
+    // Unresolved prior Agent B blocking report cannot be silently ignored by Codex alone
+    const cleanCodexReady = (
+      codexCodeReviewForHead !== null &&
+      codexCodeReviewForHead.status === 'completed' &&
+      codexCodeReviewForHead.has_unresolved_findings === false &&
+      codexCodeReviewForHead.has_any_findings === false
+    );
+    if (!cleanCodexReady) return false;
+  }
 
   if (hasUsageLimitHit) {
     const cleanStateTs = (
@@ -329,7 +463,10 @@ function gate(x) {
     ) ? codexCodeReviewTs : NaN;
 
     const maxTriadTs = triadFailoverAuthorized
-      ? Math.max(...exactHeadTriadArbiterVerified.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity)))
+      ? Math.min(
+          Math.max(...exactHeadAuditorClean.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity))),
+          Math.max(...exactHeadTriadArbiterVerified.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity)))
+        )
       : -Infinity;
 
     const clearedByCodex = Number.isFinite(latestLimitTs) && Number.isFinite(cleanStateTs) && cleanStateTs > latestLimitTs;
@@ -419,6 +556,7 @@ function gate(x) {
       const clearedByTriadAfterLimit = (
         hasUsageLimitHit &&
         triadFailoverAuthorized &&
+        exactHeadAuditorClean.some(entry => Number.isFinite(entry.ts) && entry.ts > pr.rTs) &&
         exactHeadTriadArbiterVerified.some(entry => Number.isFinite(entry.ts) && entry.ts > pr.rTs)
       );
       if (!clearedByNewerCodex && !clearedByTriadAfterLimit) return false;
@@ -451,7 +589,7 @@ function gate(x) {
     if (fromTrustedBot) {
       // Require strictly newer clean exact-head Codex metadata to clear prior-commit bot finding,
       // OR when Codex is quota-exhausted and HD-2026-12-24-04 is authorized, require exact-head
-      // Triad Arbiter verdict that explicitly enumerates String(rc.id) in clearedFindingIds.
+      // dual-artifact Triad verification where Agent C explicitly enumerates String(rc.id) in clearedFindingIds.
       const clearedByNewerCodex = (
         codexCodeReviewForHead !== null &&
         codexCodeReviewForHead.status === 'completed' &&
@@ -465,6 +603,7 @@ function gate(x) {
         hasUsageLimitHit &&
         triadFailoverAuthorized &&
         rcIdStr !== null &&
+        exactHeadAuditorClean.some(entry => Number.isFinite(entry.ts) && entry.ts > rcTs) &&
         exactHeadTriadArbiterVerified.some(entry =>
           Number.isFinite(entry.ts) &&
           entry.ts > rcTs &&

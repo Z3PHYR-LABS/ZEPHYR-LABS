@@ -18,7 +18,7 @@ const verifyReviewGate = require('./verify-review-gate.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_CACHE_DIR = path.join(REPO_ROOT, '.zephyr-cache');
-const DEFAULT_STATE_FILE = path.join(DEFAULT_CACHE_DIR, 'orchestration-state.json');
+const DEFAULT_STATE_FILE = path.join(REPO_ROOT, 'docs', 'engineering', 'ORCHESTRATION_STATE.json');
 const DEFAULT_LOCK_FILE = path.join(DEFAULT_CACHE_DIR, 'orchestrator.lock');
 
 const ENGINEERING_CYCLE_STEPS = [
@@ -474,10 +474,10 @@ function planNextAction(snapshot, state, options = {}) {
     };
   }
 
-  // 4. Prioritize failing CI or CHANGES_REQUIRED PRs
+  // 4. Prioritize failing CI, Agent B findings_raised, or Agent C CHANGES_REQUIRED PRs
   for (const pr of openPrs) {
     const sha = pr.headSha || pr.headRefOid;
-    if (pr.ciState === 'failed' || pr.arbiterVerdict === 'CHANGES_REQUIRED') {
+    if (pr.ciState === 'failed' || pr.auditorStatus === 'findings_raised' || pr.arbiterVerdict === 'CHANGES_REQUIRED') {
       return {
         action: 'REMEDIATE_PR',
         invokeAi: true,
@@ -491,14 +491,15 @@ function planNextAction(snapshot, state, options = {}) {
     }
   }
 
-  // 5. Audit green PRs whose exact headSha has not yet been audited
+  // 5. Audit green PRs missing either separate Agent B clean report or Agent C VERIFIED verdict on exact headSha
   for (const pr of openPrs) {
     const sha = pr.headSha || pr.headRefOid;
-    if (pr.ciState === 'passed' && state.auditedShas[pr.number] !== sha && pr.arbiterVerdict !== 'VERIFIED') {
+    const needsDualAudit = pr.auditorStatus !== 'clean' || pr.arbiterVerdict !== 'VERIFIED';
+    if (pr.ciState === 'passed' && state.auditedShas[pr.number] !== sha && needsDualAudit) {
       return {
         action: 'AUDIT_PR',
         invokeAi: true,
-        agent: 'zephyr-adversarial-auditor',
+        agent: 'zephyr-adversarial-auditor+zephyr-final-arbiter',
         recommendedTier: failover.auditorTier,
         prNumber: pr.number,
         headSha: sha,
@@ -585,19 +586,35 @@ function fetchLiveSnapshot() {
     );
     if (hasCodexLimit) codexLimitDetected = true;
 
+    let auditorStatus = 'none';
     let arbiterVerdict = 'none';
     for (const c of comments) {
       const body = c.body || '';
-      if (!body.includes('<!-- ZEPHYR_AI_VERDICT_V3 -->')) continue;
-      const m = body.match(/<!-- ZEPHYR_AI_VERDICT_V3 -->\s*```json\s*([\s\S]*?)```/);
-      if (!m) continue;
-      try {
-        const v = JSON.parse(m[1]);
-        if (v.reviewedHeadSha === pr.headRefOid && v.reviewerIdentity === 'zephyr-final-arbiter') {
-          arbiterVerdict = v.verdict;
+      if (body.includes('<!-- ZEPHYR_AUDIT_REPORT_V1 -->') && !body.includes('<!-- ZEPHYR_AI_VERDICT_V3 -->')) {
+        const m = body.match(/<!-- ZEPHYR_AUDIT_REPORT_V1 -->\s*```json\s*([\s\S]*?)```/);
+        if (m) {
+          try {
+            const r = JSON.parse(m[1]);
+            if (r.reviewedHeadSha === pr.headRefOid && r.auditorIdentity === 'zephyr-adversarial-auditor') {
+              auditorStatus = r.status || 'unknown';
+            }
+          } catch {
+            // Ignore malformed
+          }
         }
-      } catch {
-        // Ignore malformed
+      }
+      if (body.includes('<!-- ZEPHYR_AI_VERDICT_V3 -->') && !body.includes('<!-- ZEPHYR_AUDIT_REPORT_V1 -->')) {
+        const m = body.match(/<!-- ZEPHYR_AI_VERDICT_V3 -->\s*```json\s*([\s\S]*?)```/);
+        if (m) {
+          try {
+            const v = JSON.parse(m[1]);
+            if (v.reviewedHeadSha === pr.headRefOid && v.reviewerIdentity === 'zephyr-final-arbiter') {
+              arbiterVerdict = v.verdict || 'unknown';
+            }
+          } catch {
+            // Ignore malformed
+          }
+        }
       }
     }
 
@@ -609,6 +626,7 @@ function fetchLiveSnapshot() {
       isDraft: pr.isDraft,
       ciState,
       codexQuotaExhausted: hasCodexLimit,
+      auditorStatus,
       arbiterVerdict
     };
   });
