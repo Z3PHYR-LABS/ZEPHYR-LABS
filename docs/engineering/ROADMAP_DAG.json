@@ -1,6 +1,25 @@
 {
   "schemaVersion": 1,
-  "notes": "Targets are proposed paths; inspect current layout before adding. Order is round-robin among ready tasks; P0 preempts.",
+  "notes": "Targets are proposed paths; inspect current layout before adding. Order is round-robin among ready tasks; P0 preempts. Original 28-milestone feature roadmap (Phases 0-4) must finish before deferred Phase 5 cross-platform release milestones begin (HD-2026-12-24-01).",
+  "progressAccounting": {
+    "originalFeatureRoadmap": {
+      "track": "core-features",
+      "phases": [0, 1, 2, 3, 4],
+      "totalMilestones": 28,
+      "completedMilestones": 18,
+      "completionPercent": 64.3,
+      "note": "Tracked independently from deferred cross-platform release readiness; never reset or diluted by Phase 5 tasks."
+    },
+    "crossPlatformReleaseReadiness": {
+      "track": "cross-platform-release",
+      "phase": 5,
+      "deferredUntil": ["foundry-7", "dimension-7", "reality-7", "motionscope-7"],
+      "totalMilestones": 6,
+      "completedMilestones": 0,
+      "completionPercent": 0.0,
+      "zeroCostPolicy": "Free public-repository GitHub Actions, GitHub Releases, and GitHub Pages only; no paid Apple Developer memberships, certificates, hosting, subscriptions, or commercial services."
+    }
+  },
   "tasks": [
     {
       "id": "foundry-1",
@@ -467,6 +486,152 @@
       "acceptance": [
         "Controlled before/after capture and portable report ZIP",
         "Applicable regression, offline, security and license checks"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "release-win-x64",
+      "product": "release",
+      "track": "cross-platform-release",
+      "phase": 5,
+      "deferred": true,
+      "title": "windows-x64-exe",
+      "targets": [
+        "desktop/prepare.cjs",
+        "desktop/packaged-smoke.cjs",
+        ".github/workflows/zephyr-ci-and-smoke.yml"
+      ],
+      "dependsOn": [
+        "foundry-7",
+        "dimension-7",
+        "reality-7",
+        "motionscope-7"
+      ],
+      "acceptance": [
+        "Free GitHub Actions Windows x64 EXE distribution via GitHub Releases",
+        "Actual build, startup, offline, rendering, security and functional tests pass",
+        "Preserves independent review and zero-cost policy"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "release-macos-dmg",
+      "product": "release",
+      "track": "cross-platform-release",
+      "phase": 5,
+      "deferred": true,
+      "title": "macos-intel-arm64-dmg",
+      "targets": [
+        "desktop/prepare.cjs",
+        "desktop/packaged-smoke.cjs",
+        ".github/workflows/zephyr-ci-and-smoke.yml"
+      ],
+      "dependsOn": [
+        "foundry-7",
+        "dimension-7",
+        "reality-7",
+        "motionscope-7"
+      ],
+      "acceptance": [
+        "Free GitHub Actions macOS Intel (x64) and Apple Silicon (arm64) unsigned/ad-hoc-signed DMG builds via GitHub Releases",
+        "Documented Gatekeeper and installation limitations with zero paid Apple Developer enrollment",
+        "Actual build, startup, offline, rendering, security and functional tests pass"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "release-linux-x64",
+      "product": "release",
+      "track": "cross-platform-release",
+      "phase": 5,
+      "deferred": true,
+      "title": "linux-x64-appimage-deb",
+      "targets": [
+        "desktop/prepare.cjs",
+        "desktop/packaged-smoke.cjs",
+        ".github/workflows/zephyr-ci-and-smoke.yml"
+      ],
+      "dependsOn": [
+        "foundry-7",
+        "dimension-7",
+        "reality-7",
+        "motionscope-7"
+      ],
+      "acceptance": [
+        "Free GitHub Actions Linux x64 AppImage and DEB builds via GitHub Releases",
+        "Actual build, startup, offline, rendering, security and functional tests pass",
+        "Preserves Electron sandbox/contextIsolation security and zero-cost policy"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "release-ios-web",
+      "product": "release",
+      "track": "cross-platform-release",
+      "phase": 5,
+      "deferred": true,
+      "title": "ios-ipados-offline-web",
+      "targets": [
+        "docs/engineering/IOS_WEB_FEASIBILITY.md",
+        ".github/workflows/zephyr-ci-and-smoke.yml"
+      ],
+      "dependsOn": [
+        "foundry-7",
+        "dimension-7",
+        "reality-7",
+        "motionscope-7"
+      ],
+      "acceptance": [
+        "Offline-capable iPhone and iPad web applications via free GitHub Pages where technically feasible (no native iOS App Store distribution)",
+        "Actual offline, responsive viewport, rendering, security and functional tests pass with documented WebKit limits",
+        "Strict zero-cost infrastructure only"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "release-motionscope-chromium",
+      "product": "release",
+      "track": "cross-platform-release",
+      "phase": 5,
+      "deferred": true,
+      "title": "motionscope-chromium-cross-platform",
+      "targets": [
+        "motionscope/tests/installed.test.cjs",
+        ".github/workflows/zephyr-ci-and-smoke.yml"
+      ],
+      "dependsOn": [
+        "foundry-7",
+        "dimension-7",
+        "reality-7",
+        "motionscope-7"
+      ],
+      "acceptance": [
+        "Cross-platform Chromium MV3 extension verification across Windows, macOS and Linux runners",
+        "Real installed startup, offline, capture, privacy/zero-PII, zero-network and functional tests pass",
+        "Distributed via free GitHub Releases without paid store requirements"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "release-safari-assessment",
+      "product": "release",
+      "track": "cross-platform-release",
+      "phase": 5,
+      "deferred": true,
+      "title": "safari-compatibility-assessment",
+      "targets": [
+        "docs/engineering/SAFARI_COMPATIBILITY_ASSESSMENT.md"
+      ],
+      "dependsOn": [
+        "foundry-7",
+        "dimension-7",
+        "reality-7",
+        "motionscope-7"
+      ],
+      "acceptance": [
+        "Evidence-backed Safari compatibility feasibility assessment for web apps and MotionScope under strict zero-cost policy",
+        "Documents WebKit rendering, offline storage, performance APIs and extension distribution constraints without paid Apple Developer membership",
+        "No unsupported Safari claims"
       ],
       "status": "pending"
     }

@@ -16,3 +16,9 @@ Automated merge gate (`scripts/verify-review-gate.cjs`) must run and pass before
 - Zero unresolved P0/P1 findings: any inline review comment with P0/P1 Badges or unresolved severity blocks merge immediately.
 - Usage limits fail closed: any notice of Codex usage limit exhaustion blocks verified merge until fresh authenticated review completes.
 - CI required: all CI checks must pass (`ciPassed === true`). Missing or contradictory evidence fails closed. Builder ledger entries cannot substitute for authenticated review evidence.
+## Cross-Platform Release Amendment (HD-2026-12-24-01)
+- Development priority: finish the original 28-milestone feature roadmap (Phases 0–4) in order before starting deferred Phase 5 cross-platform release work; preserve equal 4-product rotation and independent Codex review; reject unnecessary Windows-specific dependencies or architecture coupling in core product code.
+- Deferred Phase 5 targets (only after all 28 core milestones complete): Windows x64 EXE, macOS Intel + Apple Silicon unsigned/ad-hoc-signed DMG (with documented installation limitations), Linux x64 AppImage + DEB, offline-capable iPhone/iPad web apps where feasible (no native iOS App Store requirement), cross-platform Chromium compatibility for MotionScope, and Safari compatibility feasibility assessment.
+- Strict zero-cost rule: free public-repo GitHub Actions, GitHub Releases, and GitHub Pages only; never require paid Apple Developer memberships, certificates, hosting, subscriptions, or commercial services.
+- Quality gates and accounting: every advertised platform must pass real build, startup, offline, rendering, security, and functional tests before being claimed as supported; track original 28-milestone feature completion separately from Phase 5 cross-platform release readiness without resetting or reducing original roadmap completion percentages.
+
