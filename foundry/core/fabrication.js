@@ -17,6 +17,7 @@ export const {
   exportCadQuery,
   exportKiCad,
   exportGLB,
+  exportSTL,
   caliperScale,
   calibrationCoupon
 } = FoundryFabricationModule;

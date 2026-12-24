@@ -537,3 +537,113 @@ test('KiCad PCB: Strictly rejects projects that fail electrical inspection (e.g.
     'exportKiCad must reject project failing electrical checks'
   );
 });
+
+test('KiCad PCB: 5-component project keeps every pad extent strictly inside Edge.Cuts boundary', () => {
+  const project = FoundryCore.defaults();
+  project.parts.push(
+    { id: 'led2', type: 'led', pin: 16, resistance: 330 },
+    { id: 'led3', type: 'led', pin: 17, resistance: 330 }
+  );
+
+  const check = FoundryCore.inspect(project);
+  assert.equal(check.errors.length, 0, '5-component project must pass electrical inspection');
+
+  const kicad = FoundryFabrication.exportKiCad(project);
+  assert(typeof kicad === 'string');
+
+  const bw = project.boardWidth;
+  const bl = project.boardLength;
+
+  // Split PCB S-expression into footprints and verify every pad's full extent
+  const fpBlocks = kicad.split(/\(footprint\s+/).slice(1);
+  let totalPadsChecked = 0;
+  for (const block of fpBlocks) {
+    const atMatch = block.match(/\(at\s+([-\d.]+)\s+([-\d.]+)\)/);
+    if (!atMatch) continue;
+    const fx = parseFloat(atMatch[1]);
+    const fy = parseFloat(atMatch[2]);
+
+    const padRegex = /\(pad\s+"([^"]*)"\s+(?:thru_hole|np_thru_hole)\s+(?:rect|circle)\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)/g;
+    let pm;
+    while ((pm = padRegex.exec(block)) !== null) {
+      totalPadsChecked++;
+      const px = parseFloat(pm[2]);
+      const py = parseFloat(pm[3]);
+      const sx = parseFloat(pm[4]);
+      const sy = parseFloat(pm[5]);
+      const r = Math.max(sx, sy) / 2;
+      const absX = fx + px;
+      const absY = fy + py;
+
+      // Assert complete pad circle is inside [0, bw] x [0, bl]
+      assert(absX - r >= -1e-4, `Pad ${pm[1]} left edge (${(absX - r).toFixed(2)}) must be >= 0`);
+      assert(absX + r <= bw + 1e-4, `Pad ${pm[1]} right edge (${(absX + r).toFixed(2)}) must be <= board width (${bw})`);
+      assert(absY - r >= -1e-4, `Pad ${pm[1]} top edge (${(absY - r).toFixed(2)}) must be >= 0`);
+      assert(absY + r <= bl + 1e-4, `Pad ${pm[1]} bottom edge (${(absY + r).toFixed(2)}) must be <= board length (${bl})`);
+    }
+  }
+
+  assert(totalPadsChecked >= 38, 'Must verify all pads across MCU and 5 peripheral components');
+});
+
+test('STL & 3MF Caliper Scaling Parity: Compensated STL and 3MF dimensions match exactly for base and lid', () => {
+  const project = FoundryCore.defaults();
+  const caliperScale = { x: 1.2, y: 1.1, z: 1.05 };
+  const model = EnclosureMesh.build(project);
+
+  // 1. Export and parse compensated 3MF
+  const zipBuf = FoundryFabrication.export3MF(model, { caliperScale });
+  const parsed3MF = FoundryFabrication.parse3MF(zipBuf);
+  const base3MF = parsed3MF.objects.find(o => o.name.toLowerCase().includes('base'));
+  const lid3MF = parsed3MF.objects.find(o => o.name.toLowerCase().includes('lid'));
+  assert(base3MF && lid3MF, '3MF must contain both base and lid objects');
+
+  // 2. Export and parse compensated STL for base and lid
+  const baseStlBytes = FoundryFabrication.exportSTL(model.base.tris, { caliperScale, name: 'foundry-base' });
+  const lidStlBytes = FoundryFabrication.exportSTL(model.lid.tris, { caliperScale, name: 'foundry-lid' });
+  const parsedBaseSTL = EnclosureMesh.parseSTL(baseStlBytes);
+  const parsedLidSTL = EnclosureMesh.parseSTL(lidStlBytes);
+
+  // Calculate extent sizes
+  const baseStlSize = [
+    parsedBaseSTL.bounds[1][0] - parsedBaseSTL.bounds[0][0],
+    parsedBaseSTL.bounds[1][1] - parsedBaseSTL.bounds[0][1],
+    parsedBaseSTL.bounds[1][2] - parsedBaseSTL.bounds[0][2]
+  ];
+  const base3MFSize = [
+    base3MF.bounds.max[0] - base3MF.bounds.min[0],
+    base3MF.bounds.max[1] - base3MF.bounds.min[1],
+    base3MF.bounds.max[2] - base3MF.bounds.min[2]
+  ];
+
+  // Nominal base is 44 x 68 x 22 mm -> compensated is 52.8 x 74.8 x 23.1 mm
+  assert(Math.abs(baseStlSize[0] - 52.8) < 0.05, `Base STL X size (${baseStlSize[0]}) must equal 52.8mm`);
+  assert(Math.abs(baseStlSize[1] - 74.8) < 0.05, `Base STL Y size (${baseStlSize[1]}) must equal 74.8mm`);
+  assert(Math.abs(baseStlSize[2] - 23.1) < 0.05, `Base STL Z size (${baseStlSize[2]}) must equal 23.1mm`);
+
+  // Parity check: STL and 3MF outer dimensions must match within 0.05mm
+  for (let k = 0; k < 3; k++) {
+    assert(
+      Math.abs(baseStlSize[k] - base3MFSize[k]) < 0.05,
+      `Base dimension ${k} parity failure: STL=${baseStlSize[k].toFixed(2)}, 3MF=${base3MFSize[k].toFixed(2)}`
+    );
+  }
+
+  const lidStlSize = [
+    parsedLidSTL.bounds[1][0] - parsedLidSTL.bounds[0][0],
+    parsedLidSTL.bounds[1][1] - parsedLidSTL.bounds[0][1],
+    parsedLidSTL.bounds[1][2] - parsedLidSTL.bounds[0][2]
+  ];
+  const lid3MFSize = [
+    lid3MF.bounds.max[0] - lid3MF.bounds.min[0],
+    lid3MF.bounds.max[1] - lid3MF.bounds.min[1],
+    lid3MF.bounds.max[2] - lid3MF.bounds.min[2]
+  ];
+  for (let k = 0; k < 3; k++) {
+    assert(
+      Math.abs(lidStlSize[k] - lid3MFSize[k]) < 0.05,
+      `Lid dimension ${k} parity failure: STL=${lidStlSize[k].toFixed(2)}, 3MF=${lid3MFSize[k].toFixed(2)}`
+    );
+  }
+});
+

@@ -671,6 +671,55 @@ ${buildXml}  </build>
   }
 
   // -------------------------------------------------------------
+  // 3b. Binary STL Exporter with Caliper Shrinkage Scaling
+  // -------------------------------------------------------------
+
+  function exportSTL(tris, options = {}) {
+    if (!Array.isArray(tris)) {
+      throw new Error('Invalid triangles array: expected array of triangles');
+    }
+    const scale = options.caliperScale || { x: 1, y: 1, z: 1 };
+    const sx = isFiniteNumber(scale.x) ? scale.x : 1;
+    const sy = isFiniteNumber(scale.y) ? scale.y : 1;
+    const sz = isFiniteNumber(scale.z) ? scale.z : 1;
+
+    let scaledTris = tris;
+    if (sx !== 1 || sy !== 1 || sz !== 1) {
+      scaledTris = tris.map(tri => [
+        [tri[0][0] * sx, tri[0][1] * sy, tri[0][2] * sz],
+        [tri[1][0] * sx, tri[1][1] * sy, tri[1][2] * sz],
+        [tri[2][0] * sx, tri[2][1] * sy, tri[2][2] * sz]
+      ]);
+    }
+
+    const name = options.name || 'ZephyrFoundry';
+    const out = new ArrayBuffer(84 + 50 * scaledTris.length);
+    const v = new DataView(out);
+    const bytes = new Uint8Array(out);
+    for (let i = 0; i < Math.min(name.length, 80); i++) bytes[i] = name.charCodeAt(i) & 127;
+    v.setUint32(80, scaledTris.length, true);
+    let offset = 84;
+    for (const [a, b, c] of scaledTris) {
+      const e1 = sub(b, a);
+      const e2 = sub(c, a);
+      let n = cross(e1, e2);
+      const len = Math.hypot(...n);
+      if (len > 0) {
+        n = [n[0] / len, n[1] / len, n[2] / len];
+      } else {
+        n = [0, 0, 1];
+      }
+      for (const val of [...n, ...a, ...b, ...c]) {
+        v.setFloat32(offset, val, true);
+        offset += 4;
+      }
+      v.setUint16(offset, 0, true);
+      offset += 2;
+    }
+    return out;
+  }
+
+  // -------------------------------------------------------------
   // 4. Parametric OpenSCAD (.scad) Exporter
   // -------------------------------------------------------------
 
@@ -1164,15 +1213,35 @@ ${mcuPads.join('\n')}
   )`);
 
     // 2. Peripheral Footprints (Series Resistors, LEDs, Buttons, I2C)
-    let yOffset = 14;
+    const peripheralCount = ledInfoList.length + buttonInfoList.length + i2cInfoList.length;
+    const minY = 14.0;
+    const maxY = bl - 5.0; // Stay clear of bottom edge and mounting holes
+    if (maxY <= minY && peripheralCount > 0) {
+      throw new Error(`PCB layout exceeds board dimensions: board length ${bl}mm cannot accommodate peripheral components.`);
+    }
+
+    const yStep = peripheralCount > 1 ? (maxY - minY) / (peripheralCount - 1) : 0;
+    if (peripheralCount > 1 && yStep < 5.0) {
+      throw new Error(`PCB layout exceeds board dimensions: cannot fit ${peripheralCount} peripheral components within ${bl}mm board length without copper collisions.`);
+    }
+
+    let itemIdx = 0;
+    const getY = () => {
+      if (peripheralCount <= 1) return (minY + maxY) / 2;
+      const y = minY + itemIdx * yStep;
+      itemIdx++;
+      return y;
+    };
+
     for (let i = 0; i < ledInfoList.length; i++) {
       const item = ledInfoList[i];
       const p = item.part;
       const refIdx = i + 1;
+      const y = getY();
       // Series Resistor Footprint (in-series between MCU GPIO and LED Anode)
       footprints.push(`
   (footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal" (layer "F.Cu")
-    (at 9.0 ${yOffset.toFixed(2)})
+    (at 9.0 ${y.toFixed(2)})
     (descr "Series Resistor for ${p.id}")
     (fp_text reference "R${refIdx}" (at 0 -2.2) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "${item.resistance} Ω" (at 0 2.2) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
@@ -1183,39 +1252,39 @@ ${mcuPads.join('\n')}
       // LED Footprint
       footprints.push(`
   (footprint "LED_THT:LED_D3.0mm" (layer "F.Cu")
-    (at 19.0 ${yOffset.toFixed(2)})
+    (at 19.0 ${y.toFixed(2)})
     (descr "3mm Through-Hole LED ${p.id}")
     (fp_text reference "D${refIdx}" (at 0 -2.5) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "${p.id}" (at 0 2.5) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (pad "1" thru_hole rect (at -1.27 0) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net ${item.resNetId} "${item.resNetName}"))
     (pad "2" thru_hole circle (at 1.27 0) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net 1 "GND"))
   )`);
-      yOffset += 10;
     }
 
     for (let i = 0; i < buttonInfoList.length; i++) {
       const item = buttonInfoList[i];
       const p = item.part;
       const refIdx = i + 1;
+      const y = getY();
       footprints.push(`
   (footprint "Button_Switch_THT:SW_PUSH_6mm" (layer "F.Cu")
-    (at 14.0 ${yOffset.toFixed(2)})
+    (at 14.0 ${y.toFixed(2)})
     (descr "6x6mm Tactile Pushbutton ${p.id}")
     (fp_text reference "SW${refIdx}" (at 0 -4) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "${p.id}" (at 0 4) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (pad "1" thru_hole circle (at -3.25 -2.25) (size 1.5 1.5) (drill 0.8) (layers "*.Cu" "*.Mask") (net ${item.mcuNetId} "${item.mcuNetName}"))
     (pad "2" thru_hole circle (at 3.25 2.25) (size 1.5 1.5) (drill 0.8) (layers "*.Cu" "*.Mask") (net 1 "GND"))
   )`);
-      yOffset += 10;
     }
 
     for (let i = 0; i < i2cInfoList.length; i++) {
       const item = i2cInfoList[i];
       const p = item.part;
       const refIdx = i + 1;
+      const y = getY();
       footprints.push(`
   (footprint "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical" (layer "F.Cu")
-    (at 14.0 ${yOffset.toFixed(2)})
+    (at 14.0 ${y.toFixed(2)})
     (descr "4-Pin I2C Header (${p.id})")
     (fp_text reference "J${refIdx}" (at 0 -2.5) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "I2C" (at 0 2.5) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
@@ -1224,7 +1293,6 @@ ${mcuPads.join('\n')}
     (pad "3" thru_hole circle (at 1.27 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net ${item.sdaNetId} "GPIO21_SDA"))
     (pad "4" thru_hole circle (at 3.81 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net ${item.sclNetId} "GPIO22_SCL"))
   )`);
-      yOffset += 10;
     }
 
     // 4 Corner mounting holes for enclosure standoffs
@@ -1244,6 +1312,28 @@ ${mcuPads.join('\n')}
   (footprint "MountingHole:MountingHole_2.7mm_M2.5" (layer "F.Cu") (at ${bw - 3} ${bl - 3})
     (descr "M2.5 Mounting Hole")
     (pad "" np_thru_hole circle (at 0 0) (size 2.7 2.7) (drill 2.7) (layers "*.Cu" "*.Mask")))`);
+
+    // Invariant: Verify every pad's full copper extent stays inside Edge.Cuts [0, bw] x [0, bl]
+    for (const fp of footprints) {
+      const atMatch = fp.match(/\(at\s+([-\d.]+)\s+([-\d.]+)\)/);
+      if (!atMatch) continue;
+      const fx = parseFloat(atMatch[1]);
+      const fy = parseFloat(atMatch[2]);
+      const padRegex = /\(pad\s+"([^"]*)"\s+(?:thru_hole|np_thru_hole)\s+(?:rect|circle)\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)/g;
+      let pm;
+      while ((pm = padRegex.exec(fp)) !== null) {
+        const px = parseFloat(pm[2]);
+        const py = parseFloat(pm[3]);
+        const sx = parseFloat(pm[4]);
+        const sy = parseFloat(pm[5]);
+        const r = Math.max(sx, sy) / 2;
+        const absX = fx + px;
+        const absY = fy + py;
+        if (absX - r < -1e-4 || absX + r > bw + 1e-4 || absY - r < -1e-4 || absY + r > bl + 1e-4) {
+          throw new Error(`Footprint pad ${pm[1]} at (${absX.toFixed(2)}, ${absY.toFixed(2)}) extends outside PCB boundary [0..${bw}, 0..${bl}]`);
+        }
+      }
+    }
 
     // Edge.Cuts board outline
     const outline = `
@@ -1642,6 +1732,7 @@ ${mcuPads.join('\n')}
     exportCadQuery,
     exportKiCad,
     exportGLB,
+    exportSTL,
     caliperScale,
     calibrationCoupon
   };
