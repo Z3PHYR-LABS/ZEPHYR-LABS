@@ -1213,33 +1213,69 @@ ${mcuPads.join('\n')}
   )`);
 
     // 2. Peripheral Footprints (Series Resistors, LEDs, Buttons, I2C)
-    const peripheralCount = ledInfoList.length + buttonInfoList.length + i2cInfoList.length;
+    const peripheralItems = [];
+    for (let i = 0; i < ledInfoList.length; i++) {
+      peripheralItems.push({
+        type: 'led',
+        item: ledInfoList[i],
+        refIdx: i + 1,
+        halfHeight: 0.8
+      });
+    }
+    for (let i = 0; i < buttonInfoList.length; i++) {
+      peripheralItems.push({
+        type: 'button',
+        item: buttonInfoList[i],
+        refIdx: i + 1,
+        halfHeight: 3.25
+      });
+    }
+    for (let i = 0; i < i2cInfoList.length; i++) {
+      peripheralItems.push({
+        type: 'i2c',
+        item: i2cInfoList[i],
+        refIdx: i + 1,
+        halfHeight: 0.85
+      });
+    }
+
+    const peripheralCount = peripheralItems.length;
     const minY = 14.0;
     const maxY = bl - 5.0; // Stay clear of bottom edge and mounting holes
     if (maxY <= minY && peripheralCount > 0) {
       throw new Error(`PCB layout exceeds board dimensions: board length ${bl}mm cannot accommodate peripheral components.`);
     }
 
-    const yStep = peripheralCount > 1 ? (maxY - minY) / (peripheralCount - 1) : 0;
-    if (peripheralCount > 1 && yStep < 5.0) {
-      throw new Error(`PCB layout exceeds board dimensions: cannot fit ${peripheralCount} peripheral components within ${bl}mm board length without copper collisions.`);
+    if (peripheralCount === 1) {
+      peripheralItems[0].y = (minY + maxY) / 2;
+    } else if (peripheralCount > 1) {
+      const minSpacings = [];
+      let totalMinSpacing = 0;
+      for (let i = 0; i < peripheralCount - 1; i++) {
+        const s = peripheralItems[i].halfHeight + peripheralItems[i + 1].halfHeight + 0.5;
+        minSpacings.push(s);
+        totalMinSpacing += s;
+      }
+      const availableHeight = maxY - minY;
+      if (totalMinSpacing > availableHeight) {
+        throw new Error(`PCB layout exceeds board dimensions: cannot fit ${peripheralCount} peripheral components within ${bl}mm board length without copper collisions (required: ${totalMinSpacing.toFixed(1)}mm, available: ${availableHeight.toFixed(1)}mm).`);
+      }
+      const extra = availableHeight - totalMinSpacing;
+      const extraPerGap = extra / (peripheralCount - 1);
+      peripheralItems[0].y = minY;
+      for (let i = 0; i < peripheralCount - 1; i++) {
+        peripheralItems[i + 1].y = peripheralItems[i].y + minSpacings[i] + extraPerGap;
+      }
     }
 
-    let itemIdx = 0;
-    const getY = () => {
-      if (peripheralCount <= 1) return (minY + maxY) / 2;
-      const y = minY + itemIdx * yStep;
-      itemIdx++;
-      return y;
-    };
-
-    for (let i = 0; i < ledInfoList.length; i++) {
-      const item = ledInfoList[i];
-      const p = item.part;
-      const refIdx = i + 1;
-      const y = getY();
-      // Series Resistor Footprint (in-series between MCU GPIO and LED Anode)
-      footprints.push(`
+    for (const pItem of peripheralItems) {
+      const y = pItem.y;
+      if (pItem.type === 'led') {
+        const item = pItem.item;
+        const p = item.part;
+        const refIdx = pItem.refIdx;
+        // Series Resistor Footprint (in-series between MCU GPIO and LED Anode)
+        footprints.push(`
   (footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal" (layer "F.Cu")
     (at 9.0 ${y.toFixed(2)})
     (descr "Series Resistor for ${p.id}")
@@ -1249,8 +1285,8 @@ ${mcuPads.join('\n')}
     (pad "2" thru_hole circle (at 3.81 0) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net ${item.resNetId} "${item.resNetName}"))
   )`);
 
-      // LED Footprint
-      footprints.push(`
+        // LED Footprint
+        footprints.push(`
   (footprint "LED_THT:LED_D3.0mm" (layer "F.Cu")
     (at 19.0 ${y.toFixed(2)})
     (descr "3mm Through-Hole LED ${p.id}")
@@ -1259,14 +1295,11 @@ ${mcuPads.join('\n')}
     (pad "1" thru_hole rect (at -1.27 0) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net ${item.resNetId} "${item.resNetName}"))
     (pad "2" thru_hole circle (at 1.27 0) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net 1 "GND"))
   )`);
-    }
-
-    for (let i = 0; i < buttonInfoList.length; i++) {
-      const item = buttonInfoList[i];
-      const p = item.part;
-      const refIdx = i + 1;
-      const y = getY();
-      footprints.push(`
+      } else if (pItem.type === 'button') {
+        const item = pItem.item;
+        const p = item.part;
+        const refIdx = pItem.refIdx;
+        footprints.push(`
   (footprint "Button_Switch_THT:SW_PUSH_6mm" (layer "F.Cu")
     (at 14.0 ${y.toFixed(2)})
     (descr "6x6mm Tactile Pushbutton ${p.id}")
@@ -1281,14 +1314,11 @@ ${mcuPads.join('\n')}
     (pad "2" thru_hole circle (at -3.25 2.25) (size 2 2) (drill 1.1) (layers "*.Cu" "*.Mask") (net 1 "GND"))
     (pad "2" thru_hole circle (at 3.25 2.25) (size 2 2) (drill 1.1) (layers "*.Cu" "*.Mask") (net 1 "GND"))
   )`);
-    }
-
-    for (let i = 0; i < i2cInfoList.length; i++) {
-      const item = i2cInfoList[i];
-      const p = item.part;
-      const refIdx = i + 1;
-      const y = getY();
-      footprints.push(`
+      } else if (pItem.type === 'i2c') {
+        const item = pItem.item;
+        const p = item.part;
+        const refIdx = pItem.refIdx;
+        footprints.push(`
   (footprint "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical" (layer "F.Cu")
     (at 14.0 ${y.toFixed(2)})
     (descr "4-Pin I2C Header (${p.id})")
@@ -1299,6 +1329,7 @@ ${mcuPads.join('\n')}
     (pad "3" thru_hole circle (at 1.27 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net ${item.sdaNetId} "GPIO21_SDA"))
     (pad "4" thru_hole circle (at 3.81 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net ${item.sclNetId} "GPIO22_SCL"))
   )`);
+      }
     }
 
     // 4 Corner mounting holes for enclosure standoffs
@@ -1319,15 +1350,19 @@ ${mcuPads.join('\n')}
     (descr "M2.5 Mounting Hole")
     (pad "" np_thru_hole circle (at 0 0) (size 2.7 2.7) (drill 2.7) (layers "*.Cu" "*.Mask")))`);
 
-    // Invariant: Verify every pad's full copper extent stays inside Edge.Cuts [0, bw] x [0, bl]
+    // Invariant 1: Verify every pad's full copper extent stays inside Edge.Cuts [0, bw] x [0, bl]
+    // Invariant 2: Verify zero copper collisions across pads of different electrical nets
+    const allParsedPads = [];
     for (const fp of footprints) {
       const atMatch = fp.match(/\(at\s+([-\d.]+)\s+([-\d.]+)\)/);
       if (!atMatch) continue;
       const fx = parseFloat(atMatch[1]);
       const fy = parseFloat(atMatch[2]);
-      const padRegex = /\(pad\s+"([^"]*)"\s+(?:thru_hole|np_thru_hole)\s+(?:rect|circle)\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)/g;
-      let pm;
-      while ((pm = padRegex.exec(fp)) !== null) {
+      const padLines = fp.split('\n').filter(l => l.includes('(pad '));
+      for (const line of padLines) {
+        const pm = line.match(/\(pad\s+"([^"]*)"\s+(?:thru_hole|np_thru_hole)\s+(?:rect|circle)\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)/);
+        if (!pm) continue;
+        const padNum = pm[1];
         const px = parseFloat(pm[2]);
         const py = parseFloat(pm[3]);
         const sx = parseFloat(pm[4]);
@@ -1336,7 +1371,31 @@ ${mcuPads.join('\n')}
         const absX = fx + px;
         const absY = fy + py;
         if (absX - r < -1e-4 || absX + r > bw + 1e-4 || absY - r < -1e-4 || absY + r > bl + 1e-4) {
-          throw new Error(`Footprint pad ${pm[1]} at (${absX.toFixed(2)}, ${absY.toFixed(2)}) extends outside PCB boundary [0..${bw}, 0..${bl}]`);
+          throw new Error(`Footprint pad ${padNum} at (${absX.toFixed(2)}, ${absY.toFixed(2)}) extends outside PCB boundary [0..${bw}, 0..${bl}]`);
+        }
+        const netM = line.match(/\(net\s+(\d+)\s+"([^"]*)"\)/);
+        const netId = netM ? parseInt(netM[1], 10) : 0;
+        const netName = netM ? netM[2] : '';
+        allParsedPads.push({
+          pad: padNum,
+          absX,
+          absY,
+          radius: r,
+          netId,
+          netName
+        });
+      }
+    }
+
+    for (let i = 0; i < allParsedPads.length; i++) {
+      for (let j = i + 1; j < allParsedPads.length; j++) {
+        const p1 = allParsedPads[i];
+        const p2 = allParsedPads[j];
+        if (p1.netId > 0 && p2.netId > 0 && p1.netId === p2.netId) continue;
+        const dist = Math.hypot(p1.absX - p2.absX, p1.absY - p2.absY);
+        const clearance = dist - (p1.radius + p2.radius);
+        if (clearance < 0.5 - 1e-4) {
+          throw new Error(`PCB layout exceeds board dimensions: copper collision between pad at (${p1.absX.toFixed(2)}, ${p1.absY.toFixed(2)}) and pad at (${p2.absX.toFixed(2)}, ${p2.absY.toFixed(2)}): clearance is ${clearance.toFixed(3)}mm < 0.5mm.`);
         }
       }
     }

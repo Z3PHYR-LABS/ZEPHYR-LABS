@@ -716,3 +716,76 @@ test('KiCad PCB: Tactile switch exports all 4 through-holes with duplicated net 
   assert.equal(term2Pads[1].netId, 1, 'Terminal 2 pad 2 must have netId 1 (GND)');
 });
 
+test('KiCad PCB: 7-button project rejects layout on standard board and passes clearance check when expanded', () => {
+  const project = FoundryCore.defaults();
+  project.parts = FoundryCore.pins.slice(0, 7).map((pin, i) => ({ id: 'button' + i, type: 'button', pin }));
+
+  const check = FoundryCore.inspect(project);
+  assert.equal(check.errors.length, 0, 'Electrical inspection must pass for 7 buttons on valid GPIO pins');
+
+  // On nominal 52mm board, 7 buttons (requiring >= 42mm between pads) cannot fit in 33mm Y-span
+  assert.throws(
+    () => FoundryFabrication.exportKiCad(project),
+    /exceeds board dimensions|copper collision/i,
+    'exportKiCad must strictly reject 7-button layout that causes copper collisions on 52mm board'
+  );
+
+  // When board length is expanded to 70mm, all 7 buttons fit with >= 0.5mm copper clearance
+  const expandedProject = { ...project, boardLength: 70 };
+  const kicad = FoundryFabrication.exportKiCad(expandedProject);
+  assert(typeof kicad === 'string');
+
+  // Verify all 7 buttons exported and zero copper collisions across all pads of different nets
+  const swBlocks = kicad.split(/\(footprint\s+/).filter(b => b.includes('SW_PUSH_6mm'));
+  assert.equal(swBlocks.length, 7, 'All 7 tactile switches must be exported');
+
+  // Parse all pads and verify minimum clearance >= 0.5mm
+  const pads = [];
+  const fpBlocks = kicad.split(/\(footprint\s+/).slice(1);
+  for (const block of fpBlocks) {
+    const atMatch = block.match(/\(at\s+([-\d.]+)\s+([-\d.]+)\)/);
+    if (!atMatch) continue;
+    const fx = parseFloat(atMatch[1]);
+    const fy = parseFloat(atMatch[2]);
+    const padLines = block.split('\n').filter(l => l.includes('(pad '));
+    for (const line of padLines) {
+      const pm = line.match(/\(pad\s+"([^"]*)"\s+(?:thru_hole|np_thru_hole)\s+(?:rect|circle)\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)/);
+      if (!pm) continue;
+      const padNum = pm[1];
+      const px = parseFloat(pm[2]);
+      const py = parseFloat(pm[3]);
+      const sx = parseFloat(pm[4]);
+      const sy = parseFloat(pm[5]);
+      const r = Math.max(sx, sy) / 2;
+      const netM = line.match(/\(net\s+(\d+)\s+"([^"]*)"\)/);
+      const netId = netM ? parseInt(netM[1], 10) : 0;
+      const netName = netM ? netM[2] : '';
+      pads.push({
+        pad: padNum,
+        absX: fx + px,
+        absY: fy + py,
+        radius: r,
+        netId,
+        netName
+      });
+    }
+  }
+
+  let minClearance = Infinity;
+  for (let i = 0; i < pads.length; i++) {
+    for (let j = i + 1; j < pads.length; j++) {
+      const p1 = pads[i];
+      const p2 = pads[j];
+      if (p1.netId > 0 && p2.netId > 0 && p1.netId === p2.netId) continue;
+      const dist = Math.hypot(p1.absX - p2.absX, p1.absY - p2.absY);
+      const clearance = dist - (p1.radius + p2.radius);
+      if (clearance < minClearance) minClearance = clearance;
+      assert(
+        clearance >= 0.5 - 1e-4,
+        `Copper collision: pad at (${p1.absX.toFixed(2)}, ${p1.absY.toFixed(2)}) and pad at (${p2.absX.toFixed(2)}, ${p2.absY.toFixed(2)}): clearance ${clearance.toFixed(3)}mm < 0.5mm`
+      );
+    }
+  }
+  assert(minClearance >= 0.5, `Expanded board must maintain >= 0.5mm clearance (actual: ${minClearance.toFixed(3)}mm)`);
+});
+
