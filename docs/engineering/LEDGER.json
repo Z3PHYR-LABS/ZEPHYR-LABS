@@ -72,7 +72,7 @@
       "completedAt": "2026-12-23T19:42:08Z",
       "retrospectiveAudit": {
         "finding": "Interleaved vertex/normal 6-float records assigned directly to Float32BufferAttribute(vertices, 3), doubling vertex count and corrupting normals/lighting (dimension/renderer.js:553).",
-        "finding2": "Evict imported geometries when they leave active scene (dimension/renderer.js:582) — fixed in 8b9abdca0b05b648e5022741667c7148410c123d.",
+        "finding2": "Evict imported geometries when they leave active scene (dimension/renderer.js:582) \u2014 fixed in 8b9abdca0b05b648e5022741667c7148410c123d.",
         "remediation": "Resolved and verified in PR #9 (head 711d52af8172f46233cd76f209dd11fb7764d40c, merged a71864dd2ce825aa7c2f5ef448d538a91563a93b): de-interleaved into separate position and normal BufferAttributes with itemSize 3, restored scene.add(ambientLight), added validation/Uint32Array support; verified by CI, falsification test #19, and clean authenticated Codex review."
       }
     },
@@ -359,6 +359,17 @@
         "has_unresolved_findings": false
       },
       "completedAt": "2026-12-24T13:41:09Z"
+    },
+    {
+      "round": 24,
+      "taskId": "reality-6",
+      "prNumber": 24,
+      "headSha": "31eda0fb31f0516b49a549147986f7d12975a304",
+      "mergeCommit": "a1e6167",
+      "product": "reality",
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "completedAt": "2026-12-24T15:07:50Z"
     }
   ],
   "activePRs": [],
@@ -621,20 +632,20 @@
   "rotation": {
     "foundry": 6,
     "dimension": 6,
-    "reality": 5,
+    "reality": 6,
     "motionscope": 5
   },
   "currentState": {
-    "lastCompletedRound": 23,
-    "nextRound": 24,
-    "nextEligibleCoreMilestone": "reality-6",
+    "lastCompletedRound": 24,
+    "nextRound": 25,
+    "nextEligibleCoreMilestone": "motionscope-6",
     "deferredReleasePhaseStatus": "BLOCKED_UNTIL_CORE_28_COMPLETE"
   },
   "progressAccounting": {
     "originalFeatureRoadmap": {
       "totalMilestones": 28,
-      "completedMilestones": 22,
-      "completionPercent": 78.6
+      "completedMilestones": 23,
+      "completionPercent": 82.1
     },
     "crossPlatformReleaseReadiness": {
       "phase": 5,
@@ -645,5 +656,57 @@
       "decisionRef": "HD-2026-12-24-01"
     }
   },
-  "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009)."
+  "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",
+  "remediations": [
+    {
+      "id": "reality-zero-sweep-bound-falsy-coercion",
+      "severity": "P1",
+      "round": 24,
+      "prNumber": 24,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "31eda0fb31f0516b49a549147986f7d12975a304",
+      "remediationMergeCommit": "a1e6167",
+      "remediationBranch": "zephyr/round-024-reality-ghost"
+    },
+    {
+      "id": "reality-work-energy-parameter-rebase-stale-initial-baseline",
+      "severity": "P1",
+      "round": 24,
+      "prNumber": 24,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "31eda0fb31f0516b49a549147986f7d12975a304",
+      "remediationMergeCommit": "a1e6167",
+      "remediationBranch": "zephyr/round-024-reality-ghost"
+    },
+    {
+      "id": "reality-parameter-handler-stale-scene-closure",
+      "severity": "P1",
+      "round": 24,
+      "prNumber": 24,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "31eda0fb31f0516b49a549147986f7d12975a304",
+      "remediationMergeCommit": "a1e6167",
+      "remediationBranch": "zephyr/round-024-reality-ghost"
+    },
+    {
+      "id": "reality-pending-interval-work-retention-on-rebase",
+      "severity": "P1",
+      "round": 24,
+      "prNumber": 24,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "31eda0fb31f0516b49a549147986f7d12975a304",
+      "remediationMergeCommit": "a1e6167",
+      "remediationBranch": "zephyr/round-024-reality-ghost"
+    },
+    {
+      "id": "reality-live-hud-audit-pending-interval-work-omission",
+      "severity": "P1",
+      "round": 24,
+      "prNumber": 24,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "31eda0fb31f0516b49a549147986f7d12975a304",
+      "remediationMergeCommit": "a1e6167",
+      "remediationBranch": "zephyr/round-024-reality-ghost"
+    }
+  ]
 }

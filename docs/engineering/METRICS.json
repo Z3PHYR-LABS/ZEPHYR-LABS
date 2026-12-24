@@ -1,34 +1,165 @@
 {
   "schemaVersion": 1,
-  "window": 12,
+  "window": 24,
   "summary": {
-    "totalRoundsCompleted": 13,
-    "featureRoundsCompleted": 12,
+    "totalRoundsCompleted": 24,
+    "featureRoundsCompleted": 23,
     "remediationRounds": 1,
     "roundsPerProduct": {
-      "foundry": 3,
-      "dimension": 3,
-      "reality": 3,
-      "motionscope": 3
+      "foundry": 6,
+      "dimension": 6,
+      "reality": 6,
+      "motionscope": 5
     },
-    "rotationParity": "EQUAL_3_PER_PRODUCT",
+    "rotationParity": "EQUAL_OR_TARGETING_PARITY",
     "verificationRate": "100%",
     "unresolvedP0P1Defects": 0,
-    "epistemicGatedMerges": 13
+    "epistemicGatedMerges": 24
   },
   "rounds": [
-    { "round": 1, "taskId": "foundry-1", "product": "foundry", "verdict": "VERIFIED" },
-    { "round": 2, "taskId": "dimension-1", "product": "dimension", "verdict": "VERIFIED" },
-    { "round": 3, "taskId": "reality-1", "product": "reality", "verdict": "VERIFIED" },
-    { "round": 4, "taskId": "motionscope-1", "product": "motionscope", "verdict": "VERIFIED" },
-    { "round": 5, "taskId": "foundry-2", "product": "foundry", "verdict": "VERIFIED" },
-    { "round": 6, "taskId": "dimension-2", "product": "dimension", "verdict": "VERIFIED" },
-    { "round": 7, "taskId": "reality-2", "product": "reality", "verdict": "VERIFIED" },
-    { "round": 8, "taskId": "motionscope-2", "product": "motionscope", "verdict": "VERIFIED" },
-    { "round": 9, "taskId": "remediation-audit-and-gate", "product": "all", "verdict": "VERIFIED" },
-    { "round": 10, "taskId": "foundry-3", "product": "foundry", "verdict": "VERIFIED" },
-    { "round": 11, "taskId": "dimension-3", "product": "dimension", "verdict": "VERIFIED" },
-    { "round": 12, "taskId": "reality-3", "product": "reality", "verdict": "VERIFIED" },
-    { "round": 13, "taskId": "motionscope-3", "product": "motionscope", "verdict": "VERIFIED" }
+    {
+      "round": 1,
+      "taskId": "motionscope-1",
+      "product": "motionscope",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 2,
+      "taskId": "foundry-1",
+      "product": "foundry",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 3,
+      "taskId": "dimension-1",
+      "product": "dimension",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 4,
+      "taskId": "reality-1",
+      "product": "reality",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 5,
+      "taskId": "foundry-2",
+      "product": "foundry",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 6,
+      "taskId": "dimension-2",
+      "product": "dimension",
+      "verdict": "MERGED_WITH_UNRESOLVED_P1_DEFECTS"
+    },
+    {
+      "round": 7,
+      "taskId": "reality-2",
+      "product": "reality",
+      "verdict": "MERGED_WITH_UNRESOLVED_P1_DEFECTS"
+    },
+    {
+      "round": 8,
+      "taskId": "motionscope-2",
+      "product": "motionscope",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 9,
+      "taskId": "remediation-audit-and-gate",
+      "product": "all",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 10,
+      "taskId": "foundry-3",
+      "product": "foundry",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 11,
+      "taskId": "dimension-3",
+      "product": "dimension",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 12,
+      "taskId": "reality-3",
+      "product": "reality",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 13,
+      "taskId": "motionscope-3",
+      "product": "motionscope",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 14,
+      "taskId": "foundry-4",
+      "product": "foundry",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 15,
+      "taskId": "dimension-4",
+      "product": "dimension",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 16,
+      "taskId": "reality-4",
+      "product": "reality",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 17,
+      "taskId": "motionscope-4",
+      "product": "motionscope",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 18,
+      "taskId": "foundry-5",
+      "product": "foundry",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 19,
+      "taskId": "dimension-5",
+      "product": "dimension",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 20,
+      "taskId": "reality-5",
+      "product": "reality",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 21,
+      "taskId": "motionscope-5",
+      "product": "motionscope",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 22,
+      "taskId": "foundry-6",
+      "product": "foundry",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 23,
+      "taskId": "dimension-6",
+      "product": "dimension",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 24,
+      "taskId": "reality-6",
+      "product": "reality",
+      "verdict": "VERIFIED"
+    }
   ]
 }

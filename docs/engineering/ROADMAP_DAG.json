@@ -12,8 +12,8 @@
         4
       ],
       "totalMilestones": 28,
-      "completedMilestones": 22,
-      "completionPercent": 78.6,
+      "completedMilestones": 23,
+      "completionPercent": 82.1,
       "note": "Tracked independently from deferred cross-platform release readiness; never reset or diluted by Phase 5 tasks."
     },
     "crossPlatformReleaseReadiness": {
@@ -413,7 +413,7 @@
         "Ghost overlays and work-energy plots; worker sweeps",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "motionscope-6",
