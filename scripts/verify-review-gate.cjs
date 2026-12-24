@@ -192,19 +192,9 @@ function gate(x) {
   }
 
   // Immediate fail-closed on unresolved/incomplete exact-head Codex metadata BEFORE any fallback
-  if (codexCodeReviewForHead !== null) {
-    if (codexCodeReviewForHead.has_unresolved_findings === true) return false;
-    if (codexCodeReviewForHead.status !== 'completed') return false;
-    if (typeof codexCodeReviewForHead.has_unresolved_findings !== 'boolean') return false;
-  }
-
-  if (codexSecurityReviewForHead !== null) {
-    if (codexSecurityReviewForHead.has_unresolved_findings === true) return false;
-    if (codexSecurityReviewForHead.status !== 'completed') return false;
-    if (typeof codexSecurityReviewForHead.has_unresolved_findings !== 'boolean') return false;
-  }
-
-  // 3. Codex Usage-Limit Exhaustion Check (Fail Closed unless strictly newer clean completion metadata on headSha)
+  // Exception (opt-in HD-2026-12-24-04): when allowTriadArbiterAttestation === true AND Codex
+  // failed specifically due to usage-limit exhaustion (status === 'failed' with usage limit notice),
+  // defer resolution to the Triad Arbiter check below instead of deadlocking permanently.
   let hasUsageLimitHit = false;
   let latestLimitTs = -Infinity;
   for (const c of allComments) {
@@ -221,23 +211,59 @@ function gate(x) {
     }
   }
 
-  if (hasUsageLimitHit) {
-    const cleanStateTs = (
-      codexCodeReviewForHead !== null &&
-      codexCodeReviewForHead.status === 'completed' &&
-      codexCodeReviewForHead.has_unresolved_findings === false &&
-      codexCodeReviewForHead.has_any_findings === false
-    ) ? codexCodeReviewTs : NaN;
+  const codexFailedDueToQuota = (
+    hasUsageLimitHit &&
+    codexCodeReviewForHead !== null &&
+    codexCodeReviewForHead.status === 'failed'
+  );
 
-    if (!Number.isFinite(latestLimitTs) || !Number.isFinite(cleanStateTs) || cleanStateTs <= latestLimitTs) {
-      return false;
+  if (codexCodeReviewForHead !== null) {
+    if (!(x.allowTriadArbiterAttestation === true && codexFailedDueToQuota)) {
+      if (codexCodeReviewForHead.has_unresolved_findings === true) return false;
+      if (codexCodeReviewForHead.status !== 'completed') return false;
+      if (typeof codexCodeReviewForHead.has_unresolved_findings !== 'boolean') return false;
     }
   }
 
-  // 4. Independent ChatGPT auditor verdicts (ZEPHYR_AI_VERDICT_V3) & independentAuditFindings
+  if (codexSecurityReviewForHead !== null) {
+    if (codexSecurityReviewForHead.has_unresolved_findings === true) return false;
+    if (codexSecurityReviewForHead.status !== 'completed') return false;
+    if (typeof codexSecurityReviewForHead.has_unresolved_findings !== 'boolean') return false;
+  }
+
+  // 4. Independent auditor & Triad Arbiter verdicts (ZEPHYR_AI_VERDICT_V3) & independentAuditFindings
   const exactHeadOwnerVerified = [];
   const exactHeadAnyVerified = [];
+  const exactHeadTriadArbiterVerified = [];
   const priorBlockingVerdicts = [];
+
+  function isValidTriadArbiterVerdict(v, headSha) {
+    if (!v || typeof v !== 'object') return false;
+    if (v.reviewerIdentity !== 'zephyr-final-arbiter') return false;
+    if (v.verdict !== 'VERIFIED') return false;
+    if (v.reviewedHeadSha !== headSha) return false;
+    if (!Array.isArray(v.findings) || v.findings.some(f => f && isBlockingFindingSeverity(f.severity))) return false;
+    // Strict 3-role separation
+    const builder = typeof v.builderIdentity === 'string' ? v.builderIdentity.trim() : '';
+    const auditor = typeof v.auditorIdentity === 'string' ? v.auditorIdentity.trim() : '';
+    const arbiter = typeof v.reviewerIdentity === 'string' ? v.reviewerIdentity.trim() : '';
+    if (!builder || !auditor || !arbiter) return false;
+    if (builder === auditor || builder === arbiter || auditor === arbiter) return false;
+    // Exact-SHA auditor alignment
+    if (v.auditorReviewedHeadSha !== headSha) return false;
+    if (v.auditorStatus !== 'clean') return false;
+    // Honest model provenance (never allow false cross-provider claims)
+    const provider = typeof v.modelProvider === 'string' ? v.modelProvider.trim() : '';
+    const family = typeof v.modelFamily === 'string' ? v.modelFamily.trim() : '';
+    const level = v.independenceLevel;
+    if (!provider || !family) return false;
+    if (level !== 'cross_provider_verified' && level !== 'same_provider_isolated_context') return false;
+    if (level === 'cross_provider_verified') {
+      const builderProvider = typeof v.builderModelProvider === 'string' ? v.builderModelProvider.trim() : '';
+      if (!builderProvider || builderProvider === provider) return false;
+    }
+    return true;
+  }
 
   for (const c of allComments) {
     if (!isTrustedAuditorComment(c, x)) continue;
@@ -274,9 +300,43 @@ function gate(x) {
         if (isTrustedOwner(c, x.ownerId)) {
           exactHeadOwnerVerified.push({ v, ts });
         }
+      } else if (v.verdict === 'VERIFIED' && v.reviewerIdentity === 'zephyr-final-arbiter') {
+        if (isPinnedAuditor(c, x) && Number.isFinite(ts) && isValidTriadArbiterVerdict(v, x.headSha)) {
+          exactHeadTriadArbiterVerified.push({ v, ts });
+          exactHeadAnyVerified.push({ v, ts });
+        }
       }
     } else if (hasBlockingVerdict(v)) {
       priorBlockingVerdicts.push({ v, ts });
+    }
+  }
+
+  // 3b. Codex Usage-Limit Exhaustion Check (Fail Closed unless strictly newer clean completion metadata on headSha,
+  // OR explicitly authorized HD-2026-12-24-04 Triad Arbiter failover with strictly newer exact-head VERIFIED verdict)
+  const triadFailoverAuthorized = (
+    x.allowTriadArbiterAttestation === true &&
+    x.auditorQuotaExhausted !== true &&
+    x.arbiterQuotaExhausted !== true &&
+    exactHeadTriadArbiterVerified.length > 0
+  );
+
+  if (hasUsageLimitHit) {
+    const cleanStateTs = (
+      codexCodeReviewForHead !== null &&
+      codexCodeReviewForHead.status === 'completed' &&
+      codexCodeReviewForHead.has_unresolved_findings === false &&
+      codexCodeReviewForHead.has_any_findings === false
+    ) ? codexCodeReviewTs : NaN;
+
+    const maxTriadTs = triadFailoverAuthorized
+      ? Math.max(...exactHeadTriadArbiterVerified.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity)))
+      : -Infinity;
+
+    const clearedByCodex = Number.isFinite(latestLimitTs) && Number.isFinite(cleanStateTs) && cleanStateTs > latestLimitTs;
+    const clearedByTriad = Number.isFinite(latestLimitTs) && Number.isFinite(maxTriadTs) && maxTriadTs > latestLimitTs;
+
+    if (!clearedByCodex && !clearedByTriad) {
+      return false;
     }
   }
 
@@ -356,7 +416,12 @@ function gate(x) {
         Number.isFinite(codexCodeReviewTs) &&
         codexCodeReviewTs > pr.rTs
       );
-      if (!clearedByNewerCodex) return false;
+      const clearedByTriadAfterLimit = (
+        hasUsageLimitHit &&
+        triadFailoverAuthorized &&
+        exactHeadTriadArbiterVerified.some(entry => Number.isFinite(entry.ts) && entry.ts > pr.rTs)
+      );
+      if (!clearedByNewerCodex && !clearedByTriadAfterLimit) return false;
     } else {
       const approvedTs = pr.userId !== undefined ? humanApprovedByUserId.get(pr.userId) : undefined;
       const clearedBySameReviewer = Number.isFinite(approvedTs) && approvedTs > pr.rTs;
@@ -384,7 +449,9 @@ function gate(x) {
     }
 
     if (fromTrustedBot) {
-      // Require strictly newer clean exact-head Codex metadata to clear prior-commit bot finding
+      // Require strictly newer clean exact-head Codex metadata to clear prior-commit bot finding,
+      // OR when Codex is quota-exhausted and HD-2026-12-24-04 is authorized, require exact-head
+      // Triad Arbiter verdict that explicitly enumerates String(rc.id) in clearedFindingIds.
       const clearedByNewerCodex = (
         codexCodeReviewForHead !== null &&
         codexCodeReviewForHead.status === 'completed' &&
@@ -393,7 +460,19 @@ function gate(x) {
         Number.isFinite(codexCodeReviewTs) &&
         codexCodeReviewTs > rcTs
       );
-      if (!clearedByNewerCodex) {
+      const rcIdStr = rc.id !== undefined && rc.id !== null ? String(rc.id) : null;
+      const clearedByTriadEnumerated = (
+        hasUsageLimitHit &&
+        triadFailoverAuthorized &&
+        rcIdStr !== null &&
+        exactHeadTriadArbiterVerified.some(entry =>
+          Number.isFinite(entry.ts) &&
+          entry.ts > rcTs &&
+          Array.isArray(entry.v.clearedFindingIds) &&
+          entry.v.clearedFindingIds.map(String).includes(rcIdStr)
+        )
+      );
+      if (!clearedByNewerCodex && !clearedByTriadEnumerated) {
         return false;
       }
     } else {
@@ -422,6 +501,11 @@ function gate(x) {
 
   // Path B: Same-account owner attestation (only when explicitly enabled and no unresolved Codex metadata existed)
   if (x.allowSameAccountAttestation === true && exactHeadOwnerVerified.length > 0) {
+    return true;
+  }
+
+  // Path C: Provider-independent Triad Arbiter verification (strictly opt-in via allowTriadArbiterAttestation, HD-2026-12-24-04)
+  if (triadFailoverAuthorized) {
     return true;
   }
 

@@ -85,5 +85,26 @@ Durable governance amendment strengthening orchestration, review gates, continui
    - Complete all 28 original core milestones (Phases 0–4) before starting the 6 deferred cross-platform release milestones (Phase 5, `HD-2026-12-24-01`).
    - Preserve all 4 products, free open-source commitments, zero-cost infrastructure, and builder/auditor independence.
 
+## HD-2026-12-24-04 — Provider-Independent 3-Agent Review Architecture & Optional Codex Failover (PROPOSED — AWAITING EXPLICIT OWNER AUTHORIZATION)
+Triggered by verified Codex weekly quota exhaustion on 2026-12-24 (0% weekly remaining; live `You have reached your Codex usage limits for code reviews` failures confirmed on PR #27, PR #28, and PR #29; reset Sunday 2026-12-27 01:04 AM Saudi time; purchasing credits prohibited):
+
+1. **Status: Fail-Closed Until Owner Authorizes**
+   - `scripts/verify-review-gate.cjs` Path C (`allowTriadArbiterAttestation`) defaults to `false` and **remains fail-closed** until the owner explicitly authorizes activating it.
+   - No PR may merge via Path C without explicit owner sign-off on this decision.
+
+2. **Provider-Independent Review Gate (Path C — When Authorized)**
+   - Codex (`chatgpt-codex-connector[bot]`) becomes an **optional** independent external reviewer when available rather than a single point of failure. When Codex is available and posts findings, unresolved Codex findings still block merge.
+   - When Codex is unavailable or quota-exhausted, merges may proceed ONLY when ALL of the following pass on the exact 40-char `headSha`:
+     1. Exact-head CI is 100% green (`ciPassed === true`, `ciHeadSha === headSha`, non-empty `requiredCiChecks` all `completed`/`success`).
+     2. Isolated Agent B (`zephyr-adversarial-auditor`, read-only) audited exact `headSha` (`auditorReviewedHeadSha === headSha`, `auditorStatus === 'clean'`).
+     3. Isolated Agent C (`zephyr-final-arbiter`, read-only) independently evaluated the implementation, Auditor findings, fixes, and CI, and posted an exact-head `ZEPHYR_AI_VERDICT_V3` with `verdict: "VERIFIED"`, strict 3-role separation (`builderIdentity !== auditorIdentity !== reviewerIdentity`), explicit `clearedFindingIds` enumerating every prior-commit unresolved Codex finding, and honest `modelProvider`/`modelFamily`/`independenceLevel` metadata (`same_provider_isolated_context` when running on Google Antigravity, never falsely claiming `cross_provider_verified`).
+     4. Zero unresolved exact-head P0/P1 findings from any reviewer, and neither Auditor nor Arbiter quota is exhausted.
+   - Any PR merged under `same_provider_isolated_context` while Codex is unavailable must be tagged in `LEDGER.json` for optional retroactive cross-provider audit once Codex resets (before stable `vX.Y.Z` release tags).
+
+3. **Antigravity Quota Protection**
+   - Routine polling, SHA digest caching (`NOOP` fast exit), duplicate-execution locking, and CI monitoring are moved to `scripts/orchestrator.cjs` and `.github/workflows/zephyr-orchestrator-monitor.yml`.
+   - Scheduled trigger `a9fa2f09-ddf4-508c-902a-ca8e55dbc978` uses `model_tier: "flash_lite"` for preflight routing and invokes heavier `pro` subagents only on actionable state changes.
+
+
 
 

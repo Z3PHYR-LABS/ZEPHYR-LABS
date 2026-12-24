@@ -4,3 +4,4 @@ screenshots/
 *.zip
 *.exe
 .DS_Store
+.zephyr-cache/
