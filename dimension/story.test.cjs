@@ -586,5 +586,133 @@ test('DimensionStory: export overlay markup escapes attribute and text contexts 
   assert(html.includes('&quot;'), '" must be encoded as &quot;');
 });
 
+test('DimensionStory: off-origin story camera target projects object at target to viewport center in both procedural renderers', () => {
+  const { ProceduralRendererAdapter } = require('./renderer.js');
+
+  function createSpyGL() {
+    const uniforms = new Map();
+    const shaders = {};
+    const gl = {
+      VERTEX_SHADER: 35633,
+      FRAGMENT_SHADER: 35632,
+      COMPILE_STATUS: 35713,
+      LINK_STATUS: 35714,
+      COLOR_BUFFER_BIT: 16384,
+      DEPTH_BUFFER_BIT: 256,
+      DEPTH_TEST: 2929,
+      ARRAY_BUFFER: 34962,
+      ELEMENT_ARRAY_BUFFER: 34963,
+      STATIC_DRAW: 35044,
+      FLOAT: 5126,
+      TRIANGLES: 4,
+      UNSIGNED_SHORT: 5123,
+
+      createShader: (type) => ({ type }),
+      shaderSource: (sh, src) => { shaders[sh.type] = src; },
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      getShaderInfoLog: () => '',
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      getProgramInfoLog: () => '',
+      useProgram: () => {},
+      enable: () => {},
+      isContextLost: () => false,
+
+      getUniformLocation: (prog, name) => ({ name }),
+      getAttribLocation: () => 0,
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      deleteBuffer: () => {},
+
+      viewport: () => {},
+      clearColor: () => {},
+      clear: () => {},
+      drawElements: () => {},
+
+      uniform1f: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, val); },
+      uniform3fv: (loc, val) => { if (loc && loc.name) uniforms.set(loc.name, Array.from(val)); }
+    };
+    return { gl, uniforms, shaders };
+  }
+
+  function buildOffOriginScene() {
+    const base = DimensionCore.defaults();
+    base.mode = 'scroll';
+    base.objects = [{
+      id: 'off-origin-cube',
+      shape: 'cube',
+      color: '#5eead4',
+      scale: 1,
+      from: [20, 0, 0, 0, 0, 0],
+      to: [20, 0, 0, 0, 0, 0],
+      easing: 'linear'
+    }];
+    base.story = {
+      focalRadius: 1.5,
+      chapters: [
+        { id: 'c0', progress: 0, title: 'Start', camera: { yaw: 0, pitch: 0, distance: 8, fov: 45, target: [20, 0, 0] } },
+        { id: 'c1', progress: 1, title: 'End', camera: { yaw: 0, pitch: 0, distance: 8, fov: 45, target: [20, 0, 0] } }
+      ]
+    };
+    return DimensionCore.validate(base);
+  }
+
+  function assertProjectsToCenter(label, shaders, uniforms) {
+    const vs = shaders[35633] || '';
+    assert(vs.includes('uTarget'), `${label}: vertex shader must declare and use uTarget`);
+    assert(/w\s*-\s*uTarget/.test(vs), `${label}: vertex shader must subtract uTarget from world position w`);
+
+    const target = uniforms.get('uTarget');
+    assert.deepEqual(target, [20, 0, 0], `${label}: uTarget uniform must be [20, 0, 0], got ${JSON.stringify(target)}`);
+
+    const uPos = uniforms.get('uPos');
+    const uDist = uniforms.get('uDist');
+    const uAspect = uniforms.get('uAspect');
+    // For yaw=0, pitch=0, cube center w = uPos = [20, 0, 0], p = (w - uTarget) + [0, 0, -uDist]
+    const px = uPos[0] - target[0];
+    const py = uPos[1] - target[1];
+    const pz = (uPos[2] - target[2]) - uDist;
+    const f = 2.1;
+    const ndcX = (px * f / uAspect) / (-pz);
+    const ndcY = (py * f) / (-pz);
+    assert(Math.abs(ndcX) < 1e-6, `${label}: projected center ndcX must be 0, got ${ndcX}`);
+    assert(Math.abs(ndcY) < 1e-6, `${label}: projected center ndcY must be 0, got ${ndcY}`);
+  }
+
+  const scene = buildOffOriginScene();
+
+  // 1. DimensionCore.renderer
+  const spy1 = createSpyGL();
+  const canvas1 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy1.gl : null)
+  };
+  const draw = DimensionCore.renderer(canvas1);
+  draw(scene, 0);
+  assertProjectsToCenter('DimensionCore.renderer', spy1.shaders, spy1.uniforms);
+
+  // 2. ProceduralRendererAdapter
+  const spy2 = createSpyGL();
+  const canvas2 = {
+    width: 800,
+    height: 800,
+    getBoundingClientRect: () => ({ width: 800, height: 800 }),
+    getContext: (type) => (type === 'webgl' ? spy2.gl : null)
+  };
+  const adapter = new ProceduralRendererAdapter(canvas2);
+  adapter.render(scene, 0);
+  assertProjectsToCenter('ProceduralRendererAdapter', spy2.shaders, spy2.uniforms);
+});
+
+
 
 

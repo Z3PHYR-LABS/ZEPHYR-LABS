@@ -145,14 +145,49 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
   const scrollHtml = await fs.readFile(await scrollDownload.path(), 'utf8');
   assert(scrollHtml.includes('240vh'), 'Scroll export must include scroll container height');
   assert(!/https?:\/\//i.test(scrollHtml), 'Scroll standalone HTML export must contain zero external HTTP(S) URLs');
+
+  // Import an off-origin story scene (cube at [20,0,0], camera target [20,0,0]) and export standalone HTML
+  const offOriginScene = {
+    schema: 1,
+    duration: 6,
+    mode: 'scroll',
+    background: '#000000',
+    camera: { yaw: 0, pitch: 0, distance: 8 },
+    objects: [{
+      id: 'off-origin-cube',
+      shape: 'cube',
+      color: '#5eead4',
+      scale: 1,
+      emission: 1.5,
+      from: [20, 0, 0, 0, 0, 0],
+      to: [20, 0, 0, 0, 0, 0],
+      easing: 'linear'
+    }],
+    story: {
+      focalRadius: 1.5,
+      chapters: [
+        { id: 'c0', progress: 0, title: 'Off-Origin Start', camera: { yaw: 0, pitch: 0, distance: 8, fov: 45, target: [20, 0, 0] } },
+        { id: 'c1', progress: 1, title: 'Off-Origin End', camera: { yaw: 0, pitch: 0, distance: 8, fov: 45, target: [20, 0, 0] } }
+      ]
+    }
+  };
+  const offOriginJsonPath = path.join(tmpDir, 'off-origin-scene.json');
+  await fs.writeFile(offOriginJsonPath, JSON.stringify(offOriginScene), 'utf8');
+  await page.setInputFiles('#import', offOriginJsonPath);
+  await page.waitForFunction(() => document.querySelector('#status').textContent.includes('Imported'));
+  const [offOriginDownload] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
+  const offOriginHtml = await fs.readFile(await offOriginDownload.path(), 'utf8');
+
   assert.deepEqual(errors, [], `Dimension export errors: ${errors.join('; ')}`);
   await ctx.close();
 
   // Open exported standalone HTML in strictly offline Playwright context (setOffline(true))
   const timeFile = path.join(tmpDir, 'dimension-time-export.html');
   const scrollFile = path.join(tmpDir, 'dimension-scroll-export.html');
+  const offOriginFile = path.join(tmpDir, 'dimension-off-origin-export.html');
   await fs.writeFile(timeFile, timeHtml, 'utf8');
   await fs.writeFile(scrollFile, scrollHtml, 'utf8');
+  await fs.writeFile(offOriginFile, offOriginHtml, 'utf8');
 
   const offlineCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   await offlineCtx.setOffline(true);
@@ -170,6 +205,29 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
   const frame1 = await sampleCanvasColorVariance(offlinePage, 'canvas');
   assert(frame1.ok, `Offline exported time HTML rendered blank canvas: ${JSON.stringify(frame1)}`);
   await offlinePage.screenshot({ path: path.join(ROOT, 'screenshots', 'dimension-offline-export.png') });
+
+  // Verify off-origin target projects cube to viewport center in offline WebGL export
+  await offlinePage.goto(pathToFileURL(offOriginFile).href, { waitUntil: 'load' });
+  await offlinePage.waitForTimeout(250);
+  const offOriginPng = await offlinePage.locator('canvas').screenshot();
+  const centerPixel = await offlinePage.evaluate(async (b64) => {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const probe = document.createElement('canvas');
+    probe.width = bmp.width;
+    probe.height = bmp.height;
+    const c = probe.getContext('2d');
+    c.drawImage(bmp, 0, 0);
+    bmp.close();
+    const d = c.getImageData(Math.floor(probe.width / 2), Math.floor(probe.height / 2), 1, 1).data;
+    return { r: d[0], g: d[1], b: d[2], a: d[3] };
+  }, offOriginPng.toString('base64'));
+  assert(
+    centerPixel.r + centerPixel.g + centerPixel.b > 100,
+    `Off-origin target cube must render at viewport center, got center pixel ${JSON.stringify(centerPixel)}`
+  );
 
   // Verify exported scroll story cards align with viewport across progress 0.0, 0.5, and 1.0
   await offlinePage.goto(pathToFileURL(scrollFile).href, { waitUntil: 'load' });
