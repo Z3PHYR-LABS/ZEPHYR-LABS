@@ -412,6 +412,47 @@ function createDimensionStory() {
     });
   }
 
+  /**
+   * Encodes HTML special characters to prevent attribute and text XSS breakout.
+   */
+  function escapeHTML(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  /**
+   * Builds the scrollytelling CSS stylesheet for standalone exports.
+   * Positions .story-overlay relative to the canvas with margin-top: -100vh so chapters
+   * align within [0, 240]vh rather than [-140, 100]vh.
+   */
+  function buildStoryCSS(story) {
+    const s = story || defaultStory();
+    const count = Array.isArray(s.chapters) && s.chapters.length ? s.chapters.length : 3;
+    const secHeight = (240 / count).toFixed(2);
+    return `.story-overlay{position:relative;margin-top:-100vh;pointer-events:none;z-index:2}.story-chapter-section{height:${secHeight}vh;display:flex;align-items:center;padding:2rem;box-sizing:border-box}.story-card{pointer-events:auto;background:rgba(18,17,27,0.88);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,0.18);border-radius:12px;padding:1.4rem 1.8rem;max-width:440px;box-shadow:0 8px 32px rgba(0,0,0,0.4);transition:opacity .25s ease,transform .25s ease}.story-card.active{border-color:#5eead4}.story-badge{display:inline-block;font:11px monospace;font-weight:700;letter-spacing:1px;color:#5eead4;margin-bottom:6px}.story-card h2{margin:0 0 8px;font-size:1.4rem;color:#f2eefc}.story-card p{margin:0;font-size:0.95rem;line-height:1.5;color:#bcb3cd}`;
+  }
+
+  /**
+   * Generates sanitized DOM sections and cards for story chapters in standalone export.
+   */
+  function buildStoryOverlay(story) {
+    const s = story || defaultStory();
+    if (!Array.isArray(s.chapters)) return '';
+    const items = s.chapters.map((ch, idx) => {
+      const id = escapeHTML(ch.id);
+      const title = escapeHTML(ch.title);
+      const desc = escapeHTML(ch.description || '');
+      const pct = Math.round(ch.progress * 100);
+      const stageNum = String(idx + 1).padStart(2, '0');
+      return `<section class='story-chapter-section'><article class='story-card' data-story-chapter='${id}' role='region' aria-roledescription='story chapter' aria-label='Chapter ${idx + 1}: ${title}'><span class='story-badge'>STAGE ${stageNum} · ${pct}%</span><h2>${title}</h2><p>${desc}</p></article></section>`;
+    });
+    return `<div class='story-overlay' role='presentation'>${items.join('')}</div>`;
+  }
+
   return {
     validModes,
     shortestAngleDelta,
@@ -422,6 +463,9 @@ function createDimensionStory() {
     computeFramingDistance,
     sampleCamera,
     syncStoryDOM,
+    escapeHTML,
+    buildStoryCSS,
+    buildStoryOverlay,
     safeClone
   };
 }

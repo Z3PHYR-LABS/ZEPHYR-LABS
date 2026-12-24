@@ -76,6 +76,20 @@ const mutants = [
       'if (story.chapters[0].progress > 0.001) {',
       'if (false && story.chapters[0].progress > 0.001) {'
     )
+  },
+  {
+    name: 'Mutant 10: Invert export story-overlay margin-top from -100vh to -240vh',
+    mutate: (src) => src.replace(
+      'margin-top:-100vh;',
+      'margin-top:-240vh;'
+    )
+  },
+  {
+    name: 'Mutant 11: Disable HTML entity escaping in buildStoryOverlay',
+    mutate: (src) => src.replace(
+      'const title = escapeHTML(ch.title);',
+      'const title = ch.title;'
+    )
   }
 ];
 

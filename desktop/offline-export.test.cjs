@@ -171,6 +171,45 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
   assert(frame1.ok, `Offline exported time HTML rendered blank canvas: ${JSON.stringify(frame1)}`);
   await offlinePage.screenshot({ path: path.join(ROOT, 'screenshots', 'dimension-offline-export.png') });
 
+  // Verify exported scroll story cards align with viewport across progress 0.0, 0.5, and 1.0
+  await offlinePage.goto(pathToFileURL(scrollFile).href, { waitUntil: 'load' });
+  await offlinePage.waitForTimeout(250);
+
+  const checkCardAtProgress = async (targetProgress, expectedChapterId) => {
+    return offlinePage.evaluate(({ p, id }) => {
+      const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      window.scrollTo(0, p * max);
+      const cards = Array.from(document.querySelectorAll('.story-card'));
+      const results = {};
+      for (const card of cards) {
+        const r = card.getBoundingClientRect();
+        const inVp = r.bottom > 0 && r.top < window.innerHeight;
+        results[card.getAttribute('data-story-chapter')] = inVp;
+      }
+      return {
+        scrollY: window.scrollY,
+        max,
+        results,
+        targetInViewport: results[id] === true
+      };
+    }, { p: targetProgress, id: expectedChapterId });
+  };
+
+  const p0 = await checkCardAtProgress(0.0, 'stage-hero');
+  assert(p0.targetInViewport, `At progress 0.0, stage-hero must intersect viewport: ${JSON.stringify(p0)}`);
+  assert.equal(p0.results['stage-mechanics'], false, 'At progress 0.0, stage-mechanics must not intersect viewport');
+  assert.equal(p0.results['stage-showcase'], false, 'At progress 0.0, stage-showcase must not intersect viewport');
+
+  const p05 = await checkCardAtProgress(0.5, 'stage-mechanics');
+  assert(p05.targetInViewport, `At progress 0.5, stage-mechanics must intersect viewport: ${JSON.stringify(p05)}`);
+  assert.equal(p05.results['stage-hero'], false, 'At progress 0.5, stage-hero must not intersect viewport');
+  assert.equal(p05.results['stage-showcase'], false, 'At progress 0.5, stage-showcase must not intersect viewport');
+
+  const p1 = await checkCardAtProgress(1.0, 'stage-showcase');
+  assert(p1.targetInViewport, `At progress 1.0, stage-showcase must intersect viewport: ${JSON.stringify(p1)}`);
+  assert.equal(p1.results['stage-hero'], false, 'At progress 1.0, stage-hero must not intersect viewport');
+  assert.equal(p1.results['stage-mechanics'], false, 'At progress 1.0, stage-mechanics must not intersect viewport');
+
   // Verify prefers-reduced-motion works cleanly offline with zero errors
   await offlinePage.emulateMedia({ reducedMotion: 'reduce' });
   await offlinePage.goto(pathToFileURL(scrollFile).href, { waitUntil: 'load' });

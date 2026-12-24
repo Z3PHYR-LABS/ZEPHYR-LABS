@@ -524,4 +524,67 @@ test('DimensionStory: ProceduralRendererAdapter propagates prefers-reduced-motio
   }
 });
 
+test('DimensionStory: export CSS positions overlay at -100vh relative to canvas and bounds section ranges in [0, 240]vh', () => {
+  const story = DimensionStory.defaultStory();
+  const css = DimensionStory.buildStoryCSS(story);
+
+  // Must position overlay relative to the 100vh canvas with margin-top: -100vh, NOT -240vh
+  assert(css.includes('margin-top:-100vh'), 'CSS must position overlay with margin-top: -100vh');
+  assert(!css.includes('margin-top:-240vh'), 'CSS must not pull overlay up by -240vh (which caused [-140, 100]vh displacement)');
+
+  // For 3 chapters, each section must be 80.00vh (240 / 3)
+  assert(css.includes('height:80.00vh'), 'CSS must set each of 3 sections to 80.00vh');
+
+  // Verify section coordinates span [0, 240]vh and intersect viewport at progress 0, 0.5, and 1.0
+  const count = story.chapters.length;
+  const secH = 240 / count;
+  const sections = story.chapters.map((ch, i) => ({
+    id: ch.id,
+    top: i * secH,
+    bottom: (i + 1) * secH,
+    center: (i + 0.5) * secH
+  }));
+
+  assert.equal(sections[0].top, 0, 'Section 0 must start at 0vh');
+  assert.equal(sections[count - 1].bottom, 240, 'Last section must end at 240vh');
+
+  // Verify no sections have negative coordinates
+  for (const sec of sections) {
+    assert(sec.top >= 0, `Section ${sec.id} top (${sec.top}) must be non-negative`);
+    assert(sec.bottom <= 240, `Section ${sec.id} bottom (${sec.bottom}) must be <= 240vh`);
+  }
+
+  // Viewport at progress p with maxScroll = 140vh (240vh - 100vh)
+  const maxScroll = 140;
+  const checkIntersection = (progress, expectedChapterId) => {
+    const vpTop = progress * maxScroll;
+    const vpBottom = vpTop + 100;
+    const sec = sections.find(s => s.id === expectedChapterId);
+    assert(sec, `Section ${expectedChapterId} must exist`);
+    const intersects = sec.bottom > vpTop && sec.top < vpBottom;
+    assert(intersects, `Section ${expectedChapterId} [${sec.top}, ${sec.bottom}] must intersect viewport [${vpTop}, ${vpBottom}] at progress ${progress}`);
+  };
+
+  checkIntersection(0.0, 'stage-hero');
+  checkIntersection(0.5, 'stage-mechanics');
+  checkIntersection(1.0, 'stage-showcase');
+});
+
+test('DimensionStory: export overlay markup escapes attribute and text contexts against quote-only injection', () => {
+  const story = DimensionStory.defaultStory();
+  // Inject single-quote breakout payloads
+  story.chapters[0].title = "' onmouseover='globalThis.pwned=1";
+  story.chapters[0].description = "Test ' breakout \" & <markup>";
+
+  const html = DimensionStory.buildStoryOverlay(story);
+
+  // Single quotes must be encoded as &#39;
+  assert(!html.includes("aria-label='Chapter 1: ' onmouseover='globalThis.pwned=1'"), 'Raw single-quote attribute breakout must not exist');
+  assert(html.includes('&#39; onmouseover=&#39;globalThis.pwned=1'), 'Single quotes in title must be encoded as &#39;');
+  assert(html.includes('&amp;'), '& must be encoded as &amp;');
+  assert(html.includes('&lt;markup&gt;'), '<markup> must be encoded as &lt;markup&gt;');
+  assert(html.includes('&quot;'), '" must be encoded as &quot;');
+});
+
+
 
