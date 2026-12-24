@@ -233,6 +233,8 @@ export class MotionScopeRecorder {
     this.lastScan = -Infinity;
     this.currentDpr = 1;
     this.mediaQueryCleanup = null;
+    this.overheadTotalMs = 0;
+    this.overheadSampleCount = 0;
 
     this.data = this.createEmptyData();
   }
@@ -259,6 +261,12 @@ export class MotionScopeRecorder {
       events: [],
       animations: [],
       support: detectSignalsSupport(this.env),
+      overhead: {
+        instrumentationMs: 0,
+        avgFrameOverheadMs: 0,
+        overheadPercent: 0,
+        sampleCount: 0
+      },
       truncated: false,
       endReason: null
     };
@@ -447,6 +455,8 @@ export class MotionScopeRecorder {
     this.nextAnimation = 0;
     this.live = new Map();
     this.lastScan = -Infinity;
+    this.overheadTotalMs = 0;
+    this.overheadSampleCount = 0;
     this.data = this.createEmptyData();
 
     const win = this.env.window || this.env;
@@ -553,6 +563,7 @@ export class MotionScopeRecorder {
     // 12. Main rAF loop with visible frame intervals and hidden tab protection
     const tick = ts => {
       if (!this.active) return;
+      const t0 = perf ? perf.now() : 0;
       if (!doc?.hidden) {
         const t = ts - this.origin;
         if (this.last !== null && ts >= this.last && this.data.frames.length < this.maxFrames) {
@@ -571,6 +582,10 @@ export class MotionScopeRecorder {
         }
       } else {
         this.last = null;
+      }
+      if (perf) {
+        this.overheadTotalMs += Math.max(0, perf.now() - t0);
+        this.overheadSampleCount++;
       }
       this.raf = win.requestAnimationFrame ? win.requestAnimationFrame(tick) : setTimeout(() => tick(perf ? perf.now() : Date.now()), 16);
     };
@@ -616,6 +631,13 @@ export class MotionScopeRecorder {
     this.data.durationMs = round(endNow - this.origin);
     this.data.endReason = reason;
     this.data.events.sort((a, b) => a.time - b.time);
+
+    this.data.overhead = {
+      instrumentationMs: round(this.overheadTotalMs, 3),
+      avgFrameOverheadMs: this.data.frames.length > 0 ? round(this.overheadTotalMs / this.data.frames.length, 3) : 0,
+      overheadPercent: this.data.durationMs > 0 ? round((this.overheadTotalMs / this.data.durationMs) * 100, 2) : 0,
+      sampleCount: this.overheadSampleCount
+    };
 
     return { ok: true, report: this.data };
   }

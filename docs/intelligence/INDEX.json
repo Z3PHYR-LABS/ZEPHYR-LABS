@@ -312,6 +312,20 @@
         "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
       ],
       "verifiedAt": "2026-12-24"
+    },
+    {
+      "id": "KB-0024",
+      "product": "motionscope",
+      "taskId": "motionscope-6",
+      "title": "MotionScope A/B Timeline Comparison, Accessible Controls & Recorder Overhead Quantification",
+      "path": "docs/intelligence/cards/KB-0024-motionscope-ab-compare-timeline-and-overhead-quantification.md",
+      "sources": [
+        "https://www.w3.org/TR/WCAG21/",
+        "https://chromium.googlesource.com/chromium/src/+/main/docs/speed/rendering/",
+        "https://www.w3.org/TR/hr-time-3/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/CSV_Injection_Cheat_Sheet.html"
+      ],
+      "verifiedAt": "2026-12-24"
     }
   ],
   "status": "Active compound intelligence index"
