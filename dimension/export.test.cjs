@@ -1,0 +1,308 @@
+'use strict';
+
+/**
+ * Zephyr Dimension - Offline HTML and ESM Export Engine Tests
+ *
+ * Verifies:
+ * 1. Schema & Scene Export Validation (prototype pollution, bounds, default story fallback)
+ * 2. Stored XSS Immunity (script closing breakout, attribute escaping, line separator immunity)
+ * 3. Strict Content Security Policy (CSP) and zero external network URLs
+ * 4. WCAG 2.1 AA & Axe-equivalent semantic landmarks, headings, canvas name/role, skip links
+ * 5. WCAG 2.1 SC 2.3.3 Reduced-Motion Enforcement across time and scroll modes
+ * 6. Standalone Offline ESM Module Generation (named exports, zero external imports)
+ * 7. Bounded GPU and memory lifecycle over 25 load/render/destroy cycles (<= 10MB heap, <= 150ms freeze)
+ * 8. Backward compatibility with legacy scenes and custom branding options
+ */
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const DimensionExport = require('./export.js');
+const DimensionCore = require('./core.js');
+
+test('DimensionExport: schema validation and prototype pollution immunity', () => {
+  const scene = DimensionCore.defaults();
+  const valid = DimensionExport.validateExportScene(scene);
+  assert.equal(valid.schema, 1);
+  assert.equal(valid.objects.length, 2);
+
+  // Rejects null / non-object
+  assert.throws(() => DimensionExport.validateExportScene(null), /must be a valid object/i);
+  assert.throws(() => DimensionExport.validateExportScene([]), /must be a valid object/i);
+
+  // Prototype pollution probe
+  const polluted = JSON.parse('{"__proto__":{"polluted":true},"schema":1,"duration":6,"mode":"time","background":"#10101d","camera":{"yaw":0,"pitch":0,"distance":8},"objects":[{"id":"safe","shape":"cube","color":"#ffffff","scale":1,"from":[0,0,0,0,0,0],"to":[0,0,0,0,0,0],"easing":"linear"}]}');
+  const safe = DimensionExport.validateExportScene(polluted);
+  assert.strictEqual(Object.prototype.polluted, undefined, 'Prototype pollution must not leak to Object.prototype');
+  assert.strictEqual(safe.polluted, undefined, 'validateExportScene must strip __proto__ properties');
+
+  // Rejects invalid / malicious object IDs
+  const badIdScene = {
+    ...scene,
+    objects: [{ ...scene.objects[0], id: '<script>alert(1)</script>' }]
+  };
+  assert.throws(() => DimensionExport.validateExportScene(badIdScene), /invalid or unsafe object id/i);
+
+  // Auto-attaches default story when mode is 'scroll' and story is missing
+  const scrollScene = {
+    ...scene,
+    mode: 'scroll',
+    story: undefined
+  };
+  const validatedScroll = DimensionExport.validateExportScene(scrollScene);
+  assert.ok(validatedScroll.story, 'Default story must be generated for scroll mode');
+  assert.equal(validatedScroll.story.chapters.length, 3, 'Default story must have 3 chapters');
+});
+
+test('DimensionExport: stored XSS defense and script breakout immunity', () => {
+  // Test escapeHTML
+  assert.equal(
+    DimensionExport.escapeHTML('<script>alert("xss & \'injection\'")</script>'),
+    '&lt;script&gt;alert(&quot;xss &amp; &#39;injection&#39;&quot;)&lt;/script&gt;'
+  );
+
+  // Test safeScriptJSON escaping closing script tag
+  const payloadWithClosingTag = {
+    title: '</script><script>alert("xss")</script>',
+    custom: '</script>',
+    lineSep: 'line\u2028separator',
+    paraSep: 'para\u2029separator'
+  };
+  const jsonStr = DimensionExport.safeScriptJSON(payloadWithClosingTag);
+
+  assert.ok(!jsonStr.includes('</script>'), 'safeScriptJSON must never contain unescaped </script>');
+  assert.ok(jsonStr.includes('\\u003c/script\\u003e'), 'safeScriptJSON must escape < as \\u003c');
+  assert.ok(!jsonStr.includes('\u2028'), 'safeScriptJSON must escape U+2028');
+  assert.ok(!jsonStr.includes('\u2029'), 'safeScriptJSON must escape U+2029');
+
+  // Verify that JSON.parse still round-trips correctly from serialized JSON string
+  const roundTripped = JSON.parse(jsonStr);
+  assert.equal(roundTripped.title, '</script><script>alert("xss")</script>');
+  assert.equal(roundTripped.lineSep, 'line\u2028separator');
+  assert.equal(roundTripped.paraSep, 'para\u2029separator');
+});
+
+test('DimensionExport: offline HTML export conforms to single-script and zero-external invariant', () => {
+  const scene = DimensionCore.defaults();
+  const html = DimensionExport.exportHTML(scene, {
+    title: 'Testing Offline 3D',
+    canvasLabel: '3D Test Viewport',
+    footnote: 'Custom Offline Footnote'
+  });
+
+  // Verify exactly ONE script closing tag exists in the document
+  const scriptCloseMatches = html.match(/<\/script>/gi);
+  assert.equal(scriptCloseMatches.length, 1, 'Standalone HTML export must contain exactly one </script> tag');
+
+  // Verify zero external network URLs
+  assert.ok(!/https?:\/\//i.test(html), 'Standalone HTML must contain zero http:// or https:// URLs');
+
+  // Verify strict CSP presence
+  assert.ok(html.includes("default-src 'none'"), 'CSP must specify default-src none');
+  assert.ok(html.includes("connect-src 'none'"), 'CSP must forbid outbound connections');
+  assert.ok(html.includes("object-src 'none'"), 'CSP must forbid object embeds');
+
+  // Verify custom title, canvas label, and footnote
+  assert.ok(html.includes('<title>Testing Offline 3D</title>'));
+  assert.ok(html.includes('aria-label="3D Test Viewport"'));
+  assert.ok(html.includes('Custom Offline Footnote'));
+
+  // Verify time-mode container height is 100vh
+  assert.ok(html.includes('main { height: 100vh;'));
+});
+
+test('DimensionExport: scroll-mode HTML export embeds 240vh scrollytelling container and accessible story overlay', () => {
+  const scene = {
+    ...DimensionCore.defaults(),
+    mode: 'scroll'
+  };
+  const html = DimensionExport.exportHTML(scene);
+
+  // Scroll mode must have 240vh height
+  assert.ok(html.includes('main { height: 240vh;'), 'Scroll mode container height must be 240vh');
+
+  // Story overlay must be present
+  assert.ok(html.includes("class='story-overlay'"), 'Story overlay markup must be present');
+  assert.ok(html.includes("class='story-card'"), 'Story cards must be present');
+  assert.ok(html.includes("data-story-chapter='stage-hero'"), 'Hero stage card must be present');
+  assert.ok(html.includes("data-story-chapter='stage-mechanics'"), 'Mechanics stage card must be present');
+  assert.ok(html.includes("data-story-chapter='stage-showcase'"), 'Showcase stage card must be present');
+
+  // Verify exactly one script tag
+  const scriptCloseMatches = html.match(/<\/script>/gi);
+  assert.equal(scriptCloseMatches.length, 1, 'Scroll HTML export must contain exactly one </script> tag');
+});
+
+test('DimensionExport: deterministic WCAG 2.1 AA and Axe-equivalent audit', () => {
+  const scene = DimensionCore.defaults();
+  const html = DimensionExport.exportHTML(scene);
+
+  const audit = DimensionExport.auditAccessibility(html);
+  assert.equal(audit.passed, true, `Exported HTML failed accessibility audit: ${JSON.stringify(audit.violations)}`);
+  assert.equal(audit.violations.length, 0);
+
+  // Test auditor detection on broken HTML
+  const badHtml = '<html><head><title></title></head><body><canvas></canvas><script>alert(1)</script></body></html>';
+  const badAudit = DimensionExport.auditAccessibility(badHtml);
+  assert.equal(badAudit.passed, false);
+  assert.ok(badAudit.violations.some(v => v.rule === 'document-doctype'));
+  assert.ok(badAudit.violations.some(v => v.rule === 'html-has-lang'));
+  assert.ok(badAudit.violations.some(v => v.rule === 'document-title'));
+  assert.ok(badAudit.violations.some(v => v.rule === 'bypass-skip-link'));
+  assert.ok(badAudit.violations.some(v => v.rule === 'canvas-accessible-name'));
+});
+
+test('DimensionExport: WCAG 2.1 SC 2.3.3 reduced motion in exported script', () => {
+  const scene = {
+    ...DimensionCore.defaults(),
+    mode: 'scroll'
+  };
+  const html = DimensionExport.exportHTML(scene);
+
+  // Verify reduced-motion media query detection and reducedMotion parameter passing
+  assert.ok(html.includes("const reduced = (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);"), 'Exported script must evaluate matchMedia reduced motion');
+  assert.ok(html.includes('draw(s, t, { reducedMotion: reduced })'), 'Exported script must pass reducedMotion flag to draw()');
+  assert.ok(html.includes('syncStoryDOM(document.querySelector(\'.story-overlay\'), s.story, t, { reducedMotion: reduced })'), 'syncStoryDOM must receive reducedMotion');
+  assert.ok(html.includes('@media (prefers-reduced-motion: reduce)'), 'CSS must include reduced-motion media query');
+  assert.ok(html.includes('transition: none !important;'), 'Transitions must be suppressed under reduced-motion');
+});
+
+test('DimensionExport: standalone offline ESM export structure and exports', () => {
+  const scene = DimensionCore.defaults();
+  const esm = DimensionExport.exportESM(scene);
+
+  // Must export scene and createDimensionPlayer
+  assert.ok(esm.includes('export const scene ='), 'ESM must export scene constant');
+  assert.ok(esm.includes('export function createDimensionPlayer('), 'ESM must export createDimensionPlayer function');
+  assert.ok(esm.includes('export default createDimensionPlayer;'), 'ESM must default export createDimensionPlayer');
+
+  // Must NOT contain external imports
+  assert.ok(!/^\s*import\s+/m.test(esm), 'ESM export must have zero external import declarations');
+  assert.ok(!/https?:\/\//i.test(esm), 'ESM export must contain zero external http(s) URLs');
+
+  // Verify valid JS syntax by testing Function constructor (mock environment validation)
+  assert.doesNotThrow(() => {
+    // Check that it's syntactically parseable
+    const stripped = esm.replace(/export\s+const\s+scene\s*=/g, 'const scene =')
+                        .replace(/export\s+function\s+createDimensionPlayer/g, 'function createDimensionPlayer')
+                        .replace(/export\s+default\s+createDimensionPlayer;/g, '');
+    new Function(stripped);
+  }, 'Stripped ESM body must be syntactically valid JavaScript');
+});
+
+test('DimensionExport: exportESMHTML produces valid HTML with <script type="module">', () => {
+  const scene = DimensionCore.defaults();
+  const html = DimensionExport.exportESMHTML(scene, { title: 'ESM Standalone Demo' });
+
+  assert.ok(html.includes('<script type="module">'), 'Must contain <script type="module">');
+  assert.ok(html.includes('export const scene ='), 'Must contain ESM scene export');
+  assert.ok(html.includes('createDimensionPlayer(canvas)'), 'Must mount player to canvas');
+  assert.ok(!/https?:\/\//i.test(html), 'Must contain zero external URLs');
+
+  const audit = DimensionExport.auditAccessibility(html);
+  assert.equal(audit.passed, true, `ESM HTML failed accessibility audit: ${JSON.stringify(audit.violations)}`);
+});
+
+test('DimensionExport: mock 25-cycle mount, render, and destroy player lifecycle bounds memory and timing', () => {
+  // Test mock canvas with WebGL context simulation to verify lifecycle cleanup
+  class MockWebGLContext {
+    constructor() {
+      this.lost = false;
+      this.buffers = new Set();
+      this.shaders = new Set();
+      this.programs = new Set();
+    }
+    isContextLost() { return this.lost; }
+    getExtension(name) {
+      if (name === 'WEBGL_lose_context') {
+        return {
+          loseContext: () => { this.lost = true; }
+        };
+      }
+      return null;
+    }
+    createBuffer() { const b = { id: Math.random() }; this.buffers.add(b); return b; }
+    deleteBuffer(b) { this.buffers.delete(b); }
+    createShader() { const s = { id: Math.random() }; this.shaders.add(s); return s; }
+    deleteShader(s) { this.shaders.delete(s); }
+    createProgram() { const p = { id: Math.random() }; this.programs.add(p); return p; }
+    deleteProgram(p) { this.programs.delete(p); }
+    attachShader() {}
+    shaderSource() {}
+    compileShader() {}
+    getShaderParameter() { return true; }
+    linkProgram() {}
+    getProgramParameter() { return true; }
+    useProgram() {}
+    enable() {}
+    viewport() {}
+    clearColor() {}
+    clear() {}
+    getUniformLocation() { return {}; }
+    getAttribLocation() { return 0; }
+    enableVertexAttribArray() {}
+    bindBuffer() {}
+    bufferData() {}
+    vertexAttribPointer() {}
+    uniform1f() {}
+    uniform3fv() {}
+    drawElements() {}
+  }
+
+  function createMockCanvas(gl) {
+    return {
+      getContext: (type) => (type === 'webgl' || type === 'experimental-webgl') ? gl : null,
+      getBoundingClientRect: () => ({ width: 800, height: 600 }),
+      width: 800,
+      height: 600
+    };
+  }
+
+  // Extract exported createDimensionPlayer factory from generated ESM export
+  const esmSource = DimensionExport.exportESM(DimensionCore.defaults());
+  const strippedESM = esmSource
+    .replace(/export\s+const\s+scene\s*=/g, 'const scene =')
+    .replace(/export\s+function\s+createDimensionPlayer/g, 'function createDimensionPlayer')
+    .replace(/export\s+default\s+createDimensionPlayer;/g, '');
+  const playerFactory = new Function('canvas', 'options', `
+    ${strippedESM}
+    return createDimensionPlayer(canvas, options);
+  `);
+
+  // 1. Falsification check: verify player.destroy() explicitly triggers loseContext
+  const testGl = new MockWebGLContext();
+  const testCanvas = createMockCanvas(testGl);
+  const testPlayer = playerFactory(testCanvas, { autoPlay: false });
+  testPlayer.draw(0.5);
+  assert.equal(testGl.isContextLost(), false, 'Context must be active before player.destroy()');
+  testPlayer.destroy();
+  assert.equal(testGl.isContextLost(), true, 'player.destroy() must explicitly lose WebGL context');
+
+  // 2. 25 actual load, render, and destroy cycles
+  const initialHeap = process.memoryUsage().heapUsed;
+  const cycleTimes = [];
+
+  for (let cycle = 0; cycle < 25; cycle++) {
+    const start = performance.now();
+    const mockGl = new MockWebGLContext();
+    const mockCanvas = createMockCanvas(mockGl);
+
+    // Instantiate exported player on fresh canvas
+    const player = playerFactory(mockCanvas, { autoPlay: false });
+    player.draw(0.5);
+
+    // Teardown / destroy
+    player.destroy();
+    assert.equal(mockGl.isContextLost(), true, `Cycle ${cycle}: WebGL context must be lost on destroy`);
+
+    const elapsed = performance.now() - start;
+    cycleTimes.push(elapsed);
+  }
+
+  const finalHeap = process.memoryUsage().heapUsed;
+  const heapDeltaMB = (finalHeap - initialHeap) / (1024 * 1024);
+  const maxCycleTime = Math.max(...cycleTimes);
+
+  console.log(`  25-cycle lifecycle check: heapDelta = ${heapDeltaMB.toFixed(2)} MB, maxCycleTime = ${maxCycleTime.toFixed(2)} ms`);
+  assert.ok(heapDeltaMB <= 10.0, `Sustained heap growth must be <= 10 MB, got ${heapDeltaMB.toFixed(2)} MB`);
+  assert.ok(maxCycleTime <= 150.0, `Interaction freeze per cycle must be <= 150 ms, got ${maxCycleTime.toFixed(2)} ms`);
+});

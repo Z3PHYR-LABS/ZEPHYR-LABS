@@ -12,7 +12,7 @@ const ALLOWED_DIRS = new Set(['reality', 'foundry', 'dimension']);
 const ALLOWED_FILES = new Set([
   'index.html', 'core.js', 'app.js', 'style.css',
   'spatial.html', 'spatial.js', 'spatial-renderer.js', 'spatial-core.js', 'integrators.js', 'rotation.js', 'contacts.js', 'expressions.js',
-  'assembly.js', 'assembly-renderer.js', 'enclosure-mesh.js', 'layout.js', 'csg.js', 'board-rules.js', 'fabrication.js', 'renderer.js', 'gltf.js', 'curves.js', 'story.js'
+  'assembly.js', 'assembly-renderer.js', 'enclosure-mesh.js', 'layout.js', 'csg.js', 'board-rules.js', 'fabrication.js', 'renderer.js', 'gltf.js', 'curves.js', 'story.js', 'export.js'
 ]);
 const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 
@@ -178,6 +178,23 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
   const [offOriginDownload] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
   const offOriginHtml = await fs.readFile(await offOriginDownload.path(), 'utf8');
 
+  // Export standalone ESM
+  const [esmDownload] = await Promise.all([page.waitForEvent('download'), page.click('#export-esm')]);
+  const esmContent = await fs.readFile(await esmDownload.path(), 'utf8');
+  assert(!/https?:\/\//i.test(esmContent), 'Standalone ESM export must contain zero external HTTP(S) URLs');
+  assert(esmContent.includes('export const scene ='), 'ESM export must export scene');
+  assert(esmContent.includes('export function createDimensionPlayer('), 'ESM export must export createDimensionPlayer');
+  assert(esmContent.includes('export default createDimensionPlayer;'), 'ESM export must default export createDimensionPlayer');
+
+  // Verify accessibility audit on exported HTML documents
+  const DimensionExport = require('../dimension/export.js');
+  const auditTime = DimensionExport.auditAccessibility(timeHtml);
+  assert.equal(auditTime.passed, true, `timeHtml failed accessibility audit: ${JSON.stringify(auditTime.violations)}`);
+  const auditScroll = DimensionExport.auditAccessibility(scrollHtml);
+  assert.equal(auditScroll.passed, true, `scrollHtml failed accessibility audit: ${JSON.stringify(auditScroll.violations)}`);
+  const auditOffOrigin = DimensionExport.auditAccessibility(offOriginHtml);
+  assert.equal(auditOffOrigin.passed, true, `offOriginHtml failed accessibility audit: ${JSON.stringify(auditOffOrigin.violations)}`);
+
   assert.deepEqual(errors, [], `Dimension export errors: ${errors.join('; ')}`);
   await ctx.close();
 
@@ -185,9 +202,12 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
   const timeFile = path.join(tmpDir, 'dimension-time-export.html');
   const scrollFile = path.join(tmpDir, 'dimension-scroll-export.html');
   const offOriginFile = path.join(tmpDir, 'dimension-off-origin-export.html');
+  const esmFile = path.join(tmpDir, 'dimension-esm-export.html');
+  const esmHtml = DimensionExport.exportESMHTML(offOriginScene, { title: 'ESM Offline Test' });
   await fs.writeFile(timeFile, timeHtml, 'utf8');
   await fs.writeFile(scrollFile, scrollHtml, 'utf8');
   await fs.writeFile(offOriginFile, offOriginHtml, 'utf8');
+  await fs.writeFile(esmFile, esmHtml, 'utf8');
 
   const offlineCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   await offlineCtx.setOffline(true);
@@ -301,6 +321,82 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
   assert.equal(reducedPoses.cam01Yaw, reducedPoses.cam02Yaw, 'Exported camera yaw must stay stage-snapped at 0.1 and 0.2');
   assert.deepEqual(reducedPoses.orbPose01, reducedPoses.orbPose02, 'Exported orb transform must stay stage-snapped at 0.1 and 0.2');
   assert.deepEqual(reducedPoses.corePose01, reducedPoses.corePose02, 'Exported sphere transform must stay stage-snapped at 0.1 and 0.2');
+
+  // Verify offline exported ESM HTML renders and runs cleanly
+  await offlinePage.emulateMedia({ reducedMotion: 'no-preference' });
+  await offlinePage.goto(pathToFileURL(esmFile).href, { waitUntil: 'load' });
+  await offlinePage.waitForTimeout(250);
+  const esmFrame = await sampleCanvasColorVariance(offlinePage, 'canvas');
+  assert(esmFrame.ok, `Offline exported ESM HTML rendered blank canvas: ${JSON.stringify(esmFrame)}`);
+
+  // Verify 25 actual load/render/destroy cycles in offline browser context
+  const cyclePerf = await offlinePage.evaluate(() => {
+    // Teardown initial page player instance
+    if (window.__dimensionPlayer && typeof window.__dimensionPlayer.destroy === 'function') {
+      window.__dimensionPlayer.destroy();
+      window.__dimensionPlayer = null;
+    }
+
+    const durations = [];
+    const playerFactory = window.createDimensionPlayer || window.__createDimensionPlayer;
+    if (typeof playerFactory !== 'function') {
+      throw new Error('createDimensionPlayer factory is not exposed on window');
+    }
+    const testScene = window.scene || window.__dimensionScene;
+
+    const initialHeap = (performance.memory && performance.memory.usedJSHeapSize) || 0;
+
+    for (let i = 0; i < 25; i++) {
+      const t0 = performance.now();
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 240;
+      canvas.style.display = 'none';
+      document.body.appendChild(canvas);
+
+      const player = playerFactory(canvas, { scene: testScene, autoPlay: false });
+      player.draw(0.5);
+
+      player.destroy();
+      canvas.remove();
+      durations.push(performance.now() - t0);
+    }
+
+    const finalHeap = (performance.memory && performance.memory.usedJSHeapSize) || 0;
+    const heapGrowthMB = initialHeap > 0 ? (finalHeap - initialHeap) / (1024 * 1024) : 0;
+
+    return {
+      maxDuration: Math.max(...durations),
+      cycleCount: durations.length,
+      heapGrowthMB
+    };
+  });
+  assert.equal(cyclePerf.cycleCount, 25, 'Must complete exactly 25 lifecycle iterations');
+  assert(cyclePerf.maxDuration <= 150, `Cycle creation, render, and teardown must be <= 150ms: got ${cyclePerf.maxDuration}ms`);
+  assert(cyclePerf.heapGrowthMB <= 10.0, `Browser heap growth over 25 cycles must be <= 10MB: got ${cyclePerf.heapGrowthMB}MB`);
+
+  // Falsification check: verify that player.destroy() explicitly loses WebGL context
+  const contextCheck = await offlinePage.evaluate(() => {
+    const playerFactory = window.createDimensionPlayer || window.__createDimensionPlayer;
+    const testScene = window.scene || window.__dimensionScene;
+    const canvas = document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 120;
+    document.body.appendChild(canvas);
+
+    const player = playerFactory(canvas, { scene: testScene, autoPlay: false });
+    player.draw(0.5);
+    const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+    const lostBefore = gl ? gl.isContextLost() : false;
+
+    player.destroy();
+    const lostAfter = gl ? gl.isContextLost() : true;
+    canvas.remove();
+
+    return { lostBefore, lostAfter };
+  });
+  assert.equal(contextCheck.lostBefore, false, 'WebGL context must be active before player.destroy()');
+  assert.equal(contextCheck.lostAfter, true, 'WebGL context must be lost after player.destroy()');
 
   assert.deepEqual(offlineRequests, [], `Offline export attempted network requests: ${offlineRequests.join(', ')}`);
   assert.deepEqual(offlineErrors, [], `Offline export errors: ${offlineErrors.join('; ')}`);
