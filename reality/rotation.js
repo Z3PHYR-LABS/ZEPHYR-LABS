@@ -623,10 +623,10 @@
    * preserves ||q|| = 1 via Lie-group exponential map updates,
    * and conserves Hamiltonian energy to O(dt^2).
    */
-  function stepVerlet(body, dt, torqueFn = null) {
+  function stepVerlet(body, dt, torqueFn = null, t = 0) {
     if (!isFiniteNumber(dt) || Math.abs(dt) < 1e-15) throw new Error('Time step dt must be a non-zero finite number.');
 
-    const initialTorque = torqueFn ? torqueFn(body, 0) : [0, 0, 0];
+    const initialTorque = torqueFn ? torqueFn(body, t) : [0, 0, 0];
     let extTorque = initialTorque;
 
     // Optional viscous rotational damping: tau_damp = -damping * omega
@@ -657,9 +657,9 @@
     const deltaQ = Quaternion.exp(Vec3.scale(omega_half, 0.5 * dt));
     const q_new = Quaternion.normalize(Quaternion.multiply(deltaQ, body.q));
 
-    // 4. Evaluate torque at new orientation
+    // 4. Evaluate torque at new orientation and endpoint time t + dt
     const invI_world1 = Inertia.transformTensor(body.invI_body, q_new);
-    let finalTorque = torqueFn ? torqueFn({ ...body, q: q_new }, dt) : [0, 0, 0];
+    let finalTorque = torqueFn ? torqueFn({ ...body, q: q_new }, t + dt) : [0, 0, 0];
     if (body.damping > 0) {
       const predOmega = Inertia.transformVector(invI_world1, L_half);
       finalTorque = Vec3.sub(finalTorque, Vec3.scale(predOmega, body.damping));
@@ -683,105 +683,168 @@
    * w1 = 1 / (2 - 2^(1/3)), w0 = 1 - 2*w1
    * Achieves O(dt^4) Hamiltonian rotational energy conservation.
    */
-  function stepYoshida4(body, dt, torqueFn = null) {
+  function stepYoshida4(body, dt, torqueFn = null, t = 0) {
     if (!isFiniteNumber(dt) || dt <= 0) throw new Error('Time step dt must be positive finite number.');
+    let currT = t;
     for (const w of YOSHIDA_WEIGHTS) {
-      stepVerlet(body, dt * w, torqueFn);
+      const subDt = dt * w;
+      stepVerlet(body, subDt, torqueFn, currT);
+      currT += subDt;
     }
     return body;
   }
 
   /**
-   * Classical 4th-order Runge-Kutta on Lie group Spin(3).
-   * Suited for non-conservative and velocity-dependent torque systems.
+   * Classical 4th-order Runge-Kutta on coupled (q, L) dynamics.
+   * Integrates quaternion kinematics dq/dt = 0.5 * [omega, 0] * q and torque dL/dt = tau
+   * with genuine O(dt^4) accuracy for non-conservative, time-dependent, and dissipative systems.
    */
-  function stepRK4(body, dt, torqueFn = null) {
+  function stepRK4(body, dt, torqueFn = null, t = 0) {
     if (!isFiniteNumber(dt) || dt <= 0) throw new Error('Time step dt must be positive finite number.');
 
-    function evalDeriv(q, L) {
-      const invI = Inertia.transformTensor(body.invI_body, q);
+    function evalDeriv(q, L, stageTime) {
+      const normQ = Quaternion.normalize(q);
+      const invI = Inertia.transformTensor(body.invI_body, normQ);
       const w = Inertia.transformVector(invI, L);
-      let tau = torqueFn ? torqueFn({ ...body, q, L, omega: w }, 0) : [0, 0, 0];
+      let tau = torqueFn ? torqueFn({ ...body, q: normQ, L, omega: w }, stageTime) : [0, 0, 0];
       if (body.damping > 0) {
         tau = Vec3.sub(tau, Vec3.scale(w, body.damping));
       }
-      return { omega: w, torque: tau };
+      const dq = [
+        0.5 * (w[0] * normQ[3] + w[1] * normQ[2] - w[2] * normQ[1]),
+        0.5 * (w[1] * normQ[3] + w[2] * normQ[0] - w[0] * normQ[2]),
+        0.5 * (w[2] * normQ[3] + w[0] * normQ[1] - w[1] * normQ[0]),
+        -0.5 * (w[0] * normQ[0] + w[1] * normQ[1] + w[2] * normQ[2])
+      ];
+      return { dq, dL: tau };
     }
 
-    const d1 = evalDeriv(body.q, body.L);
+    // Stage 1 (t)
+    const k1 = evalDeriv(body.q, body.L, t);
 
-    // Substep 2 (midpoint)
-    const q2 = Quaternion.normalize(Quaternion.multiply(Quaternion.exp(Vec3.scale(d1.omega, 0.25 * dt)), body.q));
-    const L2 = Vec3.add(body.L, Vec3.scale(d1.torque, 0.5 * dt));
-    const d2 = evalDeriv(q2, L2);
+    // Stage 2 (t + 0.5*dt)
+    const q2 = [
+      body.q[0] + 0.5 * dt * k1.dq[0],
+      body.q[1] + 0.5 * dt * k1.dq[1],
+      body.q[2] + 0.5 * dt * k1.dq[2],
+      body.q[3] + 0.5 * dt * k1.dq[3]
+    ];
+    const L2 = Vec3.add(body.L, Vec3.scale(k1.dL, 0.5 * dt));
+    const k2 = evalDeriv(q2, L2, t + 0.5 * dt);
 
-    // Substep 3 (midpoint)
-    const q3 = Quaternion.normalize(Quaternion.multiply(Quaternion.exp(Vec3.scale(d2.omega, 0.25 * dt)), body.q));
-    const L3 = Vec3.add(body.L, Vec3.scale(d2.torque, 0.5 * dt));
-    const d3 = evalDeriv(q3, L3);
+    // Stage 3 (t + 0.5*dt)
+    const q3 = [
+      body.q[0] + 0.5 * dt * k2.dq[0],
+      body.q[1] + 0.5 * dt * k2.dq[1],
+      body.q[2] + 0.5 * dt * k2.dq[2],
+      body.q[3] + 0.5 * dt * k2.dq[3]
+    ];
+    const L3 = Vec3.add(body.L, Vec3.scale(k2.dL, 0.5 * dt));
+    const k3 = evalDeriv(q3, L3, t + 0.5 * dt);
 
-    // Substep 4 (endpoint)
-    const q4 = Quaternion.normalize(Quaternion.multiply(Quaternion.exp(Vec3.scale(d3.omega, 0.5 * dt)), body.q));
-    const L4 = Vec3.add(body.L, Vec3.scale(d3.torque, dt));
-    const d4 = evalDeriv(q4, L4);
+    // Stage 4 (t + dt)
+    const q4 = [
+      body.q[0] + dt * k3.dq[0],
+      body.q[1] + dt * k3.dq[1],
+      body.q[2] + dt * k3.dq[2],
+      body.q[3] + dt * k3.dq[3]
+    ];
+    const L4 = Vec3.add(body.L, Vec3.scale(k3.dL, dt));
+    const k4 = evalDeriv(q4, L4, t + dt);
 
-    // Weighted Lie algebra vector and momentum average
-    const avgTorque = [
-      (d1.torque[0] + 2 * (d2.torque[0] + d3.torque[0]) + d4.torque[0]) / 6.0,
-      (d1.torque[1] + 2 * (d2.torque[1] + d3.torque[1]) + d4.torque[1]) / 6.0,
-      (d1.torque[2] + 2 * (d2.torque[2] + d3.torque[2]) + d4.torque[2]) / 6.0
+    const newQ = [
+      body.q[0] + (dt / 6.0) * (k1.dq[0] + 2 * k2.dq[0] + 2 * k3.dq[0] + k4.dq[0]),
+      body.q[1] + (dt / 6.0) * (k1.dq[1] + 2 * k2.dq[1] + 2 * k3.dq[1] + k4.dq[1]),
+      body.q[2] + (dt / 6.0) * (k1.dq[2] + 2 * k2.dq[2] + 2 * k3.dq[2] + k4.dq[2]),
+      body.q[3] + (dt / 6.0) * (k1.dq[3] + 2 * k2.dq[3] + 2 * k3.dq[3] + k4.dq[3])
+    ];
+    const newL = [
+      body.L[0] + (dt / 6.0) * (k1.dL[0] + 2 * k2.dL[0] + 2 * k3.dL[0] + k4.dL[0]),
+      body.L[1] + (dt / 6.0) * (k1.dL[1] + 2 * k2.dL[1] + 2 * k3.dL[1] + k4.dL[1]),
+      body.L[2] + (dt / 6.0) * (k1.dL[2] + 2 * k2.dL[2] + 2 * k3.dL[2] + k4.dL[2])
     ];
 
-    const avgOmega = [
-      (d1.omega[0] + 2 * (d2.omega[0] + d3.omega[0]) + d4.omega[0]) / 6.0,
-      (d1.omega[1] + 2 * (d2.omega[1] + d3.omega[1]) + d4.omega[1]) / 6.0,
-      (d1.omega[2] + 2 * (d2.omega[2] + d3.omega[2]) + d4.omega[2]) / 6.0
-    ];
-
-    body.L = Vec3.add(body.L, Vec3.scale(avgTorque, dt));
-    body.q = Quaternion.normalize(Quaternion.multiply(Quaternion.exp(Vec3.scale(avgOmega, 0.5 * dt)), body.q));
+    body.q = Quaternion.normalize(newQ);
+    body.L = newL;
     const invI_final = Inertia.transformTensor(body.invI_body, body.q);
     body.omega = Inertia.transformVector(invI_final, body.L);
 
     return body;
   }
 
+  function resolveMethodAndOrder(body, options = {}) {
+    const dampingPresent = (isFiniteNumber(body.damping) && body.damping > 0) && (options.damping !== false);
+    let method = options.method || (dampingPresent ? 'rk4' : 'yoshida4');
+    if (dampingPresent && options.routeDampedToRK4 !== false && (method === 'verlet' || method === 'yoshida' || method === 'yoshida4')) {
+      method = 'rk4';
+    }
+    let order;
+    if (options.order !== undefined) {
+      order = options.order;
+    } else if (method === 'rk4') {
+      order = 4;
+    } else if (dampingPresent) {
+      // Symplectic splitting with explicit damping drops to 1st order
+      order = 1;
+    } else if (method === 'yoshida4' || method === 'yoshida') {
+      order = 4;
+    } else {
+      order = 2; // verlet
+    }
+    return { method, order, dampingPresent };
+  }
+
   /**
    * Step-Halving & Richardson Extrapolation for rotational dynamics.
    * Compares 1 step of dt with 2 steps of dt/2 to estimate truncation error.
    */
-  function stepHalving(body, dt, method = 'yoshida4', torqueFn = null) {
+  function stepHalving(body, dt, options = {}, torqueFn = null, t = 0) {
+    let opts = options;
+    if (typeof options === 'string') {
+      opts = { method: options };
+    } else if (typeof options !== 'object' || options === null) {
+      opts = {};
+    }
+    const fn = opts.torqueFn || torqueFn || null;
+    const initialT = isFiniteNumber(opts.t) ? opts.t : (isFiniteNumber(t) ? t : 0);
+
+    const { method, order, dampingPresent } = resolveMethodAndOrder(body, opts);
+
+    const stepFn = (b, h, time) => {
+      if (method === 'rk4') return stepRK4(b, h, fn, time);
+      if (method === 'verlet') return stepVerlet(b, h, fn, time);
+      return stepYoshida4(b, h, fn, time);
+    };
+
     const coarseBody = safeClone(body);
     const fineBody = safeClone(body);
 
-    const stepFn = method === 'verlet' ? stepVerlet :
-                   method === 'rk4' ? stepRK4 : stepYoshida4;
-
-    const order = (method === 'verlet') ? 2 : 4;
-
     // Coarse: 1 step of dt
-    stepFn(coarseBody, dt, torqueFn);
+    stepFn(coarseBody, dt, initialT);
 
     // Fine: 2 steps of dt / 2
-    stepFn(fineBody, dt * 0.5, torqueFn);
-    stepFn(fineBody, dt * 0.5, torqueFn);
+    stepFn(fineBody, dt * 0.5, initialT);
+    stepFn(fineBody, dt * 0.5, initialT + dt * 0.5);
 
     // Angular momentum discrepancy
     const deltaL = Vec3.sub(fineBody.L, coarseBody.L);
-    const errorL = Vec3.mag(deltaL) / (Math.pow(2, order) - 1.0);
+    const divisor = Math.pow(2, order) - 1.0;
+    const errorL = Vec3.mag(deltaL) / divisor;
 
     // Orientation discrepancy (angular geodesic metric on SO(3))
     const diffQ = Quaternion.multiply(fineBody.q, Quaternion.conjugate(coarseBody.q));
     const vMag = Math.hypot(diffQ[0], diffQ[1], diffQ[2]);
     const angleDiff = 2.0 * Math.atan2(vMag, Math.abs(diffQ[3]));
-    const errorQ = angleDiff / (Math.pow(2, order) - 1.0);
+    const errorQ = angleDiff / divisor;
 
     return {
       coarse: coarseBody,
       fine: fineBody,
       errorL,
       errorQ,
-      order
+      order,
+      method,
+      dampingPresent
     };
   }
 
@@ -825,8 +888,13 @@
       throw new Error(`Simulation body count ${state.bodies.length} exceeds maximum limit of ${MAX_BODIES}.`);
     }
 
-    const method = options.method || 'yoshida4';
+    const dampingPresent = state.bodies.some(b => isFiniteNumber(b.damping) && b.damping > 0);
+    let method = options.method || (dampingPresent ? 'rk4' : 'yoshida4');
+    if (dampingPresent && options.routeDampedToRK4 !== false && (method === 'verlet' || method === 'yoshida' || method === 'yoshida4')) {
+      method = 'rk4';
+    }
     const torqueFn = options.torqueFn || null;
+    let t = isFiniteNumber(state.time) ? state.time : 0;
 
     // Detect Courant limit based on maximum body angular speed
     let maxOmega = 0;
@@ -844,11 +912,13 @@
                    method === 'rk4' ? stepRK4 : stepYoshida4;
 
     for (let s = 0; s < substeps; s++) {
+      const curSubT = t + s * subDt;
       for (const b of state.bodies) {
-        stepFn(b, subDt, torqueFn);
+        stepFn(b, subDt, torqueFn, curSubT);
       }
     }
 
+    state.time = t + dt;
     return state;
   }
 
@@ -861,6 +931,7 @@
     stepVerlet,
     stepYoshida4,
     stepRK4,
+    resolveMethodAndOrder,
     stepHalving,
     auditRotationalInvariants,
     step,

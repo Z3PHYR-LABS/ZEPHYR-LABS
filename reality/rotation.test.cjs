@@ -375,4 +375,77 @@ console.log('--- Reality 3D Rigid-Body Rotational Dynamics Falsification Suite -
   assert.throws(() => stepVerlet(wildBody, 0.1), /exceeds limit/);
 }
 
-console.log('Passed all 15 Reality 3D rotational dynamics falsification checks cleanly.');
+// Check 16: Genuine 4th-order quaternion RK4 on symmetric top (orientation error ratio approaches 16.0)
+{
+  function runRK4(dt) {
+    const b = createRigidBody({ principalMoments: [2, 2, 3], omega: [1, 2, 3] });
+    const steps = Math.round(1.0 / dt);
+    for (let s = 0; s < steps; s++) stepRK4(b, dt, null, s * dt);
+    return b.q;
+  }
+
+  const q1 = runRK4(0.02);
+  const q2 = runRK4(0.01);
+  const q3 = runRK4(0.005);
+
+  function qDist(a, b) {
+    const diff = Quaternion.multiply(a, Quaternion.conjugate(b));
+    const vMag = Math.hypot(diff[0], diff[1], diff[2]);
+    return 2.0 * Math.atan2(vMag, Math.abs(diff[3]));
+  }
+
+  const diff12 = qDist(q1, q2);
+  const diff23 = qDist(q2, q3);
+  const ratio = diff12 / diff23;
+
+  // Genuine 4th-order convergence on SO(3) must approach (2)^4 = 16
+  assert(ratio > 15.0 && ratio < 17.0, `RK4 4th-order orientation convergence ratio: ${ratio} must be ~16`);
+}
+
+// Check 17: Linear time-dependent torque stage time propagation in stepRK4 and stepVerlet
+{
+  const bRK = createRigidBody({ principalMoments: [1, 1, 1] });
+  stepRK4(bRK, 0.1, (_body, t) => [t, 0, 0], 0);
+  // Integral of t dt from 0 to 0.1 is 0.5 * 0.1^2 = 0.005
+  assert(Math.abs(bRK.L[0] - 0.005) < 1e-12, `Single step RK4 L[0]: ${bRK.L[0]} must be 0.005`);
+
+  // Subdivided steps: 2x 0.05
+  const bSub = createRigidBody({ principalMoments: [1, 1, 1] });
+  stepRK4(bSub, 0.05, (_body, t) => [t, 0, 0], 0.0);
+  stepRK4(bSub, 0.05, (_body, t) => [t, 0, 0], 0.05);
+  assert(Math.abs(bSub.L[0] - 0.005) < 1e-12, `Subdivided RK4 L[0]: ${bSub.L[0]} must be 0.005`);
+
+  // StepVerlet endpoint time evaluation
+  const bVer = createRigidBody({ principalMoments: [1, 1, 1] });
+  stepVerlet(bVer, 0.1, (_body, t) => [t, 0, 0], 0);
+  assert(Math.abs(bVer.L[0] - 0.005) < 1e-12, `StepVerlet linear torque L[0]: ${bVer.L[0]} must be 0.005`);
+}
+
+// Check 18: Damped body order resolution & dissipative convergence
+{
+  const bDamped = createRigidBody({ principalMoments: [2, 2, 2], omega: [10, 0, 0], damping: 0.5 });
+  // Symplectic splitting reports actual order 1 when damping is active without routing
+  const halvingY = stepHalving(bDamped, 0.1, { method: 'yoshida4', routeDampedToRK4: false });
+  assert.equal(halvingY.order, 1, 'Damped Yoshida without routing must report order 1');
+
+  // Routed to RK4: reports order 4 and achieves 4th-order exponential decay convergence
+  const halvingAuto = stepHalving(bDamped, 0.1);
+  assert.equal(halvingAuto.order, 4, 'Auto stepHalving for damped body must report order 4');
+  assert.equal(halvingAuto.method, 'rk4', 'Auto stepHalving for damped body must route to rk4');
+
+  const wExact = 10.0 * Math.exp(-0.5); // omega(t) = 10 * exp(-gamma/I * t) = 10 * exp(-0.25 * 2) = 10 * exp(-0.5)
+
+  function testDamped(dt) {
+    const b = createRigidBody({ principalMoments: [2, 2, 2], omega: [10, 0, 0], damping: 0.5 });
+    const steps = Math.round(2.0 / dt);
+    for (let s = 0; s < steps; s++) stepRK4(b, dt, null, s * dt);
+    return Math.abs(b.omega[0] - wExact);
+  }
+
+  const err1 = testDamped(0.1);
+  const err2 = testDamped(0.05);
+  const dampedRatio = err1 / err2;
+  assert(dampedRatio > 15.0, `Damped RK4 error ratio ${dampedRatio} must be ~16 (order 4)`);
+}
+
+console.log('Passed all 18 Reality 3D rotational dynamics falsification checks cleanly.');

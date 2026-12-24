@@ -46,6 +46,19 @@ const mutations = [
     name: 'Bypass maximum angular speed guard',
     find: 'if (speed0 > MAX_ANGULAR_SPEED) {',
     replace: 'if (false && speed0 > MAX_ANGULAR_SPEED) {'
+  },
+  {
+    name: 'Corrupt RK4 stage time propagation',
+    find: 'const k2 = evalDeriv(q2, L2, t + 0.5 * dt);',
+    replace: 'const k2 = evalDeriv(q2, L2, 0);'
+  },
+  {
+    name: 'Corrupt damped order selection in resolveMethodAndOrder',
+    find: `} else if (dampingPresent) {
+      // Symplectic splitting with explicit damping drops to 1st order
+      order = 1;`,
+    replace: `} else if (dampingPresent) {
+      order = 4;`
   }
 ];
 

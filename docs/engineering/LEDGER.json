@@ -209,6 +209,14 @@
       "remediationHeadSha": "539ec6d2bc4b8b3c996ce57d9d5e73f0c98a40b7",
       "remediationMergeCommit": "59ddbf3648802335cb4f6e26f4312c31f82f23da",
       "remediationBranch": "zephyr/round-010-dimension-gltf"
+    },
+    {
+      "id": "reality-rk4-quaternion-order-stage-times-and-damped-resolution",
+      "severity": "P1",
+      "round": 12,
+      "prNumber": 12,
+      "status": "REMEDIATION_COMMITTED",
+      "remediationBranch": "zephyr/round-012-reality-rotation"
     }
   ],
   "rotation": {
