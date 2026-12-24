@@ -1097,7 +1097,7 @@ ${mcuPads.join('\n')}
   )`);
 
     // 2. Peripheral Footprints (Series Resistors, LEDs, Buttons, I2C)
-    let yOffset = 8;
+    let yOffset = 14;
     for (let i = 0; i < ledInfoList.length; i++) {
       const item = ledInfoList[i];
       const p = item.part;
@@ -1105,7 +1105,7 @@ ${mcuPads.join('\n')}
       // Series Resistor Footprint (in-series between MCU GPIO and LED Anode)
       footprints.push(`
   (footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal" (layer "F.Cu")
-    (at 5.5 ${yOffset.toFixed(2)})
+    (at 9.0 ${yOffset.toFixed(2)})
     (descr "Series Resistor for ${p.id}")
     (fp_text reference "R${refIdx}" (at 0 -2.2) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "${item.resistance} Ω" (at 0 2.2) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
@@ -1116,7 +1116,7 @@ ${mcuPads.join('\n')}
       // LED Footprint
       footprints.push(`
   (footprint "LED_THT:LED_D3.0mm" (layer "F.Cu")
-    (at 15.5 ${yOffset.toFixed(2)})
+    (at 19.0 ${yOffset.toFixed(2)})
     (descr "3mm Through-Hole LED ${p.id}")
     (fp_text reference "D${refIdx}" (at 0 -2.5) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "${p.id}" (at 0 2.5) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
@@ -1132,7 +1132,7 @@ ${mcuPads.join('\n')}
       const refIdx = i + 1;
       footprints.push(`
   (footprint "Button_Switch_THT:SW_PUSH_6mm" (layer "F.Cu")
-    (at ${bw - 5} ${yOffset.toFixed(2)})
+    (at 14.0 ${yOffset.toFixed(2)})
     (descr "6x6mm Tactile Pushbutton ${p.id}")
     (fp_text reference "SW${refIdx}" (at 0 -4) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "${p.id}" (at 0 4) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
@@ -1148,7 +1148,7 @@ ${mcuPads.join('\n')}
       const refIdx = i + 1;
       footprints.push(`
   (footprint "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical" (layer "F.Cu")
-    (at ${(bw / 2).toFixed(2)} 6)
+    (at 14.0 ${yOffset.toFixed(2)})
     (descr "4-Pin I2C Header (${p.id})")
     (fp_text reference "J${refIdx}" (at 0 -2.5) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "I2C" (at 0 2.5) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
@@ -1157,19 +1157,23 @@ ${mcuPads.join('\n')}
     (pad "3" thru_hole circle (at 1.27 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net ${item.sdaNetId} "GPIO21_SDA"))
     (pad "4" thru_hole circle (at 3.81 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net ${item.sclNetId} "GPIO22_SCL"))
   )`);
+      yOffset += 10;
     }
 
     // 4 Corner mounting holes for enclosure standoffs
     footprints.push(`
   (footprint "MountingHole:MountingHole_2.7mm_M2.5" (layer "F.Cu") (at 3 3)
     (descr "M2.5 Mounting Hole")
-    (pad "" np_thru_hole circle (at 0 0) (size 2.7 2.7) (drill 2.7) (layers "*.Cu" "*.Mask")))
+    (pad "" np_thru_hole circle (at 0 0) (size 2.7 2.7) (drill 2.7) (layers "*.Cu" "*.Mask")))`);
+    footprints.push(`
   (footprint "MountingHole:MountingHole_2.7mm_M2.5" (layer "F.Cu") (at ${bw - 3} 3)
     (descr "M2.5 Mounting Hole")
-    (pad "" np_thru_hole circle (at 0 0) (size 2.7 2.7) (drill 2.7) (layers "*.Cu" "*.Mask")))
+    (pad "" np_thru_hole circle (at 0 0) (size 2.7 2.7) (drill 2.7) (layers "*.Cu" "*.Mask")))`);
+    footprints.push(`
   (footprint "MountingHole:MountingHole_2.7mm_M2.5" (layer "F.Cu") (at 3 ${bl - 3})
     (descr "M2.5 Mounting Hole")
-    (pad "" np_thru_hole circle (at 0 0) (size 2.7 2.7) (drill 2.7) (layers "*.Cu" "*.Mask")))
+    (pad "" np_thru_hole circle (at 0 0) (size 2.7 2.7) (drill 2.7) (layers "*.Cu" "*.Mask")))`);
+    footprints.push(`
   (footprint "MountingHole:MountingHole_2.7mm_M2.5" (layer "F.Cu") (at ${bw - 3} ${bl - 3})
     (descr "M2.5 Mounting Hole")
     (pad "" np_thru_hole circle (at 0 0) (size 2.7 2.7) (drill 2.7) (layers "*.Cu" "*.Mask")))`);

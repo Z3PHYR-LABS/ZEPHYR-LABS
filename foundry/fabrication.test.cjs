@@ -391,3 +391,81 @@ test('Caliper Scale & Calibration Coupon: scale calculation and physical coupon 
   assert.equal(audit.watertight, true, 'Coupon must be watertight');
   assert(audit.volume > 0, 'Coupon volume must be positive');
 });
+
+test('KiCad PCB: Computes absolute pad coordinates and rejects copper overlaps across different nets', () => {
+  const project = FoundryCore.defaults();
+  const kicad = FoundryFabrication.exportKiCad(project);
+
+  // Split PCB S-expression into footprints
+  const fpBlocks = kicad.split(/\(footprint\s+/).slice(1);
+  const pads = [];
+
+  for (const block of fpBlocks) {
+    const nameMatch = block.match(/^"([^"]+)"/);
+    const fpName = nameMatch ? nameMatch[1] : 'unknown';
+    const atMatch = block.match(/\(at\s+([-\d.]+)\s+([-\d.]+)\)/);
+    if (!atMatch) continue;
+    const fx = parseFloat(atMatch[1]);
+    const fy = parseFloat(atMatch[2]);
+
+    const padRegex = /\(pad\s+"([^"]*)"\s+(thru_hole|np_thru_hole)\s+(rect|circle)\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)[\s\S]*?(?:\(net\s+(\d+)\s+"([^"]*)")?/g;
+    let padM;
+    while ((padM = padRegex.exec(block)) !== null) {
+      const padNum = padM[1];
+      const type = padM[2];
+      const px = parseFloat(padM[4]);
+      const py = parseFloat(padM[5]);
+      const sx = parseFloat(padM[6]);
+      const sy = parseFloat(padM[7]);
+      const netId = padM[8] ? parseInt(padM[8], 10) : 0;
+      const netName = padM[9] || '';
+      pads.push({
+        fp: fpName,
+        pad: padNum,
+        type,
+        absX: fx + px,
+        absY: fy + py,
+        radius: Math.max(sx, sy) / 2,
+        netId,
+        netName
+      });
+    }
+  }
+
+  assert(pads.length >= 30, 'Must parse at least 30 pads across board footprints');
+
+  let minClearance = Infinity;
+  let closestPair = null;
+
+  for (let i = 0; i < pads.length; i++) {
+    for (let j = i + 1; j < pads.length; j++) {
+      const p1 = pads[i];
+      const p2 = pads[j];
+      // Skip if pads belong to the same electrical net (netId > 0)
+      if (p1.netId > 0 && p2.netId > 0 && p1.netId === p2.netId) continue;
+      const dist = Math.hypot(p1.absX - p2.absX, p1.absY - p2.absY);
+      const copperClearance = dist - (p1.radius + p2.radius);
+      if (copperClearance < minClearance) {
+        minClearance = copperClearance;
+        closestPair = [p1, p2];
+      }
+      assert(
+        copperClearance >= 0,
+        `Copper collision detected between ${p1.fp} pad ${p1.pad} (${p1.netName}) at (${p1.absX.toFixed(2)}, ${p1.absY.toFixed(2)}) ` +
+        `and ${p2.fp} pad ${p2.pad} (${p2.netName}) at (${p2.absX.toFixed(2)}, ${p2.absY.toFixed(2)}): clearance is ${copperClearance.toFixed(3)}mm`
+      );
+    }
+  }
+
+  assert(minClearance >= 0.5, `Minimum copper clearance between different nets must be >= 0.5mm (actual: ${minClearance.toFixed(3)}mm)`);
+
+  // Explicit regression: verify R1 pad 1 (GPIO18_LED1) does not overlap U1 pad 1 (+3.3V)
+  const r1Pad1 = pads.find(p => p.fp.includes('Resistor') && p.pad === '1');
+  const u1Pad1 = pads.find(p => p.fp.includes('ESP32') && p.pad === '1');
+  assert(r1Pad1, 'R1 pad 1 must be present');
+  assert(u1Pad1, 'U1 pad 1 must be present');
+  const r1U1Dist = Math.hypot(r1Pad1.absX - u1Pad1.absX, r1Pad1.absY - u1Pad1.absY);
+  const r1U1Clearance = r1U1Dist - (r1Pad1.radius + u1Pad1.radius);
+  assert(r1U1Clearance > 2.0, `R1 pad 1 to U1 pad 1 clearance must be > 2.0mm (actual: ${r1U1Clearance.toFixed(3)}mm)`);
+});
+
