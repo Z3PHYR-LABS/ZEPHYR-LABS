@@ -240,17 +240,26 @@
         "has_unresolved_findings": false
       },
       "completedAt": "2026-12-24T05:32:54Z"
-    }
-  ],
-  "activePRs": [
+    },
     {
       "round": 17,
       "taskId": "motionscope-4",
+      "prNumber": 17,
+      "headSha": "fc3e4a7ee924ec296b1d17a582bc7871e38b3a19",
+      "mergeCommit": "5d4048a",
       "product": "motionscope",
-      "branch": "zephyr/round-017-motionscope-metrics",
-      "status": "IN_REVIEW"
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "reviewState": {
+        "commit_sha": "fc3e4a7ee924ec296b1d17a582bc7871e38b3a19",
+        "status": "completed",
+        "has_any_findings": false,
+        "has_unresolved_findings": false
+      },
+      "completedAt": "2026-12-24T06:17:48Z"
     }
   ],
+  "activePRs": [],
   "pendingExternalAudits": [],
   "defects": [
     {
@@ -451,7 +460,9 @@
       "severity": "P1",
       "round": 17,
       "prNumber": 17,
-      "status": "REMEDIATED_AWAITING_REVIEW",
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "fc3e4a7ee924ec296b1d17a582bc7871e38b3a19",
+      "remediationMergeCommit": "5d4048a",
       "remediationBranch": "zephyr/round-017-motionscope-metrics"
     }
   ],
@@ -459,7 +470,7 @@
     "foundry": 4,
     "dimension": 4,
     "reality": 4,
-    "motionscope": 3
+    "motionscope": 4
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009)."
 }

@@ -264,7 +264,7 @@
         "60/90/120/144 Hz fixtures, hidden gaps and percentile correctness",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "in_progress"
+      "status": "completed"
     },
     {
       "id": "foundry-5",
