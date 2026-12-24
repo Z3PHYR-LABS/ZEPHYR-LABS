@@ -20,7 +20,8 @@ const ALLOWED_EVENT_KINDS = Object.freeze(new Set([
   'layout-shift',
   'event-timing',
   'record-start',
-  'loaf'
+  'loaf',
+  'dpr'
 ]));
 
 const ALLOWED_END_REASONS = Object.freeze(new Set([
@@ -66,6 +67,44 @@ function sanitizeUrl(urlStr) {
     throw new Error(`Invalid URL scheme in MotionScope report: ${trimmed.slice(0, 32)}`);
   }
   return sanitizeString(trimmed, 512);
+}
+
+function sanitizeInvoker(rawInvoker) {
+  if (typeof rawInvoker !== 'string' || !rawInvoker) return 'script';
+  let str = rawInvoker.replace(/[\x00-\x1F\x7F]/g, '').trim();
+  if (!str) return 'script';
+
+  // 1. Strip query parameters (?...)
+  str = str.split('?')[0].trim();
+
+  // 2. Inline / data / blob scripts
+  if (/^(data|blob|javascript):/i.test(str)) {
+    return 'inline-script';
+  }
+
+  // 3. URLs with protocol or script paths: strip hash fragment completely
+  if (str.includes('://') || /^\.?\//.test(str) || /\.(js|mjs|cjs|ts|wasm|html)($|\?|#)/i.test(str)) {
+    str = str.split('#')[0].trim();
+    return str.slice(0, 100) || 'script';
+  }
+
+  // 4. DOM event listener invokers: e.g. "BUTTON#secret-id.onclick" -> "BUTTON.onclick"
+  if (str.includes('#')) {
+    str = str.replace(/#[^.]*(\.[a-zA-Z0-9_-]+)$/, '$1');
+    str = str.replace(/#[^.]*$/, '');
+    if (str.startsWith('.')) {
+      str = 'element' + str;
+    }
+    if (!str) {
+      str = 'element';
+    }
+  }
+
+  if (str.includes('#')) {
+    str = str.split('#')[0].trim();
+  }
+
+  return str.slice(0, 100) || 'script';
 }
 
 function defaults() {
@@ -182,6 +221,40 @@ function validate(report) {
       if (!Number.isFinite(e.duration) || e.duration < 0 || e.duration > MAX_MS) {
         throw new Error(`Invalid ${e.kind} duration at index ${i}: ${e.duration}.`);
       }
+      if (e.kind === 'loaf') {
+        if (e.blockingDuration != null && (!Number.isFinite(e.blockingDuration) || e.blockingDuration < 0 || e.blockingDuration > MAX_MS)) {
+          throw new Error(`Invalid loaf blockingDuration at index ${i}: ${e.blockingDuration}.`);
+        }
+        if (e.renderStart != null && (!Number.isFinite(e.renderStart) || e.renderStart < 0 || e.renderStart > MAX_MS)) {
+          throw new Error(`Invalid loaf renderStart at index ${i}: ${e.renderStart}.`);
+        }
+        if (e.styleAndLayoutStart != null && (!Number.isFinite(e.styleAndLayoutStart) || e.styleAndLayoutStart < 0 || e.styleAndLayoutStart > MAX_MS)) {
+          throw new Error(`Invalid loaf styleAndLayoutStart at index ${i}: ${e.styleAndLayoutStart}.`);
+        }
+        if (e.scripts != null) {
+          if (!Array.isArray(e.scripts) || e.scripts.length > 20) {
+            throw new Error(`Invalid loaf scripts at index ${i}: must be an array <= 20.`);
+          }
+          for (const s of e.scripts) {
+            if (typeof s === 'string') {
+              if (s.length > 512) throw new Error(`Invalid script entry string length in loaf at index ${i}.`);
+            } else if (s && typeof s === 'object') {
+              if (s.sourceURL != null && typeof s.sourceURL !== 'string') throw new Error(`Invalid script sourceURL in loaf at index ${i}.`);
+              if (s.duration != null && (!Number.isFinite(s.duration) || s.duration < 0)) throw new Error(`Invalid script duration in loaf at index ${i}.`);
+            }
+          }
+        }
+      }
+    } else if (e.kind === 'dpr') {
+      if (e.dpr == null || !Number.isFinite(e.dpr) || e.dpr < 0.1 || e.dpr > 10) {
+        throw new Error(`Invalid dpr value at index ${i}: ${e.dpr}.`);
+      }
+      if (e.width != null && (!Number.isFinite(e.width) || e.width < 1 || e.width > 15360)) {
+        throw new Error(`Invalid dpr width at index ${i}: ${e.width}.`);
+      }
+      if (e.height != null && (!Number.isFinite(e.height) || e.height < 1 || e.height > 8640)) {
+        throw new Error(`Invalid dpr height at index ${i}: ${e.height}.`);
+      }
     } else if (e.kind === 'event-timing') {
       if (typeof e.name !== 'string' || e.name.length > 64) {
         throw new Error(`Invalid event-timing name at index ${i}.`);
@@ -225,6 +298,18 @@ function validate(report) {
     }
     if (a.duration != null && (!Number.isFinite(a.duration) || a.duration < 0)) {
       throw new Error(`Invalid animation duration at index ${i}: ${a.duration}.`);
+    }
+    if (a.timeline != null && (typeof a.timeline !== 'string' || a.timeline.length > 32)) {
+      throw new Error(`Invalid animation timeline at index ${i}.`);
+    }
+    if (a.axis != null && (typeof a.axis !== 'string' || a.axis.length > 16)) {
+      throw new Error(`Invalid animation axis at index ${i}.`);
+    }
+    if (a.timelineSource != null && (typeof a.timelineSource !== 'string' || a.timelineSource.length > 64)) {
+      throw new Error(`Invalid animation timelineSource at index ${i}.`);
+    }
+    if (a.progress != null && !Number.isFinite(a.progress)) {
+      throw new Error(`Invalid animation progress at index ${i}: ${a.progress}.`);
     }
   }
 
@@ -318,6 +403,30 @@ function migrate(raw) {
         normEvent.hadRecentInput = Boolean(e.hadRecentInput);
       } else if (e.kind === 'longtask' || e.kind === 'loaf') {
         normEvent.duration = Number.isFinite(e.duration) && e.duration >= 0 ? Math.min(MAX_MS, Math.round(e.duration * 100) / 100) : 50;
+        if (e.kind === 'loaf') {
+          if (Number.isFinite(e.blockingDuration) && e.blockingDuration >= 0) normEvent.blockingDuration = Math.round(e.blockingDuration * 100) / 100;
+          if (Number.isFinite(e.renderStart) && e.renderStart >= 0) normEvent.renderStart = Math.round(e.renderStart * 100) / 100;
+          if (Number.isFinite(e.styleAndLayoutStart) && e.styleAndLayoutStart >= 0) normEvent.styleAndLayoutStart = Math.round(e.styleAndLayoutStart * 100) / 100;
+          if (Array.isArray(e.scripts)) {
+            normEvent.scripts = e.scripts.slice(0, 10).map(s => {
+              if (typeof s === 'string') return sanitizeString(s.split('?')[0].split('#')[0], 512);
+              if (s && typeof s === 'object') {
+                const cleanS = {};
+                if (s.invoker) cleanS.invoker = sanitizeInvoker(s.invoker);
+                if (s.invokerType) cleanS.invokerType = sanitizeString(s.invokerType, 64);
+                if (s.sourceURL) cleanS.sourceURL = sanitizeString(String(s.sourceURL).split('?')[0].split('#')[0], 512);
+                if (s.sourceFunctionName) cleanS.sourceFunctionName = sanitizeString(s.sourceFunctionName, 100);
+                if (Number.isFinite(s.duration) && s.duration >= 0) cleanS.duration = Math.round(s.duration * 100) / 100;
+                return cleanS;
+              }
+              return 'script';
+            });
+          }
+        }
+      } else if (e.kind === 'dpr') {
+        normEvent.dpr = Number.isFinite(e.dpr) && e.dpr >= 0.1 && e.dpr <= 10 ? Math.round(e.dpr * 100) / 100 : 1;
+        if (Number.isFinite(e.width)) normEvent.width = Math.round(e.width);
+        if (Number.isFinite(e.height)) normEvent.height = Math.round(e.height);
       } else if (e.kind === 'event-timing') {
         normEvent.name = sanitizeString(e.name || 'event', 64);
         normEvent.duration = Number.isFinite(e.duration) && e.duration >= 0 ? Math.min(MAX_MS, Math.round(e.duration * 100) / 100) : 0;
@@ -360,6 +469,10 @@ function migrate(raw) {
         easing: typeof a.easing === 'string' ? sanitizeString(a.easing, 100) : null,
         state: typeof a.state === 'string' ? sanitizeString(a.state, 32) : 'running'
       };
+      if (typeof a.timeline === 'string') item.timeline = sanitizeString(a.timeline, 32);
+      if (typeof a.axis === 'string') item.axis = sanitizeString(a.axis, 16);
+      if (typeof a.timelineSource === 'string') item.timelineSource = sanitizeString(a.timelineSource, 64);
+      if (Number.isFinite(a.progress)) item.progress = Math.round(a.progress * 100) / 100;
       animations.push(item);
     }
   }
@@ -523,6 +636,7 @@ module.exports = {
   safeClone,
   sanitizeString,
   sanitizeUrl,
+  sanitizeInvoker,
   defaults,
   validate,
   migrate,
