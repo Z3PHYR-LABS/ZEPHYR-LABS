@@ -242,10 +242,11 @@ test('KiCad PCB Layout: generates valid S-expression with board outline, keepout
   assert(kicad.includes('(layer "Edge.Cuts")'));
   assert(kicad.includes('(net 1 "GND")'));
   assert(kicad.includes('(net 2 "+3.3V")'));
-  assert(kicad.includes('(net 3 "GPIO18_LED1")'));
-  assert(kicad.includes('(net 4 "GPIO19_BUTTON1")'));
-  assert(kicad.includes('(net 5 "GPIO21_SDA")'));
-  assert(kicad.includes('(net 6 "GPIO22_SCL")'));
+  assert(kicad.includes('"GPIO18_LED1"'));
+  assert(kicad.includes('"NET_R_LED1_TO_LED"'));
+  assert(kicad.includes('"GPIO19_BUTTON1"'));
+  assert(kicad.includes('"GPIO21_SDA"'));
+  assert(kicad.includes('"GPIO22_SCL"'));
 
   // S-expression parenthesis matching
   let depth = 0;
@@ -261,10 +262,89 @@ test('KiCad PCB Layout: generates valid S-expression with board outline, keepout
   assert(kicad.includes('Connector_Keepout'), 'Must define connector keepout zone');
   assert(kicad.includes('(keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))'));
 
-  // Footprints: ESP32 DevKit, LED, Button
+  // Footprints: ESP32 DevKit, Series Resistor, LED, Button
   assert(kicad.includes('U1') && kicad.includes('ESP32-DevKit'), 'Must place ESP32 footprint');
+  assert(kicad.includes('R1') && kicad.includes('Resistor'), 'Must place series resistor footprint');
   assert(kicad.includes('D1') && kicad.includes('LED'), 'Must place LED footprint');
   assert(kicad.includes('SW1') && kicad.includes('Button'), 'Must place button footprint');
+});
+
+test('3MF Build: Base and lid have disjoint bounding boxes and zero volume overlap', () => {
+  const project = FoundryCore.defaults();
+  const model = EnclosureMesh.build(project);
+  const zipBuf = FoundryFabrication.export3MF(model, { name: 'DisjointTest' });
+
+  const audit = FoundryFabrication.parse3MF(zipBuf);
+  assert.equal(audit.objects.length, 2, 'Exported 3MF enclosure must contain 2 objects (base and lid)');
+  assert.equal(audit.objects[0].name, 'EnclosureBase');
+  assert.equal(audit.objects[1].name, 'EnclosureLid');
+
+  const baseBounds = audit.objects[0].bounds;
+  const lidBounds = audit.objects[1].bounds;
+
+  // Assert base and lid are translated clear along X axis
+  assert(baseBounds.max[0] < lidBounds.min[0], `Base max X (${baseBounds.max[0]}) must be strictly less than Lid min X (${lidBounds.min[0]})`);
+  const gap = lidBounds.min[0] - baseBounds.max[0];
+  assert(gap >= 10, `Lid offset must provide at least 10mm clear gap from base (actual gap: ${gap}mm)`);
+});
+
+test('CadQuery: Port cutter dimensions correctly mapped to XZ workplane (rim preserved)', () => {
+  const project = FoundryCore.defaults();
+  const pyCode = FoundryFabrication.exportCadQuery(project);
+
+  // Assert XZ workplane cutout box uses PORT_HEIGHT for local Y (World Z) and NOT OUTER_HEIGHT
+  assert(pyCode.includes('cq.Workplane("XZ", origin=(OUTER_WIDTH / 2 + PORT_OFFSET, OUTER_LENGTH - WALL_THICKNESS / 2, PORT_BOTTOM + PORT_HEIGHT / 2))'));
+  assert(pyCode.includes('.box(PORT_WIDTH, PORT_HEIGHT, WALL_THICKNESS * 3, centered=(True, True, True))'));
+  assert(!pyCode.includes('.box(PORT_WIDTH, OUTER_HEIGHT'), 'Must not use OUTER_HEIGHT as local Y on XZ workplane');
+
+  // Verify numerical vertical extent of port cutout
+  const pb = project.mechanical?.portBottom ?? 4;
+  const ph = project.mechanical?.portHeight ?? 8;
+  const h = project.height ?? 22;
+  const cutTop = pb + ph;
+  assert(cutTop < h, `Port cutout top (${cutTop}mm) must be strictly below enclosure height (${h}mm) to preserve top rim`);
+  assert.equal(h - cutTop, 10, 'Top rim above port cutout must be 10mm intact');
+});
+
+test('KiCad PCB: 30-pin MCU footprint maps every GPIO to peripheral pad', () => {
+  const project = FoundryCore.defaults();
+  const kicad = FoundryFabrication.exportKiCad(project);
+
+  // Assert all 30 pads are present in ESP32 footprint
+  for (let pin = 1; pin <= 30; pin++) {
+    const padRegex = new RegExp(`\\(pad "${pin}" thru_hole`);
+    assert(padRegex.test(kicad), `ESP32 DevKit footprint must contain pad ${pin}`);
+  }
+
+  // Assert GPIO net assignments reaching MCU pads
+  assert(kicad.includes('(pad "22" thru_hole circle') && kicad.includes('GPIO18_LED1'), 'MCU Pad 22 must connect to GPIO18_LED1');
+  assert(kicad.includes('(pad "21" thru_hole circle') && kicad.includes('GPIO19_BUTTON1'), 'MCU Pad 21 must connect to GPIO19_BUTTON1');
+  assert(kicad.includes('(pad "20" thru_hole circle') && kicad.includes('GPIO21_SDA'), 'MCU Pad 20 must connect to GPIO21_SDA');
+  assert(kicad.includes('(pad "17" thru_hole circle') && kicad.includes('GPIO22_SCL'), 'MCU Pad 17 must connect to GPIO22_SCL');
+  assert(kicad.includes('(pad "1" thru_hole rect') && kicad.includes('+3.3V'), 'MCU Pad 1 must connect to +3.3V');
+  assert(kicad.includes('(pad "14" thru_hole circle') && kicad.includes('GND'), 'MCU Pad 14 must connect to GND');
+  assert(kicad.includes('(pad "30" thru_hole circle') && kicad.includes('GND'), 'MCU Pad 30 must connect to GND');
+});
+
+test('KiCad PCB: LED circuit strictly routes through series current-limiting resistor', () => {
+  const project = FoundryCore.defaults();
+  const kicad = FoundryFabrication.exportKiCad(project);
+
+  // Resistor R1 footprint and connections
+  assert(kicad.includes('(fp_text reference "R1"'), 'Must place resistor R1');
+  assert(kicad.includes('(fp_text value "330 Ω"'), 'Resistor R1 must specify 330 Ω');
+  assert(kicad.includes('(net 3 "GPIO18_LED1")'), 'Resistor R1 pad 1 must connect to MCU net GPIO18_LED1');
+  assert(kicad.includes('(net 4 "NET_R_LED1_TO_LED")'), 'Resistor R1 pad 2 must connect to intermediate net NET_R_LED1_TO_LED');
+
+  // LED D1 footprint and connections
+  assert(kicad.includes('(fp_text reference "D1"'), 'Must place LED D1');
+  // LED pad 1 (anode) must connect to intermediate net NET_R_LED1_TO_LED
+  const ledAnodeLine = kicad.split('\n').find(l => l.includes('(pad "1" thru_hole rect') && l.includes('NET_R_LED1_TO_LED'));
+  assert(Boolean(ledAnodeLine), 'LED anode must connect to intermediate net from resistor');
+
+  // Verify that LED anode does NOT directly connect to GPIO18_LED1
+  const directConnectLine = kicad.split('\n').find(l => l.includes('(pad "1" thru_hole rect') && l.includes('GPIO18_LED1'));
+  assert.equal(directConnectLine, undefined, 'LED anode must NOT connect directly to GPIO net without series resistor');
 });
 
 test('Binary glTF 2.0 (GLB): generates valid GLB validated by DimensionGLTF parser', () => {

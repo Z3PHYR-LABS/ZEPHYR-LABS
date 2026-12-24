@@ -402,9 +402,22 @@ ${buildXml}  </build>
     if (Array.isArray(model)) {
       return build3MFFromTris(model, options);
     } else if (model && model.base && model.lid) {
+      const baseTris = model.base.tris || [];
+      const lidTris = model.lid.tris || [];
+      let baseMaxX = -Infinity;
+      for (const tri of baseTris) {
+        for (const pt of tri) {
+          if (pt[0] > baseMaxX) baseMaxX = pt[0];
+        }
+      }
+      if (!Number.isFinite(baseMaxX) || baseMaxX < 0) baseMaxX = 50;
+      const xOffset = Math.ceil(baseMaxX + 12);
+      const offsetLidTris = lidTris.map(tri =>
+        tri.map(pt => [pt[0] + xOffset, pt[1], pt[2]])
+      );
       return build3MFPackage([
-        { id: 1, name: 'EnclosureBase', tris: model.base.tris || [] },
-        { id: 2, name: 'EnclosureLid', tris: model.lid.tris || [] }
+        { id: 1, name: 'EnclosureBase', tris: baseTris },
+        { id: 2, name: 'EnclosureLid', tris: offsetLidTris }
       ], options);
     } else if (model && model.tris) {
       return build3MFFromTris(model.tris, options);
@@ -468,6 +481,8 @@ ${buildXml}  </build>
       min: [Infinity, Infinity, Infinity],
       max: [-Infinity, -Infinity, -Infinity]
     };
+
+    const parsedObjects = [];
 
     for (let objIdx = 0; objIdx < objectBlocks.length; objIdx++) {
       const block = objectBlocks[objIdx];
@@ -609,6 +624,32 @@ ${buildXml}  </build>
       totalNonManifoldEdges += nonManifoldEdges;
       totalFlippedEdges += flippedEdges;
       totalDegenerateFaces += objDegenerate;
+
+      const idMatch = /id\s*=\s*["']([^"']+)["']/i.exec(block.attrs);
+      const nameMatch = /name\s*=\s*["']([^"']+)["']/i.exec(block.attrs);
+      const objId = idMatch ? parseInt(idMatch[1], 10) : (objIdx + 1);
+      const objName = nameMatch ? nameMatch[1] : `Object_${objId}`;
+
+      const objBounds = {
+        min: [Infinity, Infinity, Infinity],
+        max: [-Infinity, -Infinity, -Infinity]
+      };
+      for (const p of vertices) {
+        for (let k = 0; k < 3; k++) {
+          objBounds.min[k] = Math.min(objBounds.min[k], p[k]);
+          objBounds.max[k] = Math.max(objBounds.max[k], p[k]);
+        }
+      }
+
+      parsedObjects.push({
+        id: objId,
+        name: objName,
+        bounds: objBounds,
+        volume: objVolume,
+        area: objArea,
+        triangles: tris.length,
+        vertices: uniqueVerts.size
+      });
     }
 
     const estimatedWallThickness = totalArea > 0 ? (2 * totalVolume / totalArea) : 0;
@@ -618,6 +659,7 @@ ${buildXml}  </build>
       volume: totalVolume,
       area: totalArea,
       bounds,
+      objects: parsedObjects,
       triangles: totalTriangles,
       vertices: totalVertices,
       openEdges: totalOpenEdges,
@@ -862,8 +904,8 @@ def build_base():
     )
     # Port cutout
     cutout = (
-        cq.Workplane("XZ", origin=(OUTER_WIDTH / 2 + PORT_OFFSET, OUTER_LENGTH, PORT_BOTTOM + PORT_HEIGHT / 2))
-        .box(PORT_WIDTH, OUTER_HEIGHT, PORT_HEIGHT, centered=(True, False, True))
+        cq.Workplane("XZ", origin=(OUTER_WIDTH / 2 + PORT_OFFSET, OUTER_LENGTH - WALL_THICKNESS / 2, PORT_BOTTOM + PORT_HEIGHT / 2))
+        .box(PORT_WIDTH, PORT_HEIGHT, WALL_THICKNESS * 3, centered=(True, True, True))
     )
     result = base.cut(cutout)
     return result
@@ -920,30 +962,127 @@ if __name__ == "__main__":
       '(net 1 "GND")',
       '(net 2 "+3.3V")'
     ];
-    let netIdx = 3;
-    const partNetMap = new Map();
+    let nextNetId = 3;
+    const netNameToId = new Map([
+      ['', 0],
+      ['GND', 1],
+      ['+3.3V', 2]
+    ]);
+
+    function getOrCreateNet(name) {
+      if (netNameToId.has(name)) {
+        return netNameToId.get(name);
+      }
+      const id = nextNetId++;
+      netNameToId.set(name, id);
+      nets.push(`(net ${id} "${name}")`);
+      return id;
+    }
+
+    const gpioNetMap = new Map();
+    const ledInfoList = [];
+    const buttonInfoList = [];
+    const i2cInfoList = [];
 
     for (const p of parts) {
       if (p.type === 'led') {
-        const netName = `GPIO${p.pin}_${p.id.toUpperCase()}`;
-        nets.push(`(net ${netIdx} "${netName}")`);
-        partNetMap.set(p.id, netIdx++);
+        const pin = p.pin;
+        const mcuNetName = `GPIO${pin}_${p.id.toUpperCase()}`;
+        const mcuNetId = getOrCreateNet(mcuNetName);
+        const resNetName = `NET_R_${p.id.toUpperCase()}_TO_LED`;
+        const resNetId = getOrCreateNet(resNetName);
+        gpioNetMap.set(pin, { netId: mcuNetId, netName: mcuNetName });
+        ledInfoList.push({
+          part: p,
+          mcuNetId,
+          mcuNetName,
+          resNetId,
+          resNetName,
+          resistance: p.resistance || 330
+        });
       } else if (p.type === 'button') {
-        const netName = `GPIO${p.pin}_${p.id.toUpperCase()}`;
-        nets.push(`(net ${netIdx} "${netName}")`);
-        partNetMap.set(p.id, netIdx++);
+        const pin = p.pin;
+        const mcuNetName = `GPIO${pin}_${p.id.toUpperCase()}`;
+        const mcuNetId = getOrCreateNet(mcuNetName);
+        gpioNetMap.set(pin, { netId: mcuNetId, netName: mcuNetName });
+        buttonInfoList.push({
+          part: p,
+          mcuNetId,
+          mcuNetName
+        });
       } else if (p.type === 'i2c') {
-        nets.push(`(net ${netIdx} "GPIO21_SDA")`);
-        nets.push(`(net ${netIdx + 1} "GPIO22_SCL")`);
-        partNetMap.set(p.id, { sda: netIdx, scl: netIdx + 1 });
-        netIdx += 2;
+        const sdaNetId = getOrCreateNet('GPIO21_SDA');
+        const sclNetId = getOrCreateNet('GPIO22_SCL');
+        gpioNetMap.set(21, { netId: sdaNetId, netName: 'GPIO21_SDA' });
+        gpioNetMap.set(22, { netId: sclNetId, netName: 'GPIO22_SCL' });
+        i2cInfoList.push({
+          part: p,
+          sdaNetId,
+          sclNetId
+        });
       }
     }
 
     // Footprints
     const footprints = [];
 
-    // 1. ESP32 DevKit Classic Footprint (U1)
+    // 1. ESP32 DevKit Classic 30-Pin Footprint (U1)
+    const devkitPins = [
+      // Left side: Pin 1..15, x = -11.43, y = -17.78 + (pin - 1) * 2.54
+      { pin: 1, side: 'left', name: '3V3', gpio: null, fixedNet: 2, fixedNetName: '+3.3V', rect: true },
+      { pin: 2, side: 'left', name: 'EN', gpio: null },
+      { pin: 3, side: 'left', name: 'VP', gpio: 36 },
+      { pin: 4, side: 'left', name: 'VN', gpio: 39 },
+      { pin: 5, side: 'left', name: 'D34', gpio: 34 },
+      { pin: 6, side: 'left', name: 'D35', gpio: 35 },
+      { pin: 7, side: 'left', name: 'D32', gpio: 32 },
+      { pin: 8, side: 'left', name: 'D33', gpio: 33 },
+      { pin: 9, side: 'left', name: 'D25', gpio: 25 },
+      { pin: 10, side: 'left', name: 'D26', gpio: 26 },
+      { pin: 11, side: 'left', name: 'D27', gpio: 27 },
+      { pin: 12, side: 'left', name: 'D14', gpio: 14 },
+      { pin: 13, side: 'left', name: 'D12', gpio: 12 },
+      { pin: 14, side: 'left', name: 'GND', gpio: null, fixedNet: 1, fixedNetName: 'GND' },
+      { pin: 15, side: 'left', name: 'D13', gpio: 13 },
+
+      // Right side: Pin 16..30, x = +11.43, y = -17.78 + (pin - 16) * 2.54
+      { pin: 16, side: 'right', name: 'D23', gpio: 23 },
+      { pin: 17, side: 'right', name: 'D22', gpio: 22 }, // SCL
+      { pin: 18, side: 'right', name: 'TX0', gpio: 1 },
+      { pin: 19, side: 'right', name: 'RX0', gpio: 3 },
+      { pin: 20, side: 'right', name: 'D21', gpio: 21 }, // SDA
+      { pin: 21, side: 'right', name: 'D19', gpio: 19 },
+      { pin: 22, side: 'right', name: 'D18', gpio: 18 },
+      { pin: 23, side: 'right', name: 'D5', gpio: 5 },
+      { pin: 24, side: 'right', name: 'D17', gpio: 17 },
+      { pin: 25, side: 'right', name: 'D16', gpio: 16 },
+      { pin: 26, side: 'right', name: 'D4', gpio: 4 },
+      { pin: 27, side: 'right', name: 'D2', gpio: 2 },
+      { pin: 28, side: 'right', name: 'D15', gpio: 15 },
+      { pin: 29, side: 'right', name: 'D0', gpio: 0 },
+      { pin: 30, side: 'right', name: 'GND', gpio: null, fixedNet: 1, fixedNetName: 'GND' }
+    ];
+
+    const mcuPads = [];
+    for (const dp of devkitPins) {
+      const x = dp.side === 'left' ? -11.43 : 11.43;
+      const idxInCol = dp.pin <= 15 ? dp.pin - 1 : dp.pin - 16;
+      const y = -17.78 + idxInCol * 2.54;
+      let padNetId = 0;
+      let padNetName = '';
+      if (dp.fixedNet) {
+        padNetId = dp.fixedNet;
+        padNetName = dp.fixedNetName;
+      } else if (dp.gpio !== null && gpioNetMap.has(dp.gpio)) {
+        const mapping = gpioNetMap.get(dp.gpio);
+        padNetId = mapping.netId;
+        padNetName = mapping.netName;
+      }
+      const netClause = padNetId > 0 ? ` (net ${padNetId} "${padNetName}")` : ' (net 0 "")';
+      const shape = dp.rect ? 'rect' : 'circle';
+      mcuPads.push(`    (pad "${dp.pin}" thru_hole ${shape} (at ${x.toFixed(2)} ${y.toFixed(2)}) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask")${netClause})`);
+    }
+
     footprints.push(`
   (footprint "Zephyr:ESP32-DevKit-Classic" (layer "F.Cu")
     (at ${bw / 2} ${bl / 2})
@@ -954,40 +1093,86 @@ if __name__ == "__main__":
     (fp_line (start 12.7 -20) (end 12.7 20) (layer "F.SilkS") (width 0.15))
     (fp_line (start 12.7 20) (end -12.7 20) (layer "F.SilkS") (width 0.15))
     (fp_line (start -12.7 20) (end -12.7 -20) (layer "F.SilkS") (width 0.15))
-    (pad "1" thru_hole rect (at -11.43 -17.78) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 2 "+3.3V"))
-    (pad "2" thru_hole circle (at -11.43 -15.24) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 1 "GND"))
-    (pad "15" thru_hole circle (at 11.43 17.78) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 1 "GND"))
+${mcuPads.join('\n')}
   )`);
 
-    // 2. Peripheral Footprints (LEDs, Buttons, Headers)
-    let yOffset = 10;
-    for (const p of parts) {
-      if (p.type === 'led') {
-        const netId = partNetMap.get(p.id);
-        footprints.push(`
+    // 2. Peripheral Footprints (Series Resistors, LEDs, Buttons, I2C)
+    let yOffset = 8;
+    for (let i = 0; i < ledInfoList.length; i++) {
+      const item = ledInfoList[i];
+      const p = item.part;
+      const refIdx = i + 1;
+      // Series Resistor Footprint (in-series between MCU GPIO and LED Anode)
+      footprints.push(`
+  (footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal" (layer "F.Cu")
+    (at 5.5 ${yOffset.toFixed(2)})
+    (descr "Series Resistor for ${p.id}")
+    (fp_text reference "R${refIdx}" (at 0 -2.2) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
+    (fp_text value "${item.resistance} Ω" (at 0 2.2) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
+    (pad "1" thru_hole circle (at -3.81 0) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net ${item.mcuNetId} "${item.mcuNetName}"))
+    (pad "2" thru_hole circle (at 3.81 0) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net ${item.resNetId} "${item.resNetName}"))
+  )`);
+
+      // LED Footprint
+      footprints.push(`
   (footprint "LED_THT:LED_D3.0mm" (layer "F.Cu")
-    (at 5 ${yOffset})
-    (descr "3mm Through-Hole LED")
-    (fp_text reference "D1" (at 0 -2.5) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
+    (at 15.5 ${yOffset.toFixed(2)})
+    (descr "3mm Through-Hole LED ${p.id}")
+    (fp_text reference "D${refIdx}" (at 0 -2.5) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "${p.id}" (at 0 2.5) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
-    (pad "1" thru_hole rect (at -1.27 0) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net ${netId} "GPIO${p.pin}_${p.id.toUpperCase()}"))
+    (pad "1" thru_hole rect (at -1.27 0) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net ${item.resNetId} "${item.resNetName}"))
     (pad "2" thru_hole circle (at 1.27 0) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net 1 "GND"))
   )`);
-        yOffset += 8;
-      } else if (p.type === 'button') {
-        const netId = partNetMap.get(p.id);
-        footprints.push(`
+      yOffset += 10;
+    }
+
+    for (let i = 0; i < buttonInfoList.length; i++) {
+      const item = buttonInfoList[i];
+      const p = item.part;
+      const refIdx = i + 1;
+      footprints.push(`
   (footprint "Button_Switch_THT:SW_PUSH_6mm" (layer "F.Cu")
-    (at ${bw - 5} ${yOffset})
-    (descr "6x6mm Tactile Pushbutton")
-    (fp_text reference "SW1" (at 0 -4) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
+    (at ${bw - 5} ${yOffset.toFixed(2)})
+    (descr "6x6mm Tactile Pushbutton ${p.id}")
+    (fp_text reference "SW${refIdx}" (at 0 -4) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "${p.id}" (at 0 4) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
-    (pad "1" thru_hole circle (at -3.25 -2.25) (size 1.5 1.5) (drill 0.8) (layers "*.Cu" "*.Mask") (net ${netId} "GPIO${p.pin}_${p.id.toUpperCase()}"))
+    (pad "1" thru_hole circle (at -3.25 -2.25) (size 1.5 1.5) (drill 0.8) (layers "*.Cu" "*.Mask") (net ${item.mcuNetId} "${item.mcuNetName}"))
     (pad "2" thru_hole circle (at 3.25 2.25) (size 1.5 1.5) (drill 0.8) (layers "*.Cu" "*.Mask") (net 1 "GND"))
   )`);
-        yOffset += 10;
-      }
+      yOffset += 10;
     }
+
+    for (let i = 0; i < i2cInfoList.length; i++) {
+      const item = i2cInfoList[i];
+      const p = item.part;
+      const refIdx = i + 1;
+      footprints.push(`
+  (footprint "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical" (layer "F.Cu")
+    (at ${(bw / 2).toFixed(2)} 6)
+    (descr "4-Pin I2C Header (${p.id})")
+    (fp_text reference "J${refIdx}" (at 0 -2.5) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
+    (fp_text value "I2C" (at 0 2.5) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
+    (pad "1" thru_hole rect (at -3.81 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 2 "+3.3V"))
+    (pad "2" thru_hole circle (at -1.27 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 1 "GND"))
+    (pad "3" thru_hole circle (at 1.27 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net ${item.sdaNetId} "GPIO21_SDA"))
+    (pad "4" thru_hole circle (at 3.81 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net ${item.sclNetId} "GPIO22_SCL"))
+  )`);
+    }
+
+    // 4 Corner mounting holes for enclosure standoffs
+    footprints.push(`
+  (footprint "MountingHole:MountingHole_2.7mm_M2.5" (layer "F.Cu") (at 3 3)
+    (descr "M2.5 Mounting Hole")
+    (pad "" np_thru_hole circle (at 0 0) (size 2.7 2.7) (drill 2.7) (layers "*.Cu" "*.Mask")))
+  (footprint "MountingHole:MountingHole_2.7mm_M2.5" (layer "F.Cu") (at ${bw - 3} 3)
+    (descr "M2.5 Mounting Hole")
+    (pad "" np_thru_hole circle (at 0 0) (size 2.7 2.7) (drill 2.7) (layers "*.Cu" "*.Mask")))
+  (footprint "MountingHole:MountingHole_2.7mm_M2.5" (layer "F.Cu") (at 3 ${bl - 3})
+    (descr "M2.5 Mounting Hole")
+    (pad "" np_thru_hole circle (at 0 0) (size 2.7 2.7) (drill 2.7) (layers "*.Cu" "*.Mask")))
+  (footprint "MountingHole:MountingHole_2.7mm_M2.5" (layer "F.Cu") (at ${bw - 3} ${bl - 3})
+    (descr "M2.5 Mounting Hole")
+    (pad "" np_thru_hole circle (at 0 0) (size 2.7 2.7) (drill 2.7) (layers "*.Cu" "*.Mask")))`);
 
     // Edge.Cuts board outline
     const outline = `
