@@ -85,5 +85,32 @@ Durable governance amendment strengthening orchestration, review gates, continui
    - Complete all 28 original core milestones (Phases 0–4) before starting the 6 deferred cross-platform release milestones (Phase 5, `HD-2026-12-24-01`).
    - Preserve all 4 products, free open-source commitments, zero-cost infrastructure, and builder/auditor independence.
 
+## HD-2026-12-24-04 — Provider-Independent Three-Agent Review Architecture & Dual-Artifact Gate (Owner Decision — AUTHORIZED, 2026-12-24)
+Explicitly authorized by owner directive on 2026-12-24 following confirmed Codex weekly quota exhaustion:
+
+1. **Three-Agent Structure (Antigravity / Gemini Permitted)**
+   - Exactly **1 developer** (`zephyr-principal-builder`, write-enabled) and **2 independent read-only auditors** (`zephyr-adversarial-auditor` and `zephyr-final-arbiter`).
+   - All three may use Antigravity/Gemini in isolated subagent contexts; cross-vendor independence is not required. Authenticated external identities must still be explicitly distinguished from `same_account_attestation`.
+
+2. **Mandatory Dual-Artifact Review Gate (`scripts/verify-review-gate.cjs` Path C)**
+   - Codex (`chatgpt-codex-connector[bot]`) is optional when available rather than a mandatory dependency.
+   - Merging under Path C (`allowTriadArbiterAttestation: true`) requires ALL of the following on the exact current 40-char `headSha`:
+     1. Exact-head CI 100% green (`ciPassed === true`, `ciHeadSha === headSha`, non-empty `requiredCiChecks` all `completed`/`success`).
+     2. **Two separately retrieved and independently validated PR comments** (never combined in one comment; distinct comment IDs):
+        - **Agent B (`<!-- ZEPHYR_AUDIT_REPORT_V1 -->`):** `auditorIdentity: "zephyr-adversarial-auditor"`, `prNumber`, exact `reviewedHeadSha`, `status: "clean"`, zero blocking findings, honest `attestationType`, unique `reportId`.
+        - **Agent C (`<!-- ZEPHYR_AI_VERDICT_V3 -->`):** `reviewerIdentity: "zephyr-final-arbiter"`, `builderIdentity: "zephyr-principal-builder"`, `auditorIdentity: "zephyr-adversarial-auditor"`, `prNumber`, exact `reviewedHeadSha`, `verdict: "VERIFIED"`, zero blocking findings, honest `attestationType` & `modelProvider`/`modelFamily`/`independenceLevel`, unique `verdictId`, explicit `clearedFindingIds` for any prior-commit unresolved Codex findings.
+     3. Agent C's embedded claims about Agent B **never** substitute for Agent B's separate `ZEPHYR_AUDIT_REPORT_V1` comment.
+     4. Self-approval, fabricated auditor identities, stale verdicts, replayed `reportId`/`verdictId` or cross-PR reports, malformed JSON, conflicting exact-head reports, and modified code without renewed verification from BOTH auditors fail closed.
+
+3. **Independent Initial Assessment & Dual Reverification Protocol**
+   - Both Agent B and Agent C conduct **independent initial assessments** on the exact `headSha` before sharing findings.
+   - After any Agent A remediation commit, **both** Agent B and Agent C independently re-verify the new exact `headSha` and post fresh separate PR comments.
+
+4. **Fresh-Session Autonomous Dispatch & Antigravity Quota Protection**
+   - Single scheduled trigger `a9fa2f09-ddf4-508c-902a-ca8e55dbc978` (`cron "*/20 * * * *" UTC`, `model_tier: "flash_lite"`, zero duplicates) runs `node scripts/orchestrator.cjs plan` first, exits immediately on `NOOP`, and recreates the 3 isolated subagents from `docs/engineering/AGENTS_TRIAD.md` whenever actionable work exists.
+   - Preserves all 28 original core milestones (Phases 0–4) before deferred Phase 5 zero-cost cross-platform packaging (`HD-2026-12-24-01`), equal 4-product rotation, and strict full-history progress accounting (`HD-2026-12-24-03`).
+
+
+
 
 

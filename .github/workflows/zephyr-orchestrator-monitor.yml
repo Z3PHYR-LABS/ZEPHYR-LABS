@@ -1,0 +1,28 @@
+name: Zephyr Orchestrator Monitor
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review]
+    branches: [main]
+  issue_comment:
+    types: [created]
+  pull_request_review:
+    types: [submitted]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run deterministic orchestration and review-gate self-tests
+        run: |
+          node scripts/test-review-gate.cjs
+          node scripts/test-orchestration.cjs
+      - name: Print zero-token quota savings report
+        run: node scripts/orchestrator.cjs quota-report
