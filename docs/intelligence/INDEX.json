@@ -159,6 +159,19 @@
         "https://www.sciencedirect.com/book/9781558601901/transaction-processing"
       ],
       "verifiedAt": "2026-12-24"
+    },
+    {
+      "id": "KB-0013",
+      "product": "foundry",
+      "taskId": "foundry-4",
+      "title": "Foundry 3D Oriented Bounding Box (OBB) Collision Detection, Parametric Keep-Outs, and Compact Layout Packing",
+      "path": "docs/intelligence/cards/KB-0013-foundry-obb-collision-and-keepout-placement.md",
+      "sources": [
+        "https://doi.org/10.1145/237170.237244",
+        "http://clb.confined.space/dump/packing_paper.pdf",
+        "https://www.espressif.com/sites/default/files/documentation/esp32_hardware_design_guidelines_en.pdf"
+      ],
+      "verifiedAt": "2026-12-24"
     }
   ],
   "status": "Active compound intelligence index"
