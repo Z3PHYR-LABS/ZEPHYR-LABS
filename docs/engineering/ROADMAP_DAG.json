@@ -12,8 +12,8 @@
         4
       ],
       "totalMilestones": 28,
-      "completedMilestones": 23,
-      "completionPercent": 82.1,
+      "completedMilestones": 24,
+      "completionPercent": 85.7,
       "note": "Tracked independently from deferred cross-platform release readiness; never reset or diluted by Phase 5 tasks."
     },
     "crossPlatformReleaseReadiness": {
@@ -430,7 +430,7 @@
         "A/B timeline, accessible controls and measured overhead",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "foundry-7",

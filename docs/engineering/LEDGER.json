@@ -371,6 +371,23 @@
       "verdict": "VERIFIED",
       "reviewer": "chatgpt-codex-connector[bot]",
       "completedAt": "2026-12-24T15:07:50Z"
+    },
+    {
+      "round": 25,
+      "taskId": "motionscope-6",
+      "prNumber": 26,
+      "headSha": "6ab2fb4f1c8372cc5432fee4116766f29dc7364a",
+      "mergeCommit": "ed7892cac69d612082eb3dff97c7d7a0db905854",
+      "product": "motionscope",
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "reviewState": {
+        "commit_sha": "6ab2fb4f1c8372cc5432fee4116766f29dc7364a",
+        "status": "completed",
+        "has_any_findings": false,
+        "has_unresolved_findings": false
+      },
+      "completedAt": "2026-12-24T16:08:05Z"
     }
   ],
   "activePRs": [],
@@ -634,25 +651,35 @@
       "remediationHeadSha": "0bcf11c6711369de025f9953ebae776a555527fa",
       "remediationMergeCommit": "f2f184151ab76512fd48288e31db32b61bcd39c5",
       "remediationBranch": "zephyr/round-023-dimension-export"
+    },
+    {
+      "id": "motionscope-elapsed-time-cursor-canvas-domain-mismatch",
+      "severity": "P1",
+      "round": 25,
+      "prNumber": 26,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "6ab2fb4f1c8372cc5432fee4116766f29dc7364a",
+      "remediationMergeCommit": "ed7892cac69d612082eb3dff97c7d7a0db905854",
+      "remediationBranch": "zephyr/round-025-motionscope-compare"
     }
   ],
   "rotation": {
     "foundry": 6,
     "dimension": 6,
     "reality": 6,
-    "motionscope": 5
+    "motionscope": 6
   },
   "currentState": {
-    "lastCompletedRound": 24,
-    "nextRound": 25,
-    "nextEligibleCoreMilestone": "motionscope-6",
+    "lastCompletedRound": 25,
+    "nextRound": 26,
+    "nextEligibleCoreMilestone": "foundry-7",
     "deferredReleasePhaseStatus": "BLOCKED_UNTIL_CORE_28_COMPLETE"
   },
   "progressAccounting": {
     "originalFeatureRoadmap": {
       "totalMilestones": 28,
-      "completedMilestones": 23,
-      "completionPercent": 82.1
+      "completedMilestones": 24,
+      "completionPercent": 85.7
     },
     "crossPlatformReleaseReadiness": {
       "phase": 5,
@@ -714,6 +741,16 @@
       "remediationHeadSha": "31eda0fb31f0516b49a549147986f7d12975a304",
       "remediationMergeCommit": "a1e6167b8c69c784cadd171629116b913984a73f",
       "remediationBranch": "zephyr/round-024-reality-ghost"
+    },
+    {
+      "id": "motionscope-elapsed-time-cursor-canvas-domain-mismatch",
+      "severity": "P1",
+      "round": 25,
+      "prNumber": 26,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "6ab2fb4f1c8372cc5432fee4116766f29dc7364a",
+      "remediationMergeCommit": "ed7892cac69d612082eb3dff97c7d7a0db905854",
+      "remediationBranch": "zephyr/round-025-motionscope-compare"
     }
   ],
   "historicalShaCorrections": [
