@@ -1,1 +1,1 @@
-{"name":"motionscope","version":"0.1.0","private":true,"type":"module","scripts":{"test":"node --test tests/metrics.test.js && node --test tests/schema.test.js","demo":"python -m http.server 8080 --directory extension"},"engines":{"node":">=20"}}
+{"name":"motionscope","version":"0.1.0","private":true,"type":"module","scripts":{"test":"node --test tests/metrics.test.js && node --test tests/schema.test.js && node --test tests/storage.test.js","demo":"python -m http.server 8080 --directory extension"},"engines":{"node":">=20"}}

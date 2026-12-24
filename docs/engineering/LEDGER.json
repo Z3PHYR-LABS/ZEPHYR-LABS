@@ -155,14 +155,31 @@
         "has_unresolved_findings": false
       },
       "completedAt": "2026-12-24T00:43:40Z"
+    },
+    {
+      "round": 12,
+      "taskId": "reality-3",
+      "prNumber": 12,
+      "headSha": "d3379d6973594465cbbe4b5e156ececa8ac493c5",
+      "mergeCommit": "2f3516ad73b4b77bc20f2dca8653f6a7b8e8429a",
+      "product": "reality",
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "reviewState": {
+        "commit_sha": "d3379d6973594465cbbe4b5e156ececa8ac493c5",
+        "status": "completed",
+        "has_any_findings": false,
+        "has_unresolved_findings": false
+      },
+      "completedAt": "2026-12-24T01:23:45Z"
     }
   ],
   "activePRs": [
     {
-      "round": 12,
-      "taskId": "reality-3",
-      "product": "reality",
-      "branch": "zephyr/round-012-reality-rotation"
+      "round": 13,
+      "taskId": "motionscope-3",
+      "product": "motionscope",
+      "branch": "zephyr/round-013-motionscope-storage"
     }
   ],
   "pendingExternalAudits": [],
@@ -215,14 +232,36 @@
       "severity": "P1",
       "round": 12,
       "prNumber": 12,
-      "status": "REMEDIATION_COMMITTED",
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "d3379d6973594465cbbe4b5e156ececa8ac493c5",
+      "remediationMergeCommit": "2f3516ad73b4b77bc20f2dca8653f6a7b8e8429a",
+      "remediationBranch": "zephyr/round-012-reality-rotation"
+    },
+    {
+      "id": "reality-scale-relative-inertia-and-damping-substep-stiffness",
+      "severity": "P1",
+      "round": 12,
+      "prNumber": 12,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "d3379d6973594465cbbe4b5e156ececa8ac493c5",
+      "remediationMergeCommit": "2f3516ad73b4b77bc20f2dca8653f6a7b8e8429a",
+      "remediationBranch": "zephyr/round-012-reality-rotation"
+    },
+    {
+      "id": "reality-yoshida-midpoint-solve-unconverged-fixed-point-iteration",
+      "severity": "P1",
+      "round": 12,
+      "prNumber": 12,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "d3379d6973594465cbbe4b5e156ececa8ac493c5",
+      "remediationMergeCommit": "2f3516ad73b4b77bc20f2dca8653f6a7b8e8429a",
       "remediationBranch": "zephyr/round-012-reality-rotation"
     }
   ],
   "rotation": {
     "foundry": 3,
     "dimension": 3,
-    "reality": 2,
+    "reality": 3,
     "motionscope": 2
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009)."
