@@ -326,6 +326,21 @@
         "https://cheatsheetseries.owasp.org/cheatsheets/CSV_Injection_Cheat_Sheet.html"
       ],
       "verifiedAt": "2026-12-24"
+    },
+    {
+      "id": "KB-0025",
+      "product": "foundry",
+      "taskId": "foundry-7",
+      "title": "Foundry Measured Sensor Node: Analytical Slicing, Divergence Theorem Parity, C++ Compilation & Human Fit Evidence",
+      "path": "docs/intelligence/cards/KB-0025-foundry-measured-sensor-node-slicer-compile-human-fit.md",
+      "sources": [
+        "https://www.iso.org/standard/74528.html",
+        "https://www.espressif.com/sites/default/files/documentation/esp32_hardware_design_guidelines_en.pdf",
+        "https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme280-ds002.pdf",
+        "https://help.prusa3d.com/article/layers-and-perimeters_1748",
+        "https://www.usb.org/document-library/usb-type-cr-cable-and-connector-specification-release-22"
+      ],
+      "verifiedAt": "2026-12-24"
     }
   ],
   "status": "Active compound intelligence index"

@@ -49,11 +49,9 @@ const server = http.createServer((req, res) => {
       await page.goto(base + "/foundry/index.html");
       await page.waitForSelector("#assembly-view[data-ready=true]");
 
-      // Enable led1 inside enclosure and auto-pack
-      await page.locator("#inside-led1").check();
-      await page.locator("#fit-led1-w").fill("4");
-      await page.locator("#fit-led1-w").press("Tab");
-      await page.locator("#pack").click();
+      // Load sensor node and verify slicer audit
+      await page.locator("#sensor-node").click();
+      await page.waitForSelector("#slicer-check");
       await page.waitForTimeout(300);
 
       const targetPath = path.join(root, "screenshots", res.name);

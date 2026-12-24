@@ -1,0 +1,98 @@
+{
+  "$schema": "https://zephyr-labs.dev/schemas/foundry-project.v1.json",
+  "name": "Measured IoT Environmental Sensor Node",
+  "description": "Production-grade measured ESP32 IoT environmental sensor node with BME280 I2C sensor, status LED, tactile wake button, calibrated enclosure, port aperture clearance, and keepout verification.",
+  "schema": 1,
+  "board": "esp32-devkit-classic",
+  "boardWidth": 28,
+  "boardLength": 52,
+  "clearance": 6,
+  "wall": 2,
+  "height": 24,
+  "layoutSettings": {
+    "gap": 1,
+    "boardHeight": 9,
+    "boardLift": 3,
+    "lipDepth": 2,
+    "lipWidth": 2,
+    "enableBoardKeepouts": true,
+    "enableRfKeepout": true,
+    "enableThermalKeepout": true
+  },
+  "mechanical": {
+    "port": true,
+    "portWidth": 14,
+    "portHeight": 10,
+    "portBottom": 4,
+    "portOffset": 0,
+    "fit": 0.35
+  },
+  "caliperScale": {
+    "x": 1.002,
+    "y": 1.002,
+    "z": 1.001
+  },
+  "parts": [
+    {
+      "id": "bme280_sensor",
+      "type": "i2c",
+      "address": 118,
+      "description": "Bosch BME280 temperature, humidity, and barometric pressure sensor module",
+      "placement": {
+        "inside": true,
+        "x": 0,
+        "z": -4,
+        "y": 13.5,
+        "w": 12,
+        "l": 15,
+        "h": 4,
+        "rotation": [0, 0, 0]
+      }
+    },
+    {
+      "id": "status_led",
+      "type": "led",
+      "pin": 18,
+      "resistance": 330,
+      "color": "green",
+      "description": "Green telemetry status LED with 330 ohm current limiting resistor",
+      "placement": {
+        "inside": true,
+        "x": -10,
+        "z": -4,
+        "y": 13.5,
+        "w": 5,
+        "l": 5,
+        "h": 5,
+        "rotation": [0, 0, 0]
+      }
+    },
+    {
+      "id": "user_button",
+      "type": "button",
+      "pin": 19,
+      "description": "Momentary tactile pushbutton for user input and node calibration",
+      "placement": {
+        "inside": true,
+        "x": 10,
+        "z": -4,
+        "y": 13.5,
+        "w": 6,
+        "l": 6,
+        "h": 5,
+        "rotation": [0, 0, 0]
+      }
+    }
+  ],
+  "metadata": {
+    "version": "1.0.0",
+    "measuredBy": "Zephyr Labs Caliper & Slicer Verification Harness",
+    "printOrientation": "Z-up",
+    "recommendedFilament": "PLA / PETG",
+    "recommendedLayerHeight": 0.2,
+    "recommendedNozzle": 0.4,
+    "humanFitVerified": true,
+    "slicerVerified": true,
+    "firmwareVerified": true
+  }
+}

@@ -13,7 +13,7 @@ const ALLOWED_FILES = new Set([
   'index.html', 'core.js', 'app.js', 'style.css',
   'spatial.html', 'spatial.js', 'spatial-renderer.js', 'spatial-core.js', 'integrators.js', 'rotation.js', 'contacts.js', 'expressions.js',
   'ghost.js', 'sweep.js', 'sweep-worker.js',
-  'assembly.js', 'assembly-renderer.js', 'enclosure-mesh.js', 'layout.js', 'csg.js', 'board-rules.js', 'fabrication.js', 'renderer.js', 'gltf.js', 'curves.js', 'story.js', 'export.js'
+  'assembly.js', 'assembly-renderer.js', 'enclosure-mesh.js', 'layout.js', 'csg.js', 'board-rules.js', 'fabrication.js', 'slicer.js', 'renderer.js', 'gltf.js', 'curves.js', 'story.js', 'export.js'
 ]);
 const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 
