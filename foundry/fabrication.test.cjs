@@ -1,0 +1,313 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { execSync } = require('node:child_process');
+
+// Modules under test
+const FoundryCore = require('./core.js');
+const EnclosureMesh = require('./enclosure-mesh.js');
+const DimensionGLTF = require('../dimension/gltf.js');
+const FoundryFabrication = require('./fabrication.js');
+
+test('FoundryFabrication: Module exports and interface completeness', () => {
+  assert.equal(typeof FoundryFabrication.export3MF, 'function');
+  assert.equal(typeof FoundryFabrication.parse3MF, 'function');
+  assert.equal(typeof FoundryFabrication.exportOpenSCAD, 'function');
+  assert.equal(typeof FoundryFabrication.exportCadQuery, 'function');
+  assert.equal(typeof FoundryFabrication.exportKiCad, 'function');
+  assert.equal(typeof FoundryFabrication.exportGLB, 'function');
+  assert.equal(typeof FoundryFabrication.caliperScale, 'function');
+  assert.equal(typeof FoundryFabrication.calibrationCoupon, 'function');
+});
+
+test('3MF Export: generates valid OPC ZIP container with XML model', () => {
+  const project = FoundryCore.defaults();
+  const model = EnclosureMesh.build(project);
+  const zipBuf = FoundryFabrication.export3MF(model, { name: 'TestEnclosure' });
+
+  assert(zipBuf instanceof Uint8Array || zipBuf instanceof ArrayBuffer || Buffer.isBuffer(zipBuf));
+  const view = Buffer.from(zipBuf);
+  // Check PK\x03\x04 signature
+  assert.equal(view.readUInt32LE(0), 0x04034b50, 'Must begin with ZIP local file header signature');
+  assert(view.length > 500, '3MF archive must contain substantial data');
+});
+
+test('3MF Topology Parser: independent parsing and watertight verification', () => {
+  const project = FoundryCore.defaults();
+  const model = EnclosureMesh.build(project);
+  const zipBuf = FoundryFabrication.export3MF(model, { name: 'TestEnclosure' });
+
+  const audit = FoundryFabrication.parse3MF(zipBuf);
+  assert.equal(audit.watertight, true, 'Exported 3MF enclosure must be watertight');
+  assert.equal(audit.openEdges, 0, 'Must have zero open boundary edges');
+  assert.equal(audit.nonManifoldEdges, 0, 'Must have zero non-manifold edges');
+  assert.equal(audit.flippedEdges, 0, 'Must have zero flipped edges');
+  assert.equal(audit.degenerateFaces, 0, 'Must have zero degenerate faces');
+  assert(audit.volume > 0, 'Closed volume must be strictly positive');
+  assert(audit.triangles > 0, 'Triangle count must be positive');
+  assert(audit.bounds.min[0] < audit.bounds.max[0], 'Bounding box must be well-formed');
+  assert(audit.estimatedWallThickness > 0, 'Wall thickness must be positive');
+});
+
+test('3MF Falsification 1: Corrupted or truncated buffer is rejected', () => {
+  assert.throws(
+    () => FoundryFabrication.parse3MF(new Uint8Array([0, 1, 2, 3])),
+    /Invalid 3MF ZIP archive/
+  );
+  assert.throws(
+    () => FoundryFabrication.parse3MF(null),
+    /Invalid 3MF input/
+  );
+});
+
+test('3MF Falsification 2: Missing 3D/3dmodel.model throws error', () => {
+  const zipWithoutModel = FoundryFabrication.createZip([
+    { name: '[Content_Types].xml', data: Buffer.from('<Types/>') }
+  ]);
+  assert.throws(
+    () => FoundryFabrication.parse3MF(zipWithoutModel),
+    /Missing 3D\/3dmodel\.model/
+  );
+});
+
+test('3MF Falsification 3: Non-finite vertex coordinate is rejected', () => {
+  const badXml = `<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+    <resources><object id="1" type="model"><mesh>
+      <vertices>
+        <vertex x="0" y="0" z="0"/>
+        <vertex x="NaN" y="10" z="0"/>
+        <vertex x="10" y="0" z="0"/>
+      </vertices>
+      <triangles><triangle v1="0" v2="1" v3="2"/></triangles>
+    </mesh></object></resources><build><item objectid="1"/></build></model>`;
+  const badZip = FoundryFabrication.createZip([
+    { name: '3D/3dmodel.model', data: Buffer.from(badXml) }
+  ]);
+  assert.throws(
+    () => FoundryFabrication.parse3MF(badZip),
+    /Non-finite coordinate/
+  );
+});
+
+test('3MF Falsification 4: Degenerate triangle in 3MF is rejected', () => {
+  const badXml = `<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+    <resources><object id="1" type="model"><mesh>
+      <vertices>
+        <vertex x="0" y="0" z="0"/>
+        <vertex x="0" y="0" z="0"/>
+        <vertex x="10" y="0" z="0"/>
+      </vertices>
+      <triangles><triangle v1="0" v2="1" v3="2"/></triangles>
+    </mesh></object></resources><build><item objectid="1"/></build></model>`;
+  const badZip = FoundryFabrication.createZip([
+    { name: '3D/3dmodel.model', data: Buffer.from(badXml) }
+  ]);
+  assert.throws(
+    () => FoundryFabrication.parse3MF(badZip),
+    /Degenerate triangle/
+  );
+});
+
+test('3MF Falsification 5: Flipped triangle winding in 3MF is rejected', () => {
+  // A cube with one face flipped
+  const cubeMesh = [
+    // 2 triangles sharing an edge, but wound in the same direction along the shared edge
+    [[0,0,0], [10,0,0], [10,10,0]],
+    [[0,0,0], [10,0,0], [0,10,0]] // both traverse (0,0,0) -> (10,0,0)
+  ];
+  const zipBuf = FoundryFabrication.build3MFFromTris(cubeMesh);
+  assert.throws(
+    () => FoundryFabrication.parse3MF(zipBuf),
+    /Inconsistent triangle winding|flipped face/i
+  );
+});
+
+test('3MF Falsification 6: Non-manifold edge in 3MF is rejected', () => {
+  // 3 triangles sharing an edge
+  const nonManifoldMesh = [
+    [[0,0,0], [10,0,0], [5,5,0]],
+    [[10,0,0], [0,0,0], [5,-5,0]],
+    [[0,0,0], [10,0,0], [5,0,5]]
+  ];
+  const zipBuf = FoundryFabrication.build3MFFromTris(nonManifoldMesh);
+  assert.throws(
+    () => FoundryFabrication.parse3MF(zipBuf),
+    /Non-manifold edge/
+  );
+});
+
+test('3MF Falsification 7: Open boundary edge in 3MF is rejected', () => {
+  // Single open triangle
+  const openMesh = [
+    [[0,0,0], [10,0,0], [5,10,0]]
+  ];
+  const zipBuf = FoundryFabrication.build3MFFromTris(openMesh);
+  assert.throws(
+    () => FoundryFabrication.parse3MF(zipBuf),
+    /Open boundary edges/
+  );
+});
+
+test('3MF Falsification 8: Inverted closed mesh (negative volume) in 3MF is rejected', () => {
+  // A closed cube with inverted/clockwise winding on all faces
+  // Normal cube quad(A, B, C, D) -> inverted quad(A, D, C, B)
+  const invBox = (x, y, z, dx, dy, dz) => {
+    const tris = [];
+    const quad = (a, b, c, d) => { tris.push([a, b, c], [a, c, d]); };
+    const A = [x, y, z], B = [x + dx, y, z], C = [x + dx, y + dy, z], D = [x, y + dy, z];
+    const E = [x, y, z + dz], F = [x + dx, y, z + dz], G = [x + dx, y + dy, z + dz], H = [x, y + dy, z + dz];
+    // Inverted orientations
+    quad(A, D, H, E);
+    quad(B, F, G, C);
+    quad(A, E, F, B);
+    quad(D, C, G, H);
+    quad(A, B, C, D);
+    quad(E, H, G, F);
+    return tris;
+  };
+  const invertedMesh = invBox(0, 0, 0, 10, 10, 10);
+  const zipBuf = FoundryFabrication.build3MFFromTris(invertedMesh);
+  assert.throws(
+    () => FoundryFabrication.parse3MF(zipBuf),
+    /Inverted mesh|negative or zero/i
+  );
+});
+
+test('Parametric OpenSCAD: generates well-structured SCAD with variables, modules and caliper scale', () => {
+  const project = FoundryCore.defaults();
+  const scad = FoundryFabrication.exportOpenSCAD(project, {
+    caliperScale: { x: 1.005, y: 1.005, z: 1.002 }
+  });
+
+  assert(typeof scad === 'string');
+  assert(scad.includes('board_width = 28;'));
+  assert(scad.includes('board_length = 52;'));
+  assert(scad.includes('wall_thickness = 2;'));
+  assert(scad.includes('clearance = 6;'));
+  assert(scad.includes('enclosure_height = 22;'));
+  assert(scad.includes('caliper_scale_x = 1.005;'));
+  assert(scad.includes('caliper_scale_y = 1.005;'));
+  assert(scad.includes('caliper_scale_z = 1.002;'));
+  assert(scad.includes('module enclosure_base()'));
+  assert(scad.includes('module enclosure_lid()'));
+  assert(scad.includes('module pcb_dummy()'));
+  assert(scad.includes('module port_cutout()'));
+  assert(scad.includes('scale([caliper_scale_x, caliper_scale_y, caliper_scale_z])'));
+
+  // Test dimension bounds rejection
+  assert.throws(
+    () => FoundryFabrication.exportOpenSCAD({ ...project, boardWidth: -5 }),
+    /Invalid/
+  );
+});
+
+test('Parametric Python (CadQuery): generates valid Python code with parametric definitions', () => {
+  const project = FoundryCore.defaults();
+  const pyCode = FoundryFabrication.exportCadQuery(project, {
+    caliperScale: { x: 1.003, y: 1.003, z: 1.001 }
+  });
+
+  assert(typeof pyCode === 'string');
+  assert(pyCode.includes('import cadquery as cq'));
+  assert(pyCode.includes('BOARD_WIDTH = 28'));
+  assert(pyCode.includes('BOARD_LENGTH = 52'));
+  assert(pyCode.includes('WALL_THICKNESS = 2'));
+  assert(pyCode.includes('CLEARANCE = 6'));
+  assert(pyCode.includes('ENCLOSURE_HEIGHT = 22'));
+  assert(pyCode.includes('CALIPER_SCALE = (1.003, 1.003, 1.001)'));
+  assert(pyCode.includes('def build_base('));
+  assert(pyCode.includes('def build_lid('));
+  assert(pyCode.includes('cq.exporters.export('));
+
+  // If python3 is available in VM, verify syntax with py_compile
+  try {
+    const { execFileSync } = require('node:child_process');
+    execFileSync('python3', ['-c', 'import ast, sys; ast.parse(sys.stdin.read())'], {
+      input: pyCode,
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+  } catch (e) {
+    assert.fail('Python script syntax check failed: ' + e.message);
+  }
+});
+
+test('KiCad PCB Layout: generates valid S-expression with board outline, keepouts, and footprints', () => {
+  const project = FoundryCore.defaults();
+  const kicad = FoundryFabrication.exportKiCad(project);
+
+  assert(typeof kicad === 'string');
+  assert(kicad.startsWith('(kicad_pcb (version 20211014)'));
+  assert(kicad.includes('(general (thickness 1.6))'));
+  assert(kicad.includes('(layer "Edge.Cuts")'));
+  assert(kicad.includes('(net 1 "GND")'));
+  assert(kicad.includes('(net 2 "+3.3V")'));
+  assert(kicad.includes('(net 3 "GPIO18_LED1")'));
+  assert(kicad.includes('(net 4 "GPIO19_BUTTON1")'));
+  assert(kicad.includes('(net 5 "GPIO21_SDA")'));
+  assert(kicad.includes('(net 6 "GPIO22_SCL")'));
+
+  // S-expression parenthesis matching
+  let depth = 0;
+  for (let i = 0; i < kicad.length; i++) {
+    if (kicad[i] === '(') depth++;
+    else if (kicad[i] === ')') depth--;
+    assert(depth >= 0, 'S-expression has unmatched closing parenthesis at char ' + i);
+  }
+  assert.equal(depth, 0, 'S-expression must have balanced parentheses');
+
+  // Verify keepout zones: RF antenna keepout and connector keepout
+  assert(kicad.includes('RF_Antenna_Keepout'), 'Must define RF antenna keepout zone');
+  assert(kicad.includes('Connector_Keepout'), 'Must define connector keepout zone');
+  assert(kicad.includes('(keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))'));
+
+  // Footprints: ESP32 DevKit, LED, Button
+  assert(kicad.includes('U1') && kicad.includes('ESP32-DevKit'), 'Must place ESP32 footprint');
+  assert(kicad.includes('D1') && kicad.includes('LED'), 'Must place LED footprint');
+  assert(kicad.includes('SW1') && kicad.includes('Button'), 'Must place button footprint');
+});
+
+test('Binary glTF 2.0 (GLB): generates valid GLB validated by DimensionGLTF parser', () => {
+  const project = FoundryCore.defaults();
+  const model = EnclosureMesh.build(project);
+  const glbBuffer = FoundryFabrication.exportGLB(project, model);
+
+  assert(glbBuffer instanceof ArrayBuffer);
+  // Independent parsing through Dimension glTF parser
+  const parsed = DimensionGLTF.parseGLB(glbBuffer);
+  assert(parsed.stats.totalTriangles > 0, 'GLB must contain non-zero triangles');
+  assert(parsed.stats.totalVertices > 0, 'GLB must contain non-zero vertices');
+  assert(parsed.submeshes.length >= 2, 'GLB must include distinct submeshes for base and lid');
+  assert(parsed.bounds.min[0] < parsed.bounds.max[0], 'GLB bounds must be valid');
+});
+
+test('Caliper Scale & Calibration Coupon: scale calculation and physical coupon generation', () => {
+  // Test scale calculation
+  const nominal = { x: 50.0, y: 30.0, z: 20.0 };
+  const measured = { x: 49.5, y: 29.8, z: 20.1 };
+  const scale = FoundryFabrication.caliperScale(nominal, measured);
+
+  assert(Math.abs(scale.x - (50.0 / 49.5)) < 1e-4);
+  assert(Math.abs(scale.y - (30.0 / 29.8)) < 1e-4);
+  assert(Math.abs(scale.z - (20.0 / 20.1)) < 1e-4);
+
+  // Test clamp protection against invalid input
+  const crazy = FoundryFabrication.caliperScale({ x: 50 }, { x: 5 });
+  assert.equal(crazy.x, 1.2, 'Should clamp excessive scale factor to 1.2 max');
+  const crazyLow = FoundryFabrication.caliperScale({ x: 50 }, { x: 500 });
+  assert.equal(crazyLow.x, 0.8, 'Should clamp minimal scale factor to 0.8 min');
+
+  // Test calibration coupon generation
+  const coupon = FoundryFabrication.calibrationCoupon();
+  assert(coupon.tris && coupon.tris.length > 0);
+  assert.equal(coupon.features.outerBox[0], 20, 'Nominal outer width must be 20mm');
+  assert.equal(coupon.features.outerBox[1], 20, 'Nominal outer length must be 20mm');
+  assert.equal(coupon.features.outerBox[2], 20, 'Nominal outer height must be 20mm');
+  assert.equal(coupon.features.boreDiameter, 10, 'Nominal bore diameter must be 10mm');
+  assert.deepEqual(coupon.features.wallSteps, [1.2, 2.0, 3.0], 'Must have wall thickness steps');
+
+  // Audit coupon topology
+  const audit = EnclosureMesh.auditTopology(coupon.tris);
+  assert.equal(audit.watertight, true, 'Coupon must be watertight');
+  assert(audit.volume > 0, 'Coupon volume must be positive');
+});

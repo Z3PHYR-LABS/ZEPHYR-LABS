@@ -269,6 +269,21 @@
         "https://cheatsheetseries.owasp.org/cheatsheets/User_Privacy_Protection_Cheat_Sheet.html"
       ],
       "verifiedAt": "2026-12-24"
+    },
+    {
+      "id": "KB-0021",
+      "product": "foundry",
+      "taskId": "foundry-6",
+      "title": "Multi-Format Fabrication Engine: 3MF Topology Parsing, Parametric OpenSCAD/Python, KiCad PCB Layout, and Caliper Scale Compensation",
+      "path": "docs/intelligence/cards/KB-0021-foundry-fabrication-3mf-kicad-scad-python-glb.md",
+      "sources": [
+        "https://3mf.io/specification/",
+        "https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT",
+        "https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/",
+        "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html",
+        "https://cadquery.readthedocs.io/en/latest/"
+      ],
+      "verifiedAt": "2026-12-24"
     }
   ],
   "status": "Active compound intelligence index"

@@ -57,6 +57,9 @@ const FoundryCore = (function makeFoundry() {
     if (cloned.layoutSettings && typeof cloned.layoutSettings === 'object') {
       migrated.layoutSettings = safeClone(cloned.layoutSettings);
     }
+    if (cloned.caliperScale && typeof cloned.caliperScale === 'object') {
+      migrated.caliperScale = safeClone(cloned.caliperScale);
+    }
     return migrated;
   }
 
