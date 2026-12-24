@@ -6,8 +6,8 @@
       "track": "core-features",
       "phases": [0, 1, 2, 3, 4],
       "totalMilestones": 28,
-      "completedMilestones": 20,
-      "completionPercent": 71.4,
+      "completedMilestones": 21,
+      "completionPercent": 75.0,
       "note": "Tracked independently from deferred cross-platform release readiness; never reset or diluted by Phase 5 tasks."
     },
     "crossPlatformReleaseReadiness": {
@@ -368,7 +368,7 @@
         "3MF topology, SCAD, Python, KiCad, GLB and caliper scale",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "dimension-6",

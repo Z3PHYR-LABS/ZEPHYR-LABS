@@ -325,6 +325,23 @@
         "has_unresolved_findings": false
       },
       "completedAt": "2026-12-24T10:45:12Z"
+    },
+    {
+      "round": 22,
+      "taskId": "foundry-6",
+      "prNumber": 22,
+      "headSha": "aa15eb71e4723c45c5df79cae5eab7f228a64ad3",
+      "mergeCommit": "f7920a4",
+      "product": "foundry",
+      "verdict": "VERIFIED",
+      "reviewer": "chatgpt-codex-connector[bot]",
+      "reviewState": {
+        "commit_sha": "aa15eb71e4723c45c5df79cae5eab7f228a64ad3",
+        "status": "completed",
+        "has_any_findings": true,
+        "has_unresolved_findings": false
+      },
+      "completedAt": "2026-12-24T12:51:00Z"
     }
   ],
   "activePRs": [],
@@ -552,25 +569,45 @@
       "remediationHeadSha": "b74605ce98e82758c503ac630a5334437581f8e0",
       "remediationMergeCommit": "f008bc4",
       "remediationBranch": "zephyr/round-021-motionscope-signals"
+    },
+    {
+      "id": "foundry-kicad-mcu-devkit-pinout-parity",
+      "severity": "P1",
+      "round": 22,
+      "prNumber": 22,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "bd7af606df7f9c422d5e429674f50414c7875c82",
+      "remediationMergeCommit": "f7920a4",
+      "remediationBranch": "zephyr/round-022-foundry-exports"
+    },
+    {
+      "id": "foundry-kicad-led-polarity-convention",
+      "severity": "P1",
+      "round": 22,
+      "prNumber": 22,
+      "status": "RESOLVED_AND_VERIFIED",
+      "remediationHeadSha": "aa15eb71e4723c45c5df79cae5eab7f228a64ad3",
+      "remediationMergeCommit": "f7920a4",
+      "remediationBranch": "zephyr/round-022-foundry-exports"
     }
   ],
   "rotation": {
-    "foundry": 5,
+    "foundry": 6,
     "dimension": 5,
     "reality": 5,
     "motionscope": 5
   },
   "currentState": {
-    "lastCompletedRound": 21,
-    "nextRound": 22,
-    "nextEligibleCoreMilestone": "foundry-6",
+    "lastCompletedRound": 22,
+    "nextRound": 23,
+    "nextEligibleCoreMilestone": "dimension-6",
     "deferredReleasePhaseStatus": "BLOCKED_UNTIL_CORE_28_COMPLETE"
   },
   "progressAccounting": {
     "originalFeatureRoadmap": {
       "totalMilestones": 28,
-      "completedMilestones": 20,
-      "completionPercent": 71.4
+      "completedMilestones": 21,
+      "completionPercent": 75.0
     },
     "crossPlatformReleaseReadiness": {
       "phase": 5,
