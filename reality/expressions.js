@@ -967,7 +967,11 @@
         if (entry && typeof entry === 'object' && typeof entry.value === 'number' && Number.isFinite(entry.value)) {
           // If unit is attached, convert to SI base
           const scale = typeof entry.scale === 'number' ? entry.scale : (typeof entry.unit === 'string' ? parseCompoundUnit(entry.unit).scale : 1.0);
-          return entry.value * scale;
+          const res = entry.value * scale;
+          if (!Number.isFinite(res)) {
+            throw new Error(`Context variable "${name}" scaled value produced non-finite or overflowing result: ${res}`);
+          }
+          return res;
         }
       }
       if (Object.prototype.hasOwnProperty.call(CONSTANTS, name)) {
@@ -997,7 +1001,11 @@
 
         case 'UnitAttachment': {
           const val = evalNode(node.argument);
-          return val * node.scale;
+          const res = val * node.scale;
+          if (!Number.isFinite(res)) {
+            throw new Error(`Unit attachment [${node.rawUnit}] scaling produced non-finite or overflowing result: ${res}`);
+          }
+          return res;
         }
 
         case 'BinaryOp': {
@@ -1100,24 +1108,54 @@
         case 'Identifier': {
           const name = node.name;
           if (Object.prototype.hasOwnProperty.call(sig, name)) {
-            const scale = sig[name].scale;
-            if (scale === 1.0) {
+            const sigEntry = sig[name];
+            const sigScale = sigEntry.scale;
+            const sigDims = sigEntry.dimensions;
+
+            function resolveObjectValue(entry) {
+              let sc = sigScale;
+              if (typeof entry.unit === 'string') {
+                const u = parseCompoundUnit(entry.unit);
+                if (!dimsEqual(u.dimensions, sigDims)) {
+                  throw new Error(`Context variable "${name}" supplied unit [${entry.unit}] with dimensions [${formatDimensions(u.dimensions)}], which does not match signature dimensions [${formatDimensions(sigDims)}].`);
+                }
+                sc = u.scale;
+              } else if (Array.isArray(entry.dimensions)) {
+                if (!dimsEqual(entry.dimensions, sigDims)) {
+                  throw new Error(`Context variable "${name}" supplied dimensions [${formatDimensions(entry.dimensions)}], which does not match signature dimensions [${formatDimensions(sigDims)}].`);
+                }
+                if (typeof entry.scale === 'number') sc = entry.scale;
+              } else if (typeof entry.scale === 'number') {
+                sc = entry.scale;
+              }
+              const res = entry.value * sc;
+              if (!Number.isFinite(res)) {
+                throw new Error(`Context variable "${name}" value scaled to SI produced non-finite or overflowing result: ${res}`);
+              }
+              return res;
+            }
+
+            if (sigScale === 1.0) {
               return (ctx) => {
                 const v = ctx[name];
                 if (typeof v === 'number' && Number.isFinite(v)) return v;
                 if (v && typeof v === 'object' && typeof v.value === 'number' && Number.isFinite(v.value)) {
-                  const sc = typeof v.scale === 'number' ? v.scale : (typeof v.unit === 'string' ? parseCompoundUnit(v.unit).scale : 1.0);
-                  return v.value * sc;
+                  return resolveObjectValue(v);
                 }
                 throw new Error(`Variable "${name}" is missing or not a finite number.`);
               };
             }
             return (ctx) => {
               const v = ctx[name];
-              if (typeof v === 'number' && Number.isFinite(v)) return v * scale;
+              if (typeof v === 'number' && Number.isFinite(v)) {
+                const res = v * sigScale;
+                if (!Number.isFinite(res)) {
+                  throw new Error(`Context variable "${name}" value scaled to SI produced non-finite or overflowing result: ${res}`);
+                }
+                return res;
+              }
               if (v && typeof v === 'object' && typeof v.value === 'number' && Number.isFinite(v.value)) {
-                const sc = typeof v.scale === 'number' ? v.scale : (typeof v.unit === 'string' ? parseCompoundUnit(v.unit).scale : scale);
-                return v.value * sc;
+                return resolveObjectValue(v);
               }
               throw new Error(`Variable "${name}" is missing or not a finite number.`);
             };
@@ -1138,7 +1176,14 @@
         case 'UnitAttachment': {
           const arg = compileNode(node.argument);
           const sc = node.scale;
-          return (ctx) => arg(ctx) * sc;
+          return (ctx) => {
+            const v = arg(ctx);
+            const res = v * sc;
+            if (!Number.isFinite(res)) {
+              throw new Error(`Unit attachment [${node.rawUnit}] scaling produced non-finite or overflowing result: ${res}`);
+            }
+            return res;
+          };
         }
 
         case 'BinaryOp': {

@@ -71,6 +71,16 @@ const mutations = [
     name: 'Disable finite check on intermediate multiplication in evaluate',
     find: 'if (!Number.isFinite(res)) throw new Error(\'Multiplication produced non-finite or overflowing result.\');',
     replace: 'if (false) throw new Error(\'Multiplication produced non-finite or overflowing result.\');'
+  },
+  {
+    name: 'Disable unit attachment finite check in compile',
+    find: 'if (!Number.isFinite(res)) {\n              throw new Error(`Unit attachment [${node.rawUnit}] scaling produced non-finite or overflowing result: ${res}`);\n            }',
+    replace: 'if (false) {}'
+  },
+  {
+    name: 'Disable context unit dimension validation in compiled closure',
+    find: 'if (!dimsEqual(u.dimensions, sigDims)) {\n                  throw new Error(`Context variable "${name}" supplied unit [${entry.unit}] with dimensions [${formatDimensions(u.dimensions)}], which does not match signature dimensions [${formatDimensions(sigDims)}].`);\n                }',
+    replace: 'if (false) {}'
   }
 ];
 

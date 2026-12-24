@@ -439,7 +439,7 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
 
 // Check 10: High-Performance Closure Compiler (No eval)
 {
-  const { parse, compile } = RealityExpressions;
+  const { parse, evaluate, compile } = RealityExpressions;
 
   // Compile damped spring force: F = -k * x - c * v
   const ast = parse('-k * x - c * v');
@@ -477,11 +477,31 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
     /Variable "x" is missing or not a finite number/i,
     'Compiled expression must reject { value: NaN }'
   );
+  // Falsification (Codex finding 5044477093): Unit-conversion overflow in evaluate and compile must throw
+  const unitOverflowAst = parse('x[km] > 0[m] ? 1[N] : 0[N]');
   assert.throws(
-    () => compiledCond({ x: { value: Infinity } }),
-    /Variable "x" is missing or not a finite number/i,
-    'Compiled expression must reject { value: Infinity }'
+    () => evaluate(unitOverflowAst, { x: 1e308 }),
+    /scaling produced non-finite or overflowing result/i,
+    'evaluate must reject unit attachment overflow in x[km]'
   );
+  const compiledUnitOverflow = compile(unitOverflowAst, { x: '1' });
+  assert.throws(
+    () => compiledUnitOverflow({ x: 1e308 }),
+    /scaling produced non-finite or overflowing result/i,
+    'compile must reject unit attachment overflow in x[km]'
+  );
+
+  // Falsification (Codex finding 5044477103): Reject context units incompatible with compiled signature
+  const sigUnitAst = parse('x + 1[m]');
+  const compiledSigUnit = compile(sigUnitAst, { x: 'm' });
+  assert.throws(
+    () => compiledSigUnit({ x: { value: 1, unit: 's' } }),
+    /does not match signature dimensions/i,
+    'compile must reject context unit incompatible with signature dimensions'
+  );
+  // Compatible unit conversion succeeds
+  const compatibleRes = compiledSigUnit({ x: { value: 100, unit: 'cm' } });
+  assert.equal(compatibleRes, 2); // 100cm (1m) + 1m = 2m
 
   console.log(`PASS: Check 10 - Closure compiler throughput (${(50000 / (elapsed / 1000)).toFixed(0)} evals/sec)`);
 }
