@@ -701,4 +701,88 @@ test('RealityApp integration: preset selection rebinds parameter handlers dynami
   assert(auditAfter.relativeDrift < 0.05, `Relative drift must not report 87% drift, got ${auditAfter.relativeDrift * 100}%`);
 });
 
+test('RealityApp integration: mid-interval parameter edit clears pending interval work, maintaining 3.75 J balance without 300% false drift', () => {
+  const elements = new Map();
+  function getOrCreate(id, initialProps = {}) {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        value: initialProps.value || '',
+        textContent: '',
+        checked: true,
+        disabled: false,
+        classList: {
+          add() {},
+          remove() {},
+          toggle() {}
+        },
+        onclick: null,
+        onchange: null,
+        oninput: null
+      });
+    }
+    return elements.get(id);
+  }
+
+  const mockDoc = {
+    getElementById: id => getOrCreate(id)
+  };
+
+  const presetSelect = getOrCreate('preset', { value: 'pendulum' });
+  const bounceInput = getOrCreate('bounce', { value: '1.0' });
+  getOrCreate('bval');
+  getOrCreate('gravity', { value: '9.8' });
+  getOrCreate('gval');
+  getOrCreate('attraction', { value: '0' });
+  getOrCreate('aval');
+  getOrCreate('sweep-param', { value: 'gravity' });
+  getOrCreate('sweep-min', { value: '0' });
+  getOrCreate('sweep-max', { value: '20' });
+  getOrCreate('sweep-samples', { value: '10' });
+
+  const app = RealityApp.initApp(mockDoc);
+  assert(app !== null, 'initApp must initialize');
+
+  // 1. Select 'collision' preset
+  presetSelect.value = 'collision';
+  presetSelect.onchange();
+
+  // 2. Set restitution to 0.5
+  bounceInput.value = '0.5';
+  bounceInput.oninput();
+
+  // 3. Advance 252 steps (the impact occurs within steps 241..252, leaving 3.75 J)
+  for (let i = 0; i < 252; i++) {
+    app.advance();
+  }
+
+  const energyAt252 = RealityGhost.computeSceneEnergy(app.getScene()).total;
+  assert(Math.abs(energyAt252 - 3.75) < 0.1, `Post-collision energy at step 252 should be ~3.75 J, got ${energyAt252}`);
+  assert(app.getAccumulatedStepWork() < -10, `Pending interval work before parameter edit must have accumulated negative collision work, got ${app.getAccumulatedStepWork()}`);
+
+  // 4. Mid-interval parameter edit: user changes restitution to 0.6
+  bounceInput.value = '0.6';
+  bounceInput.oninput();
+
+  // Assert pending interval work is cleared to 0
+  assert.equal(app.getAccumulatedStepWork(), 0, 'accumulatedStepWork must be cleared to 0 on parameter edit');
+
+  // Immediate audit reports zero error anchored to the new baseline (3.75 J)
+  const tracker = app.getTracker();
+  const auditImmediate = tracker.audit(app.getScene());
+  assert.equal(Math.abs(auditImmediate.balanceError) < 1e-6, true, 'Immediate balance error must be zero');
+  assert(Math.abs(auditImmediate.balance - 3.75) < 0.1, `Immediate balance must be ~3.75 J, got ${auditImmediate.balance}`);
+
+  // 5. Advance 12 more steps (bringing stepCount to 264, which is a multiple of 24)
+  for (let i = 0; i < 12; i++) {
+    app.advance();
+  }
+
+  // 6. Assert balance remains 3.75 J and zero false drift is recorded at the sampling boundary
+  const auditAt264 = tracker.audit(app.getScene());
+  assert(Math.abs(auditAt264.balance - 3.75) < 0.1, `Balance after sampling boundary must remain ~3.75 J, got ${auditAt264.balance}`);
+  assert.equal(auditAt264.workEnergyTheoremHolds, true, 'Work-energy theorem must hold without false drift');
+  assert(auditAt264.relativeDrift < 0.05, `Relative drift must not report false 300% drift, got ${auditAt264.relativeDrift * 100}%`);
+});
+
 

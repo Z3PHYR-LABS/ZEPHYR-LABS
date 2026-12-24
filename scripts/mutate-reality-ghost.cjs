@@ -85,8 +85,14 @@ const mutations = [
   {
     target: 'app',
     name: 'Bind static scene references instead of dynamic getter functions in initApp',
-    find: 'bindParameterInputs(document, () => scene, () => initial, () => workEnergyTracker);',
+    find: 'bindParameterInputs(\n    document,\n    () => scene,\n    () => initial,\n    () => workEnergyTracker,\n    () => { accumulatedStepWork = 0; }\n  );',
     replace: 'bindParameterInputs(document, scene, initial, workEnergyTracker);'
+  },
+  {
+    target: 'app',
+    name: 'Retain pending interval work upon tracker rebase in initApp',
+    find: '() => { accumulatedStepWork = 0; }',
+    replace: '() => { /* do not clear accumulatedStepWork */ }'
   }
 ];
 

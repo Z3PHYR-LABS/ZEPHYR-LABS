@@ -191,7 +191,7 @@
     };
   }
 
-  function bindParameterInputs(doc, getScene, getInitial, getTracker) {
+  function bindParameterInputs(doc, getScene, getInitial, getTracker, onRebase) {
     const $ = id => doc.getElementById(id);
     for (const [id, key, out] of [
       ['gravity', 'gravity', 'gval'],
@@ -211,6 +211,7 @@
             if (curInitial) curInitial[key] = val;
             if (output) output.textContent = val.toFixed(2);
             if (tracker) tracker.reset(curScene);
+            if (typeof onRebase === 'function') onRebase(curScene);
           }
         };
       }
@@ -309,7 +310,13 @@
   }
 
   // --- Input Event Bindings ---
-  bindParameterInputs(document, () => scene, () => initial, () => workEnergyTracker);
+  bindParameterInputs(
+    document,
+    () => scene,
+    () => initial,
+    () => workEnergyTracker,
+    () => { accumulatedStepWork = 0; }
+  );
 
   const presetSelect = $('preset');
   if (presetSelect) {
@@ -445,6 +452,7 @@
           fixed: false
         });
         initial = C.validate(scene);
+        accumulatedStepWork = 0;
         if (workEnergyTracker) workEnergyTracker.reset(initial);
         placing = false;
         setStatus('Body added.');
@@ -470,6 +478,7 @@
       if (drag) {
         drag = null;
         initial = C.validate(scene);
+        accumulatedStepWork = 0;
         if (ghostTrail) ghostTrail.clear();
         if (workEnergyTracker) workEnergyTracker.reset(initial);
       }
@@ -670,6 +679,7 @@
     getInitial: () => initial,
     getTracker: () => workEnergyTracker,
     getGhostTrail: () => ghostTrail,
+    getAccumulatedStepWork: () => accumulatedStepWork,
     resetScene,
     syncControls,
     advance,
