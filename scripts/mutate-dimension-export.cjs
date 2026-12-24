@@ -111,6 +111,13 @@ const mutants = [
       "export function createDimensionPlayer(canvas, options = {}) {",
       "function createDimensionPlayer(canvas, options = {}) {"
     )
+  },
+  {
+    name: 'Mutant 15: Disable WEBGL_lose_context in createDimensionPlayer destroy',
+    mutate: (src) => src.replace(
+      'if (ext && typeof ext.loseContext === "function") ext.loseContext();',
+      '/* disabled loseContext in ESM player */'
+    )
   }
 ];
 

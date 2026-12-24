@@ -202,7 +202,7 @@ test('DimensionExport: exportESMHTML produces valid HTML with <script type="modu
   assert.equal(audit.passed, true, `ESM HTML failed accessibility audit: ${JSON.stringify(audit.violations)}`);
 });
 
-test('DimensionExport: mock 25-cycle mount and destroy lifecycle bounds memory and timing', () => {
+test('DimensionExport: mock 25-cycle mount, render, and destroy player lifecycle bounds memory and timing', () => {
   // Test mock canvas with WebGL context simulation to verify lifecycle cleanup
   class MockWebGLContext {
     constructor() {
@@ -248,27 +248,51 @@ test('DimensionExport: mock 25-cycle mount and destroy lifecycle bounds memory a
     drawElements() {}
   }
 
+  function createMockCanvas(gl) {
+    return {
+      getContext: (type) => (type === 'webgl' || type === 'experimental-webgl') ? gl : null,
+      getBoundingClientRect: () => ({ width: 800, height: 600 }),
+      width: 800,
+      height: 600
+    };
+  }
+
+  // Extract exported createDimensionPlayer factory from generated ESM export
+  const esmSource = DimensionExport.exportESM(DimensionCore.defaults());
+  const strippedESM = esmSource
+    .replace(/export\s+const\s+scene\s*=/g, 'const scene =')
+    .replace(/export\s+function\s+createDimensionPlayer/g, 'function createDimensionPlayer')
+    .replace(/export\s+default\s+createDimensionPlayer;/g, '');
+  const playerFactory = new Function('canvas', 'options', `
+    ${strippedESM}
+    return createDimensionPlayer(canvas, options);
+  `);
+
+  // 1. Falsification check: verify player.destroy() explicitly triggers loseContext
+  const testGl = new MockWebGLContext();
+  const testCanvas = createMockCanvas(testGl);
+  const testPlayer = playerFactory(testCanvas, { autoPlay: false });
+  testPlayer.draw(0.5);
+  assert.equal(testGl.isContextLost(), false, 'Context must be active before player.destroy()');
+  testPlayer.destroy();
+  assert.equal(testGl.isContextLost(), true, 'player.destroy() must explicitly lose WebGL context');
+
+  // 2. 25 actual load, render, and destroy cycles
   const initialHeap = process.memoryUsage().heapUsed;
   const cycleTimes = [];
 
   for (let cycle = 0; cycle < 25; cycle++) {
     const start = performance.now();
     const mockGl = new MockWebGLContext();
-    const mockCanvas = {
-      getContext: () => mockGl,
-      getBoundingClientRect: () => ({ width: 800, height: 600 }),
-      width: 800,
-      height: 600
-    };
+    const mockCanvas = createMockCanvas(mockGl);
 
-    // Instantiate and draw scene
-    const scene = DimensionCore.defaults();
-    const draw = DimensionCore.renderer(mockCanvas);
-    draw(scene, 0.5);
+    // Instantiate exported player on fresh canvas
+    const player = playerFactory(mockCanvas, { autoPlay: false });
+    player.draw(0.5);
 
     // Teardown / destroy
-    const ext = mockGl.getExtension('WEBGL_lose_context');
-    if (ext) ext.loseContext();
+    player.destroy();
+    assert.equal(mockGl.isContextLost(), true, `Cycle ${cycle}: WebGL context must be lost on destroy`);
 
     const elapsed = performance.now() - start;
     cycleTimes.push(elapsed);

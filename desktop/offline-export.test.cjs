@@ -329,22 +329,74 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
   const esmFrame = await sampleCanvasColorVariance(offlinePage, 'canvas');
   assert(esmFrame.ok, `Offline exported ESM HTML rendered blank canvas: ${JSON.stringify(esmFrame)}`);
 
-  // Verify 25 load/render/destroy cycles in offline browser context
+  // Verify 25 actual load/render/destroy cycles in offline browser context
   const cyclePerf = await offlinePage.evaluate(() => {
+    // Teardown initial page player instance
+    if (window.__dimensionPlayer && typeof window.__dimensionPlayer.destroy === 'function') {
+      window.__dimensionPlayer.destroy();
+      window.__dimensionPlayer = null;
+    }
+
     const durations = [];
+    const playerFactory = window.createDimensionPlayer || window.__createDimensionPlayer;
+    if (typeof playerFactory !== 'function') {
+      throw new Error('createDimensionPlayer factory is not exposed on window');
+    }
+    const testScene = window.scene || window.__dimensionScene;
+
+    const initialHeap = (performance.memory && performance.memory.usedJSHeapSize) || 0;
+
     for (let i = 0; i < 25; i++) {
       const t0 = performance.now();
-      if (window.__dimensionPlayer && typeof window.__dimensionPlayer.destroy === 'function') {
-        window.__dimensionPlayer.destroy();
-      }
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 240;
+      canvas.style.display = 'none';
+      document.body.appendChild(canvas);
+
+      const player = playerFactory(canvas, { scene: testScene, autoPlay: false });
+      player.draw(0.5);
+
+      player.destroy();
+      canvas.remove();
       durations.push(performance.now() - t0);
     }
+
+    const finalHeap = (performance.memory && performance.memory.usedJSHeapSize) || 0;
+    const heapGrowthMB = initialHeap > 0 ? (finalHeap - initialHeap) / (1024 * 1024) : 0;
+
     return {
       maxDuration: Math.max(...durations),
-      cycleCount: durations.length
+      cycleCount: durations.length,
+      heapGrowthMB
     };
   });
-  assert(cyclePerf.maxDuration <= 150, `Cycle teardown must be <= 150ms: got ${cyclePerf.maxDuration}ms`);
+  assert.equal(cyclePerf.cycleCount, 25, 'Must complete exactly 25 lifecycle iterations');
+  assert(cyclePerf.maxDuration <= 150, `Cycle creation, render, and teardown must be <= 150ms: got ${cyclePerf.maxDuration}ms`);
+  assert(cyclePerf.heapGrowthMB <= 10.0, `Browser heap growth over 25 cycles must be <= 10MB: got ${cyclePerf.heapGrowthMB}MB`);
+
+  // Falsification check: verify that player.destroy() explicitly loses WebGL context
+  const contextCheck = await offlinePage.evaluate(() => {
+    const playerFactory = window.createDimensionPlayer || window.__createDimensionPlayer;
+    const testScene = window.scene || window.__dimensionScene;
+    const canvas = document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 120;
+    document.body.appendChild(canvas);
+
+    const player = playerFactory(canvas, { scene: testScene, autoPlay: false });
+    player.draw(0.5);
+    const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+    const lostBefore = gl ? gl.isContextLost() : false;
+
+    player.destroy();
+    const lostAfter = gl ? gl.isContextLost() : true;
+    canvas.remove();
+
+    return { lostBefore, lostAfter };
+  });
+  assert.equal(contextCheck.lostBefore, false, 'WebGL context must be active before player.destroy()');
+  assert.equal(contextCheck.lostAfter, true, 'WebGL context must be lost after player.destroy()');
 
   assert.deepEqual(offlineRequests, [], `Offline export attempted network requests: ${offlineRequests.join(', ')}`);
   assert.deepEqual(offlineErrors, [], `Offline export errors: ${offlineErrors.join('; ')}`);

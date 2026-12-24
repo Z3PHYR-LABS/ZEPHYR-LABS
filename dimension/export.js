@@ -252,10 +252,10 @@ function createDimensionExport() {
       `      window.removeEventListener('scroll', onScroll);`,
       `      window.removeEventListener('resize', onResize);`,
       `      try {`,
-      `        const gl = c.getContext('webgl');`,
+      `        const gl = c.getContext('webgl') || c.getContext('experimental-webgl');`,
       `        if (gl) {`,
       `          const ext = gl.getExtension('WEBGL_lose_context');`,
-      `          if (ext) ext.loseContext();`,
+      `          if (ext && typeof ext.loseContext === 'function') ext.loseContext();`,
       `        }`,
       `      } catch (_) {}`,
       `    }`,
@@ -479,7 +479,11 @@ function createDimensionExport() {
       'if (canvas) {',
       '  const player = createDimensionPlayer(canvas);',
       '  window.__dimensionPlayer = player;',
-      '}'
+      '}',
+      'window.createDimensionPlayer = createDimensionPlayer;',
+      'window.__createDimensionPlayer = createDimensionPlayer;',
+      'window.__dimensionScene = scene;',
+      'window.scene = scene;'
     ].join('\n');
 
     const html = [
