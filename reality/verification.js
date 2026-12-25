@@ -381,6 +381,9 @@
     const m = p.mass;
     const g = p.gravity;
     const kDrag = p.dragCoefficient;
+    if (p.initialVelocity !== 0) {
+      throw new Error('verifyBallisticDrag requires initialVelocity === 0 for the closed-form analytical solution');
+    }
     const vTerm = Math.sqrt((m * g) / kDrag);
 
     // Parse, SI dimension-check, and compile eval-free drag law via RealityExpressions
@@ -420,8 +423,10 @@
 
     const vFinal = -state.bodies[0].v[1];
     const terminalVelDiff = Math.abs(vFinal - vTerm) / vTerm;
+    const termTol = isFiniteNum(tol.terminalVelocityTolerance) ? tol.terminalVelocityTolerance : 0.0005;
     const passed = (maxVelError <= tol.atol) &&
                    (maxAccelError <= tol.atol) &&
+                   (terminalVelDiff <= termTol) &&
                    (dragType.formattedDimensions === 'm/s^2');
 
     return {
@@ -434,7 +439,8 @@
         terminalVelocityAsymptoteError: terminalVelDiff
       },
       tolerances: {
-        atol: tol.atol
+        atol: tol.atol,
+        terminalVelocityTolerance: termTol
       }
     };
   }
@@ -565,9 +571,10 @@
       if (omegaDiff > maxOmegaError) maxOmegaError = omegaDiff;
     }
 
+    const omegaTol = isFiniteNum(tol.precessionFrequencyTolerance) ? tol.precessionFrequencyTolerance : 0.001;
     const passed = (maxEDrift <= tol.energyDriftMax) &&
                    (maxLDrift <= tol.momentumMagnitudeDriftMax) &&
-                   (maxOmegaError <= 0.001);
+                   (maxOmegaError <= omegaTol);
     return {
       id: bench.id,
       name: bench.name,
@@ -579,7 +586,8 @@
       },
       tolerances: {
         energyDriftMax: tol.energyDriftMax,
-        momentumMagnitudeDriftMax: tol.momentumMagnitudeDriftMax
+        momentumMagnitudeDriftMax: tol.momentumMagnitudeDriftMax,
+        precessionFrequencyTolerance: omegaTol
       }
     };
   }
@@ -616,15 +624,24 @@
       joints: [rod]
     };
 
+    const e0 = bob.m * g * (bob.p[1] + length);
+    const substeps = 16;
+    const subDt = dt / substeps;
     let time = 0.0;
     let zeroCrossings = [];
     let prevX = bob.p[0];
+    let maxEnergyDrift = 0.0;
     const targetCrossings = p.periods * 2;
 
     while (zeroCrossings.length < targetCrossings && time < 15.0) {
-      RealityContacts.stepRigidScene(scene, dt, { iterations: 25, baumgarte: 0.2 });
+      for (let s = 0; s < substeps; s++) {
+        RealityContacts.stepRigidScene(scene, subDt, { iterations: 10, baumgarte: 0.2 });
+      }
       time += dt;
       const curX = bob.p[0];
+      const eCur = 0.5 * bob.m * RealityContacts.Vec3.dot(bob.v, bob.v) + bob.m * g * (bob.p[1] + length);
+      const eDrift = Math.abs(eCur - e0) / Math.abs(e0);
+      if (eDrift > maxEnergyDrift) maxEnergyDrift = eDrift;
 
       if ((prevX > 0 && curX <= 0) || (prevX < 0 && curX >= 0)) {
         const frac = -prevX / (curX - prevX);
@@ -646,7 +663,8 @@
     const measuredPeriod = avgHalfPeriod * 2.0;
 
     const periodRelError = Math.abs(measuredPeriod - expectedPeriod) / expectedPeriod;
-    const passed = (periodRelError <= tol.periodRelativeTolerance);
+    const energyTol = isFiniteNum(tol.energyDriftMax) ? tol.energyDriftMax : 0.0001;
+    const passed = (periodRelError <= tol.periodRelativeTolerance) && (maxEnergyDrift <= energyTol);
 
     return {
       id: bench.id,
@@ -656,10 +674,12 @@
         exactEllipticPeriod: expectedPeriod,
         smallAnglePeriod: ref.smallAnglePeriod,
         measuredNumericalPeriod: measuredPeriod,
-        periodRelativeError: periodRelError
+        periodRelativeError: periodRelError,
+        maxEnergyDrift
       },
       tolerances: {
-        periodRelativeTolerance: tol.periodRelativeTolerance
+        periodRelativeTolerance: tol.periodRelativeTolerance,
+        energyDriftMax: energyTol
       }
     };
   }
@@ -688,7 +708,7 @@
 
     let maxJointDrift = 0.0;
     let sumSqDrift = 0.0;
-    const beta = Math.max(p.baumgarteBeta || 0.2, 0.3);
+    const beta = isFiniteNum(p.baumgarteBeta) ? p.baumgarteBeta : 0.2;
 
     for (let step = 1; step <= steps; step++) {
       for (let sub = 0; sub < substeps; sub++) {
@@ -753,8 +773,10 @@
     };
 
     const torqueExt = p.transverseTorqueDisturbance;
+    const initialAxialOmega = RealityContacts.Vec3.dot(p.initialAngularVelocity, axis);
     let maxTransverseDrift = 0.0;
     let maxAnchorDrift = 0.0;
+    let maxAxialSpinError = 0.0;
 
     for (let step = 1; step <= steps; step++) {
       // Apply external disturbance torque honestly before constraint solve
@@ -765,22 +787,29 @@
 
       RealityContacts.stepRigidScene(scene, dt, { iterations: 20 });
 
-      const axialProj = RealityContacts.Vec3.scale(axis, RealityContacts.Vec3.dot(rotor.omega, axis));
+      const axialOmega = RealityContacts.Vec3.dot(rotor.omega, axis);
+      const axialProj = RealityContacts.Vec3.scale(axis, axialOmega);
       const transverseMag = RealityContacts.Vec3.mag(RealityContacts.Vec3.sub(rotor.omega, axialProj));
       const anchorDrift = RealityContacts.Vec3.mag(RealityContacts.Vec3.sub(rotor.p, anchor.p));
+      const axialSpinErr = Math.abs(axialOmega - initialAxialOmega);
       if (transverseMag > maxTransverseDrift) maxTransverseDrift = transverseMag;
       if (anchorDrift > maxAnchorDrift) maxAnchorDrift = anchorDrift;
+      if (axialSpinErr > maxAxialSpinError) maxAxialSpinError = axialSpinErr;
     }
 
+    const finalAxialOmega = RealityContacts.Vec3.dot(rotor.omega, axis);
     const passed = (maxTransverseDrift <= tol.maxTransverseAngularDrift) &&
-                   (maxAnchorDrift <= (tol.maxAnchorLinearDrift || 0.00005));
+                   (maxAnchorDrift <= (tol.maxAnchorLinearDrift || 0.00005)) &&
+                   (maxAxialSpinError <= tol.maxTransverseAngularDrift);
     return {
       id: bench.id,
       name: bench.name,
       passed,
       metrics: {
         maxTransverseAngularDrift: maxTransverseDrift,
-        maxAnchorLinearDrift: maxAnchorDrift
+        maxAnchorLinearDrift: maxAnchorDrift,
+        finalAxialAngularVelocity: finalAxialOmega,
+        maxAxialSpinError
       },
       tolerances: {
         maxTransverseAngularDrift: tol.maxTransverseAngularDrift,
@@ -1069,7 +1098,7 @@
           name: 'Ballistic Fall with Quadratic Aerodynamic Drag',
           type: 'closed-form',
           integrator: 'rk4',
-          parameters: { mass: 2.0, gravity: 9.80665, dragCoefficient: 0.12, initialVelocity: 0.0, dt: 0.002, duration: 4.0 },
+          parameters: { mass: 2.0, gravity: 9.80665, dragCoefficient: 0.12, initialVelocity: 0.0, dt: 0.002, duration: 6.0 },
           tolerances: { atol: 0.001, rtol: 0.002, terminalVelocityTolerance: 0.0005 },
           description: 'Closed-form velocity v(t) = v_term * tanh(g*t / v_term), converging asymptotically to terminal velocity v_term = sqrt(m*g/k_drag).'
         },
@@ -1106,7 +1135,7 @@
           id: 'double-pendulum-baumgarte',
           name: 'Constrained Double Pendulum with Baumgarte Stabilization',
           type: 'constraint-drift',
-          parameters: { link1Length: 1.0, link2Length: 1.0, mass1: 1.0, mass2: 1.0, gravity: 9.80665, baumgarteBeta: 0.2, dt: 0.002, duration: 5.0 },
+          parameters: { link1Length: 1.0, link2Length: 1.0, mass1: 1.0, mass2: 1.0, gravity: 9.80665, baumgarteBeta: 0.3, dt: 0.002, duration: 5.0 },
           tolerances: { maxJointDrift: 0.0001, rmsJointDrift: 0.00002 },
           description: 'Evaluates bilateral distance constraints under chaotic motion, bounding joint separation drift |Phi(q)| < 0.1 mm over 2500 integration steps.'
         },

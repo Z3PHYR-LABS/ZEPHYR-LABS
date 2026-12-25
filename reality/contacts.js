@@ -376,7 +376,6 @@
 
     // Contact generation: find incident face and clip against reference face
     let refBody, incBody, refAxes, incAxes, refH, incH, refNormal;
-    let isFlipped = false;
 
     if (axisType >= 0 && axisType < 3) {
       // Reference face on A
@@ -390,7 +389,6 @@
       refAxes = uB; incAxes = uA;
       refH = hB; incH = hA;
       refNormal = Vec3.scale(bestAxis, -1);
-      isFlipped = true;
     } else {
       // Edge-edge contact: calculate closest points between the two supporting edges
       const edgeAIdx = Math.floor((axisType - 6) / 3);

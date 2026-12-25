@@ -7,7 +7,7 @@ app.whenReady().then(()=>{
   ses.setPermissionCheckHandler(()=>false);
   const bundleRootUrl=pathToFileURL(__dirname).href;
   const bundlePrefixUrl=bundleRootUrl.endsWith('/')?bundleRootUrl:bundleRootUrl+'/';
-  ses.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*','ftp://*/*','file://*/*']},(details,callback)=>{
+  ses.webRequest.onBeforeRequest((details,callback)=>{
     const raw=details&&typeof details.url==='string'?details.url:'';
     if(raw.startsWith('file://')){
       try{
@@ -16,6 +16,9 @@ app.whenReady().then(()=>{
       }catch{
         return callback({cancel:true});
       }
+    }
+    if(raw.startsWith('blob:file:///')||raw.startsWith('blob:null/')){
+      return callback({cancel:false});
     }
     return callback({cancel:true});
   });

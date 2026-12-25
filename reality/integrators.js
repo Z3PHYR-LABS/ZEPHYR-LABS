@@ -206,6 +206,9 @@ const RealityIntegrators = (function makeIntegrators() {
           if (isFiniteNumber(j.damping) && j.damping > 0) gammaSum += j.damping * massFactor;
         }
       }
+      if (isFiniteNumber(b.drag) && b.drag > 0 && isFiniteVec3(b.v)) {
+        gammaSum += (2 * b.drag * Math.hypot(b.v[0], b.v[1], b.v[2])) / b.m;
+      }
       const rate = (gammaSum + Math.sqrt(omegaSqSum)) * dt;
       if (rate > maxRate) maxRate = rate;
     }
@@ -234,7 +237,8 @@ const RealityIntegrators = (function makeIntegrators() {
   }
 
   function hasViscousDamping(state) {
-    return (state.springs ?? []).some(j => isFiniteNumber(j.damping) && j.damping > 0);
+    return (state.springs ?? []).some(j => isFiniteNumber(j.damping) && j.damping > 0) ||
+           (state.bodies ?? []).some(b => !b.fixed && isFiniteNumber(b.drag) && b.drag > 0);
   }
 
   function resolveMethodAndOrder(state, options = {}) {
@@ -792,6 +796,19 @@ const RealityIntegrators = (function makeIntegrators() {
         elastic += 0.5 * (j.k ?? 0) * Math.pow(d - (j.length ?? d), 2);
       }
 
+      const gravG = isFiniteNumber(s.G) && s.G > 0 ? s.G : 0;
+      if (gravG > 0) {
+        for (let i = 0; i < s.bodies.length; i++) {
+          for (let j = i + 1; j < s.bodies.length; j++) {
+            const a = s.bodies[i];
+            const b = s.bodies[j];
+            const d = Math.hypot(b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]);
+            if (d < 1e-9) continue;
+            gravity -= (gravG * a.m * b.m) / d;
+          }
+        }
+      }
+
       const total = kinetic + gravity + elastic;
       return {
         kinetic,
@@ -806,10 +823,10 @@ const RealityIntegrators = (function makeIntegrators() {
     const e0 = computeEnergy(stateBefore);
     const e1 = computeEnergy(stateAfter);
     const deltaE = e1.total - e0.total;
-    const hasDamping = (stateBefore.springs ?? []).some(j => (j.damping ?? 0) > 0);
+    const hasDamping = hasViscousDamping(stateBefore);
 
     const isConservative = !hasDamping && Math.abs(e0.total) > 1e-9;
-    const relativeEnergyDrift = isConservative ? Math.abs(deltaE) / e0.total : 0;
+    const relativeEnergyDrift = isConservative ? Math.abs(deltaE) / Math.abs(e0.total) : 0;
 
     // Linear momentum conservation for isolated systems (zero gravity and all bodies free)
     const isIsolated = (stateBefore.gravity === 0) && stateBefore.bodies.every(b => !b.fixed);

@@ -324,3 +324,50 @@ test('SYS-022 falsification: breaking production solvers causes corresponding ve
   });
 });
 
+test('AUD-PR35-003 falsification: verification handlers enforce declared tolerances, baumgarteBeta, and active hinge spin', () => {
+  const RealityContacts = require('./contacts.js');
+  const lab = RealityVerification.loadLab();
+  const clone = () => JSON.parse(JSON.stringify(lab));
+
+  // 1. ballistic-drag enforces terminalVelocityTolerance and rejects non-zero initialVelocity
+  const dragShort = clone();
+  const dragBench = dragShort.benchmarks.analytical.find(b => b.id === 'ballistic-drag');
+  dragBench.parameters.duration = 2.0;
+  assert.equal(RealityVerification.verifyBenchmark('ballistic-drag', dragShort).passed, false, 'ballistic-drag must fail when duration is too short for terminalVelocityTolerance');
+
+  const dragNonZero = clone();
+  dragNonZero.benchmarks.analytical.find(b => b.id === 'ballistic-drag').parameters.initialVelocity = 3.0;
+  assert.throws(() => RealityVerification.verifyBenchmark('ballistic-drag', dragNonZero), /initialVelocity/i, 'ballistic-drag must reject non-zero initialVelocity');
+
+  // 2. rigid-top-precession uses tol.precessionFrequencyTolerance instead of hardcoded 0.001
+  const topTight = clone();
+  topTight.benchmarks.analytical.find(b => b.id === 'rigid-top-precession').tolerances.precessionFrequencyTolerance = 1e-12;
+  assert.equal(RealityVerification.verifyBenchmark('rigid-top-precession', topTight).passed, false, 'rigid-top-precession must fail when precessionFrequencyTolerance is tighter than actual error');
+
+  // 3. simple-pendulum enforces tol.energyDriftMax
+  const pendRes = RealityVerification.verifyBenchmark('simple-pendulum-large-amplitude');
+  assert.ok(Number.isFinite(pendRes.metrics.maxEnergyDrift), 'simple-pendulum must report maxEnergyDrift');
+  assert.ok(pendRes.metrics.maxEnergyDrift <= pendRes.tolerances.energyDriftMax, 'simple-pendulum maxEnergyDrift must satisfy tol.energyDriftMax');
+  const pendTight = clone();
+  pendTight.benchmarks.constrained.find(b => b.id === 'simple-pendulum-large-amplitude').tolerances.energyDriftMax = 1e-9;
+  assert.equal(RealityVerification.verifyBenchmark('simple-pendulum-large-amplitude', pendTight).passed, false, 'simple-pendulum must fail when energyDriftMax is violated');
+
+  // 4. double-pendulum uses p.baumgarteBeta honestly (no silent clamp to 0.3)
+  const dpZero = clone();
+  dpZero.benchmarks.constrained.find(b => b.id === 'double-pendulum-baumgarte').parameters.baumgarteBeta = 0.0;
+  assert.equal(RealityVerification.verifyBenchmark('double-pendulum-baumgarte', dpZero).passed, false, 'double-pendulum must fail if baumgarteBeta=0.0 is passed (no silent override to 0.3)');
+
+  // 5. revolute-joint fails if solver zeroes all omega components (axial spin must remain active)
+  const origStep = RealityContacts.stepRigidScene;
+  try {
+    RealityContacts.stepRigidScene = (s) => {
+      s.bodies.forEach(b => { if (!b.fixed) { b.omega = [0, 0, 0]; b.L = [0, 0, 0]; } });
+      return s;
+    };
+    assert.equal(RealityVerification.verifyBenchmark('revolute-joint-hinge').passed, false, 'revolute-joint must fail if solver freezes axial hinge spin to zero');
+  } finally {
+    RealityContacts.stepRigidScene = origStep;
+  }
+});
+
+

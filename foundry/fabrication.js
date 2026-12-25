@@ -66,6 +66,7 @@
   function escapeXml(value, fallback = '') {
     const s = (typeof value === 'string' && value.length > 0) ? value : fallback;
     return s
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
@@ -909,11 +910,16 @@ scale([caliper_scale_x, caliper_scale_y, caliper_scale_z]) {
     if (!project || typeof project !== 'object') {
       throw new Error('Invalid project: expected valid project object');
     }
-    const bw = project.boardWidth || 28;
-    const bl = project.boardLength || 52;
-    const cl = project.clearance || 6;
-    const wt = project.wall || 2;
-    const h = project.height || 22;
+    const bw = project.boardWidth;
+    const bl = project.boardLength;
+    const cl = project.clearance;
+    const wt = project.wall;
+    const h = project.height;
+
+    if (!isFiniteNumber(bw) || bw <= 0 || !isFiniteNumber(bl) || bl <= 0 ||
+        !isFiniteNumber(cl) || cl < 0 || !isFiniteNumber(wt) || wt <= 0 || !isFiniteNumber(h) || h <= 0) {
+      throw new Error('Invalid enclosure dimensions for CadQuery export');
+    }
 
     const mech = project.mechanical || {};
     const portEnable = mech.port !== false;
@@ -1079,10 +1085,19 @@ if __name__ == "__main__":
         throw new Error('Electrical validation failed: ' + inspectResult.errors.join(' '));
       }
     } else if (Array.isArray(project.parts)) {
+      const SAFE_PART_ID_RE = /^[a-z][a-z0-9_]{0,23}$/i;
       for (const p of project.parts) {
-        if (p && p.type === 'led') {
+        if (!p || typeof p.id !== 'string' || !SAFE_PART_ID_RE.test(p.id)) {
+          throw new Error('Electrical validation failed: invalid part identifier.');
+        }
+        if (p.type === 'led' || p.type === 'button') {
+          if (!Number.isInteger(p.pin) || p.pin < 0 || p.pin > 39) {
+            throw new Error(`Electrical validation failed: ${p.id}: invalid GPIO pin.`);
+          }
+        }
+        if (p.type === 'led') {
           if (!Number.isInteger(p.resistance) || p.resistance < 220 || p.resistance > 10000) {
-            throw new Error(`Electrical validation failed: ${p.id || 'LED'}: choose a 220–10000 Ω series resistor.`);
+            throw new Error(`Electrical validation failed: ${p.id}: choose a 220–10000 Ω series resistor.`);
           }
         }
       }
@@ -1120,7 +1135,14 @@ if __name__ == "__main__":
     const buttonInfoList = [];
     const i2cInfoList = [];
 
+    const SAFE_PART_ID_RE = /^[a-z][a-z0-9_]{0,23}$/i;
     for (const p of parts) {
+      if (!p || typeof p.id !== 'string' || !SAFE_PART_ID_RE.test(p.id)) {
+        throw new Error('Electrical validation failed: invalid part identifier.');
+      }
+      if ((p.type === 'led' || p.type === 'button') && (!Number.isInteger(p.pin) || p.pin < 0 || p.pin > 39)) {
+        throw new Error(`Electrical validation failed: ${p.id}: invalid GPIO pin.`);
+      }
       if (p.type === 'led') {
         const pin = p.pin;
         const mcuNetName = `GPIO${pin}_${p.id.toUpperCase()}`;

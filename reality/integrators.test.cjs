@@ -519,3 +519,66 @@ console.log('--- Reality Numerical Integrators & Error Curves Falsification Test
 }
 
 console.log('Passed all 17 Reality numerical integrators & error curves falsification checks.');
+
+// 18. FALSIFICATION (AUD-PR35-002): state.G potential energy & body.drag damping/Courant/stepHalving parity
+{
+  // A. Eccentric Kepler 2-body orbit (e = 0.5)
+  const keplerBefore = {
+    gravity: 0,
+    G: 1.0,
+    bodies: [
+      { id: 'p1', p: [-0.1, 0, 0], v: [0, -0.1, 0], m: 100.0, fixed: false },
+      { id: 'p2', p: [9.9, 0, 0], v: [0, 3.8, 0], m: 1.0, fixed: false }
+    ],
+    springs: []
+  };
+  const keplerAfter = SpatialCore.safeClone(keplerBefore);
+  for (let i = 0; i < 400; i++) {
+    RealityIntegrators.yoshida4(keplerAfter, 0.005, { damping: false });
+  }
+  const keplerAudit = RealityIntegrators.workEnergyAudit(keplerBefore, keplerAfter);
+  assert.ok(keplerAudit.initialEnergy.total < 0, 'Bound eccentric Kepler orbit must have negative total energy');
+  assert.ok(
+    keplerAudit.relativeEnergyDrift >= 0 && keplerAudit.relativeEnergyDrift < 1e-4,
+    `Eccentric Kepler workEnergyAudit drift must be in [0, 1e-4), got ${keplerAudit.relativeEnergyDrift}`
+  );
+
+  // B. Quadratic body.drag without springs must report hasDamping=true, isDissipative=true, and stepHalving order=1
+  const dragState = {
+    gravity: 0,
+    bodies: [
+      { id: 'proj', p: [0, 0, 0], v: [0, -10, 0], m: 2.0, drag: 0.5, fixed: false }
+    ],
+    springs: []
+  };
+  const dragAfter = SpatialCore.safeClone(dragState);
+  for (let i = 0; i < 50; i++) {
+    RealityIntegrators.rk4(dragAfter, 0.01);
+  }
+  const dragAudit = RealityIntegrators.workEnergyAudit(dragState, dragAfter);
+  assert.equal(dragAudit.hasDamping, true, 'workEnergyAudit must detect body.drag as damping');
+  assert.equal(dragAudit.isDissipative, true, 'Quadratic drag must strictly dissipate energy');
+  assert.ok(dragAudit.deltaEnergy < -1.0, `Expected significant drag energy loss, got ${dragAudit.deltaEnergy}`);
+
+  const dragHalving = RealityIntegrators.stepHalving(dragState, 0.01, { method: 'verlet' });
+  assert.equal(dragHalving.order, 1, 'stepHalving with body.drag > 0 and verlet must resolve order === 1');
+
+  // C. Stiff quadratic drag must raise Courant rate and fail direct unstable step
+  const stiffDrag = {
+    gravity: 0,
+    bodies: [
+      { id: 'fast', p: [0, 0, 0], v: [0, -50, 0], m: 0.1, drag: 1.0, fixed: false }
+    ],
+    springs: []
+  };
+  const dragRate = RealityIntegrators.computeCourantRate(stiffDrag, 0.01);
+  assert.ok(dragRate >= 5.0, `Expected stiff drag Courant rate >= 5.0, got ${dragRate}`);
+  assert.throws(
+    () => RealityIntegrators.yoshida4(stiffDrag, 0.01),
+    /Unstable timestep\/stiffness combination/i,
+    'Direct yoshida4 must reject unstable quadratic drag Courant rate'
+  );
+}
+
+console.log('Passed test 18 (AUD-PR35-002 G/drag parity checks).');
+
