@@ -100,6 +100,17 @@ function shouldBlockRequest(raw,bundleDir,platform=(typeof process!=='undefined'
   return true;
 }
 
+function resolveCanonicalAppRoot(dir){
+  try{
+    if(fs.realpathSync&&typeof fs.realpathSync.native==='function'){
+      return fs.realpathSync.native(dir);
+    }
+    return fs.realpathSync(dir);
+  }catch{
+    return path.resolve(dir);
+  }
+}
+
 function writeSmokeReport(reportPath,report){
   if(reportPath){
     try{
@@ -114,6 +125,7 @@ function writeSmokeReport(reportPath,report){
 
 if(app&&typeof app.whenReady==='function'){
   app.whenReady().then(()=>{
+    const appRoot=resolveCanonicalAppRoot(__dirname);
     const isSmokeMode=typeof process!=='undefined'&&process.env&&process.env.ZEPHYR_PACKAGED_SMOKE==='1';
     const smokeReportPath=isSmokeMode&&process.env.ZEPHYR_SMOKE_REPORT?process.env.ZEPHYR_SMOKE_REPORT:null;
     const smokeProduct=isSmokeMode?detectProduct(process.env.ZEPHYR_SMOKE_PRODUCT):null;
@@ -126,7 +138,7 @@ if(app&&typeof app.whenReady==='function'){
     ses.setPermissionCheckHandler(()=>false);
     ses.webRequest.onBeforeRequest((details,callback)=>{
       const raw=details&&typeof details.url==='string'?details.url:'';
-      const blocked=shouldBlockRequest(raw,__dirname);
+      const blocked=shouldBlockRequest(raw,appRoot);
       if(blocked&&isSmokeMode&&smokeBlockedUrls.length<50){
         smokeBlockedUrls.push(raw.slice(0,200));
       }
@@ -146,7 +158,7 @@ if(app&&typeof app.whenReady==='function'){
     });
     window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     const allowedPages=['index.html','spatial.html'];
-    window.webContents.on('will-navigate',(e,url)=>{if(!isAllowedNavigationUrl(url,__dirname,allowedPages))e.preventDefault()});
+    window.webContents.on('will-navigate',(e,url)=>{if(!isAllowedNavigationUrl(url,appRoot,allowedPages))e.preventDefault()});
     window.webContents.on('will-attach-webview',e=>e.preventDefault());
 
     if(isSmokeMode){
@@ -263,21 +275,41 @@ if(app&&typeof app.whenReady==='function'){
             const handlerChecks={};
             let handlerAllBlocked=true;
             for(const u of blockedSamples){
-              const blocked=shouldBlockRequest(u,__dirname);
+              const blocked=shouldBlockRequest(u,appRoot);
               handlerChecks[u]=blocked;
               if(!blocked)handlerAllBlocked=false;
             }
-            const idxUrl=pathToFileURL(path.join(__dirname,'index.html')).href;
-            handlerChecks[idxUrl]=shouldBlockRequest(idxUrl,__dirname);
+            const idxUrl=pathToFileURL(path.join(appRoot,'index.html')).href;
+            handlerChecks[idxUrl]=shouldBlockRequest(idxUrl,appRoot);
             if(handlerChecks[idxUrl]!==false)handlerAllBlocked=false;
 
+            // 1. Verify product window renderer (with strict <meta> CSP) cannot fetch external HTTPS URLs.
             probeActive=true;
             let rendererFetchBlocked=false;
+            let probeWin=null;
             try{
               rendererFetchBlocked=Boolean(await window.webContents.executeJavaScript(`fetch(${JSON.stringify(OFFLINE_PROBE_URL)}).then(()=>false).catch(()=>true)`,false));
             }catch{
               rendererFetchBlocked=true;
+            }
+
+            // 2. Verify session.defaultSession.webRequest.onBeforeRequest intercepts external HTTPS even without <meta> CSP
+            //    using a dedicated hidden about:blank probe window destroyed immediately in finally.
+            try{
+              probeWin=new BrowserWindow({
+                width:100,
+                height:100,
+                show:false,
+                webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,webviewTag:false,webSecurity:true}
+              });
+              probeWin.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+              probeWin.webContents.on('will-attach-webview',e=>e.preventDefault());
+              await probeWin.loadURL('about:blank');
+              await probeWin.webContents.executeJavaScript(`fetch(${JSON.stringify(OFFLINE_PROBE_URL)}).then(()=>false).catch(()=>true)`,false);
+            }catch{
+              // Expected network/abort rejection if blocked
             }finally{
+              if(probeWin&&typeof probeWin.destroy==='function')probeWin.destroy();
               probeActive=false;
             }
             const probeInterceptedByWebRequest=smokeBlockedUrls.some(u=>u.startsWith(OFFLINE_PROBE_URL));
@@ -310,6 +342,7 @@ if(app&&typeof app.whenReady==='function'){
 if(typeof module==='object'&&module.exports){
   module.exports={
     OFFLINE_PROBE_URL,
+    resolveCanonicalAppRoot,
     isAllowedAppFileUrl,
     isAllowedNavigationUrl,
     shouldBlockRequest

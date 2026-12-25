@@ -120,6 +120,11 @@ async function main() {
     const csgRefs = prepare.parseJsAssetReferences(csgSrc);
     assert(csgRefs.some(r => r.kind === 'worker' && r.ref === './csg-worker.cjs'), `csg.js must detect ./csg-worker.cjs, got ${JSON.stringify(csgRefs)}`);
     assert(csgRefs.some(r => r.kind === 'worker' && r.ref === './core/csg-worker.js'), `csg.js must detect ./core/csg-worker.js, got ${JSON.stringify(csgRefs)}`);
+
+    // AUD-PR36-R2-004 / ARB-PR36-N3: parent ../ dynamic import() and require() detected
+    const parentRefs = prepare.parseJsAssetReferences("const x = require('../curves.js'); const y = import('../story.js');");
+    assert(parentRefs.some(r => r.kind === 'require' && r.ref === '../curves.js'), `Must detect require('../curves.js'), got ${JSON.stringify(parentRefs)}`);
+    assert(parentRefs.some(r => r.kind === 'dynamic-import' && r.ref === '../story.js'), `Must detect import('../story.js'), got ${JSON.stringify(parentRefs)}`);
   });
 
   await test('SYS-007 / AUD-PR36-005 NEGATIVE: missing script/worker/example, escaping symlink, and omitted build.files fail verifyAssetManifest', () => {
@@ -343,13 +348,16 @@ async function main() {
     assert.throws(() => smoke.validateSmokeReport({ ...good, didFinishLoad: false }, 'reality'));
   });
 
-  await test('SYS-020: desktop/main.cjs smoke mode verifies live webRequest interception and console-message errors', async () => {
+  await test('SYS-020: desktop/main.cjs smoke mode uses dedicated about:blank probe window for live webRequest interception and handles console-message errors', async () => {
     const vm = require('node:vm');
     const tmp = makeTempDir('zephyr-s5-main-');
     const runScenario = async ({ triggerError = false, fireWebRequestProbe = true, reportFile }) => {
       const listeners = {};
       let capturedCb = null;
       let exitCode = null;
+      let windowCount = 0;
+      let probeWindowDestroyed = false;
+      let probeLoadedAboutBlank = false;
       const mockElectron = {
         app: {
           whenReady: () => Promise.resolve(),
@@ -365,13 +373,17 @@ async function main() {
           }
         },
         BrowserWindow: function () {
+          const id = ++windowCount;
           this.on = () => {};
+          this.destroy = () => { if (id === 2) probeWindowDestroyed = true; };
+          this.loadURL = async u => { if (id === 2 && u === 'about:blank') probeLoadedAboutBlank = true; };
           this.webContents = {
             setWindowOpenHandler: () => {},
-            on: (ev, fn) => { listeners[ev] = fn; },
+            on: (ev, fn) => { if (id === 1) listeners[ev] = fn; },
             executeJavaScript: async code => {
               if (code.includes('zephyr-offline-smoke')) {
-                if (fireWebRequestProbe && capturedCb) {
+                // Only the dedicated about:blank probe window (id === 2) triggers webRequest (product window is blocked by <meta> CSP first)
+                if (id === 2 && fireWebRequestProbe && capturedCb) {
                   capturedCb({ url: 'https://example.invalid/zephyr-offline-smoke' }, () => {});
                 }
                 return true;
@@ -403,12 +415,15 @@ async function main() {
         setImmediate
       });
       await new Promise(r => setTimeout(r, 80));
-      return { exitCode, report: JSON.parse(fs.readFileSync(reportFile, 'utf8')) };
+      return { exitCode, probeLoadedAboutBlank, probeWindowDestroyed, report: JSON.parse(fs.readFileSync(reportFile, 'utf8')) };
     };
 
     try {
       const ok = await runScenario({ reportFile: path.join(tmp, 'ok.json') });
       assert.equal(ok.report.passed, true);
+      assert.equal(ok.probeLoadedAboutBlank, true, 'Must probe webRequest from dedicated about:blank BrowserWindow');
+      assert.equal(ok.probeWindowDestroyed, true, 'Hidden about:blank probe window must be destroyed in finally');
+      assert.equal(ok.report.offlineBlocking.rendererFetchBlocked, true);
       assert.equal(ok.report.offlineBlocking.probeInterceptedByWebRequest, true);
       assert.equal(ok.exitCode, 0);
 
@@ -450,22 +465,28 @@ async function main() {
     const notices = fs.readFileSync(path.join(ROOT, 'THIRD_PARTY_NOTICES.md'), 'utf8');
     assert(notices.includes('electron@45.8.2 -> @electron/get@5.1.1 -> graceful-fs@4.2.12'));
 
-    // SPDX WITH exceptions fail closed (AUD-PR36-002 / ARB-PR36-002)
+    // SPDX WITH exceptions fail closed (AUD-PR36-002 / ARB-PR36-002 / ARB-PR36-N2)
     assert.equal(audit.evaluateSpdxForPolicy('MIT WITH GPL-3.0-linking-exception', { isDev: true }).ok, false);
     assert.equal(audit.evaluateSpdxForPolicy('MIT WITH NonCommercial-Restriction', { isDev: false }).ok, false);
-    assert.deepEqual(audit.evaluateSpdxForPolicy('MIT WITH Some-Exception', { isDev: true }).selected, ['MIT WITH Some-Exception']);
+    const someExc = audit.evaluateSpdxForPolicy('MIT WITH Some-Exception', { isDev: true });
+    assert.equal(someExc.ok, false, 'Unapproved SPDX WITH exception must return ok=false');
+    assert.deepEqual(someExc.selected, ['MIT WITH Some-Exception']);
 
     // Non-hyphenated copyleft blocked (AUD-PR36-004)
     for (const badLic of ['GPLv3', 'LGPLv3', 'AGPLv3', 'SSPLv1', 'GPL-3.0-only', 'CC-BY-NC-4.0']) {
       assert.equal(audit.isForbiddenLicenseId(badLic), true, `Must forbid ${badLic}`);
     }
 
-    // Integrity hash validation rejects garbage, sha1, truncated sha512
+    // Integrity hash validation rejects garbage, sha1, truncated sha512, and multi-token with any invalid/sha1 token (AUD-PR36-R2-002 / ARB-PR36-N1)
     assert.equal(audit.integrityToSpdxChecksum('not-a-hash'), null);
     assert.equal(audit.integrityToSpdxChecksum('sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk='), null);
     assert.equal(audit.integrityToSpdxChecksum('sha512-AAAA'), null);
     const validSha256 = 'sha256-' + Buffer.alloc(32, 7).toString('base64');
+    const validSha512 = 'sha512-' + Buffer.alloc(64, 9).toString('base64');
     assert.equal(audit.integrityToSpdxChecksum(validSha256).algorithm, 'SHA256');
+    assert.equal(audit.integrityToSpdxChecksum(`${validSha512} sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk=`), null, 'Multi-token SRI containing sha1 must be rejected');
+    assert.equal(audit.integrityToSpdxChecksum(`${validSha512} garbage`), null, 'Multi-token SRI containing malformed token must be rejected');
+    assert.equal(audit.integrityToSpdxChecksum(`${validSha256} ${validSha512}`).algorithm, 'SHA512', 'Multi-token valid SRI should pass and prefer SHA512');
   });
 
   await test('SYS-018 / HD-2026-12-25-07 NEGATIVE: GPL, 13th BlueOak/0BSD/WTFPL/Python-2.0, version bump, sha1, and lockfileVersion 1 all exit 1', () => {

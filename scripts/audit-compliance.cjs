@@ -372,16 +372,22 @@ const EXPECTED_HASH_BYTES = {
 
 function integrityToSpdxChecksum(integrity) {
   if (typeof integrity !== 'string' || !integrity.trim()) return null;
-  const first = integrity.trim().split(/\s+/)[0];
-  const m = first.match(/^(sha512|sha256)-([A-Za-z0-9+/]+=*)$/);
-  if (!m) return null;
-  const alg = m[1];
-  const b64 = m[2];
-  const decoded = Buffer.from(b64, 'base64');
-  if (decoded.length !== EXPECTED_HASH_BYTES[alg]) return null;
-  // Ensure canonical base64 (rejects trailing garbage or truncated tokens)
-  if (decoded.toString('base64') !== b64) return null;
-  return { algorithm: alg.toUpperCase(), checksumValue: decoded.toString('hex') };
+  const tokens = integrity.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return null;
+  let primary = null;
+  for (const token of tokens) {
+    const m = token.match(/^(sha512|sha256)-([A-Za-z0-9+/]+=*)$/);
+    if (!m) return null;
+    const alg = m[1];
+    const b64 = m[2];
+    const decoded = Buffer.from(b64, 'base64');
+    if (decoded.length !== EXPECTED_HASH_BYTES[alg]) return null;
+    if (decoded.toString('base64') !== b64) return null;
+    if (!primary || (primary.algorithm === 'SHA256' && alg === 'sha512')) {
+      primary = { algorithm: alg.toUpperCase(), checksumValue: decoded.toString('hex') };
+    }
+  }
+  return primary;
 }
 
 function extractPkgNameFromLockKey(lockKey) {

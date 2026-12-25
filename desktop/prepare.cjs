@@ -177,13 +177,21 @@ function parseJsAssetReferences(source) {
   const esmRe = /(?:^|[;\n])\s*(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?(['"])(\.\.?\/[^'"]+)\1/g;
   while ((m = esmRe.exec(source)) !== null) addRef('esm', m[2]);
 
-  // 6. Dynamic import('./...')
-  const dynImportRe = /\bimport\s*\(\s*(['"])(\.\/[^'"]+)\1\s*\)/g;
+  // 6. Dynamic import('./...' or '../...')
+  const dynImportRe = /\bimport\s*\(\s*(['"])(\.\.?\/[^'"]+)\1\s*\)/g;
   while ((m = dynImportRe.exec(source)) !== null) addRef('dynamic-import', m[2]);
 
-  // 7. Relative same-dir/sub-dir require('./...')
-  const reqRe = /\brequire\s*\(\s*(['"])(\.\/[^'"]+)\1\s*\)/g;
-  while ((m = reqRe.exec(source)) !== null) addRef('require', m[2]);
+  // 7. Relative require('./...' or '../...'), skipping nested-shim catch fallbacks like `catch { try { core = require('../core.js'); } catch {} }`
+  const reqRe = /\brequire\s*\(\s*(['"])(\.\.?\/[^'"]+)\1\s*\)/g;
+  while ((m = reqRe.exec(source)) !== null) {
+    const ref = m[2];
+    if (ref.startsWith('../')) {
+      const before = source.slice(Math.max(0, m.index - 120), m.index);
+      const isNestedFallback = /catch\s*(?:\([^)]*\))?\s*\{\s*try\s*\{[^}]*$/s.test(before) && source.includes(`require('./${ref.slice(3)}')`);
+      if (isNestedFallback) continue;
+    }
+    addRef('require', ref);
+  }
 
   // 8. path.join(__dirname, 'examples', 'file.json')
   const pathJoinExampleRe = /path\.join\s*\(\s*__dirname\s*,\s*(['"])examples\1\s*,\s*(['"])([^'"]+\.json)\2/g;
