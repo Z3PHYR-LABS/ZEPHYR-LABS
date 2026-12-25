@@ -1834,10 +1834,15 @@ check('HD-2026-12-25-06 [remediation AUD-PR33-002..005, ARB-PR33-001..008]: curr
         r.ciVerifiedAtMerge = true;
       }
     }
-    l28.rounds.push(
-      { round: 28, taskId: 'foundry-7', prNumber: 40, headSha: '1'.repeat(40), mergeCommit: '2'.repeat(40), product: 'foundry', verdict: 'VERIFIED', reviewer: 'chatgpt-codex-connector[bot]' },
-      { round: 29, taskId: 'motionscope-7', prNumber: 41, headSha: '3'.repeat(40), mergeCommit: '4'.repeat(40), product: 'motionscope', verdict: 'VERIFIED', reviewer: 'chatgpt-codex-connector[bot]' }
-    );
+    const existingTaskIds = new Set(l28.rounds.map(r => r.taskId));
+    let nextRound = l28.rounds.length + 1;
+    let nextPr = 900;
+    if (!existingTaskIds.has('foundry-7')) {
+      l28.rounds.push({ round: nextRound++, taskId: 'foundry-7', prNumber: nextPr++, headSha: '1'.repeat(40), mergeCommit: '2'.repeat(40), product: 'foundry', verdict: 'VERIFIED', reviewer: 'chatgpt-codex-connector[bot]' });
+    }
+    if (!existingTaskIds.has('motionscope-7')) {
+      l28.rounds.push({ round: nextRound++, taskId: 'motionscope-7', prNumber: nextPr++, headSha: '3'.repeat(40), mergeCommit: '4'.repeat(40), product: 'motionscope', verdict: 'VERIFIED', reviewer: 'chatgpt-codex-connector[bot]' });
+    }
     l28.rotation = { foundry: 7, dimension: 7, reality: 7, motionscope: 7 };
     l28.currentState.deferredReleasePhaseStatus = 'READY';
     l28.progressAccounting.originalFeatureRoadmap = { totalMilestones: 28, completedMilestones: 28, completionPercent: 100 };

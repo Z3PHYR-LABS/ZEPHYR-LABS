@@ -68,7 +68,10 @@ const PRODUCT_ASSETS = {
     'core/csg-worker.js',
     'board-rules.js',
     'board-rules.cjs',
-    'fabrication.js'
+    'fabrication.js',
+    'slicer.js',
+    'core/slicer.js',
+    'examples/sensor-node.json'
   ],
   dimension: [
     'index.html',

@@ -305,12 +305,94 @@ const FoundryCore = (function makeFoundry() {
     }, []);
   }
 
+  const sensorNode = () => ({
+    schema: 1,
+    board: "esp32-devkit-classic",
+    boardWidth: 28,
+    boardLength: 52,
+    clearance: 6,
+    wall: 2,
+    height: 24,
+    layoutSettings: {
+      gap: 1,
+      boardHeight: 9,
+      boardLift: 3,
+      lipDepth: 2,
+      lipWidth: 2,
+      enableBoardKeepouts: true,
+      enableRfKeepout: true,
+      enableThermalKeepout: true
+    },
+    mechanical: {
+      port: true,
+      portWidth: 14,
+      portHeight: 10,
+      portBottom: 4,
+      portOffset: 0,
+      fit: 0.35
+    },
+    caliperScale: {
+      x: 1.002,
+      y: 1.002,
+      z: 1.001
+    },
+    parts: [
+      {
+        id: "bme280_sensor",
+        type: "i2c",
+        address: 118,
+        placement: {
+          inside: true,
+          x: 0,
+          z: -4,
+          y: 13.5,
+          w: 12,
+          l: 15,
+          h: 4,
+          rotation: [0, 0, 0]
+        }
+      },
+      {
+        id: "status_led",
+        type: "led",
+        pin: 18,
+        resistance: 330,
+        placement: {
+          inside: true,
+          x: -10,
+          z: -4,
+          y: 13.5,
+          w: 5,
+          l: 5,
+          h: 5,
+          rotation: [0, 0, 0]
+        }
+      },
+      {
+        id: "user_button",
+        type: "button",
+        pin: 19,
+        placement: {
+          inside: true,
+          x: 10,
+          z: -4,
+          y: 13.5,
+          w: 6,
+          l: 6,
+          h: 5,
+          rotation: [0, 0, 0]
+        }
+      }
+    ]
+  });
+
   return {
     pins,
     inputOnlyPins,
     strapPins,
     types,
     defaults,
+    sensorNode,
     migrate,
     normalize,
     inspect,

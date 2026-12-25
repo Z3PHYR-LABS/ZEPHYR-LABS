@@ -329,6 +329,19 @@
       "verifiedAt": "2026-12-24"
     },
     {
+      "id": "KB-0025",
+      "product": "foundry",
+      "taskId": "foundry-7",
+      "title": "Foundry Measured Sensor Node: Analytical Slicing, Divergence Theorem Parity, C++ Compilation & Human Fit Evidence",
+      "path": "docs/intelligence/cards/KB-0025-foundry-measured-sensor-node-slicer-compile-human-fit.md",
+      "sources": [
+        "https://www.iso.org/standard/74640.html",
+        "https://www.espressif.com/sites/default/files/documentation/esp32_datasheet_en.pdf",
+        "https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme280-ds002.pdf"
+      ],
+      "verifiedAt": "2026-12-25"
+    },
+    {
       "id": "KB-0026",
       "product": "dimension",
       "taskId": "dimension-7",

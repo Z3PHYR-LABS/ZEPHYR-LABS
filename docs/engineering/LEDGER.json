@@ -437,6 +437,23 @@
         "status": "OPEN_REMEDIATION_REQUIRED"
       },
       "completedAt": "2026-12-24T23:13:55Z"
+    },
+    {
+      "round": 28,
+      "taskId": "motionscope-7",
+      "prNumber": 31,
+      "headSha": "4098a4ab84c553607894e14de8d22642a38ec234",
+      "mergeCommit": "91952f5fe25e354db15d9219754f3d796744a217",
+      "product": "motionscope",
+      "recordedVerdictAtMerge": "VERIFIED",
+      "auditedVerdict": "VERIFIED",
+      "verdict": "VERIFIED",
+      "reviewer": "zephyr-adversarial-auditor+zephyr-final-arbiter",
+      "verificationMethod": "triad",
+      "ciVerifiedAtMerge": true,
+      "auditorReportUrl": "https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/31#issuecomment-8072723113",
+      "arbiterVerdictUrl": "https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/31#issuecomment-8072723928",
+      "completedAt": "2026-12-25T17:51:19Z"
     }
   ],
   "activePRs": [],
@@ -851,7 +868,11 @@
       "prNumber": 42,
       "kind": "governance",
       "decisionRef": "HD-2026-12-25-06",
-      "mergeCommitResolution": "git_history_by_pr_number",
+      "headSha": "86d6b64be464bb66b792303e9d1016832c4d786e",
+      "mergeCommit": "0e1f68648e83774de838753ad883632e668d74d9",
+      "mergedAt": "2026-12-25T17:23:29Z",
+      "auditorReportUrl": "https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/42#issuecomment-8072178923",
+      "arbiterVerdictUrl": "https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/42#issuecomment-8072179707",
       "excludedFromProductMilestones": true,
       "scope": "HD-2026-12-25-06 Stage 7B register closure (64/64 VERIFIED_CLOSED), PR #41 backfill, containmentActive=false unlocking Stage 8 (foundry-7 PR #27 & motionscope-7 PR #31) while keeping phase5Authorized=false"
     }
@@ -860,19 +881,19 @@
     "foundry": 6,
     "dimension": 7,
     "reality": 7,
-    "motionscope": 6
+    "motionscope": 7
   },
   "currentState": {
-    "lastCompletedRound": 27,
-    "nextRound": 28,
+    "lastCompletedRound": 28,
+    "nextRound": 29,
     "nextEligibleCoreMilestone": "foundry-7",
-    "deferredReleasePhaseStatus": "BLOCKED_BY_HD06_REMEDIATION_AND_CORE_28"
+    "deferredReleasePhaseStatus": "BLOCKED_BY_CORE_28"
   },
   "progressAccounting": {
     "originalFeatureRoadmap": {
       "totalMilestones": 28,
-      "completedMilestones": 26,
-      "completionPercent": 92.9
+      "completedMilestones": 27,
+      "completionPercent": 96.4
     },
     "crossPlatformReleaseReadiness": {
       "phase": 5,
@@ -883,8 +904,8 @@
       "decisionRef": "HD-2026-12-24-01"
     },
     "honestProgressBreakdown": {
-      "mergedCoreMilestones": 26,
-      "historicallyAcceptedMilestones": 24,
+      "mergedCoreMilestones": 27,
+      "historicallyAcceptedMilestones": 25,
       "currentlyReverifiedMilestones": 0,
       "mergedWithOpenDefects": 2,
       "releaseMilestonesCompleted": 0,
