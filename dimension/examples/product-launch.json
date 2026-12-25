@@ -146,7 +146,7 @@
         "progress": 0.33,
         "title": "Precision Modular Architecture",
         "badge": "STAGE 02 · 33%",
-        "description": "Exploded inspection revealing ESP32 MCU, BME280 microclimate sensor, and IP67 sealed snap-fit enclosure.",
+        "description": "Exploded inspection revealing ESP32 MCU, BME280 microclimate sensor, and snap-fit enclosure prototype (unrated).",
         "camera": {
           "yaw": 1.25,
           "pitch": 0.42,

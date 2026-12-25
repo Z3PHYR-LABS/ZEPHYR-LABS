@@ -306,3 +306,87 @@ test('DimensionExport: mock 25-cycle mount, render, and destroy player lifecycle
   assert.ok(heapDeltaMB <= 10.0, `Sustained heap growth must be <= 10 MB, got ${heapDeltaMB.toFixed(2)} MB`);
   assert.ok(maxCycleTime <= 150.0, `Interaction freeze per cycle must be <= 150 ms, got ${maxCycleTime.toFixed(2)} ms`);
 });
+
+test('DimensionExport (SYS-035): rejects CSS injection in background both with Core and standalone', () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const badBg = '#000000; background-image: url(javascript:alert(1)); } body { color: red';
+  const base = DimensionCore.defaults();
+
+  // With DimensionCore present
+  assert.throws(
+    () => DimensionExport.validateExportScene({ ...base, background: badBg }),
+    /background/i,
+    'validateExportScene must reject CSS injection in background even when DimensionCore is present'
+  );
+
+  // Standalone (without DimensionCore or require)
+  const src = fs.readFileSync(path.join(__dirname, 'export.js'), 'utf8');
+  const sandbox = { globalThis: {} };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(src, sandbox);
+  const standaloneExport = sandbox.DimensionExport;
+  assert.ok(standaloneExport, 'Standalone DimensionExport must load without Core');
+
+  assert.throws(
+    () => standaloneExport.validateExportScene({ schema: 1, mode: 'time', duration: 6, background: badBg, camera: { yaw: 0, pitch: 0, distance: 8 }, objects: [] }),
+    /background/i,
+    'Standalone validateExportScene must reject CSS injection in background'
+  );
+  assert.throws(
+    () => standaloneExport.exportHTML({ schema: 1, mode: 'time', duration: 6, background: 'red', camera: { yaw: 0, pitch: 0, distance: 8 }, objects: [] }),
+    /background/i,
+    'Standalone exportHTML must reject non-hex background'
+  );
+});
+
+test('DimensionExport (SYS-035): auditAccessibility computes real WCAG 2.1 luminance contrast (>= 4.5:1)', () => {
+  const whiteBgScene = { ...DimensionCore.defaults(), background: '#ffffff' };
+  const htmlWhite = DimensionExport.exportHTML(whiteBgScene);
+  const auditWhite = DimensionExport.auditAccessibility(htmlWhite);
+  assert.equal(auditWhite.pass, false, '#ffffff background with light #f2eefc text must fail WCAG contrast audit');
+  assert.ok(
+    auditWhite.violations.some(v => v.rule === 'color-contrast'),
+    `Expected color-contrast violation, got ${JSON.stringify(auditWhite.violations)}`
+  );
+
+  const launchWhite = DimensionExport.exportLaunchSite(whiteBgScene);
+  const auditLaunchWhite = DimensionExport.auditAccessibility(launchWhite);
+  assert.equal(auditLaunchWhite.pass, false, 'exportLaunchSite with #ffffff background and --text:#f2eefc must fail contrast');
+  assert.ok(auditLaunchWhite.violations.some(v => v.rule === 'color-contrast'));
+
+  // Default dark scene must still pass cleanly
+  const darkAudit = DimensionExport.auditAccessibility(DimensionExport.exportHTML(DimensionCore.defaults()));
+  assert.equal(darkAudit.pass, true, `Dark scene must pass WCAG contrast audit: ${JSON.stringify(darkAudit.violations)}`);
+});
+
+test('DimensionExport (SYS-055): all HTML exporters emit exact SHA-256 script-src CSP with zero unsafe-inline', () => {
+  const crypto = require('node:crypto');
+  const scene = DimensionCore.defaults();
+  const cases = [
+    { name: 'exportHTML (time)', html: DimensionExport.exportHTML(scene) },
+    { name: 'exportHTML (scroll)', html: DimensionExport.exportHTML({ ...scene, mode: 'scroll' }) },
+    { name: 'exportESMHTML', html: DimensionExport.exportESMHTML(scene) },
+    { name: 'exportLaunchSite', html: DimensionExport.exportLaunchSite(scene) }
+  ];
+
+  for (const c of cases) {
+    const cspMatch = c.html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i);
+    assert.ok(cspMatch, `${c.name} must contain CSP meta tag`);
+    const scriptSrcMatch = cspMatch[1].match(/script-src\s+([^;]+)/i);
+    assert.ok(scriptSrcMatch, `${c.name} CSP must declare script-src`);
+    const scriptSrc = scriptSrcMatch[1];
+    assert.ok(!scriptSrc.includes("'unsafe-inline'"), `${c.name} script-src must NOT contain 'unsafe-inline': ${scriptSrc}`);
+    assert.ok(!scriptSrc.includes("'unsafe-eval'"), `${c.name} script-src must NOT contain 'unsafe-eval': ${scriptSrc}`);
+
+    const scriptMatch = c.html.match(/<script(?:\s+type="module")?>([\s\S]*?)<\/script>/i);
+    assert.ok(scriptMatch, `${c.name} must contain inline script tag`);
+    const expectedHash = crypto.createHash('sha256').update(scriptMatch[1], 'utf8').digest('base64');
+    assert.equal(
+      scriptSrc.trim(),
+      `'sha256-${expectedHash}'`,
+      `${c.name} script-src SHA-256 hash mismatch`
+    );
+  }
+});

@@ -657,4 +657,57 @@ assert.throws(() => {
   assert.equal(validated.objects[0].shape, 'imported');
 }
 
-console.log('Passed all 23 Dimension glTF 2.0 falsification checks cleanly.');
+// ---------------------------------------------------------------------------
+// 8. Stage 6B (SYS-035): JPEG segmentLen<2 & Mirrored-Node Normal Matrix Sign
+// ---------------------------------------------------------------------------
+
+// Check 24: Malformed JPEG with segmentLen === 0 or 1 terminates cleanly without infinite loop
+{
+  const zeroLenJpeg = Buffer.from([
+    0xff, 0xd8,             // SOI
+    0xff, 0xe0, 0x00, 0x00, // APP0 with invalid segmentLen = 0
+    0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x20, 0x01, 0x01
+  ]);
+  const view0 = new DataView(zeroLenJpeg.buffer, zeroLenJpeg.byteOffset, zeroLenJpeg.byteLength);
+  const info0 = ImageValidator.inspectImage(view0, 0, zeroLenJpeg.byteLength);
+  assert.equal(info0.mimeType, 'image/jpeg');
+  assert.equal(info0.width, 0);
+  assert.equal(info0.height, 0);
+
+  const oneLenJpeg = Buffer.from([
+    0xff, 0xd8,             // SOI
+    0xff, 0xe0, 0x00, 0x01, // APP0 with invalid segmentLen = 1
+    0xff, 0xd9              // EOI
+  ]);
+  const view1 = new DataView(oneLenJpeg.buffer, oneLenJpeg.byteOffset, oneLenJpeg.byteLength);
+  const info1 = ImageValidator.inspectImage(view1, 0, oneLenJpeg.byteLength);
+  assert.equal(info1.mimeType, 'image/jpeg');
+  assert.equal(info1.width, 0);
+  assert.equal(info1.height, 0);
+}
+
+// Check 25: Mirrored node (negative determinant) preserves normal direction sign
+{
+  const mMirrored = Matrix4.fromTRS([0, 0, 0], [0, 0, 0, 1], [-1, 1, 1]);
+  const nMat = Matrix4.computeNormalMatrix(mMirrored);
+
+  const nx = Matrix4.transformNormal(nMat, [1, 0, 0]);
+  assert(Math.abs(nx[0] - (-1)) < 1e-6, `Mirrored X normal must be [-1,0,0], got [${nx}]`);
+  assert(Math.abs(nx[1]) < 1e-6 && Math.abs(nx[2]) < 1e-6);
+
+  const ny = Matrix4.transformNormal(nMat, [0, 1, 0]);
+  assert(Math.abs(ny[1] - 1) < 1e-6, `Mirrored Y normal must stay [0,1,0], got [${ny}]`);
+  assert(Math.abs(ny[0]) < 1e-6 && Math.abs(ny[2]) < 1e-6);
+
+  const nz = Matrix4.transformNormal(nMat, [0, 0, 1]);
+  assert(Math.abs(nz[2] - 1) < 1e-6, `Mirrored Z normal must stay [0,0,1], got [${nz}]`);
+
+  // Non-uniform mirrored scale (-1, 2, 1): normal (1, 1, 0)/sqrt(2) -> (-1, 0.5, 0) normalized
+  const mMirrorNonUni = Matrix4.fromTRS([0, 0, 0], [0, 0, 0, 1], [-1, 2, 1]);
+  const nMat2 = Matrix4.computeNormalMatrix(mMirrorNonUni);
+  const n2 = Matrix4.transformNormal(nMat2, [Math.SQRT1_2, Math.SQRT1_2, 0]);
+  assert(Math.abs(n2[0] - (-2 / Math.sqrt(5))) < 1e-5, `Expected -2/sqrt(5), got ${n2[0]}`);
+  assert(Math.abs(n2[1] - (1 / Math.sqrt(5))) < 1e-5, `Expected +1/sqrt(5), got ${n2[1]}`);
+}
+
+console.log('Passed all 25 Dimension glTF 2.0 falsification checks cleanly.');

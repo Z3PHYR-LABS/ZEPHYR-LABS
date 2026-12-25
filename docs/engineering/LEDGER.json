@@ -799,9 +799,19 @@
       "prNumber": 37,
       "kind": "governance",
       "decisionRef": "HD-2026-12-25-06",
-      "mergeCommitResolution": "git_history_by_pr_number",
+      "headSha": "cfe7884bbe6e2edad2f86c08568e19d9ff9cb3cf",
+      "mergeCommit": "e1d1ff63349a44898a7dc3cc95463569ab2391a2",
+      "mergedAt": "2026-12-25T12:35:44Z",
       "excludedFromProductMilestones": true,
       "scope": "HD-2026-12-25-06 Stage 6A: Foundry P1 remediation (SYS-025, SYS-026, SYS-028, SYS-029, SYS-030, SYS-031), Stage 5 register closure, and durable orchestrator execution log"
+    },
+    {
+      "prNumber": 38,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-25-06",
+      "mergeCommitResolution": "git_history_by_pr_number",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-25-06 Stage 6B: Dimension P1 remediation (SYS-032, SYS-033, SYS-034, SYS-035), SYS-055, and Stage 6A register closure"
     }
   ],
   "rotation": {
@@ -836,7 +846,7 @@
       "currentlyReverifiedMilestones": 0,
       "mergedWithOpenDefects": 2,
       "releaseMilestonesCompleted": 0,
-      "governanceMergesExcluded": 8
+      "governanceMergesExcluded": 9
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",

@@ -200,10 +200,14 @@
       const c21 = -(a00 * a12 - a02 * a10);
       const c22 = a00 * a11 - a01 * a10;
 
+      // Exact inverse-transpose (M^-1)^T = cofactor(M) / det(M), preserving sign for mirrored nodes (det < 0).
+      const det = a00 * c00 + a01 * c01 + a02 * c02;
+      const invDet = Math.abs(det) > 1e-12 ? (1 / det) : 1;
+
       return [
-        c00, c10, c20,
-        c01, c11, c21,
-        c02, c12, c22
+        c00 * invDet, c10 * invDet, c20 * invDet,
+        c01 * invDet, c11 * invDet, c21 * invDet,
+        c02 * invDet, c12 * invDet, c22 * invDet
       ];
     },
 
@@ -247,15 +251,17 @@
       if (view.getUint16(offset, false) === 0xffd8) {
         let cur = offset + 2;
         const end = offset + length;
-        while (cur + 4 < end) {
+        while (cur + 3 < end) {
           if (view.getUint8(cur) !== 0xff) break;
           const marker = view.getUint8(cur + 1);
           cur += 2;
           if (marker === 0xd9 || marker === 0xda) break; // EOI or SOS
+          if (cur + 2 > end) break;
           const segmentLen = view.getUint16(cur, false);
-          if (cur + segmentLen > end) break;
+          if (segmentLen < 2 || cur + segmentLen > end) break;
           // SOF0 (0xC0) or SOF2 (0xC2)
           if (marker === 0xc0 || marker === 0xc2) {
+            if (segmentLen < 7 || cur + 7 > end) break;
             const height = view.getUint16(cur + 3, false);
             const width = view.getUint16(cur + 5, false);
             if (width > MAX_TEXTURE_DIMENSION || height > MAX_TEXTURE_DIMENSION) {

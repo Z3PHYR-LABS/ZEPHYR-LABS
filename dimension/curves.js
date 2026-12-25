@@ -442,8 +442,10 @@ function createDimensionCurves() {
           m1 = pNext.map((v, i) => (v - p0[i]) * 0.5);
         }
       } else if (opts.endpoints === 'loop') {
-        const pPrev = (segIdx === 0 ? sorted[count - 2] : sorted[segIdx - 1]).position || [0, 0, 0];
-        const pNext = (segIdx + 2 >= count ? sorted[1] : sorted[segIdx + 2]).position || [0, 0, 0];
+        const kPrev = segIdx === 0 ? sorted[count - 2] : sorted[segIdx - 1];
+        const kNext = segIdx + 2 >= count ? sorted[1] : sorted[segIdx + 2];
+        const pPrev = kPrev.position || kPrev.pose?.slice(0, 3) || [0, 0, 0];
+        const pNext = kNext.position || kNext.pose?.slice(0, 3) || [0, 0, 0];
         m0 = p1.map((v, i) => (v - pPrev[i]) * 0.5);
         m1 = pNext.map((v, i) => (v - p0[i]) * 0.5);
       } else {
@@ -466,14 +468,21 @@ function createDimensionCurves() {
 
     let rotQuat;
     if (opts.rotationMode === 'squad' && count >= 3) {
+      // Geodesic reflection of qFrom across qMirror on S^3 (phantom endpoint control point)
+      const reflectQuat = (qFrom, qMirror) => {
+        let a = normalize(qFrom);
+        const b = normalize(qMirror);
+        if (dot(a, b) < 0) a = [-a[0], -a[1], -a[2], -a[3]];
+        return normalize(multiply(multiply(b, inverse(a)), b));
+      };
       // Squad spherical cubic spline
       const qPrev = segIdx > 0
         ? (sorted[segIdx - 1].quaternion || fromEuler(...(sorted[segIdx - 1].pose?.slice(3) || [0, 0, 0])))
-        : (opts.endpoints === 'loop' ? (sorted[count - 2].quaternion || fromEuler(...(sorted[count - 2].pose?.slice(3) || [0, 0, 0]))) : slerp(q1, q0, 2, true));
+        : (opts.endpoints === 'loop' ? (sorted[count - 2].quaternion || fromEuler(...(sorted[count - 2].pose?.slice(3) || [0, 0, 0]))) : reflectQuat(q1, q0));
 
       const qNext = segIdx + 2 < count
         ? (sorted[segIdx + 2].quaternion || fromEuler(...(sorted[segIdx + 2].pose?.slice(3) || [0, 0, 0])))
-        : (opts.endpoints === 'loop' ? (sorted[1].quaternion || fromEuler(...(sorted[1].pose?.slice(3) || [0, 0, 0]))) : slerp(q0, q1, 2, true));
+        : (opts.endpoints === 'loop' ? (sorted[1].quaternion || fromEuler(...(sorted[1].pose?.slice(3) || [0, 0, 0]))) : reflectQuat(q0, q1));
 
       const a0 = squadInnerPoint(qPrev, q0, q1);
       const b1 = squadInnerPoint(q0, q1, qNext);

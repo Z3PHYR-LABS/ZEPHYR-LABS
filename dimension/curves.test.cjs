@@ -432,4 +432,46 @@ test('Falsification: Desktop preparation script bundles curves.js into Electron 
   assert.ok(near(mid[4], -0.785398, 1e-4), `Packaged desktop runtime must compute shortest-path SLERP (-0.785398 rad): got ${mid[4]}`);
 });
 
-console.log('All 17 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');
+// 18. Falsification (SYS-035): loop endpoint mode falls back to .pose when .position is omitted
+test('Falsification (SYS-035): Loop trajectory evaluation uses .pose fallback when .position is omitted', () => {
+  const keys = [
+    { tick: 0, pose: [0, 0, 0, 0, 0, 0] },
+    { tick: 250, pose: [10, 0, 0, 0, 0, 0] },
+    { tick: 500, pose: [10, 10, 0, 0, 0, 0] },
+    { tick: 750, pose: [0, 10, 0, 0, 0, 0] },
+    { tick: 1000, pose: [0, 0, 0, 0, 0, 0] }
+  ];
+  // Near start (segIdx = 0): pPrev wraps to keys[3] = [0, 10, 0], so m0 = (p1 - pPrev)*0.5 = [5, -5, 0].
+  // Without .pose fallback, pPrev becomes [0, 0, 0] so m0.y === 0 instead of -5!
+  const sampleEarly = DimensionCurves.evaluateTrajectory(keys, 0.05, { endpoints: 'loop', positionMode: 'cubic' });
+  assert.ok(sampleEarly.position[1] < -0.1, `Loop trajectory with .pose-only keys must curve using wrapped pPrev.y=10 (negative initial Y), got y=${sampleEarly.position[1]}`);
+
+  // Near end (segIdx = 3, segT = 0.8): pPrev = keys[2] = [10, 10, 0] => m0.x = -5;
+  // pNext wraps to keys[1] = [10, 0, 0] => m1.x = +5 (heading toward +x at t=1.0).
+  // Exact Hermite X at segT=0.8: h10(0.8)*(-5) + h11(0.8)*(+5) = 0.032*(-5) + (-0.128)*(+5) = -0.8.
+  // Without .pose fallback, pPrev=[0,0,0] and pNext=[0,0,0] so x === 0.0!
+  const sampleLate = DimensionCurves.evaluateTrajectory(keys, 0.95, { endpoints: 'loop', positionMode: 'cubic' });
+  assert.ok(Math.abs(sampleLate.position[0] - (-0.8)) < 1e-6, `Loop trajectory near end must wrap pPrev/pNext via .pose (expected x=-0.8), got x=${sampleLate.position[0]}`);
+});
+
+// 19. Falsification (SYS-035): Squad uses reflected phantom control points instead of clamping slerp(..., 2)
+test('Falsification (SYS-035): Squad trajectory uses reflected geodesic phantom control points at endpoints', () => {
+  // Uniform angular velocity around Y: 0°, 30°, 60° (with natural endpoints).
+  // With reflected phantoms: qPrev = -30°, qNext = 90°, giving a0 = q0, b1 = q1, b2 = q2 -> exact constant angular velocity:
+  // at t = 0.25 (midpoint of segment 0->1), yaw MUST be 15.0° (0.261799 rad).
+  // With clamped slerp(q1, q0, 2, true) === q0, a0 pulls toward 7.5°, lagging below 13.5°!
+  const keys = [
+    { tick: 0, position: [0, 0, 0], quaternion: DimensionCurves.fromEuler(0, 0, 0) },
+    { tick: 500, position: [0, 0, 0], quaternion: DimensionCurves.fromEuler(0, Math.PI / 6, 0) },
+    { tick: 1000, position: [0, 0, 0], quaternion: DimensionCurves.fromEuler(0, Math.PI / 3, 0) }
+  ];
+  const midFirst = DimensionCurves.evaluateTrajectory(keys, 0.25, { endpoints: 'natural', rotationMode: 'squad' });
+  const yawDegFirst = midFirst.euler[1] * 180 / Math.PI;
+  assert.ok(Math.abs(yawDegFirst - 15.0) < 0.05, `Squad uniform-velocity midpoint 0->30 deg must be 15.0°, got ${yawDegFirst.toFixed(4)}°`);
+
+  const midSecond = DimensionCurves.evaluateTrajectory(keys, 0.75, { endpoints: 'natural', rotationMode: 'squad' });
+  const yawDegSecond = midSecond.euler[1] * 180 / Math.PI;
+  assert.ok(Math.abs(yawDegSecond - 45.0) < 0.05, `Squad uniform-velocity midpoint 30->60 deg must be 45.0°, got ${yawDegSecond.toFixed(4)}°`);
+});
+
+console.log('All 19 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');

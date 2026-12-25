@@ -55,17 +55,18 @@ const mutants = [
     name: 'Mutant 5: Corrupt exportLaunchSite CSP header from default-src none to *',
     target: 'export',
     mutate: (src) => {
-      const idx = src.lastIndexOf("default-src \\'none\\'");
-      if (idx === -1) throw new Error("Could not find default-src in exportLaunchSite");
-      return src.substring(0, idx) + "default-src *" + src.substring(idx + "default-src \\'none\\'".length);
+      const target = "default-src 'none'";
+      const idx = src.lastIndexOf(target);
+      if (idx === -1) throw new Error("Could not find default-src in buildScriptCSP");
+      return src.substring(0, idx) + "default-src *" + src.substring(idx + target.length);
     }
   },
   {
     name: 'Mutant 6: Bypass escapeHTML on product launch title in exportLaunchSite',
     target: 'export',
     mutate: (src) => src.replace(
-      "const title = escapeHTML(options.title || s.name || 'Zephyr Sentinel-1 · Product Launch');",
-      "const title = (options.title || s.name || 'Zephyr Sentinel-1 · Product Launch');"
+      "const title = escapeHTML(options.title || s.name || 'Zephyr Dimension · 3D Showcase');",
+      "const title = (options.title || s.name || 'Zephyr Dimension · 3D Showcase');"
     )
   },
   {
