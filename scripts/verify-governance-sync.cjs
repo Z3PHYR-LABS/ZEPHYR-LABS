@@ -43,7 +43,7 @@ const SHA40_RE = /^[a-f0-9]{40}$/;
 function hasUnnegatedMandatoryCodexDirective(text) {
   const lines = String(text || '').split('\n');
   for (const line of lines) {
-    if (/request\s+`?@codex review`?/i.test(line) && !/(do\s+not|never|avoid|no\s+longer|superseded|optional)/i.test(line)) {
+    if (/(request|post|invoke|require|trigger)\s+`?@codex review`?/i.test(line) && !/(do\s+not|never|avoid|no\s+longer|superseded|optional)/i.test(line)) {
       return `Found obsolete mandatory @codex review directive: ${line.trim().slice(0, 140)}`;
     }
     if (/codex-review-state:v1.*must\s+pass|must\s+pass.*codex-review-state:v1/i.test(line) && !/(optional|when\s+available|path\s+a)/i.test(line)) {
@@ -111,6 +111,21 @@ function validateGovernanceSync(repoRoot = REPO_ROOT) {
       if (/github\.event\.pull_request\.head\.sha|refs\/pull\//i.test(gateWf)) {
         errors.push('zephyr-review-gate.yml must never check out or ref untrusted PR head code.');
       }
+      if (!/pull_request_review_comment\s*:/m.test(gateWf)) {
+        errors.push('zephyr-review-gate.yml must trigger on pull_request_review_comment events.');
+      }
+      if (!gateWf.includes('converted_to_draft')) {
+        errors.push('zephyr-review-gate.yml must include converted_to_draft in pull_request_target.types.');
+      }
+      if (!/issues:\s*read/m.test(gateWf)) {
+        errors.push('zephyr-review-gate.yml must declare permissions.issues: read.');
+      }
+      if (!gateWf.includes("'--limit', '100'")) {
+        errors.push('zephyr-review-gate.yml must pass --limit 100 to gh pr list.');
+      }
+      if (!/group:\s*zephyr-review-gate-eval\s*$/m.test(gateWf) || /concurrency:[\s\S]{0,120}workflow_run/m.test(gateWf)) {
+        errors.push('zephyr-review-gate.yml must use unified concurrency group zephyr-review-gate-eval without splitting workflow_run.');
+      }
     }
 
     const seenJobNames = new Map();
@@ -119,7 +134,7 @@ function validateGovernanceSync(repoRoot = REPO_ROOT) {
       const lines = content.split('\n');
       let inJobs = false;
       for (const line of lines) {
-        const usesMatch = line.match(/uses:\s*([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)@([^\s#]+)/);
+        const usesMatch = line.match(/uses:\s*["']?([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)@([^"'\s#]+)["']?/);
         if (usesMatch) {
           const [, action, ref] = usesMatch;
           if (!SHA40_RE.test(ref)) {
@@ -161,7 +176,9 @@ function validateGovernanceSync(repoRoot = REPO_ROOT) {
       errors.push(`Failed to parse docs/intelligence/INDEX.json: ${err.message}`);
       idx = null;
     }
-    if (idx && Array.isArray(idx.cards)) {
+    if (idx && !Array.isArray(idx.cards)) {
+      errors.push('docs/intelligence/INDEX.json must contain a cards array.');
+    } else if (idx) {
       for (const card of idx.cards) {
         const srcCount = Array.isArray(card.sources) ? card.sources.length : 0;
         if (srcCount < 3) {

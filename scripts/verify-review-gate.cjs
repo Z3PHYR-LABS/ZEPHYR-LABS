@@ -81,7 +81,7 @@ function isPinnedAuditor(item, x) {
 }
 
 function isBlockingFindingSeverity(sev) {
-  return BLOCKING_SEVERITIES.has(String(sev || '').toUpperCase());
+  return BLOCKING_SEVERITIES.has(String(sev || '').trim().toUpperCase());
 }
 
 function isBlockingInlineBody(body) {
@@ -114,7 +114,10 @@ function gate(x) {
   if (!/^[a-f0-9]{40}$/.test(x.currentHeadSha || '') || x.currentHeadSha !== x.headSha) {
     return false;
   }
-  // SYS-013: Reject non-main target base branches whenever baseRefName is provided.
+  // SYS-013 / AUD-PR34-008: Reject non-main target base branches whenever baseRefName is provided or requireBaseMain is true.
+  if (x.requireBaseMain === true && x.baseRefName !== 'main') {
+    return false;
+  }
   if (x.baseRefName !== undefined && x.baseRefName !== 'main') {
     return false;
   }
@@ -316,8 +319,8 @@ function gate(x) {
 
   function isValidTriadArbiterVerdict(v, headSha, comment, x) {
     if (!v || typeof v !== 'object') return false;
-    // SYS-042: Strict protocolVersion, clearedFindingIds array, and optional auditorReviewedHeadSha alignment.
-    if (typeof v.protocolVersion !== 'string' || !/^3\.[0-9]+$/.test(v.protocolVersion.trim())) return false;
+    // SYS-042 / AUD-PR34-008: Exact protocolVersion '3.4', clearedFindingIds array, and optional auditorReviewedHeadSha alignment.
+    if (v.protocolVersion !== '3.4') return false;
     if (!Array.isArray(v.clearedFindingIds) || v.clearedFindingIds.some(id => typeof id !== 'string' && typeof id !== 'number')) return false;
     if (v.auditorReviewedHeadSha !== undefined && v.auditorReviewedHeadSha !== headSha) return false;
     if (typeof v.verdictId !== 'string' || !v.verdictId.trim()) return false;
@@ -754,6 +757,7 @@ gate.isTrustedOwner = isTrustedOwner;
 gate.isTrustedAuditorComment = isTrustedAuditorComment;
 gate.isPinnedAuditor = isPinnedAuditor;
 gate.isEditedComment = isEditedComment;
+gate.isBlockingFindingSeverity = isBlockingFindingSeverity;
 
 module.exports = gate;
 

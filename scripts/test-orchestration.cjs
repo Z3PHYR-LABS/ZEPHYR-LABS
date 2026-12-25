@@ -1223,5 +1223,283 @@ test('Falsification (SYS-040): checkGateForPr enforces baseRefName, app.id 15368
   assert.equal(drifted.gatePassed, false);
 });
 
+// 52. Falsification (AUD-PR34-003 / ARB-PR34-002): Cross-VM durable state & atomic lease via zephyr-state orphan branch
+test('Falsification (AUD-PR34-003/ARB-PR34-002): two fresh clones coordinate atomic lease lock and durable state via zephyr-state without dirtying main', () => {
+  assert.equal(typeof orch.acquireDistributedLock, 'function', 'acquireDistributedLock must be exported');
+  assert.equal(typeof orch.releaseDistributedLock, 'function', 'releaseDistributedLock must be exported');
+  assert.equal(typeof orch.syncRemoteStateBranch, 'function', 'syncRemoteStateBranch must be exported');
+  assert.equal(typeof orch.loadRemoteStateBranch, 'function', 'loadRemoteStateBranch must be exported');
+
+  const { execFileSync } = require('node:child_process');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'zephyr-dist-'));
+  try {
+    const bareDir = path.join(tmpRoot, 'remote.git');
+    const cloneA = path.join(tmpRoot, 'clone-a');
+    const cloneB = path.join(tmpRoot, 'clone-b');
+    execFileSync('git', ['init', '--bare', bareDir]);
+    execFileSync('git', ['init', '-b', 'main', cloneA]);
+    fs.writeFileSync(path.join(cloneA, 'README.md'), 'zephyr test\n', 'utf8');
+    execFileSync('git', ['add', 'README.md'], { cwd: cloneA });
+    execFileSync('git', [
+      '-c', 'user.name=test', '-c', 'user.email=test@zephyr-labs.local',
+      'commit', '-m', 'init main'
+    ], { cwd: cloneA });
+    execFileSync('git', ['remote', 'add', 'origin', bareDir], { cwd: cloneA });
+    execFileSync('git', ['push', '-u', 'origin', 'main'], { cwd: cloneA });
+    execFileSync('git', ['clone', bareDir, cloneB]);
+
+    const t0 = Date.parse('2026-12-25T02:00:00Z');
+    const lockA = orch.acquireDistributedLock({ repoDir: cloneA, owner: 'vm-A', nowMs: t0, ttlMs: 60000 });
+    assert.equal(lockA.acquired, true);
+
+    // Clone B sees active lease -> blocked
+    const lockBBlocked = orch.acquireDistributedLock({ repoDir: cloneB, owner: 'vm-B', nowMs: t0 + 5000, ttlMs: 60000 });
+    assert.equal(lockBBlocked.acquired, false);
+    assert.equal(lockBBlocked.reason, 'LOCK_HELD');
+
+    // Clone A persists handoffs, activeRounds, and lastStateDigest on zephyr-state
+    const stateA = orch.createInitialState();
+    orch.recordHandoff(stateA, {
+      prNumber: 34,
+      headSha: HEAD_SHA,
+      fromAgent: 'zephyr-principal-builder',
+      toAgent: 'zephyr-adversarial-auditor+zephyr-final-arbiter',
+      stage: '3_automated_ci',
+      summary: 'CI green on PR #34'
+    });
+    const snap = {
+      mainSha: HEAD_SHA,
+      openPrs: [{ number: 34, headSha: HEAD_SHA, isDraft: false, ciState: 'passed', auditorStatus: 'clean', arbiterVerdict: 'VERIFIED' }],
+      nextEligibleTask: null
+    };
+    stateA.lastStateDigest = orch.computeStateDigest(snap);
+    const released = orch.releaseDistributedLock({ repoDir: cloneA, owner: 'vm-A', state: stateA });
+    assert.equal(released.released, true);
+
+    // main working trees remain completely clean
+    assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: cloneA, encoding: 'utf8' }).trim(), '');
+    assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: cloneB, encoding: 'utf8' }).trim(), '');
+
+    // Clone B recovers exact handoffs, activeRounds, and lastStateDigest -> NOOP
+    const remoteB = orch.loadRemoteStateBranch({ repoDir: cloneB });
+    assert.equal(remoteB.exists, true);
+    assert.equal(remoteB.lease, null);
+    assert.equal(remoteB.state.handoffs.length, 1);
+    assert.equal(remoteB.state.activeRounds['pr-34'].headSha, HEAD_SHA);
+    assert.equal(remoteB.state.lastStateDigest, stateA.lastStateDigest);
+    assert.equal(orch.planNextAction({ mainSha: HEAD_SHA, openPrs: [] }, { ...remoteB.state, activeRounds: {} }).action, 'NOOP');
+
+    // Verify Clone B can acquire lock after release
+    const lockBAfter = orch.acquireDistributedLock({ repoDir: cloneB, owner: 'vm-B', nowMs: t0 + 10000, ttlMs: 60000 });
+    assert.equal(lockBAfter.acquired, true);
+
+    // Verify CAS conflict rejects stale parentSha non-force push
+    const stalePush = orch.syncRemoteStateBranch({
+      repoDir: cloneA,
+      state: stateA,
+      lease: { owner: 'vm-A-stale', acquiredAtMs: t0, expiresAtMs: t0 + 60000 },
+      parentSha: remoteB.parentSha
+    });
+    assert.equal(stalePush.ok, false);
+    assert.equal(stalePush.conflict, true);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+// 53. Falsification (AUD-PR34-005 / ARB-PR34-003): parsePrCommentsSnapshot blocks clean/VERIFIED with blocking findings, bad Arbiter fields, and collaborator blockers
+test('Falsification (AUD-PR34-005/ARB-PR34-003): parsePrCommentsSnapshot rejects clean+P1, invalid Arbiter identity/provider, and respects collaborator blockers', () => {
+  const cleanWithP1B = makeAgentBReportComment({ status: 'clean', findings: [{ id: 'F1', severity: 'P1' }] }, { id: 8001 });
+  assert.equal(orch.parsePrCommentsSnapshot([cleanWithP1B], 27, HEAD_SHA).auditorStatus, 'conflict');
+
+  const verifiedWithP0C = makeAgentCVerdictComment({ verdict: 'VERIFIED', findings: [{ id: 'F2', severity: ' p0 ' }] }, { id: 8002 });
+  assert.equal(orch.parsePrCommentsSnapshot([verifiedWithP0C], 27, HEAD_SHA).arbiterVerdict, 'conflict');
+
+  const badBuilderC = makeAgentCVerdictComment({ builderIdentity: 'someone-else' }, { id: 8003 });
+  assert.equal(orch.parsePrCommentsSnapshot([badBuilderC], 27, HEAD_SHA).arbiterVerdict, 'conflict');
+
+  const badFamilyC = makeAgentCVerdictComment({ modelFamily: '' }, { id: 8004 });
+  assert.equal(orch.parsePrCommentsSnapshot([badFamilyC], 27, HEAD_SHA).arbiterVerdict, 'conflict');
+
+  const staleAudShaC = makeAgentCVerdictComment({ auditorReviewedHeadSha: PRIOR_SHA }, { id: 8005 });
+  assert.equal(orch.parsePrCommentsSnapshot([staleAudShaC], 27, HEAD_SHA).arbiterVerdict, 'conflict');
+
+  const collabBlocker = makeAgentBReportComment(
+    { reportId: 'COLLAB-BLK', status: 'findings_raised', findings: [{ id: 'CB1', severity: 'P1' }] },
+    { id: 8006, user: { login: 'collab-user', id: 555123, type: 'User' }, author_association: 'COLLABORATOR' }
+  );
+  const resCollabBlk = orch.parsePrCommentsSnapshot([collabBlocker], 27, HEAD_SHA);
+  assert.equal(resCollabBlk.auditorStatus, 'findings_raised');
+
+  const collabClean = makeAgentBReportComment(
+    { reportId: 'COLLAB-OK', status: 'clean', findings: [] },
+    { id: 8007, user: { login: 'collab-user', id: 555123, type: 'User' }, author_association: 'COLLABORATOR' }
+  );
+  const resCollabClean = orch.parsePrCommentsSnapshot([collabClean], 27, HEAD_SHA);
+  assert.equal(resCollabClean.auditorStatus, 'none');
+});
+
+// 54. Falsification (AUD-PR34-006 / ARB-PR34-004): extractCiState rejects skipped required checks & containment suppresses BUILD_MILESTONE
+test('Falsification (AUD-PR34-006/ARB-PR34-004): extractCiState fails skipped required checks and containmentActive suppresses BUILD_MILESTONE', () => {
+  const skippedWin = [{ name: 'core', status: 'COMPLETED', conclusion: 'SUCCESS' }, { name: 'windows (reality)', status: 'COMPLETED', conclusion: 'SKIPPED' }];
+  assert.equal(orch.extractCiState(skippedWin, orch.REQUIRED_CI_CHECKS), 'failed');
+
+  const state = orch.createInitialState();
+  state.providers.codex.quotaExhausted = true;
+  state.providers.codex.resetAt = '2026-12-26T22:04:00Z';
+  const containedSnap = {
+    mainSha: HEAD_SHA,
+    containmentActive: true,
+    openPrs: [],
+    nextEligibleTask: { id: 'foundry-7', product: 'foundry' },
+    nextRemediationStage: { stage: 4, openCount: 6, issueIds: ['SYS-005', 'SYS-006'] }
+  };
+  const plan = orch.planNextAction(containedSnap, state, { allowTriadArbiterAttestation: true });
+  assert.notEqual(plan.action, 'BUILD_MILESTONE');
+  assert.equal(plan.action, 'REMEDIATE_STAGE');
+});
+
+// 55. Falsification (AUD-PR34-007): parallel 4a/4b completion tracking
+test('Falsification (AUD-PR34-007): 4b completing first still dispatches 4a and 4a completing first dispatches 4b', () => {
+  const state = orch.createInitialState();
+  orch.recordHandoff(state, {
+    prNumber: 34, headSha: HEAD_SHA,
+    fromAgent: 'zephyr-principal-builder', toAgent: 'zephyr-adversarial-auditor+zephyr-final-arbiter',
+    stage: '3_automated_ci', summary: 'CI green'
+  });
+  orch.recordHandoff(state, {
+    prNumber: 34, headSha: HEAD_SHA,
+    fromAgent: 'zephyr-final-arbiter', toAgent: 'orchestrator',
+    stage: '4b_arbiter_initial', summary: 'Agent C initial done'
+  });
+  assert.equal(state.activeRounds['pr-34'].initialAuditCompleted.arbiter, true);
+  assert.equal(state.activeRounds['pr-34'].initialAuditCompleted.auditor, false);
+  assert.notEqual(state.activeRounds['pr-34'].currentStep, '5_builder_remediate');
+  const snap = { mainSha: HEAD_SHA, openPrs: [{ number: 34, headSha: HEAD_SHA, isDraft: false, ciState: 'passed', auditorStatus: 'none', arbiterVerdict: 'VERIFIED' }] };
+  const planNeedsB = orch.planNextAction(snap, state, { allowTriadArbiterAttestation: true });
+  assert.equal(planNeedsB.action, 'RESUME_AUDITOR_INITIAL');
+  assert.equal(planNeedsB.agent, 'zephyr-adversarial-auditor');
+
+  // Now simulate 4a completing first on PR #35
+  orch.recordHandoff(state, {
+    prNumber: 35, headSha: HEAD_SHA,
+    fromAgent: 'zephyr-principal-builder', toAgent: 'zephyr-adversarial-auditor+zephyr-final-arbiter',
+    stage: '3_automated_ci', summary: 'CI green'
+  });
+  orch.recordHandoff(state, {
+    prNumber: 35, headSha: HEAD_SHA,
+    fromAgent: 'zephyr-adversarial-auditor', toAgent: 'orchestrator',
+    stage: '4a_auditor_initial', summary: 'Agent B initial done'
+  });
+  const snap35 = { mainSha: HEAD_SHA, openPrs: [{ number: 35, headSha: HEAD_SHA, isDraft: false, ciState: 'passed', auditorStatus: 'clean', arbiterVerdict: 'none' }] };
+  const planNeedsC = orch.planNextAction(snap35, state, { allowTriadArbiterAttestation: true });
+  assert.equal(planNeedsC.action, 'RESUME_ARBITER_INITIAL');
+  assert.equal(planNeedsC.agent, 'zephyr-final-arbiter');
+});
+
+// 56. Falsification (AUD-PR34-008 / AUD-PR34-009 / ARB-PR34-005): trimmed severity, exact protocolVersion '3.4', requireBaseMain, malformed statuses, stale baseRefName
+test('Falsification (AUD-PR34-008/009/ARB-PR34-005): trimmed severity, exact protocolVersion 3.4, requireBaseMain, malformed statuses, and live baseRefName only', () => {
+  // Whitespace-padded severity ' P1 ' must block
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [makeAgentBReportComment({ status: 'clean', findings: [{ id: 'W1', severity: ' P1 ' }] }), makeAgentCVerdictComment()]
+  })), false);
+
+  // protocolVersion '3.5' must fail closed (exact '3.4' required)
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [makeAgentBReportComment(), makeAgentCVerdictComment({ protocolVersion: '3.5' })]
+  })), false);
+
+  // requireBaseMain: true rejects omitted baseRefName
+  assert.equal(gate(makeBasePayload({
+    requireBaseMain: true,
+    baseRefName: undefined,
+    allowTriadArbiterAttestation: true,
+    comments: [makeAgentBReportComment(), makeAgentCVerdictComment()]
+  })), false);
+
+  // checkGateForPr fails closed on malformed combinedStatus or stale baseRefName
+  const allChecks = orch.REQUIRED_CI_CHECKS.map(name => ({ name, head_sha: HEAD_SHA, status: 'completed', conclusion: 'success', app: { id: 15368 } }));
+  const badStatusesRes = orch.checkGateForPr(34, {
+    allowTriadArbiterAttestation: true,
+    apiFn: (() => {
+      return args => {
+        if (args[0] === 'pr') return { number: 34, headRefOid: HEAD_SHA, baseRefName: 'main', state: 'OPEN', isDraft: false };
+        const ep = args[args.length - 1];
+        if (ep.includes('/issues/34/comments')) return [[makeAgentBReportComment({ prNumber: 34 }), makeAgentCVerdictComment({ prNumber: 34 })]];
+        if (ep.includes('/check-runs')) return [{ check_runs: allChecks }];
+        if (ep.includes('/status')) return { statuses: [null] };
+        return [[]];
+      };
+    })()
+  });
+  assert.equal(badStatusesRes.gatePassed, false);
+  assert.equal(badStatusesRes.ciPassed, false);
+
+  const staleBaseRes = orch.checkGateForPr(34, {
+    allowTriadArbiterAttestation: true,
+    apiFn: (() => {
+      let n = 0;
+      return args => {
+        if (args[0] === 'pr') {
+          n += 1;
+          return n === 1
+            ? { number: 34, headRefOid: HEAD_SHA, baseRefName: 'main', state: 'OPEN', isDraft: false }
+            : { number: 34, headRefOid: HEAD_SHA, baseRefName: undefined, state: 'OPEN', isDraft: false };
+        }
+        const ep = args[args.length - 1];
+        if (ep.includes('/issues/34/comments')) return [[makeAgentBReportComment({ prNumber: 34 }), makeAgentCVerdictComment({ prNumber: 34 })]];
+        if (ep.includes('/check-runs')) return [{ check_runs: allChecks }];
+        if (ep.includes('/status')) return { statuses: [] };
+        return [[]];
+      };
+    })()
+  });
+  assert.equal(staleBaseRes.gatePassed, false);
+});
+
+// 57. Falsification (AUD-PR34-010 / ARB-PR34-006): verify-governance-sync catches widened directives, quoted @v4, missing cards array, and review-gate workflow invariants
+test('Falsification (AUD-PR34-010/ARB-PR34-006): verify-governance-sync catches post/invoke @codex review, quoted actions, missing INDEX cards, and split concurrency', () => {
+  const gov = require('./verify-governance-sync.cjs');
+  assert.ok(gov.hasUnnegatedMandatoryCodexDirective('Always post `@codex review` after pushing.'));
+  assert.ok(gov.hasUnnegatedMandatoryCodexDirective('Require `@codex review` before merge.'));
+  assert.equal(gov.hasUnnegatedMandatoryCodexDirective('Do not post `@codex review` while quota is exhausted.'), null);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zephyr-gov-'));
+  try {
+    fs.mkdirSync(path.join(tmpDir, '.github', 'workflows'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'docs', 'engineering'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'docs', 'intelligence'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, '.agents', 'skills', 'zephyr-engineering'), { recursive: true });
+    for (const rel of ['AGENTS.md', 'GEMINI.md', 'docs/engineering/AGENTS_TRIAD.md', '.agents/skills/zephyr-engineering/SKILL.md']) {
+      fs.writeFileSync(path.join(tmpDir, rel), 'HD-2026-12-25-06 ok\n', 'utf8');
+    }
+    fs.writeFileSync(path.join(tmpDir, '.github', 'workflows', 'zephyr-review-gate.yml'), [
+      'on:',
+      '  pull_request_target:',
+      '    types: [opened]',
+      'concurrency:',
+      '  group: split-${{ github.event.workflow_run.head_sha }}',
+      'jobs:',
+      '  g:',
+      '    steps:',
+      '      - uses: "actions/checkout@v4"',
+      '        with:',
+      '          ref: ${{ github.event.repository.default_branch }}'
+    ].join('\n'), 'utf8');
+    fs.writeFileSync(path.join(tmpDir, 'docs', 'intelligence', 'INDEX.json'), JSON.stringify({ schemaVersion: 1 }), 'utf8');
+    const res = gov.validateGovernanceSync(tmpDir);
+    assert.equal(res.ok, false);
+    assert.ok(res.errors.some(e => e.includes('pull_request_review_comment')));
+    assert.ok(res.errors.some(e => e.includes('zephyr-review-gate-eval')));
+    assert.ok(res.errors.some(e => e.includes('actions/checkout@v4')));
+    assert.ok(res.errors.some(e => e.includes('cards')));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 console.log(`\nOrchestration validation summary: ${passed} passed, ${process.exitCode ? 'FAILURES DETECTED' : '0 failed'}.`);
+
 

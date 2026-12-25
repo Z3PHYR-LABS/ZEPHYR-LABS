@@ -1,5 +1,7 @@
 # KB-0026: Dimension Editable 3D Product Launch Site, Standalone Launch Exporter, and Multi-Resolution Playwright Evidence
 
+> **HD-2026-12-25-06 Status Banner:** PR #28 (`dimension-7`, `cd6ab52b3955be7d3e33d0c4c68f548dc0d62202` / `d60e4238fc1678bb1caa78866e1754bd87de4aa4`) is recorded honestly in `docs/engineering/LEDGER.json` as **`MERGED_WITH_STALE_AUDIT_AND_FAILED_CI`**. Claims below reflect design targets from the original PR; open Stage 6 defects **`SYS-032`, `SYS-033`, `SYS-034`, and `SYS-035`** (non-uniform scale corruption, `scrollHeight` off-screen canvas / missing `.webgl-fallback`, stubbed 25-cycle lifecycle test, and contrast/XSS/glTF gaps) remain open in `docs/engineering/REMEDIATION_REGISTER_HD06.json`.
+
 - **ID:** `KB-0026`
 - **Product:** `dimension`
 - **Task ID:** `dimension-7`
@@ -63,7 +65,7 @@ Zephyr Dimension Phase 4 culminates in `dimension-7` ("challenge" milestone). To
 | :--- | :--- | :--- | :--- |
 | **Alternative A: Video / Canvas-Scrub Sequence** | Simple fallback for devices without WebGL. | Massive static asset size (15-40 MB); non-interactive (cannot orbit or modify angles); cannot adjust lighting or materials. | **REJECTED** |
 | **Alternative B: Three.js CDN Hosting** | Leverages established community orbit controls. | Violates strict offline-first principles; prohibited by zero-network CSP; risks CDN downtime and unapproved license inclusion. | **REJECTED** |
-| **Alternative C: Native Parametric WebGL Studio (`dimension/`)** | Zero external network calls; instant load (< 150 KB total); strict CSP; 100% editable in browser; WCAG 2.1 AA certified; reduced motion compliant. | Requires self-contained shader, math, and scrollytelling engines, all fully verified in core. | **ACCEPTED** |
+| **Alternative C: Native Parametric WebGL Studio (`dimension/`)** | Zero external network calls; instant load (< 150 KB total); strict CSP; 100% editable in browser; WCAG 2.1 AA targets (open defects `SYS-033`/`SYS-035` tracked in `REMEDIATION_REGISTER_HD06.json`); reduced-motion target. | Requires self-contained shader, math, and scrollytelling engines; Stage 6 remediation and live reverification remain open. | **ACCEPTED (PENDING STAGE 6 REMEDIATION)** |
 
 ---
 

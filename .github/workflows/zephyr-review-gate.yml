@@ -1,12 +1,14 @@
 name: Zephyr Review Gate
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
     branches: [main]
   issue_comment:
     types: [created, edited, deleted]
   pull_request_review:
     types: [submitted, edited, dismissed]
+  pull_request_review_comment:
+    types: [created, edited, deleted]
   workflow_run:
     workflows: ["Zephyr CI and Smoke", "MotionScope tests", "Zephyr Orchestrator Monitor"]
     types: [completed]
@@ -18,11 +20,12 @@ on:
         type: string
 permissions:
   contents: read
+  issues: read
   pull-requests: read
   checks: read
   statuses: write
 concurrency:
-  group: zephyr-review-gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.head_sha || github.event.inputs.pr_number || github.run_id }}
+  group: zephyr-review-gate-eval
   cancel-in-progress: false
 jobs:
   zephyr-review-gate:
@@ -60,7 +63,7 @@ jobs:
           const event = JSON.parse(fs.readFileSync(eventPath, 'utf8'));
           const prNumbers = new Set();
 
-          if (eventName === 'pull_request_target' || eventName === 'pull_request_review') {
+          if (eventName === 'pull_request_target' || eventName === 'pull_request_review' || eventName === 'pull_request_review_comment') {
             const num = Number(event.pull_request?.number);
             if (Number.isInteger(num) && num > 0) prNumbers.add(num);
           } else if (eventName === 'issue_comment') {
@@ -78,7 +81,7 @@ jobs:
             }
             const headSha = event.workflow_run?.head_sha;
             if (prNumbers.size === 0 && /^[a-f0-9]{40}$/.test(headSha || '')) {
-              const raw = execFileSync('gh', ['pr', 'list', '--state', 'open', '--json', 'number,headRefOid'], { encoding: 'utf8' });
+              const raw = execFileSync('gh', ['pr', 'list', '--state', 'open', '--limit', '100', '--json', 'number,headRefOid'], { encoding: 'utf8' });
               const openPrs = JSON.parse(raw);
               for (const p of openPrs) {
                 if (p.headRefOid === headSha && Number.isInteger(p.number) && p.number > 0) {

@@ -204,6 +204,193 @@ function releaseRunLock(lockFile = DEFAULT_LOCK_FILE, owner = null) {
   }
 }
 
+const DEFAULT_STATE_BRANCH = 'zephyr-state';
+const STATE_COMMIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: 'zephyr-orchestrator',
+  GIT_AUTHOR_EMAIL: 'orchestrator@zephyr-labs.local',
+  GIT_COMMITTER_NAME: 'zephyr-orchestrator',
+  GIT_COMMITTER_EMAIL: 'orchestrator@zephyr-labs.local'
+};
+
+/**
+ * Loads durable orchestration state and active lease from an orphan git ref (e.g. zephyr-state)
+ * using plumbing commands only so the working tree and `main` are never modified.
+ */
+function loadRemoteStateBranch({ repoDir = REPO_ROOT, remote = 'origin', branch = DEFAULT_STATE_BRANCH } = {}) {
+  const lsOut = execFileSync('git', ['ls-remote', '--heads', remote, `refs/heads/${branch}`], {
+    cwd: repoDir,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe']
+  }).trim();
+  if (!lsOut) {
+    return { exists: false, parentSha: null, state: null, lease: null };
+  }
+  execFileSync('git', ['fetch', '--no-tags', remote, `refs/heads/${branch}`], {
+    cwd: repoDir,
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  const parentSha = execFileSync('git', ['rev-parse', '--verify', 'FETCH_HEAD^{commit}'], {
+    cwd: repoDir,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe']
+  }).trim();
+
+  let state = null;
+  let lease = null;
+  try {
+    const rawState = execFileSync('git', ['show', `${parentSha}:state.json`], {
+      cwd: repoDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+    state = JSON.parse(rawState);
+  } catch {
+    state = null;
+  }
+  try {
+    const rawLease = execFileSync('git', ['show', `${parentSha}:lease.json`], {
+      cwd: repoDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+    const parsedLease = JSON.parse(rawLease);
+    lease = parsedLease && typeof parsedLease === 'object' ? parsedLease : null;
+  } catch {
+    lease = null;
+  }
+  return { exists: true, parentSha, state, lease };
+}
+
+/**
+ * Atomically writes state.json + lease.json to an orphan git branch via commit-tree + non-force push.
+ * Git's non-force ref update provides compare-and-swap semantics across concurrent ephemeral VMs.
+ */
+function syncRemoteStateBranch({
+  repoDir = REPO_ROOT,
+  remote = 'origin',
+  branch = DEFAULT_STATE_BRANCH,
+  state,
+  lease = null,
+  parentSha = undefined,
+  message = 'chore(orchestrator): sync durable zephyr-state snapshot'
+} = {}) {
+  let effectiveParent = parentSha;
+  if (effectiveParent === undefined) {
+    const current = loadRemoteStateBranch({ repoDir, remote, branch });
+    effectiveParent = current.parentSha;
+  }
+  const stateJson = JSON.stringify(state || createInitialState(), null, 2) + '\n';
+  const leaseJson = JSON.stringify(lease === undefined ? null : lease, null, 2) + '\n';
+
+  const stateBlob = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+    cwd: repoDir,
+    input: stateJson,
+    encoding: 'utf8'
+  }).trim();
+  const leaseBlob = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+    cwd: repoDir,
+    input: leaseJson,
+    encoding: 'utf8'
+  }).trim();
+  const treeInput = `100644 blob ${leaseBlob}\tlease.json\n100644 blob ${stateBlob}\tstate.json\n`;
+  const treeSha = execFileSync('git', ['mktree'], {
+    cwd: repoDir,
+    input: treeInput,
+    encoding: 'utf8'
+  }).trim();
+  const commitArgs = ['commit-tree', treeSha];
+  if (effectiveParent) {
+    commitArgs.push('-p', effectiveParent);
+  }
+  commitArgs.push('-m', message);
+  const commitSha = execFileSync('git', commitArgs, {
+    cwd: repoDir,
+    env: STATE_COMMIT_ENV,
+    encoding: 'utf8'
+  }).trim();
+
+  try {
+    execFileSync('git', ['push', remote, `${commitSha}:refs/heads/${branch}`], {
+      cwd: repoDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    return { ok: true, conflict: false, commitSha };
+  } catch (err) {
+    const stderr = String(err.stderr || err.message || '');
+    return { ok: false, conflict: true, commitSha: null, error: stderr.trim() };
+  }
+}
+
+function acquireDistributedLock({
+  repoDir = REPO_ROOT,
+  remote = 'origin',
+  branch = DEFAULT_STATE_BRANCH,
+  owner = `vm:${process.pid}`,
+  ttlMs = 15 * 60 * 1000,
+  nowMs = Date.now()
+} = {}) {
+  const remoteSnap = loadRemoteStateBranch({ repoDir, remote, branch });
+  const existing = remoteSnap.lease;
+  if (
+    existing &&
+    typeof existing.owner === 'string' &&
+    Number.isFinite(existing.acquiredAtMs) &&
+    Number.isFinite(existing.expiresAtMs) &&
+    nowMs >= existing.acquiredAtMs &&
+    nowMs < existing.expiresAtMs
+  ) {
+    return { acquired: false, reason: 'LOCK_HELD', holder: existing, state: remoteSnap.state };
+  }
+  const nextLease = {
+    owner,
+    acquiredAtMs: nowMs,
+    acquiredAt: new Date(nowMs).toISOString(),
+    expiresAtMs: nowMs + ttlMs
+  };
+  const syncRes = syncRemoteStateBranch({
+    repoDir,
+    remote,
+    branch,
+    state: remoteSnap.state || createInitialState(),
+    lease: nextLease,
+    parentSha: remoteSnap.parentSha,
+    message: `chore(orchestrator): acquire lease ${owner}`
+  });
+  if (!syncRes.ok) {
+    return { acquired: false, reason: 'LOCK_RACE', error: syncRes.error };
+  }
+  return { acquired: true, holder: nextLease, commitSha: syncRes.commitSha, state: remoteSnap.state };
+}
+
+function releaseDistributedLock({
+  repoDir = REPO_ROOT,
+  remote = 'origin',
+  branch = DEFAULT_STATE_BRANCH,
+  owner = null,
+  state = undefined
+} = {}) {
+  const remoteSnap = loadRemoteStateBranch({ repoDir, remote, branch });
+  if (!remoteSnap.exists) {
+    return { released: false, reason: 'NO_STATE_BRANCH' };
+  }
+  if (owner && remoteSnap.lease && remoteSnap.lease.owner && remoteSnap.lease.owner !== owner) {
+    return { released: false, reason: 'NOT_OWNER', holder: remoteSnap.lease };
+  }
+  const nextState = state !== undefined ? state : (remoteSnap.state || createInitialState());
+  const syncRes = syncRemoteStateBranch({
+    repoDir,
+    remote,
+    branch,
+    state: nextState,
+    lease: null,
+    parentSha: remoteSnap.parentSha,
+    message: `chore(orchestrator): release lease ${owner || 'unknown'}`
+  });
+  return { released: syncRes.ok, conflict: syncRes.conflict, commitSha: syncRes.commitSha, error: syncRes.error };
+}
+
 /**
  * Deterministic digest of repository + open PR + CI + review state.
  * Used for zero-token NOOP fast exit when nothing has changed.
@@ -351,18 +538,34 @@ function recordHandoff(state, handoff) {
     headSha,
     currentStep: stage,
     completedSteps: [],
+    initialAuditCompleted: { auditor: false, arbiter: false },
     remediationCycles: 0,
     startedAt: entry.recordedAt
   };
+  if (!round.initialAuditCompleted || typeof round.initialAuditCompleted !== 'object') {
+    round.initialAuditCompleted = { auditor: false, arbiter: false };
+  }
 
   if (round.headSha !== headSha) {
     round.headSha = headSha;
+    round.initialAuditCompleted = { auditor: false, arbiter: false };
   }
   if (!round.completedSteps.includes(stage)) {
     round.completedSteps.push(stage);
   }
-  const idx = ENGINEERING_CYCLE_STEPS.indexOf(stage);
-  round.currentStep = ENGINEERING_CYCLE_STEPS[Math.min(idx + 1, ENGINEERING_CYCLE_STEPS.length - 1)];
+  if (stage === '3_automated_ci') {
+    round.initialAuditCompleted = { auditor: false, arbiter: false };
+    round.currentStep = '4a_auditor_initial';
+  } else if (stage === '4a_auditor_initial') {
+    round.initialAuditCompleted.auditor = true;
+    round.currentStep = round.initialAuditCompleted.arbiter ? '5_builder_remediate' : '4b_arbiter_initial';
+  } else if (stage === '4b_arbiter_initial') {
+    round.initialAuditCompleted.arbiter = true;
+    round.currentStep = round.initialAuditCompleted.auditor ? '5_builder_remediate' : '4a_auditor_initial';
+  } else {
+    const idx = ENGINEERING_CYCLE_STEPS.indexOf(stage);
+    round.currentStep = ENGINEERING_CYCLE_STEPS[Math.min(idx + 1, ENGINEERING_CYCLE_STEPS.length - 1)];
+  }
   if (stage === '5_builder_remediate') {
     round.remediationCycles = (round.remediationCycles || 0) + 1;
   }
@@ -385,6 +588,7 @@ function resumeRoundState(state, prNumber, liveHeadSha) {
       prNumber,
       headSha: liveHeadSha,
       nextStep: '3_automated_ci',
+      initialAuditCompleted: { auditor: false, arbiter: false },
       staleReset: false
     };
   }
@@ -393,12 +597,14 @@ function resumeRoundState(state, prNumber, liveHeadSha) {
     const retained = saved.completedSteps.filter(s => s === '1_select_milestone' || s === '2_builder_implement');
     saved.headSha = liveHeadSha;
     saved.completedSteps = retained;
+    saved.initialAuditCompleted = { auditor: false, arbiter: false };
     saved.currentStep = '3_automated_ci';
     return {
       resumed: true,
       prNumber,
       headSha: liveHeadSha,
       nextStep: '3_automated_ci',
+      initialAuditCompleted: { auditor: false, arbiter: false },
       staleReset: true
     };
   }
@@ -408,6 +614,7 @@ function resumeRoundState(state, prNumber, liveHeadSha) {
     headSha: liveHeadSha,
     nextStep: saved.currentStep,
     completedSteps: [...saved.completedSteps],
+    initialAuditCompleted: saved.initialAuditCompleted ? { ...saved.initialAuditCompleted } : { auditor: false, arbiter: false },
     staleReset: false
   };
 }
@@ -442,6 +649,33 @@ function planNextAction(snapshot, state, options = {}) {
       if (resumed.nextStep === '4a_auditor_initial' || resumed.nextStep === '4b_arbiter_initial') {
         if (state.auditedShas[pr.number] === sha) {
           continue; // Already audited exact SHA
+        }
+        const done = resumed.initialAuditCompleted || { auditor: false, arbiter: false };
+        if (done.auditor && !done.arbiter) {
+          return {
+            action: 'RESUME_ARBITER_INITIAL',
+            invokeAi: true,
+            agent: 'zephyr-final-arbiter',
+            recommendedTier: failover.arbiterTier,
+            prNumber: pr.number,
+            headSha: sha,
+            resumeInfo: resumed,
+            digest,
+            failover
+          };
+        }
+        if (!done.auditor && done.arbiter) {
+          return {
+            action: 'RESUME_AUDITOR_INITIAL',
+            invokeAi: true,
+            agent: 'zephyr-adversarial-auditor',
+            recommendedTier: failover.auditorTier,
+            prNumber: pr.number,
+            headSha: sha,
+            resumeInfo: resumed,
+            digest,
+            failover
+          };
         }
         return {
           action: 'RESUME_PARALLEL_AUDIT',
@@ -604,7 +838,30 @@ function planNextAction(snapshot, state, options = {}) {
     }
   }
 
-  // 6. Select next unblocked core milestone if capacity (< 4 open PRs) and no open PR for that product
+  // 6. HD-06 containment: suppress ordinary feature milestones and dispatch next open remediation stage
+  if (snapshot.containmentActive === true) {
+    if (snapshot.nextRemediationStage && openPrs.length < 4) {
+      return {
+        action: 'REMEDIATE_STAGE',
+        invokeAi: true,
+        agent: 'zephyr-principal-builder',
+        recommendedTier: failover.builderTier,
+        remediationStage: snapshot.nextRemediationStage,
+        digest,
+        failover
+      };
+    }
+    return {
+      action: 'NOOP',
+      invokeAi: false,
+      recommendedTier: null,
+      digest,
+      failover,
+      reason: 'HD-06 containment active; ordinary feature milestones paused.'
+    };
+  }
+
+  // 7. Select next unblocked core milestone if capacity (< 4 open PRs) and no open PR for that product
   const readyTask = snapshot.nextEligibleTask || null;
   if (readyTask && openPrs.length < 4) {
     return {
@@ -709,11 +966,12 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
       hasCodexLimit = true;
     }
 
-    const isAuthorizedAuditor = (
+    const isTrustedAuditor = verifyReviewGate.isTrustedAuditorComment(c, authCtx);
+    const isPinned = (
       verifyReviewGate.isPinnedAuditor(c, authCtx) ||
       verifyReviewGate.isTrustedOwner(c, ownerId)
     );
-    if (!isAuthorizedAuditor) continue;
+    if (!isTrustedAuditor) continue;
 
     const auditMarkerCount = (body.match(/<!-- ZEPHYR_AUDIT_REPORT_V1 -->/g) || []).length;
     const verdictMarkerCount = (body.match(/<!-- ZEPHYR_AI_VERDICT_V3 -->/g) || []).length;
@@ -749,18 +1007,26 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
           r.auditorIdentity === 'zephyr-adversarial-auditor'
         ) {
           const rid = typeof r.reportId === 'string' ? r.reportId.trim() : '';
+          const hasBlocking = Array.isArray(r.findings) && r.findings.some(f => f && verifyReviewGate.isBlockingFindingSeverity(f.severity));
           const schemaValid = (
             r.schema === 'ZEPHYR_AUDIT_REPORT_V1' &&
             Boolean(rid) &&
             !seenReportIds.has(rid) &&
             Array.isArray(r.findings) &&
-            validAttestation(r.attestationType, c)
+            validAttestation(r.attestationType, c) &&
+            !(r.status === 'clean' && hasBlocking)
           );
           if (rid) seenReportIds.add(rid);
-          if (!schemaValid) {
-            hasConflict = true;
-            auditorStatuses.add('conflict');
-          } else {
+          if (r.status === 'findings_raised' || hasBlocking) {
+            // Respect blocking reports from any trusted auditor (OWNER, pinned auditor, COLLABORATOR, MEMBER)
+            auditorStatuses.add(r.status === 'clean' ? 'conflict' : 'findings_raised');
+            if (r.status === 'clean') hasConflict = true;
+          } else if (!schemaValid) {
+            if (isPinned) {
+              hasConflict = true;
+              auditorStatuses.add('conflict');
+            }
+          } else if (isPinned) {
             auditorStatuses.add(r.status || 'unknown');
           }
         }
@@ -785,21 +1051,43 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
           v.reviewerIdentity === 'zephyr-final-arbiter'
         ) {
           const vid = typeof v.verdictId === 'string' ? v.verdictId.trim() : '';
+          const hasBlocking = Array.isArray(v.findings) && v.findings.some(f => f && verifyReviewGate.isBlockingFindingSeverity(f.severity));
+          const provider = typeof v.modelProvider === 'string' ? v.modelProvider.trim() : '';
+          const family = typeof v.modelFamily === 'string' ? v.modelFamily.trim() : '';
+          const builderProvider = typeof v.builderModelProvider === 'string' ? v.builderModelProvider.trim() : '';
+          const validIndependence = (
+            (v.independenceLevel === 'same_provider_isolated_context') ||
+            (v.independenceLevel === 'cross_provider_verified' &&
+              v.attestationType === 'authenticated_external' &&
+              Boolean(builderProvider) &&
+              builderProvider !== provider)
+          );
           const schemaValid = (
-            typeof v.protocolVersion === 'string' &&
-            /^3\.[0-9]+$/.test(v.protocolVersion.trim()) &&
+            v.protocolVersion === '3.4' &&
             Array.isArray(v.clearedFindingIds) &&
+            v.clearedFindingIds.every(id => typeof id === 'string' || typeof id === 'number') &&
+            (v.auditorReviewedHeadSha === undefined || v.auditorReviewedHeadSha === headSha) &&
+            v.builderIdentity === 'zephyr-principal-builder' &&
+            v.auditorIdentity === 'zephyr-adversarial-auditor' &&
+            Boolean(provider) &&
+            Boolean(family) &&
+            validIndependence &&
             Boolean(vid) &&
             !seenVerdictIds.has(vid) &&
             Array.isArray(v.findings) &&
             validAttestation(v.attestationType, c) &&
-            (v.independenceLevel !== 'cross_provider_verified' || v.attestationType === 'authenticated_external')
+            !(v.verdict === 'VERIFIED' && hasBlocking)
           );
           if (vid) seenVerdictIds.add(vid);
-          if (!schemaValid) {
-            hasConflict = true;
-            arbiterVerdicts.add('conflict');
-          } else {
+          if (v.verdict === 'CHANGES_REQUIRED' || hasBlocking) {
+            arbiterVerdicts.add(v.verdict === 'VERIFIED' ? 'conflict' : 'CHANGES_REQUIRED');
+            if (v.verdict === 'VERIFIED') hasConflict = true;
+          } else if (!schemaValid) {
+            if (isPinned) {
+              hasConflict = true;
+              arbiterVerdicts.add('conflict');
+            }
+          } else if (isPinned) {
             arbiterVerdicts.add(v.verdict || 'unknown');
           }
         }
@@ -829,8 +1117,16 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
   return { hasCodexLimit, auditorStatus, arbiterVerdict, hasConflict };
 }
 
-function extractCiState(checks) {
+function extractCiState(checks, requiredChecks = REQUIRED_CI_CHECKS) {
   const list = Array.isArray(checks) ? checks : [];
+  const requiredSet = new Set(Array.isArray(requiredChecks) ? requiredChecks.map(n => String(n).trim()) : []);
+  // AUD-PR34-006: Any skipped required check immediately fails CI state.
+  for (const c of list) {
+    const name = String(c?.context || c?.name || '').trim();
+    if (name && requiredSet.has(name) && String(c?.conclusion || '').toUpperCase() === 'SKIPPED') {
+      return 'failed';
+    }
+  }
   const nonSkipped = list.filter(c => {
     const context = c?.context || c?.name || '';
     if (context === 'zephyr-review-gate') return false;
@@ -866,14 +1162,21 @@ function applyPlanStateUpdate(state, plan) {
 
 function fetchLiveSnapshot() {
   const mainSha = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
+  let mainCiState = 'unknown';
+  try {
+    const mainChecks = runGhApiPaginatedCheckRuns(`repos/Z3PHYR-LABS/ZEPHYR-LABS/commits/${mainSha}/check-runs`);
+    mainCiState = mainChecks.length > 0 ? extractCiState(mainChecks, []) : 'unknown';
+  } catch {
+    mainCiState = 'unknown';
+  }
   const rawPrs = runGhJson([
-    'pr', 'list', '--state', 'open',
+    'pr', 'list', '--state', 'open', '--limit', '100',
     '--json', 'number,title,headRefName,headRefOid,baseRefName,createdAt,isDraft,statusCheckRollup'
   ]);
 
   let codexLimitDetected = false;
   const openPrs = rawPrs.map(pr => {
-    const ciState = extractCiState(pr.statusCheckRollup);
+    const ciState = extractCiState(pr.statusCheckRollup, REQUIRED_CI_CHECKS);
 
     const comments = runGhApiPaginatedArray(`repos/Z3PHYR-LABS/ZEPHYR-LABS/issues/${pr.number}/comments`);
     const parsed = parsePrCommentsSnapshot(comments, pr.number, pr.headRefOid, {
@@ -887,7 +1190,7 @@ function fetchLiveSnapshot() {
       title: pr.title,
       headRefName: pr.headRefName,
       headSha: pr.headRefOid,
-      baseRefName: pr.baseRefName || 'main',
+      baseRefName: pr.baseRefName || null,
       isDraft: pr.isDraft,
       ciState,
       codexQuotaExhausted: parsed.hasCodexLimit,
@@ -897,7 +1200,28 @@ function fetchLiveSnapshot() {
     };
   });
 
-  // Determine next eligible core task from ROADMAP_DAG.json
+  // Check HD-06 remediation containment before selecting ordinary feature milestones
+  let containmentActive = false;
+  let nextRemediationStage = null;
+  const regPath = path.join(REPO_ROOT, 'docs/engineering/REMEDIATION_REGISTER_HD06.json');
+  if (fs.existsSync(regPath)) {
+    const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
+    containmentActive = reg.containmentActive === true;
+    if (containmentActive && Array.isArray(reg.issues)) {
+      const openIssues = reg.issues.filter(i => i && i.status !== 'CLOSED' && i.status !== 'VERIFIED_CLOSED');
+      if (openIssues.length > 0) {
+        const minStage = Math.min(...openIssues.map(i => Number(i.stage) || 99));
+        const stageIssues = openIssues.filter(i => (Number(i.stage) || 99) === minStage);
+        nextRemediationStage = {
+          stage: minStage,
+          openCount: stageIssues.length,
+          issueIds: stageIssues.map(i => i.id)
+        };
+      }
+    }
+  }
+
+  // Determine next eligible core task from ROADMAP_DAG.json (suppressed while containmentActive)
   const dag = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs/engineering/ROADMAP_DAG.json'), 'utf8'));
   const ledger = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs/engineering/LEDGER.json'), 'utf8'));
   const completedIds = new Set(dag.tasks.filter(t => t.status === 'completed').map(t => t.id));
@@ -906,19 +1230,24 @@ function fetchLiveSnapshot() {
     return m ? m[1] : null;
   }).filter(Boolean));
 
-  const eligible = dag.tasks
-    .filter(t => t.phase <= 4 && t.status !== 'completed')
-    .filter(t => (t.dependsOn || []).every(d => completedIds.has(d)))
-    .filter(t => !openProducts.has(t.product))
-    .sort((a, b) => {
-      if (a.phase !== b.phase) return a.phase - b.phase;
-      const rotA = ledger.rotation?.[a.product] ?? 0;
-      const rotB = ledger.rotation?.[b.product] ?? 0;
-      return rotA - rotB;
-    });
+  const eligible = containmentActive
+    ? []
+    : dag.tasks
+        .filter(t => t.phase <= 4 && t.status !== 'completed')
+        .filter(t => (t.dependsOn || []).every(d => completedIds.has(d)))
+        .filter(t => !openProducts.has(t.product))
+        .sort((a, b) => {
+          if (a.phase !== b.phase) return a.phase - b.phase;
+          const rotA = ledger.rotation?.[a.product] ?? 0;
+          const rotB = ledger.rotation?.[b.product] ?? 0;
+          return rotA - rotB;
+        });
 
   return {
     mainSha,
+    mainCiState,
+    containmentActive,
+    nextRemediationStage,
     openPrs,
     codexLimitDetected,
     nextEligibleTask: eligible[0] || null
@@ -950,14 +1279,20 @@ function checkGateForPr(prNumber, options = {}) {
   const reviewComments = flattenPaginatedArray(apiFn(['api', '--paginate', '--slurp', `repos/Z3PHYR-LABS/ZEPHYR-LABS/pulls/${prNumber}/comments`]));
   const checkRuns = flattenPaginatedCheckRuns(apiFn(['api', '--paginate', '--slurp', `repos/Z3PHYR-LABS/ZEPHYR-LABS/commits/${headSha}/check-runs`]));
   const combinedStatus = apiFn(['api', `repos/Z3PHYR-LABS/ZEPHYR-LABS/commits/${headSha}/status`]);
-  const commitStatuses = Array.isArray(combinedStatus?.statuses)
-    ? combinedStatus.statuses.filter(s => s && s.context !== 'zephyr-review-gate')
+  const statusesValid = Boolean(
+    combinedStatus &&
+    Array.isArray(combinedStatus.statuses) &&
+    combinedStatus.statuses.every(s => s && typeof s === 'object' && typeof s.context === 'string' && s.context.trim() && typeof s.state === 'string')
+  );
+  const commitStatuses = statusesValid
+    ? combinedStatus.statuses.filter(s => s.context !== 'zephyr-review-gate')
     : [];
 
   // True live-head recheck AFTER collecting all comments, reviews, check-runs, and statuses
   const livePr = apiFn(['pr', 'view', String(prNumber), '--json', 'number,headRefOid,baseRefName,state,isDraft']);
   const currentHeadSha = livePr.headRefOid;
-  const baseRefName = livePr.baseRefName || pr.baseRefName || null;
+  // AUD-PR34-009: Never fall back to stale pr.baseRefName; require live baseRefName === 'main'.
+  const baseRefName = livePr.baseRefName || null;
 
   // Never strip skipped required checks; non-required skipped checks are ignored.
   const relevantChecks = checkRuns.filter(c => {
@@ -974,7 +1309,7 @@ function checkGateForPr(prNumber, options = {}) {
   const allChecksSuccess = ciChecks.length > 0 && ciChecks.every(
     c => String(c.status || '').toLowerCase() === 'completed' && String(c.conclusion || '').toLowerCase() === 'success'
   );
-  const allStatusesSuccess = commitStatuses.every(s => String(s.state || '').toLowerCase() === 'success');
+  const allStatusesSuccess = statusesValid && commitStatuses.every(s => String(s.state || '').toLowerCase() === 'success');
   const ciPassed = allChecksSuccess && allStatusesSuccess;
 
   const payload = {
@@ -983,12 +1318,13 @@ function checkGateForPr(prNumber, options = {}) {
     prHeadSha: headSha,
     currentHeadSha,
     baseRefName,
+    requireBaseMain: true,
     ciPassed,
     ciHeadSha: headSha,
     trustedCiAppId,
     requiredCiChecks,
     ciChecks,
-    commitStatuses,
+    commitStatuses: statusesValid ? commitStatuses : [null],
     trustedBotId: 199175422,
     ownerId: 372746122,
     allowSameAccountAttestation: false,
@@ -998,7 +1334,7 @@ function checkGateForPr(prNumber, options = {}) {
     reviewComments
   };
 
-  const passed = verifyReviewGate(payload);
+  const passed = statusesValid && verifyReviewGate(payload);
   return {
     prNumber: Number(prNumber),
     prState: livePr.state || pr.state || 'UNKNOWN',
@@ -1223,6 +1559,7 @@ module.exports = {
   ENGINEERING_CYCLE_STEPS,
   DEFAULT_PROVIDER_REGISTRY,
   DEFAULT_RUNTIME_STATE_FILE,
+  DEFAULT_STATE_BRANCH,
   REQUIRED_CI_CHECKS,
   TRUSTED_CI_APP_ID,
   createInitialState,
@@ -1232,6 +1569,10 @@ module.exports = {
   resolveCodexQuotaExhausted,
   acquireRunLock,
   releaseRunLock,
+  loadRemoteStateBranch,
+  syncRemoteStateBranch,
+  acquireDistributedLock,
+  releaseDistributedLock,
   computeStateDigest,
   evaluateProviderFailover,
   recordHandoff,
