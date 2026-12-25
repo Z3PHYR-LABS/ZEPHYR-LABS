@@ -582,3 +582,90 @@ console.log('Passed all 17 Reality numerical integrators & error curves falsific
 
 console.log('Passed test 18 (AUD-PR35-002 G/drag parity checks).');
 
+// Test 19: ARB-PR37-002 Plummer softeningSq parity between computeAccelerations, step integrators, and workEnergyAudit
+{
+  const mkSoftOrbit = () => ({
+    gravity: 0,
+    G: 4,
+    bodies: [
+      { id: 'star', p: [0, 0, 0], v: [0, 0, 0], m: 15, fixed: true },
+      { id: 'probe', p: [0.3, 0, 0], v: [0, 10, 0], m: 1, fixed: false }
+    ],
+    springs: []
+  });
+  const s0 = mkSoftOrbit();
+  const s1 = JSON.parse(JSON.stringify(s0));
+  const softSq = 0.01;
+  const aSoft = RealityIntegrators.computeAccelerations(s0, { softeningSq: softSq });
+  const aUnsoft = RealityIntegrators.computeAccelerations(s0);
+  const expectedAx = 4 * 15 * 0.3 / Math.pow(0.09 + softSq, 1.5);
+  assert.ok(Math.abs(aSoft[1][0] - (-expectedAx)) < 1e-10, `softeningSq=0.01 must match Plummer force ${-expectedAx}, got ${aSoft[1][0]}`);
+  assert.ok(Math.abs(aSoft[1][0]) < Math.abs(aUnsoft[1][0]), 'Softened force must be strictly smaller in magnitude than unsoftened');
+  for (let i = 0; i < 200; i++) {
+    RealityIntegrators.yoshida4(s1, 1 / 480, { softeningSq: softSq });
+  }
+  const auditSoft = RealityIntegrators.workEnergyAudit(s0, s1, { softeningSq: softSq });
+  assert.ok(
+    auditSoft.relativeEnergyDrift < 1e-5,
+    `Softened Yoshida-4 orbit must conserve Plummer Hamiltonian (< 1e-5), got ${auditSoft.relativeEnergyDrift.toExponential(3)}`
+  );
+  console.log('Passed test 19 (ARB-PR37-002 softeningSq force/energy parity).');
+}
+
+// Test 20: AUD-PR37-R3-002 stiff lightly-damped oscillator RK4 4th-order damping-work quadrature (< 0.1% error)
+{
+  const s0 = {
+    gravity: 0,
+    G: 0,
+    bodies: [
+      { id: 'a', p: [0, 0, 0], v: [0, 0, 0], m: 1, fixed: true },
+      { id: 'b', p: [2, 0, 0], v: [0, 0, 0], m: 1, fixed: false }
+    ],
+    springs: [{ a: 0, b: 1, length: 1, k: 10000, damping: 0.5 }]
+  };
+  const s1 = JSON.parse(JSON.stringify(s0));
+  let wTotal = 0;
+  for (let i = 0; i < 600; i++) {
+    const m = { stepDampingWork: 0 };
+    RealityIntegrators.step(s1, 1 / 240, { method: 'rk4', outMetrics: m });
+    wTotal += m.stepDampingWork;
+  }
+  const audit = RealityIntegrators.workEnergyAudit(s0, s1);
+  const relErr = Math.abs(wTotal - audit.deltaEnergy) / Math.abs(audit.deltaEnergy);
+  assert.ok(
+    relErr < 1e-3,
+    `Stiff lightly-damped RK4 damping-work quadrature error ${(relErr * 100).toFixed(4)}% must be < 0.1% (w=${wTotal}, dE=${audit.deltaEnergy})`
+  );
+  console.log('Passed test 20 (AUD-PR37-R3-002 stiff RK4 4th-order quadrature).');
+}
+
+// Test 21: ARB-PR37-R3-N01 stepHalving & adaptiveStep isolate outMetrics from coarse and rejected trials
+{
+  const s0 = {
+    gravity: 0,
+    G: 0,
+    bodies: [
+      { id: 'a', p: [0, 0, 0], v: [0, 0, 0], m: 1, fixed: true },
+      { id: 'b', p: [2, 0, 0], v: [1, 0, 0], m: 1, fixed: false }
+    ],
+    springs: [{ a: 0, b: 1, length: 2, k: 0, damping: 20 }]
+  };
+  const mHalve = { stepDampingWork: 0 };
+  const hRes = RealityIntegrators.stepHalving(s0, 1 / 240, { method: 'rk4', outMetrics: mHalve });
+  const dEHalve = RealityIntegrators.workEnergyAudit(s0, hRes.state).deltaEnergy;
+  assert.ok(
+    Math.abs(mHalve.stepDampingWork - dEHalve) / Math.abs(dEHalve) < 1e-3,
+    `stepHalving must report fine-only stepDampingWork (got ${mHalve.stepDampingWork}, expected ~${dEHalve}, NOT 2x coarse+fine)`
+  );
+
+  const sAdapt = JSON.parse(JSON.stringify(s0));
+  const mAdapt = { stepDampingWork: 0 };
+  RealityIntegrators.adaptiveStep(sAdapt, 1 / 60, { method: 'rk4', tolerance: 1e-6, outMetrics: mAdapt });
+  const dEAdapt = RealityIntegrators.workEnergyAudit(s0, sAdapt).deltaEnergy;
+  assert.ok(
+    Math.abs(mAdapt.stepDampingWork - dEAdapt) / Math.abs(dEAdapt) < 1e-3,
+    `adaptiveStep must accumulate accepted-only stepDampingWork (got ${mAdapt.stepDampingWork}, expected ~${dEAdapt})`
+  );
+  console.log('Passed test 21 (ARB-PR37-R3-N01 stepHalving/adaptiveStep outMetrics isolation).');
+}
+

@@ -157,7 +157,15 @@ function checkRules(project, options = {}) {
       }
     }
 
-    // 3. Input-only GPIO checks (34, 35, 36, 39)
+    // 3. externalPull strict boolean validation (all pins) & input-only GPIO checks (34, 35, 36, 39)
+    if (part.externalPull !== undefined && typeof part.externalPull !== 'boolean') {
+      errors.push({
+        code: 'INVALID_EXTERNAL_PULL',
+        partId: part.id,
+        pin: pinNum,
+        message: `${part.id}: externalPull must be a boolean when specified.`
+      });
+    }
     if (pinInfo && pinInfo.inputOnly) {
       if (part.type === 'led' || part.output === true) {
         errors.push({
@@ -166,7 +174,7 @@ function checkRules(project, options = {}) {
           pin: pinNum,
           message: `${part.id}: GPIO ${pinNum} is an input-only pin on ESP32 (GPI) lacking output driver transistors and cannot drive output peripherals.`
         });
-      } else if (part.type === 'button' && !part.externalPull) {
+      } else if (part.type === 'button' && part.externalPull !== true) {
         errors.push({
           code: 'INPUT_ONLY_FLOATING',
           partId: part.id,

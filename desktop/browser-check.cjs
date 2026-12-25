@@ -191,6 +191,23 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     await page.click('#run-verification');
     await page.waitForFunction(() => document.querySelector('#verification-status').textContent.includes('PASSED'));
     assert((await page.locator('#verification-status').textContent()).includes('11/11 benchmarks compliant'));
+    assert((await page.locator('#verification-summary').textContent()).includes('PASS'), 'Reality verification summary must render benchmark rows');
+    // Stage 6A (SYS-031): exercise wired integrator selector, 3D rotation/contacts diagnostics, and eval-free SI AST
+    await page.selectOption('#integrator', 'yoshida4');
+    assert((await page.locator('#integrator-status').textContent()).includes('Yoshida 4th-order'), 'Integrator status must update');
+    await page.click('#step');
+    assert((await page.locator('#te').textContent()).includes('J'));
+    await page.selectOption('#integrator', 'rk4');
+    await page.click('#step');
+    await page.selectOption('#integrator', 'verlet');
+    await page.click('#step');
+    await page.click('#run-contacts-diag');
+    assert((await page.locator('#contacts-diag-status').textContent()).includes('OK'), '3D rotation/contacts diagnostic must report OK invariants');
+    await page.click('#expr-eval');
+    assert((await page.locator('#expr-output').textContent()).includes('9 J'), 'SI AST evaluator must compute 9 J for kinetic energy');
+    await page.locator('#expr-input').fill('1[m] + 2[kg]');
+    await page.click('#expr-eval');
+    assert((await page.locator('#expr-output').textContent()).includes('error'), 'SI AST evaluator must reject dimensional mismatch');
     const verifMd = await download('#export-verif-report');
     assert(
       verifMd.includes('# Zephyr Reality Physical Verification Laboratory Report') &&
@@ -314,14 +331,30 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert((await download('#kicad')).includes('(kicad_pcb'));
     const glbBytes = await downloadBytes('#glb');
     assert.equal(glbBytes.readUInt32LE(0), 0x46546c67);
+    // Stage 6A (SYS-029): verify downloaded GLB declares min/max on all POSITION accessors and alphaMode BLEND
+    const glbJsonLen = glbBytes.readUInt32LE(12);
+    const glbDoc = JSON.parse(glbBytes.subarray(20, 20 + glbJsonLen).toString('utf8'));
+    assert(glbDoc.accessors[0].min && glbDoc.accessors[0].max && glbDoc.accessors[3].min && glbDoc.accessors[3].max, 'Downloaded GLB must include min/max on base and lid POSITION accessors');
+    assert.equal(glbDoc.materials[1].alphaMode, 'BLEND', 'Downloaded GLB lid material must set alphaMode: BLEND');
     const couponBytes = await downloadBytes('#coupon');
     assert.equal(couponBytes.length, 84 + 50 * couponBytes.readUInt32LE(80));
+    // Stage 6A (SYS-031): verify ERC summary, CSG volume check, keepout toggle, and Rotate 90° checkbox
+    assert((await page.locator('#erc-summary').textContent()).includes('ERC PASS'), 'Foundry ERC summary must report ERC PASS');
+    await page.click('#csg-check');
+    assert((await page.locator('#csg-status').textContent()).includes('EnclosureMesh solid-volume parity verified'), 'Foundry solid-volume parity check must verify analytic EnclosureMesh volume');
     await page.locator('#mech-portBottom').fill('0');
     await page.locator('#mech-portBottom').press('Tab');
     assert(await page.locator('#stl-base').isDisabled());
+    // Unified FoundryCore/EnclosureMesh validation: portBottom=0 must also fail ERC rule check!
+    assert.equal(await page.locator('#valid').textContent(), 'CHECK REQUIRED');
     await page.locator('#reset').click();
     assert(!(await page.locator('#stl-base').isDisabled()));
+    assert.equal(await page.locator('#valid').textContent(), 'RULE CHECK PASSED');
     await page.locator('#inside-led1').check();
+    await page.locator('#turn-led1').check();
+    assert((await page.locator('#fit-result').textContent()).includes('1 rotated'), 'Rotate 90° checkbox must rotate component OBB');
+    await page.locator('#fit-enableRfKeepout').check();
+    assert((await page.locator('#fit-result').textContent()).includes('1 keep-outs'), 'RF keepout checkbox must enable RF keepout zone');
     await page.locator('#fit-led1-y').fill('4');
     await page.locator('#fit-led1-y').press('Tab');
     assert((await page.locator('#fit-findings').textContent()).includes('Envelope interference'));
