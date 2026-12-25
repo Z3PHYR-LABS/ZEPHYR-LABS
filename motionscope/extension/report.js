@@ -1,6 +1,6 @@
 import { summarize, validateReport, format, migrate, exportFramesCSV, exportNDJSON } from './metrics.js';
 import { loadLatestReport } from './storage.js';
-import { compareReports, exportComparisonCSV, calculateOverheadMetrics } from './compare.js';
+import { compareReports, exportComparisonCSV, calculateOverheadMetrics, formatOverheadFinding } from './compare.js';
 
 const $ = id => document.getElementById(id);
 let report = null;
@@ -107,7 +107,10 @@ function setReport(r) {
   if ($('exportNdjson')) $('exportNdjson').disabled = false;
 
   const overhead = calculateOverheadMetrics(r.overhead, r.durationMs);
-  $('subtitle').textContent = `${r.page || 'Imported recording'} · ${format(r.durationMs / 1000, 2)} s · ${r.viewport?.width || '—'} × ${r.viewport?.height || '—'} · Probe overhead: ${format(overhead.avgFrameOverheadMs, 3)} ms/frame`;
+  const overheadLabel = overhead.status === 'unmeasured'
+    ? 'unmeasured'
+    : `${format(overhead.avgFrameOverheadMs, 3)} ms/frame`;
+  $('subtitle').textContent = `${r.page || 'Imported recording'} · ${format(r.durationMs / 1000, 2)} s · ${r.viewport?.width || '—'} × ${r.viewport?.height || '—'} · Probe overhead: ${overheadLabel}`;
   $('notice').textContent = r.synthetic
     ? 'Synthetic example. These measurements are illustrative, not a real audit.'
     : `Recording loaded. ${r.truncated ? 'Some measurements were capped. ' : ''}${r.endReason === 'time-limit' ? 'Stopped at the recording limit. ' : ''}All processing stays local.`;
@@ -248,7 +251,7 @@ function renderFindings() {
   const overhead = calculateOverheadMetrics(report.overhead, report.durationMs);
   list.push([
     'Instrumentation overhead',
-    `MotionScope recorder overhead: ${format(overhead.avgFrameOverheadMs, 3)} ms/frame (${overhead.overheadPercent}% of duration). Well within the <0.2ms budget; probe distortion is ${overhead.status}.`
+    formatOverheadFinding(overhead)
   ]);
 
   list.push(['Capture limits', 'Browser-managed animations sampled every ~100 ms. GSAP and custom rendering are not directly enumerated.']);
@@ -772,8 +775,11 @@ if ($('exportCompareCsv')) {
 $('copy').onclick = async () => {
   try {
     const overhead = calculateOverheadMetrics(report.overhead, report.durationMs);
+    const overheadCopy = overhead.status === 'unmeasured'
+      ? 'unmeasured'
+      : `${format(overhead.avgFrameOverheadMs, 3)} ms/frame (${overhead.overheadPercent}%, ${overhead.status})`;
     await navigator.clipboard.writeText(
-      `MotionScope ${report.synthetic ? 'SYNTHETIC DEMO' : 'recording'}\nPage: ${report.page}\nCapture: ${format(report.durationMs / 1000)}s\nCadence: ${summary.detectedCadenceHz || '—'}Hz (Dropped: ${summary.droppedFrames || 0})\nProbe Overhead: ${format(overhead.avgFrameOverheadMs, 3)} ms/frame (${overhead.overheadPercent}%)\n${JSON.stringify(summary, null, 2)}\nThreshold: ${$('threshold').value}ms\nInvestigate slow intervals and correlate with browser Performance traces. Measurements do not identify exact call stacks.`
+      `MotionScope ${report.synthetic ? 'SYNTHETIC DEMO' : 'recording'}\nPage: ${report.page}\nCapture: ${format(report.durationMs / 1000)}s\nCadence: ${summary.detectedCadenceHz || '—'}Hz (Dropped: ${summary.droppedFrames || 0})\nProbe Overhead: ${overheadCopy}\n${JSON.stringify(summary, null, 2)}\nThreshold: ${$('threshold').value}ms\nInvestigate slow intervals and correlate with browser Performance traces. Measurements do not identify exact call stacks.`
     );
     $('notice').textContent = 'Diagnostic summary copied.';
   } catch {

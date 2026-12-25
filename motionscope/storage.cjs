@@ -134,7 +134,13 @@ async function getStorageUsage(engine = getStorageEngine()) {
   return bytes;
 }
 
-async function pruneOldSessions(engine = getStorageEngine(), quotaBytes = DEFAULT_QUOTA_BYTES) {
+async function pruneOldSessions(engine = getStorageEngine(), quotaBytes = DEFAULT_QUOTA_BYTES, options = {}) {
+  const allowEvictActive = Boolean(options.allowEvictActive);
+  const excludeSessionId = options.excludeSessionId || null;
+  const maxSessions = Number.isInteger(options.maxSessions) && options.maxSessions >= 0
+    ? options.maxSessions
+    : MAX_STORED_SESSIONS;
+
   const all = await engine.get(null);
   const activeSessionId = all[ACTIVE_SESSION_KEY];
 
@@ -142,35 +148,64 @@ async function pruneOldSessions(engine = getStorageEngine(), quotaBytes = DEFAUL
   for (const [key, val] of Object.entries(all)) {
     if (key.startsWith(MANIFEST_PREFIX) && val && typeof val === 'object') {
       const sessionId = key.slice(MANIFEST_PREFIX.length);
+      if (excludeSessionId && sessionId === excludeSessionId) continue;
       manifests.push({
         sessionId,
         key,
         manifest: val,
-        recordedAt: val.recordedAt ? Date.parse(val.recordedAt) : 0
+        recordedAt: val.recordedAt ? (Date.parse(val.recordedAt) || 0) : 0
       });
     }
   }
 
-  manifests.sort((a, b) => a.recordedAt - b.recordedAt);
+  manifests.sort((a, b) => a.recordedAt - b.recordedAt || a.sessionId.localeCompare(b.sessionId));
 
   let currentBytes = await getStorageUsage(engine);
   const prunedSessionIds = [];
+  let remainingCount = manifests.length;
+
+  const buildSessionKeys = entry => {
+    const keysToRemove = new Set([entry.key]);
+    const totalChunks = entry.manifest.totalChunks || 0;
+    for (let c = 0; c < totalChunks; c++) {
+      keysToRemove.add(`${CHUNK_PREFIX}${entry.sessionId}:${c}`);
+    }
+    const prefix = `${CHUNK_PREFIX}${entry.sessionId}:`;
+    for (const k of Object.keys(all)) {
+      if (k.startsWith(prefix)) keysToRemove.add(k);
+    }
+    return [...keysToRemove];
+  };
 
   for (const entry of manifests) {
     if (entry.sessionId === activeSessionId) continue;
-    if (currentBytes <= quotaBytes && manifests.length - prunedSessionIds.length <= MAX_STORED_SESSIONS) {
+    if (currentBytes <= quotaBytes && remainingCount <= maxSessions) {
       break;
     }
-
-    const keysToRemove = [entry.key];
-    const totalChunks = entry.manifest.totalChunks || 0;
-    for (let c = 0; c < totalChunks; c++) {
-      keysToRemove.push(`${CHUNK_PREFIX}${entry.sessionId}:${c}`);
-    }
-
-    await engine.remove(keysToRemove);
+    await engine.remove(buildSessionKeys(entry));
     prunedSessionIds.push(entry.sessionId);
+    remainingCount--;
     currentBytes = await getStorageUsage(engine);
+  }
+
+  if (currentBytes > quotaBytes && Object.prototype.hasOwnProperty.call(all, LEGACY_REPORT_KEY) && (activeSessionId || allowEvictActive)) {
+    await engine.remove(LEGACY_REPORT_KEY);
+    currentBytes = await getStorageUsage(engine);
+  }
+
+  if (allowEvictActive) {
+    for (const entry of manifests) {
+      if (entry.sessionId !== activeSessionId) continue;
+      if (currentBytes <= quotaBytes && remainingCount <= maxSessions) {
+        break;
+      }
+      const keysToRemove = buildSessionKeys(entry);
+      keysToRemove.push(ACTIVE_SESSION_KEY);
+      await engine.remove(keysToRemove);
+      prunedSessionIds.push(entry.sessionId);
+      remainingCount--;
+      currentBytes = await getStorageUsage(engine);
+    }
   }
 
   return { prunedCount: prunedSessionIds.length, prunedSessionIds };
@@ -243,36 +278,88 @@ async function saveReport(rawReport, options = {}) {
   }
 
   const sessionId = options.sessionId || generateSessionId();
+  const manifestKey = `${MANIFEST_PREFIX}${sessionId}`;
+
+  const byteLen = str => Buffer.byteLength(str, 'utf8');
+  const writingJournal = {
+    status: 'writing',
+    sessionId,
+    totalChunks: chunks.length,
+    startedAt: Date.now()
+  };
+  const committedJournal = {
+    status: 'committed',
+    sessionId,
+    timestamp: Date.now()
+  };
+  const journalReserve = Math.max(
+    byteLen(JOURNAL_KEY) + byteLen(JSON.stringify(writingJournal)),
+    byteLen(JOURNAL_KEY) + byteLen(JSON.stringify(committedJournal))
+  );
+  const activeReserve = byteLen(ACTIVE_SESSION_KEY) + byteLen(JSON.stringify(sessionId));
+  let incomingBytes = journalReserve + activeReserve;
+  for (const chunk of chunks) {
+    const chunkKey = `${CHUNK_PREFIX}${sessionId}:${chunk.chunkIndex}`;
+    incomingBytes += byteLen(chunkKey) + byteLen(JSON.stringify(chunk));
+  }
+  incomingBytes += byteLen(manifestKey) + byteLen(JSON.stringify(manifest));
+
+  if (incomingBytes > quotaBytes) {
+    throw new Error(`Report exceeds storage quota: ${incomingBytes} bytes > ${quotaBytes} bytes.`);
+  }
 
   await recoverInterruptedSession(engine);
 
-  await engine.set({
-    [JOURNAL_KEY]: {
-      status: 'writing',
-      sessionId,
-      totalChunks: chunks.length,
-      startedAt: Date.now()
-    }
+  await pruneOldSessions(engine, Math.max(0, quotaBytes - incomingBytes), {
+    allowEvictActive: true,
+    excludeSessionId: sessionId,
+    maxSessions: Math.max(0, MAX_STORED_SESSIONS - 1)
   });
 
-  const chunkPayload = {};
-  for (const chunk of chunks) {
-    chunkPayload[`${CHUNK_PREFIX}${sessionId}:${chunk.chunkIndex}`] = chunk;
-  }
-  await engine.set(chunkPayload);
-
-  const manifestKey = `${MANIFEST_PREFIX}${sessionId}`;
-  const commitPayload = {
-    [manifestKey]: manifest,
-    [ACTIVE_SESSION_KEY]: sessionId,
-    [LEGACY_REPORT_KEY]: cleanReport,
-    [JOURNAL_KEY]: {
-      status: 'committed',
-      sessionId,
-      timestamp: Date.now()
+  const writtenKeys = [];
+  let prevActiveSessionId = null;
+  try {
+    const prevActive = await engine.get(ACTIVE_SESSION_KEY);
+    prevActiveSessionId = prevActive?.[ACTIVE_SESSION_KEY] ?? null;
+  } catch {}
+  try {
+    await engine.set({ [JOURNAL_KEY]: writingJournal });
+    const chunkPayload = {};
+    for (const chunk of chunks) {
+      const k = `${CHUNK_PREFIX}${sessionId}:${chunk.chunkIndex}`;
+      chunkPayload[k] = chunk;
+      writtenKeys.push(k);
     }
-  };
-  await engine.set(commitPayload);
+    await engine.set(chunkPayload);
+
+    const commitPayload = {
+      [manifestKey]: manifest,
+      [ACTIVE_SESSION_KEY]: sessionId,
+      [JOURNAL_KEY]: committedJournal
+    };
+    writtenKeys.push(manifestKey);
+    await engine.set(commitPayload);
+  } catch (err) {
+    try {
+      await engine.remove([...writtenKeys, JOURNAL_KEY]);
+      const curActive = await engine.get(ACTIVE_SESSION_KEY);
+      if (curActive?.[ACTIVE_SESSION_KEY] === sessionId) {
+        if (prevActiveSessionId) {
+          await engine.set({ [ACTIVE_SESSION_KEY]: prevActiveSessionId });
+        } else {
+          await engine.remove(ACTIVE_SESSION_KEY);
+        }
+      }
+    } catch {}
+    throw err;
+  }
+
+  try {
+    const existingLegacy = await engine.get(LEGACY_REPORT_KEY);
+    if (existingLegacy && Object.prototype.hasOwnProperty.call(existingLegacy, LEGACY_REPORT_KEY)) {
+      await engine.remove(LEGACY_REPORT_KEY);
+    }
+  } catch {}
 
   await pruneOldSessions(engine, quotaBytes);
 
