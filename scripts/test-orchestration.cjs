@@ -1236,7 +1236,7 @@ test('Falsification (AUD-PR34-003/ARB-PR34-002): two fresh clones coordinate ato
     const bareDir = path.join(tmpRoot, 'remote.git');
     const cloneA = path.join(tmpRoot, 'clone-a');
     const cloneB = path.join(tmpRoot, 'clone-b');
-    execFileSync('git', ['init', '--bare', bareDir]);
+    execFileSync('git', ['init', '--bare', '-b', 'main', bareDir]);
     execFileSync('git', ['init', '-b', 'main', cloneA]);
     fs.writeFileSync(path.join(cloneA, 'README.md'), 'zephyr test\n', 'utf8');
     execFileSync('git', ['add', 'README.md'], { cwd: cloneA });
@@ -1246,7 +1246,7 @@ test('Falsification (AUD-PR34-003/ARB-PR34-002): two fresh clones coordinate ato
     ], { cwd: cloneA });
     execFileSync('git', ['remote', 'add', 'origin', bareDir], { cwd: cloneA });
     execFileSync('git', ['push', '-u', 'origin', 'main'], { cwd: cloneA });
-    execFileSync('git', ['clone', bareDir, cloneB]);
+    execFileSync('git', ['clone', '-b', 'main', bareDir, cloneB]);
 
     const t0 = Date.parse('2026-12-25T02:00:00Z');
     const lockA = orch.acquireDistributedLock({ repoDir: cloneA, owner: 'vm-A', nowMs: t0, ttlMs: 60000 });
@@ -1514,7 +1514,7 @@ test('Falsification (AUD-PR34-R2-001/ARB-PR34-R2-001): spawned orchestrator.cjs 
     fs.writeFileSync(stubGh, '#!/bin/sh\necho "[]"\n', { mode: 0o755 });
     const envWithStub = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
 
-    execFileSync('git', ['init', '--bare', bareDir]);
+    execFileSync('git', ['init', '--bare', '-b', 'main', bareDir]);
     execFileSync('git', ['init', '-b', 'main', cloneA]);
     for (const rel of [
       'scripts/orchestrator.cjs',
@@ -1538,7 +1538,7 @@ test('Falsification (AUD-PR34-R2-001/ARB-PR34-R2-001): spawned orchestrator.cjs 
     execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@zephyr-labs.local', 'commit', '-m', 'seed'], { cwd: cloneA });
     execFileSync('git', ['remote', 'add', 'origin', bareDir], { cwd: cloneA });
     execFileSync('git', ['push', '-u', 'origin', 'main'], { cwd: cloneA });
-    execFileSync('git', ['clone', bareDir, cloneB]);
+    execFileSync('git', ['clone', '-b', 'main', bareDir, cloneB]);
 
     // Clone A runs plan -> creates refs/heads/zephyr-state, saves lastStateDigest, releases lock, leaves main clean
     const outA = JSON.parse(execFileSync('node', ['scripts/orchestrator.cjs', 'plan', '--allow-triad'], { cwd: cloneA, env: envWithStub, encoding: 'utf8' }));
@@ -1571,7 +1571,7 @@ test('Falsification (ARB-PR34-R2-002/AUD-PR34-R2-003): backward clock skew block
   try {
     const bareDir = path.join(tmpRoot, 'remote.git');
     const cloneA = path.join(tmpRoot, 'clone-a');
-    execFileSync('git', ['init', '--bare', bareDir]);
+    execFileSync('git', ['init', '--bare', '-b', 'main', bareDir]);
     execFileSync('git', ['init', '-b', 'main', cloneA]);
     fs.writeFileSync(path.join(cloneA, 'README.md'), 'init\n', 'utf8');
     execFileSync('git', ['add', 'README.md'], { cwd: cloneA });
