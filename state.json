@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-25T19:39:18.973Z",
+  "updatedAt": "2026-12-25T20:18:34.786Z",
   "lastStateDigest": "3732cf8bb178135e84effd8ee0490287d015e51841aa2731821244988179d1c8",
   "providers": {
     "codex": {
@@ -116,10 +116,22 @@
       "prNumber": null,
       "taskId": "foundry-7",
       "digest": "5ff30c30b0a75ba45aa52cd68d9a29fdefbf81171fcccb1eeaad2f745185dae3"
+    },
+    {
+      "timestamp": "2026-12-25T20:18:34.786Z",
+      "owner": "vm:2204:190129c7",
+      "heartbeat": true,
+      "mainSha": "f562ef8e634a8f7886a8654eedeea0db5fd9f300",
+      "mainCiState": "pending",
+      "action": "BUILD_MILESTONE",
+      "stage": null,
+      "prNumber": null,
+      "taskId": "foundry-7",
+      "digest": "5ff30c30b0a75ba45aa52cd68d9a29fdefbf81171fcccb1eeaad2f745185dae3"
     }
   ],
   "metrics": {
-    "totalPolls": 8,
+    "totalPolls": 9,
     "noopPollsSkipped": 0,
     "aiInvocationsTriggered": 4,
     "duplicateRunsBlocked": 0
