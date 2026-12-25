@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": null,
+  "updatedAt": "2026-12-25T01:51:53.415Z",
   "lastStateDigest": null,
   "providers": {
     "codex": {
@@ -9,8 +9,8 @@
       "modelFamily": "codex",
       "role": "optional_external_reviewer",
       "available": true,
-      "quotaExhausted": false,
-      "resetAt": null
+      "quotaExhausted": true,
+      "resetAt": "2026-12-26T22:04:00Z"
     },
     "antigravity_pro": {
       "id": "antigravity_pro",
@@ -47,9 +47,28 @@
   "activeRounds": {},
   "handoffs": [],
   "metrics": {
-    "totalPolls": 0,
+    "totalPolls": 2,
     "noopPollsSkipped": 0,
-    "aiInvocationsTriggered": 0,
+    "aiInvocationsTriggered": 2,
     "duplicateRunsBlocked": 0
-  }
+  },
+  "decisionRef": "HD-2026-12-25-06",
+  "triggerId": "a9fa2f09-ddf4-508c-902a-ca8e55dbc978",
+  "mainSha": "bd0b48f5ca348118eb9719799d37f8164ba8d8e1",
+  "openPrSummary": [
+    {
+      "number": 31,
+      "headSha": "fa205c56c494754012fda2b78048f8def3d1a51a",
+      "ciState": "passed",
+      "auditorStatus": "none",
+      "arbiterVerdict": "none"
+    },
+    {
+      "number": 27,
+      "headSha": "7cc22e31cfcc47eafd7ec9120a05c1a530587fc2",
+      "ciState": "failed",
+      "auditorStatus": "conflict",
+      "arbiterVerdict": "conflict"
+    }
+  ]
 }
