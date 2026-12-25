@@ -9,7 +9,7 @@
     "P2": 20,
     "P3": 7
   },
-  "containmentActive": true,
+  "containmentActive": false,
   "phase5Authorized": false,
   "issues": [
     {
@@ -1048,13 +1048,13 @@
         "SYS-024"
       ],
       "correctivePr": 41,
-      "correctiveCommit": null,
+      "correctiveCommit": "c1f0b27c7f07f777cdf560840d5ad603e66dae74",
       "acceptanceTest": "Include plane index in cache key, guard dt & finite post-step state, pass options.iterations in tests.",
       "negativeFalsificationTest": "Multi-plane scene preserves distinct impulses; dt=10 throws.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #41; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #41 (head 4dfa96b4a10edf6e43c2d0c47a5c7e107b51a59a, merge c1f0b27c7f07f777cdf560840d5ad603e66dae74; AUD-PR41-4dfa96b4-R2 https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071905178, ARB-PR41-4dfa96b4-R2 https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071906013)."
     },
     {
       "id": "SYS-050",
@@ -1068,13 +1068,13 @@
       "rootCause": "Missing Math.abs and unflagged fallback branches.",
       "dependencies": [],
       "correctivePr": 41,
-      "correctiveCommit": null,
+      "correctiveCommit": "c1f0b27c7f07f777cdf560840d5ad603e66dae74",
       "acceptanceTest": "Math.abs(e0.total), flag toleranceExceeded at minDt, return verified:false on degenerate diff23, align routeDampedToRK4.",
       "negativeFalsificationTest": "Negative e0.total yields positive relativeEnergyDrift.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #41 (including AUD-PR37-R4-P2-001 Test 21 tightening); awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #41 (head 4dfa96b4a10edf6e43c2d0c47a5c7e107b51a59a, merge c1f0b27c7f07f777cdf560840d5ad603e66dae74; AUD-PR41-4dfa96b4-R2 https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071905178, ARB-PR41-4dfa96b4-R2 https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071906013; includes AUD-PR37-R4-P2-001 Test 21 tightening)."
     },
     {
       "id": "SYS-051",
@@ -1088,13 +1088,13 @@
       "rootCause": "Missing input guard and diagonal-only eigenvalue bound.",
       "dependencies": [],
       "correctivePr": 41,
-      "correctiveCommit": null,
+      "correctiveCommit": "c1f0b27c7f07f777cdf560840d5ad603e66dae74",
       "acceptanceTest": "Validate dt>0, use Gershgorin/trace spectral bound, enforce MAX_ANGULAR_SPEED on omega_new in Verlet & RK4.",
       "negativeFalsificationTest": "Negative dt throws; non-diagonal SPD inertia uses safe substep count.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #41; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #41 (head 4dfa96b4a10edf6e43c2d0c47a5c7e107b51a59a, merge c1f0b27c7f07f777cdf560840d5ad603e66dae74; AUD-PR41-4dfa96b4-R2 https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071905178, ARB-PR41-4dfa96b4-R2 https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071906013)."
     },
     {
       "id": "SYS-052",
@@ -1110,13 +1110,13 @@
         "SYS-024"
       ],
       "correctivePr": 41,
-      "correctiveCommit": null,
+      "correctiveCommit": "c1f0b27c7f07f777cdf560840d5ad603e66dae74",
       "acceptanceTest": "Store localAxisB and apply angular Baumgarte axis-alignment bias.",
       "negativeFalsificationTest": "1000-step hinged body under transverse impulse keeps axis tilt bounded.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #41; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #41 (head 4dfa96b4a10edf6e43c2d0c47a5c7e107b51a59a, merge c1f0b27c7f07f777cdf560840d5ad603e66dae74; AUD-PR41-4dfa96b4-R2 https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071905178, ARB-PR41-4dfa96b4-R2 https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071906013)."
     },
     {
       "id": "SYS-053",
@@ -1130,13 +1130,13 @@
       "rootCause": "Missing dimensionless '1' token and inconsistent sqrt exponent rule.",
       "dependencies": [],
       "correctivePr": 41,
-      "correctiveCommit": null,
+      "correctiveCommit": "c1f0b27c7f07f777cdf560840d5ad603e66dae74",
       "acceptanceTest": "Support '1/s' inverse units and enforce consistent sqrt dimensional policy.",
       "negativeFalsificationTest": "parseCompoundUnit('1/s') succeeds; sqrt(2[m^0.5]) follows unified policy.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #41; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #41 (head 4dfa96b4a10edf6e43c2d0c47a5c7e107b51a59a, merge c1f0b27c7f07f777cdf560840d5ad603e66dae74; AUD-PR41-4dfa96b4-R2 https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071905178, ARB-PR41-4dfa96b4-R2 https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071906013)."
     },
     {
       "id": "SYS-054",
@@ -1150,13 +1150,13 @@
       "rootCause": "Reused cancel() in timeout handler; simplified Euler stepper.",
       "dependencies": [],
       "correctivePr": 41,
-      "correctiveCommit": null,
+      "correctiveCommit": "c1f0b27c7f07f777cdf560840d5ad603e66dae74",
       "acceptanceTest": "Timeout rejects with timeout error; ghost.js adds Courant substepping and tracks projection residual.",
       "negativeFalsificationTest": "Timed-out sweep error message contains 'timed out'.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #41; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #41 (head 4dfa96b4a10edf6e43c2d0c47a5c7e107b51a59a, merge c1f0b27c7f07f777cdf560840d5ad603e66dae74; AUD-PR41-4dfa96b4-R2 https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071905178, ARB-PR41-4dfa96b4-R2 https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071906013)."
     },
     {
       "id": "SYS-055",
@@ -1326,13 +1326,13 @@
       "rootCause": "Minor omissions and stale UI copy.",
       "dependencies": [],
       "correctivePr": 41,
-      "correctiveCommit": null,
+      "correctiveCommit": "c1f0b27c7f07f777cdf560840d5ad603e66dae74",
       "acceptanceTest": "Add µA alias, guard UNIT tokens with MAX_TOKENS, align index.html solver description.",
       "negativeFalsificationTest": "parse('5[µA]') succeeds; oversized unit-token stream throws.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #41; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #41 (head 4dfa96b4a10edf6e43c2d0c47a5c7e107b51a59a, merge c1f0b27c7f07f777cdf560840d5ad603e66dae74; AUD-PR41-4dfa96b4-R2 https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071905178, ARB-PR41-4dfa96b4-R2 https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071906013)."
     },
     {
       "id": "SYS-063",
