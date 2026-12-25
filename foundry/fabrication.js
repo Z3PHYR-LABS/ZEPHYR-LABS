@@ -271,7 +271,9 @@
 
       let p = cdOffset;
       for (let i = 0; i < totalEntries && p + 46 <= eocdOffset; i++) {
-        if (view.getUint32(p, true) !== 0x02014b50) break;
+        if (view.getUint32(p, true) !== 0x02014b50) {
+          throw new Error(`Invalid 3MF ZIP central directory entry signature at offset ${p}`);
+        }
         const method = view.getUint16(p + 10, true);
         const expectedCrc = view.getUint32(p + 16, true);
         const compSize = view.getUint32(p + 20, true);

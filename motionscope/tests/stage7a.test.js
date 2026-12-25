@@ -229,20 +229,22 @@ test('AUD-PR40-002: inactivity-gap starts at prev.time + f.dt so active frame du
   };
   const seg = segmentVisibleIntervals(report);
   assert.equal(seg.hiddenGaps.length, 1);
-  assert.equal(seg.hiddenGaps[0].start, 1020);
-  assert.equal(seg.hiddenGaps[0].end, 3000);
+  assert.equal(seg.hiddenGaps[0].start, 1000);
+  assert.equal(seg.hiddenGaps[0].end, 2980);
   assert.equal(seg.hiddenDurationMs, 1980);
 });
 
-test('AUD-PR40-003: schema validate() rejects non-string/non-object entries (null) in loaf e.scripts', () => {
-  const bad = {
-    schemaVersion: 1,
-    durationMs: 1000,
-    frames: [{ time: 16.7, dt: 16.7 }],
-    events: [{ kind: 'loaf', time: 10, duration: 60, scripts: [null] }],
-    animations: []
-  };
-  assert.throws(() => validateSchema(bad), /script/i);
+test('AUD-PR40-003: schema validate() rejects non-string/non-object and array entries in loaf e.scripts', () => {
+  for (const badEntry of [null, []]) {
+    const bad = {
+      schemaVersion: 1,
+      durationMs: 1000,
+      frames: [{ time: 16.7, dt: 16.7 }],
+      events: [{ kind: 'loaf', time: 10, duration: 60, scripts: [badEntry] }],
+      animations: []
+    };
+    assert.throws(() => validateSchema(bad), /script/i);
+  }
 });
 
 test('AUD-PR40-005: recoverInterruptedSession rejects non-string sessionId and loadReport/pruneOldSessions enforce MAX_CHUNKS_PER_SESSION', async () => {

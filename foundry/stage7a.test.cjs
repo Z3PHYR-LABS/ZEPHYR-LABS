@@ -320,6 +320,12 @@ function makeRawZipEntry(name, compData, uncompData, method, crcOverride) {
     badLocZip.writeUInt32LE(999999, cdOffset2 + 42);
     assert.throws(() => FoundryFabrication.extractZip(badLocZip), /local header|invalid|offset|bounds/i);
 
+    // 2b. Corrupted central directory entry signature must throw instead of silently breaking
+    const badCdSigZip = makeRawZipEntry('3D/3dmodel.model', payload, payload, 0);
+    const cdOffset3 = badCdSigZip.readUInt32LE(badCdSigZip.length - 6);
+    badCdSigZip.writeUInt32LE(0xdeadbeef, cdOffset3);
+    assert.throws(() => FoundryFabrication.extractZip(badCdSigZip), /central directory|signature/i);
+
     // 3. Cumulative total > 32 MB across 3 valid-individually 12 MB deflated entries
     const entry12MB = Buffer.alloc(12 * 1024 * 1024, 0x42);
     const comp12MB = zlib.deflateRawSync(entry12MB);
