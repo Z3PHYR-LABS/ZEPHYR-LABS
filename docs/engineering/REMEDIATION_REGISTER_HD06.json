@@ -679,13 +679,13 @@
       "rootCause": "UI assumes scalar scale and lacks Number.isFinite guard.",
       "dependencies": [],
       "correctivePr": 38,
-      "correctiveCommit": null,
+      "correctiveCommit": "545b2f44bfa3bc41d7e20cc84e26906cd008dfc5",
       "acceptanceTest": "Render Scale X/Y/Z controls for array scale preserving array type.",
       "negativeFalsificationTest": "Editing scale on product-launch.json preserves 3-element array.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #38; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #38 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/38#issuecomment-8067071918, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/38#issuecomment-8067072308)."
     },
     {
       "id": "SYS-033",
@@ -699,13 +699,13 @@
       "rootCause": "Static Sentinel-1 template mixed with full-doc scroll math.",
       "dependencies": [],
       "correctivePr": 38,
-      "correctiveCommit": null,
+      "correctiveCommit": "545b2f44bfa3bc41d7e20cc84e26906cd008dfc5",
       "acceptanceTest": "<main>-scoped scroll progress, dynamic chapters/specs without unverified IP67 claim, present .webgl-fallback.",
       "negativeFalsificationTest": "Playwright stage 04 keeps canvas visible; non-launch export has no IP67 text.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #38; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #38 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/38#issuecomment-8067071918, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/38#issuecomment-8067072308)."
     },
     {
       "id": "SYS-034",
@@ -721,13 +721,13 @@
         "SYS-033"
       ],
       "correctivePr": 38,
-      "correctiveCommit": null,
+      "correctiveCommit": "545b2f44bfa3bc41d7e20cc84e26906cd008dfc5",
       "acceptanceTest": "Real 25-cycle player mount/render/destroy test wired into package.json test:core and CI.",
       "negativeFalsificationTest": "Leaking WebGL buffer/program fails 25-cycle test.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #38; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #38 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/38#issuecomment-8067071918, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/38#issuecomment-8067072308)."
     },
     {
       "id": "SYS-035",
@@ -741,13 +741,13 @@
       "rootCause": "Missing marker length guard, unsigned cofactor, clamped slerp reuse, and regex-only a11y.",
       "dependencies": [],
       "correctivePr": 38,
-      "correctiveCommit": null,
+      "correctiveCommit": "545b2f44bfa3bc41d7e20cc84e26906cd008dfc5",
       "acceptanceTest": "Guard segmentLen<2, signed normal matrix, pose fallback + reflected Squad phantoms, unconditional hex validation & luminance contrast >=4.5:1.",
       "negativeFalsificationTest": "segmentLen=0 JPEG terminates cleanly; #ffffff background fails contrast check.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #38; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #38 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/38#issuecomment-8067071918, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/38#issuecomment-8067072308)."
     },
     {
       "id": "SYS-036",
@@ -760,14 +760,14 @@
       "baselineEvidence": "popup.js injects collector.js (no overhead tracking); compare.js turns undefined into 0ms; report.js:251 hardcodes '<0.2ms' pass text.",
       "rootCause": "collector.js drifted from recorder.js and report.js hardcoded success copy.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 39,
       "correctiveCommit": null,
       "acceptanceTest": "Measure real rAF overhead in collector.js; return status:'unmeasured' when absent; branch report copy on measured threshold.",
       "negativeFalsificationTest": "5ms/frame overhead report does NOT print 'Well within the <0.2ms budget'.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 6 remediation."
+      "remainingLimitations": "Implemented in PR #39; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-037",
@@ -780,14 +780,14 @@
       "baselineEvidence": "saveReport writes full latestReport + chunks and prunes after; migrate() drops LoAF timing fields & data: redaction; time-limit durationMs>=120000 fails validate(); installed.test.cjs hashes UTF-8.",
       "rootCause": "Legacy full-copy key, divergent migrate() whitelist, unclamped timer, POSIX-only ID hash.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 39,
       "correctiveCommit": null,
       "acceptanceTest": "Prune before write without full duplication, preserve LoAF attribution & redact data:/blob:, clamp time-limit durationMs, cross-platform CDP/UTF-16LE ID discovery.",
       "negativeFalsificationTest": "5.1MB report saves under 10MB quota; LoAF forcedStyleAndLayoutDuration survives migrate(); data: URL redacted.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 6 remediation."
+      "remainingLimitations": "Implemented in PR #39; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-038",
@@ -1173,13 +1173,13 @@
         "SYS-034"
       ],
       "correctivePr": 38,
-      "correctiveCommit": null,
+      "correctiveCommit": "545b2f44bfa3bc41d7e20cc84e26906cd008dfc5",
       "acceptanceTest": "Keep 25-cycle canvas in layout (>=320x240), add launch-site offline Playwright test, use SHA-256 script-src CSP.",
       "negativeFalsificationTest": "Assert gl.drawingBufferWidth >= 320 and zero unsafe-inline in script-src.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #38; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #38 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/38#issuecomment-8067071918, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/38#issuecomment-8067072308)."
     },
     {
       "id": "SYS-056",

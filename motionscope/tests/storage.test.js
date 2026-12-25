@@ -114,9 +114,8 @@ test('saveReport: bounded chunking, manifest creation, and latestReport backward
   assert.deepEqual(all[JOURNAL_KEY].status, 'committed');
   assert.equal(all[JOURNAL_KEY].sessionId, 'session_test_01');
 
-  // Verify legacy backward compatibility key
-  assert.ok(all[LEGACY_REPORT_KEY]);
-  assert.equal(all[LEGACY_REPORT_KEY].frames.length, report.frames.length);
+  // Verify single-store invariant: no duplicate full report stored under LEGACY_REPORT_KEY
+  assert.equal(all[LEGACY_REPORT_KEY], undefined, 'saveReport must NOT duplicate full report under LEGACY_REPORT_KEY');
 });
 
 test('loadReport & loadLatestReport: exact report reassembly from partitioned chunks', async () => {
@@ -220,7 +219,12 @@ test('Corrupted chunk defense: missing chunk throws error and falls back gracefu
     /missing chunk 1/i
   );
 
-  // loadLatestReport should gracefully fall back to legacy report without crashing
+  // Single-store session without legacy blob must fail gracefully (return null) instead of crashing
+  const missingFallback = await loadLatestReport({ engine: storage });
+  assert.equal(missingFallback, null);
+
+  // If a pre-existing legacy report exists from an older version, loadLatestReport still falls back to it
+  await storage.set({ [LEGACY_REPORT_KEY]: report });
   const fallback = await loadLatestReport({ engine: storage });
   assert.ok(fallback);
   assert.equal(fallback.frames.length, report.frames.length);

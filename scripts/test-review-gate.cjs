@@ -1922,7 +1922,7 @@ check('HD-2026-12-25-06 [remediation AUD-PR33-002..005, ARB-PR33-001..008]: curr
   delete omitRate.summary.verificationRate;
   assert.equal(validateAccounting({ ledger, dag, metrics: omitRate, remediationRegister, checkGitHistory: false }).ok, false);
   const lieDefects = JSON.parse(JSON.stringify(metrics));
-  lieDefects.summary.unresolvedP0P1Defects = expectedOpenRoundDefects;
+  lieDefects.summary.unresolvedP0P1Defects = expectedTotalUnresolvedP0P1 > 0 ? expectedTotalUnresolvedP0P1 - 1 : 99;
   assert.equal(validateAccounting({ ledger, dag, metrics: lieDefects, remediationRegister, checkGitHistory: false }).ok, false);
 
   // [ARB-PR33-008] auditedVerdict overrides verdict for epistemicGatedMerges / triadVerifiedRounds & all reconciliation errors fail gitHistoryVerification

@@ -88,13 +88,16 @@ function sanitizeLoafEntry(entry, origin = 0) {
   };
 
   if (Number.isFinite(entry.blockingDuration) && entry.blockingDuration >= 0) {
-    loaf.blockingDuration = round(entry.blockingDuration);
+    loaf.blockingDuration = Math.min(MAX_MS, round(entry.blockingDuration));
   }
   if (Number.isFinite(entry.renderStart) && entry.renderStart > 0) {
-    loaf.renderStart = round(Math.max(0, entry.renderStart - origin));
+    loaf.renderStart = Math.min(MAX_MS, round(Math.max(0, entry.renderStart - origin)));
   }
   if (Number.isFinite(entry.styleAndLayoutStart) && entry.styleAndLayoutStart > 0) {
-    loaf.styleAndLayoutStart = round(Math.max(0, entry.styleAndLayoutStart - origin));
+    loaf.styleAndLayoutStart = Math.min(MAX_MS, round(Math.max(0, entry.styleAndLayoutStart - origin)));
+  }
+  if (Number.isFinite(entry.firstUIEventTimestamp) && entry.firstUIEventTimestamp > 0) {
+    loaf.firstUIEventTimestamp = Math.min(MAX_MS, round(Math.max(0, entry.firstUIEventTimestamp - origin)));
   }
 
   if (Array.isArray(entry.scripts)) {
@@ -105,16 +108,19 @@ function sanitizeLoafEntry(entry, origin = 0) {
         invokerType: typeof s.invokerType === 'string' ? s.invokerType.replace(/[\x00-\x1F\x7F]/g, '').slice(0, 64) : 'user-callback',
         sourceURL: sanitizeScriptUrl(s.sourceURL),
         sourceFunctionName: typeof s.sourceFunctionName === 'string' ? s.sourceFunctionName.replace(/[\x00-\x1F\x7F]/g, '').slice(0, 100) : '',
-        duration: Number.isFinite(s.duration) && s.duration >= 0 ? round(s.duration) : 0
+        duration: Number.isFinite(s.duration) && s.duration >= 0 ? Math.min(MAX_MS, round(s.duration)) : 0
       };
+      if (Number.isFinite(s.sourceCharPosition) && s.sourceCharPosition >= 0) {
+        item.sourceCharPosition = Math.round(s.sourceCharPosition);
+      }
       if (Number.isFinite(s.executionStart) && s.executionStart > 0) {
-        item.executionStart = round(Math.max(0, s.executionStart - origin));
+        item.executionStart = Math.min(MAX_MS, round(Math.max(0, s.executionStart - origin)));
       }
       if (Number.isFinite(s.forcedStyleAndLayoutDuration) && s.forcedStyleAndLayoutDuration >= 0) {
-        item.forcedStyleAndLayoutDuration = round(s.forcedStyleAndLayoutDuration);
+        item.forcedStyleAndLayoutDuration = Math.min(MAX_MS, round(s.forcedStyleAndLayoutDuration));
       }
       if (Number.isFinite(s.pauseDuration) && s.pauseDuration >= 0) {
-        item.pauseDuration = round(s.pauseDuration);
+        item.pauseDuration = Math.min(MAX_MS, round(s.pauseDuration));
       }
       return item;
     });
@@ -214,7 +220,9 @@ class MotionScopeRecorder {
     this.currentDpr = 1;
     this.mediaQueryCleanup = null;
     this.overheadTotalMs = 0;
+    this.overheadMaxMs = 0;
     this.overheadSampleCount = 0;
+    this.overheadSamples = [];
 
     this.data = this.createEmptyData();
   }
@@ -244,6 +252,8 @@ class MotionScopeRecorder {
       overhead: {
         instrumentationMs: 0,
         avgFrameOverheadMs: 0,
+        p95FrameOverheadMs: 0,
+        maxFrameOverheadMs: 0,
         overheadPercent: 0,
         sampleCount: 0
       },
@@ -436,7 +446,9 @@ class MotionScopeRecorder {
     this.live = new Map();
     this.lastScan = -Infinity;
     this.overheadTotalMs = 0;
+    this.overheadMaxMs = 0;
     this.overheadSampleCount = 0;
+    this.overheadSamples = [];
     this.data = this.createEmptyData();
 
     const win = this.env.window || this.env;
@@ -564,8 +576,11 @@ class MotionScopeRecorder {
         this.last = null;
       }
       if (perf) {
-        this.overheadTotalMs += Math.max(0, perf.now() - t0);
+        const workMs = Math.max(0, perf.now() - t0);
+        this.overheadTotalMs += workMs;
         this.overheadSampleCount++;
+        if (workMs > this.overheadMaxMs) this.overheadMaxMs = workMs;
+        if (this.overheadSamples.length < this.maxFrames) this.overheadSamples.push(workMs);
       }
       this.raf = win.requestAnimationFrame ? win.requestAnimationFrame(tick) : setTimeout(() => tick(perf ? perf.now() : Date.now()), 16);
     };
@@ -608,15 +623,31 @@ class MotionScopeRecorder {
 
     const perf = this.env.performance;
     const endNow = perf ? perf.now() : Date.now();
-    this.data.durationMs = round(endNow - this.origin);
+    const rawElapsed = Math.max(0, round(endNow - this.origin));
+    const maxCap = Math.min(MAX_MS, this.maxMs);
+    if (rawElapsed > maxCap) this.data.truncated = true;
+    this.data.durationMs = Math.min(maxCap, rawElapsed);
     this.data.endReason = reason;
     this.data.events.sort((a, b) => a.time - b.time);
 
+    let p95Ms = 0;
+    if (this.overheadSamples.length === 1) {
+      p95Ms = this.overheadSamples[0];
+    } else if (this.overheadSamples.length > 1) {
+      const sorted = [...this.overheadSamples].sort((a, b) => a - b);
+      const idx = (sorted.length - 1) * 0.95;
+      const lo = Math.floor(idx);
+      const hi = Math.ceil(idx);
+      p95Ms = sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+    }
+    const sampleCount = this.overheadSampleCount;
     this.data.overhead = {
       instrumentationMs: round(this.overheadTotalMs, 3),
-      avgFrameOverheadMs: this.data.frames.length > 0 ? round(this.overheadTotalMs / this.data.frames.length, 3) : 0,
+      avgFrameOverheadMs: sampleCount > 0 ? round(this.overheadTotalMs / sampleCount, 3) : 0,
+      p95FrameOverheadMs: round(p95Ms, 3),
+      maxFrameOverheadMs: round(this.overheadMaxMs, 3),
       overheadPercent: this.data.durationMs > 0 ? round((this.overheadTotalMs / this.data.durationMs) * 100, 2) : 0,
-      sampleCount: this.overheadSampleCount
+      sampleCount
     };
 
     return { ok: true, report: this.data };
