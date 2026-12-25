@@ -14,8 +14,8 @@ const mutations = [
   },
   {
     name: 'Corrupt Verlet half-step coefficient',
-    find: '0.5 * a0[i][k] * dt',
-    replace: '0.4 * a0[i][k] * dt'
+    find: 'applyKickWithWork(state, accOpts, 0.5 * dt, trackDamping, outMetrics);',
+    replace: 'applyKickWithWork(state, accOpts, 0.4 * dt, trackDamping, outMetrics);'
   },
   {
     name: 'Corrupt RK4 stage 2 coefficient',

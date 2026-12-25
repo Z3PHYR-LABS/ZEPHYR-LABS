@@ -16,7 +16,9 @@
 2. **Espressif Systems — ESP-IDF Programming Guide (GPIO & RTC GPIO):** https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/peripherals/gpio.html
    - Details strapping pin sensitivities (e.g. GPIO 12/MTDI selects flash voltage 3.3 V vs 1.8 V; GPIO 0 selects boot mode). Using strapping pins for arbitrary peripherals without caution can prevent normal MCU boot.
    - Defines default hardware I2C pin mapping (GPIO 21 for SDA, GPIO 22 for SCL).
-3. **IPC-7351B & FDM 3D Printing Enclosure Clearance Standards:**
+3. **Espressif Systems — ESP32 Hardware Design Guidelines:** https://www.espressif.com/sites/default/files/documentation/esp32_hardware_design_guidelines_en.pdf
+   - Specifies RF antenna keep-out clearances, decoupling capacitor placement, USB-UART power rails, and thermal considerations for ESP32 modules.
+4. **IPC-7351B & FDM 3D Printing Enclosure Clearance Standards:**
    - Defines standard mechanical tolerances for 3D printed enclosures: 1.2–2.4 mm minimum wall thickness for rigid FDM printing (3–6 perimeters with a 0.4 mm nozzle), 0.2–0.5 mm nominal clearance for press-fit and locating lips, and connector cutout clearances (minimum +0.5 mm surround for USB-C and micro-USB plugs).
 
 ## Alternatives Compared (2+)

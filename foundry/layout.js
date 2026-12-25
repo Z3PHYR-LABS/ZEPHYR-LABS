@@ -40,6 +40,12 @@ const FoundryLayout = (function layoutFactory() {
     const keepouts = (Array.isArray(pl.keepouts) && pl.keepouts.length > 0)
       ? pl.keepouts
       : (Array.isArray(x?.keepouts) && x.keepouts.length > 0 ? x.keepouts : (pl.keepouts || []));
+    const hasExplicitRotation = Array.isArray(pl.rotation) && pl.rotation.length === 3 && pl.rotation.every(Number.isFinite);
+    const resolvedRotation = hasExplicitRotation
+      ? [...pl.rotation]
+      : (typeof pl.yaw === "number" && Number.isFinite(pl.yaw)
+          ? [0, pl.yaw, 0]
+          : (pl.turn === true ? [0, 90, 0] : [0, 0, 0]));
     return {
       inside: false,
       x: 0,
@@ -49,8 +55,8 @@ const FoundryLayout = (function layoutFactory() {
       l: sizes[x?.type]?.[1] ?? 10,
       h: sizes[x?.type]?.[2] ?? 10,
       turn: false,
-      rotation: [0, 0, 0],
       ...pl,
+      rotation: resolvedRotation,
       keepouts
     };
   };
@@ -115,8 +121,32 @@ const FoundryLayout = (function layoutFactory() {
     return [norm3(u0), norm3(u1), norm3(u2)];
   }
 
-  // --- Oriented Bounding Box (OBB) Construction ---
-  function obb(id, center, halfExtents, rotation = [0, 0, 0], metadata = {}) {
+  function mulMat3(parentAxes, childAxes) {
+    const [c0, c1, c2] = parentAxes;
+    return childAxes.map(k => norm3([
+      k[0] * c0[0] + k[1] * c1[0] + k[2] * c2[0],
+      k[0] * c0[1] + k[1] * c1[1] + k[2] * c2[1],
+      k[0] * c0[2] + k[1] * c1[2] + k[2] * c2[2]
+    ]));
+  }
+
+  function matrixToEulerDeg([u0, u1, u2]) {
+    const RAD2DEG = 180 / Math.PI;
+    const sx = Math.max(-1, Math.min(1, -u2[1]));
+    const rx = Math.asin(sx);
+    let ry = 0;
+    let rz = 0;
+    if (Math.abs(Math.cos(rx)) > 1e-6) {
+      ry = Math.atan2(u2[0], u2[2]);
+      rz = Math.atan2(u0[1], u1[1]);
+    } else {
+      ry = Math.atan2(-u0[2], u0[0]);
+      rz = 0;
+    }
+    return [rx * RAD2DEG, ry * RAD2DEG, rz * RAD2DEG];
+  }
+
+  function buildObbFromAxes(id, center, halfExtents, axes, rotationDeg, metadata = {}) {
     if (!Array.isArray(center) || center.length !== 3 || !center.every(Number.isFinite)) {
       throw Error(`${id}: invalid OBB center.`);
     }
@@ -124,7 +154,7 @@ const FoundryLayout = (function layoutFactory() {
       throw Error(`${id}: invalid OBB half-extents.`);
     }
 
-    const [u0, u1, u2] = eulerToMatrix(rotation);
+    const [u0, u1, u2] = axes;
     const [e0, e1, e2] = halfExtents;
 
     // 8 Corner vertices
@@ -154,13 +184,19 @@ const FoundryLayout = (function layoutFactory() {
       center: [...center],
       halfExtents: [...halfExtents],
       axes: [u0, u1, u2],
-      rotation: Array.isArray(rotation) ? [...rotation] : [0, rotation, 0],
+      rotation: [...rotationDeg],
       corners,
       min,
       max,
       isOBB: true,
       metadata
     };
+  }
+
+  // --- Oriented Bounding Box (OBB) Construction ---
+  function obb(id, center, halfExtents, rotation = [0, 0, 0], metadata = {}) {
+    const rotDeg = Array.isArray(rotation) ? [...rotation] : [0, Number(rotation) || 0, 0];
+    return buildObbFromAxes(id, center, halfExtents, eulerToMatrix(rotation), rotDeg, metadata);
   }
 
   // Legacy helper wrapping obb as an axis-aligned box
@@ -194,7 +230,13 @@ const FoundryLayout = (function layoutFactory() {
     });
   }
 
-  // --- 3D Separating Axis Theorem (SAT) Interference & Distance ---
+  /**
+   * 3D Separating Axis Theorem (SAT) interference & separation query between two boxes.
+   * For separated rotated OBBs, the returned `distance` is the maximum projection gap
+   * across the 15 Gottschalk et al. (1996) candidate separating axes — a conservative
+   * lower bound on true Euclidean distance (exact when the closest feature pair aligns
+   * with one of the 15 tested axes, and exact for two axis-aligned boxes in separation()).
+   */
   function satTest(a, b) {
     const obbA = a.isOBB ? a : obb(a.id || "boxA", [(a.min[0] + a.max[0]) / 2, (a.min[1] + a.max[1]) / 2, (a.min[2] + a.max[2]) / 2], [(a.max[0] - a.min[0]) / 2, (a.max[1] - a.min[1]) / 2, (a.max[2] - a.min[2]) / 2], [0, 0, 0]);
     const obbB = b.isOBB ? b : obb(b.id || "boxB", [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2], [(b.max[0] - b.min[0]) / 2, (b.max[1] - b.min[1]) / 2, (b.max[2] - b.min[2]) / 2], [0, 0, 0]);
@@ -334,23 +376,43 @@ const FoundryLayout = (function layoutFactory() {
   function checkLidLocatingLip(b, d) {
     const lipWidth = d.lipWidth ?? 2;
     const lipDepth = d.lipDepth ?? 2;
-    const perimeterX = d.w / 2 - (lipWidth + 0.5);
-    const perimeterZ = d.l / 2 - (lipWidth + 0.5);
+    if (!Number.isFinite(lipWidth) || !Number.isFinite(lipDepth) || lipWidth <= 0 || lipDepth <= 0) {
+      return { interferes: false, excess: 0 };
+    }
+    const band = Math.max(0.5, lipWidth + 0.5);
+    const perimeterX = d.w / 2 - band;
+    const perimeterZ = d.l / 2 - band;
     const loweredCeiling = d.top - lipDepth;
+    const obbB = b.isOBB ? b : obb(
+      b.id || "box",
+      [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2],
+      [(b.max[0] - b.min[0]) / 2, (b.max[1] - b.min[1]) / 2, (b.max[2] - b.min[2]) / 2],
+      [0, 0, 0]
+    );
 
-    const corners = b.isOBB ? b.corners : [
-      [b.min[0], b.max[1], b.min[2]],
-      [b.max[0], b.max[1], b.min[2]],
-      [b.min[0], b.max[1], b.max[2]],
-      [b.max[0], b.max[1], b.max[2]]
+    // 4 perimeter lip OBBs spanning y in [loweredCeiling, d.top]
+    const midY = (loweredCeiling + d.top) / 2;
+    const halfY = Math.max(0.05, lipDepth / 2);
+    const halfBand = Math.max(0.05, band / 2);
+    const lipStrips = [
+      obb("lip-neg-x", [-d.w / 2 + halfBand, midY, 0], [halfBand, halfY, d.l / 2], [0, 0, 0]),
+      obb("lip-pos-x", [d.w / 2 - halfBand, midY, 0], [halfBand, halfY, d.l / 2], [0, 0, 0]),
+      obb("lip-neg-z", [0, midY, -d.l / 2 + halfBand], [Math.max(0.05, perimeterX), halfY, halfBand], [0, 0, 0]),
+      obb("lip-pos-z", [0, midY, d.l / 2 - halfBand], [Math.max(0.05, perimeterX), halfY, halfBand], [0, 0, 0])
     ];
 
-    for (const [vx, vy, vz] of corners) {
-      const isPerimeter = Math.abs(vx) > perimeterX || Math.abs(vz) > perimeterZ;
-      if (isPerimeter && vy > loweredCeiling + 1e-8) {
+    for (const lip of lipStrips) {
+      if (satTest(obbB, lip).overlap) {
+        const cornerExcess = obbB.corners.reduce((mx, [vx, vy, vz]) => {
+          if (Math.abs(vx) > perimeterX || Math.abs(vz) > perimeterZ) {
+            return Math.max(mx, vy - loweredCeiling);
+          }
+          return mx;
+        }, 0);
+        const topExcess = Math.max(0, obbB.max[1] - loweredCeiling);
         return {
           interferes: true,
-          excess: vy - loweredCeiling,
+          excess: cornerExcess > 0 ? cornerExcess : topExcess,
           ceiling: loweredCeiling
         };
       }
@@ -460,11 +522,15 @@ const FoundryLayout = (function layoutFactory() {
         componentOBB.center[2] + offset[0] * u0[2] + offset[1] * u1[2] + offset[2] * u2[2]
       ];
 
-      const koOBB = obb(
+      // Compose world orientation R_world = R_component * R_keepout
+      const worldAxes = mulMat3(componentOBB.axes, eulerToMatrix(rot));
+      const worldRot = matrixToEulerDeg(worldAxes);
+      const koOBB = buildObbFromAxes(
         `${item.id}:${ko.id || type}`,
         worldCenter,
         [size[0] / 2, size[1] / 2, size[2] / 2],
-        rot,
+        worldAxes,
+        worldRot,
         { parentId: item.id, type, direction: ko.direction || [0, 0, 1] }
       );
       keepouts.push(koOBB);

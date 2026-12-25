@@ -69,6 +69,146 @@ function createDimensionExport() {
   }
 
   /**
+   * Synchronous UTF-8 byte encoder + FIPS 180-4 SHA-256 + Base64 helper
+   * for hash-based script-src CSP headers without Node-only crypto or async APIs.
+   */
+  const SHA256_K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+  const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+  function utf8Bytes(str) {
+    if (typeof TextEncoder === 'function') {
+      return new TextEncoder().encode(str);
+    }
+    const out = [];
+    for (let i = 0; i < str.length; i++) {
+      let c = str.charCodeAt(i);
+      if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+        const c2 = str.charCodeAt(i + 1);
+        if (c2 >= 0xdc00 && c2 <= 0xdfff) {
+          c = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00);
+          i++;
+        }
+      }
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+      else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+      else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 0x3f), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+    }
+    return new Uint8Array(out);
+  }
+
+  function bytesToBase64(bytes) {
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 3) {
+      const a = bytes[i];
+      const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
+      const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+      const triple = (a << 16) | (b << 8) | c;
+      out += B64_CHARS[(triple >> 18) & 63];
+      out += B64_CHARS[(triple >> 12) & 63];
+      out += i + 1 < bytes.length ? B64_CHARS[(triple >> 6) & 63] : '=';
+      out += i + 2 < bytes.length ? B64_CHARS[triple & 63] : '=';
+    }
+    return out;
+  }
+
+  function sha256Base64(input) {
+    const src = utf8Bytes(String(input));
+    const bitLen = src.length * 8;
+    const paddedLen = Math.ceil((src.length + 9) / 64) * 64;
+    const buf = new Uint8Array(paddedLen);
+    buf.set(src);
+    buf[src.length] = 0x80;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+    dv.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+    let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+    let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+    const w = new Uint32Array(64);
+    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+
+    for (let off = 0; off < paddedLen; off += 64) {
+      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
+      for (let i = 16; i < 64; i++) {
+        const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+        const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (let i = 0; i < 64; i++) {
+        const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const t1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+        const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0;
+        d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+    }
+
+    const digest = new Uint8Array(32);
+    const outView = new DataView(digest.buffer);
+    outView.setUint32(0, h0, false); outView.setUint32(4, h1, false);
+    outView.setUint32(8, h2, false); outView.setUint32(12, h3, false);
+    outView.setUint32(16, h4, false); outView.setUint32(20, h5, false);
+    outView.setUint32(24, h6, false); outView.setUint32(28, h7, false);
+    return bytesToBase64(digest);
+  }
+
+  function buildScriptCSP(scriptCode) {
+    const normalized = String(scriptCode).replace(/\r\n?/g, '\n');
+    return `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${sha256Base64(normalized)}'; img-src data: blob:; connect-src 'none'; object-src 'none';`;
+  }
+
+  function isSafeHexColor(value) {
+    return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+  }
+
+  function parseCssHexColor(hex) {
+    if (typeof hex !== 'string') return null;
+    const m = hex.trim().match(/^#([0-9a-f]{6}|[0-9a-f]{3})$/i);
+    if (!m) return null;
+    const h = m[1].length === 3
+      ? m[1].split('').map(ch => ch + ch).join('')
+      : m[1];
+    return [
+      parseInt(h.slice(0, 2), 16),
+      parseInt(h.slice(2, 4), 16),
+      parseInt(h.slice(4, 6), 16)
+    ];
+  }
+
+  function relativeLuminance(rgb) {
+    const lin = v => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+  }
+
+  function contrastRatio(hexA, hexB) {
+    const cA = parseCssHexColor(hexA);
+    const cB = parseCssHexColor(hexB);
+    if (!cA || !cB) return null;
+    const l1 = relativeLuminance(cA);
+    const l2 = relativeLuminance(cB);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+
+  /**
    * Deep prototype-pollution-safe clone.
    */
   function safeClone(obj) {
@@ -90,6 +230,9 @@ function createDimensionExport() {
     if (!scene || typeof scene !== 'object' || Array.isArray(scene)) {
       throw new Error('Export scene must be a valid object.');
     }
+    if (scene.background !== undefined && !isSafeHexColor(scene.background)) {
+      throw new Error(`Invalid or unsafe background color: ${scene.background}`);
+    }
     if (Array.isArray(scene.objects)) {
       for (const obj of scene.objects) {
         if (!obj || typeof obj.id !== 'string' || !/^[a-z0-9_-]{1,32}$/i.test(obj.id)) {
@@ -106,9 +249,19 @@ function createDimensionExport() {
       if (!validated.schema) validated.schema = 1;
       if (!Array.isArray(validated.objects)) validated.objects = [];
       if (!validated.camera) validated.camera = { yaw: 0.35, pitch: 0.25, distance: 8 };
+      if (validated.background === undefined) validated.background = '#10101d';
+    }
+    if (!isSafeHexColor(validated.background)) {
+      throw new Error(`Invalid or unsafe background color: ${validated.background}`);
     }
     if (typeof scene.name === 'string') validated.name = scene.name;
     if (typeof scene.description === 'string') validated.description = scene.description;
+    if (Array.isArray(scene.specs)) {
+      validated.specs = scene.specs
+        .slice(0, 24)
+        .filter(item => item && typeof item === 'object' && typeof item.label === 'string' && typeof item.value === 'string')
+        .map(item => ({ label: item.label.slice(0, 80), value: item.value.slice(0, 160) }));
+    }
 
     // Verify no XSS in object identifiers or properties
     for (const obj of validated.objects) {
@@ -253,6 +406,7 @@ function createDimensionExport() {
       `      if (animId) cancelAnimationFrame(animId);`,
       `      window.removeEventListener('scroll', onScroll);`,
       `      window.removeEventListener('resize', onResize);`,
+      `      if (draw && typeof draw.dispose === 'function') draw.dispose();`,
       `      try {`,
       `        const gl = c.getContext('webgl') || c.getContext('experimental-webgl');`,
       `        if (gl) {`,
@@ -267,15 +421,16 @@ function createDimensionExport() {
       `  const fn = document.querySelector('p.footnote');`,
       `  if (fn) fn.textContent = e.message;`,
       `}`
-    ].join('\n');
+    ].join('\n').replace(/\r\n?/g, '\n');
 
+    const csp = buildScriptCSP(scriptBody);
     const html = [
       '<!doctype html>',
       '<html lang="en">',
       '<head>',
       '  <meta charset="utf-8">',
       '  <meta name="viewport" content="width=device-width, initial-scale=1">',
-      '  <meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; img-src data: blob:; connect-src \'none\'; object-src \'none\';">',
+      `  <meta http-equiv="Content-Security-Policy" content="${csp}">`,
       `  <title>${title}</title>`,
       '  <style>',
       `    body { margin: 0; background: ${s.background}; color: #f2eefc; font: 16px system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }`,
@@ -434,6 +589,7 @@ function createDimensionExport() {
       '        window.removeEventListener("scroll", handleScroll);',
       '        window.removeEventListener("resize", handleResize);',
       '      }',
+      '      if (draw && typeof draw.dispose === "function") draw.dispose();',
       '      try {',
       '        const gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");',
       '        if (gl) {',
@@ -486,15 +642,16 @@ function createDimensionExport() {
       'window.__createDimensionPlayer = createDimensionPlayer;',
       'window.__dimensionScene = scene;',
       'window.scene = scene;'
-    ].join('\n');
+    ].join('\n').replace(/\r\n?/g, '\n');
 
+    const csp = buildScriptCSP(runner);
     const html = [
       '<!doctype html>',
       '<html lang="en">',
       '<head>',
       '  <meta charset="utf-8">',
       '  <meta name="viewport" content="width=device-width, initial-scale=1">',
-      '  <meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; img-src data: blob:; connect-src \'none\'; object-src \'none\';">',
+      `  <meta http-equiv="Content-Security-Policy" content="${csp}">`,
       `  <title>${title}</title>`,
       '  <style>',
       `    body { margin: 0; background: ${s.background}; color: #f2eefc; font: 16px system-ui, -apple-system, sans-serif; }`,
@@ -579,6 +736,46 @@ function createDimensionExport() {
       findings.push({ rule: 'offline-zero-external', message: 'Document contains prohibited external http(s) URLs' });
     }
 
+    // 9. WCAG 2.1 AA body color contrast (>= 4.5:1)
+    const styleMatch = htmlString.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
+    if (styleMatch) {
+      const css = styleMatch[1];
+      const vars = Object.create(null);
+      const rootMatch = css.match(/:root\s*\{([^}]*)\}/i);
+      if (rootMatch) {
+        const varRe = /(--[a-z0-9-]+)\s*:\s*([^;]+)/gi;
+        let vm;
+        while ((vm = varRe.exec(rootMatch[1])) !== null) {
+          vars[vm[1].toLowerCase()] = vm[2].trim();
+        }
+      }
+      const resolveColor = raw => {
+        if (!raw) return null;
+        let val = raw.trim();
+        const varUse = val.match(/^var\(\s*(--[a-z0-9-]+)\s*\)$/i);
+        if (varUse && vars[varUse[1].toLowerCase()]) {
+          val = vars[varUse[1].toLowerCase()];
+        }
+        return parseCssHexColor(val) ? val : null;
+      };
+      const bodyMatch = css.match(/body\s*\{([^}]*)\}/i);
+      if (bodyMatch) {
+        const bgMatch = bodyMatch[1].match(/background(?:-color)?\s*:\s*([^;]+)/i);
+        const fgMatch = bodyMatch[1].match(/(?:^|;)\s*color\s*:\s*([^;]+)/i);
+        const bgHex = bgMatch ? resolveColor(bgMatch[1]) : null;
+        const fgHex = fgMatch ? resolveColor(fgMatch[1]) : null;
+        if (bgHex && fgHex) {
+          const ratio = contrastRatio(bgHex, fgHex);
+          if (ratio !== null && ratio < 4.5) {
+            findings.push({
+              rule: 'color-contrast',
+              message: `Body text ${fgHex} on background ${bgHex} has contrast ${ratio.toFixed(2)}:1 (requires >= 4.5:1)`
+            });
+          }
+        }
+      }
+    }
+
     return {
       pass: findings.length === 0,
       passed: findings.length === 0,
@@ -594,11 +791,11 @@ function createDimensionExport() {
    */
   function exportLaunchSite(scene, options = {}) {
     const s = validateExportScene(scene);
-    const title = escapeHTML(options.title || s.name || 'Zephyr Sentinel-1 · Product Launch');
-    const subtitle = escapeHTML(options.subtitle || s.description || 'Next-generation offline parametric environmental telemetry in a precision-engineered enclosure.');
+    const title = escapeHTML(options.title || s.name || 'Zephyr Dimension · 3D Showcase');
+    const subtitle = escapeHTML(options.subtitle || s.description || 'Interactive offline 3D scene exported with strict CSP and zero external dependencies.');
     const canvasLabel = escapeHTML(options.canvasLabel || 'Interactive 3D product view');
     const footnoteText = escapeHTML(
-      options.footnote || 'Zephyr Sentinel-1 · 100% Offline Hardware Architecture · Zero Cloud Required'
+      options.footnote || '100% Offline 3D Showcase · Zero Cloud Required'
     );
 
     const engines = getEngineSources();
@@ -614,6 +811,41 @@ function createDimensionExport() {
       storyCSS = Story.buildStoryCSS(s.story);
     }
 
+    const chapters = (s.story && Array.isArray(s.story.chapters)) ? s.story.chapters : [];
+    const stageNavHTML = chapters.length > 0
+      ? [
+          '  <div class="stage-nav" role="toolbar" aria-label="Story chapter controls">',
+          ...chapters.map((ch, idx) => {
+            const num = String(idx + 1).padStart(2, '0');
+            const rawLabel = ch.label || (typeof ch.id === 'string' && ch.id.length > 0
+              ? ch.id.charAt(0).toUpperCase() + ch.id.slice(1).replace(/[-_]+/g, ' ')
+              : (ch.title || `Stage ${num}`));
+            return `    <button class="stage-btn" type="button" data-stage-idx="${idx}">${escapeHTML(num + ' ' + rawLabel)}</button>`;
+          }),
+          '  </div>'
+        ].join('\n')
+      : '';
+
+    const rawSpecs = Array.isArray(options.specs)
+      ? options.specs
+      : (Array.isArray(s.specs) ? s.specs : null);
+    const derivedSpecs = rawSpecs && rawSpecs.length > 0
+      ? rawSpecs.filter(item => item && typeof item.label === 'string' && typeof item.value === 'string')
+      : [
+          { label: 'Scene Objects', value: `${s.objects.length} ${s.objects.length === 1 ? 'component' : 'components'}` },
+          { label: 'Playback Mode', value: s.mode === 'scroll' ? 'Scroll-driven story' : 'Time loop' },
+          chapters.length > 0
+            ? { label: 'Story Chapters', value: `${chapters.length} chapters` }
+            : { label: 'Loop Duration', value: `${s.duration} s` },
+          { label: 'Data Governance', value: '100% Offline · Zero External Requests · Strict CSP' }
+        ];
+    const specsCardsHTML = derivedSpecs.map(spec => [
+      '        <div class="spec-card">',
+      `          <div class="label">${escapeHTML(spec.label)}</div>`,
+      `          <div class="val">${escapeHTML(spec.value)}</div>`,
+      '        </div>'
+    ].join('\n')).join('\n');
+
     const sceneDataJSON = safeScriptJSON(s);
     const mainHeight = s.mode === 'scroll' ? '280vh' : '100vh';
 
@@ -623,7 +855,17 @@ function createDimensionExport() {
       factoryEngine,
       `const s = ${sceneDataJSON};`,
       `const c = document.querySelector('canvas');`,
+      `const mainEl = document.getElementById('main') || document.querySelector('main');`,
       `const reduced = (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);`,
+      `function getScrollMetrics() {`,
+      `  if (!mainEl) return { start: 0, max: Math.max(1, document.documentElement.scrollHeight - window.innerHeight) };`,
+      `  const rect = mainEl.getBoundingClientRect();`,
+      `  return { start: window.scrollY + rect.top, max: Math.max(1, mainEl.offsetHeight - window.innerHeight) };`,
+      `}`,
+      `function getScrollProgress() {`,
+      `  const m = getScrollMetrics();`,
+      `  return Math.max(0, Math.min(1, (window.scrollY - m.start) / m.max));`,
+      `}`,
       `let player = null;`,
       `try {`,
       `  const draw = C.renderer(c);`,
@@ -631,12 +873,13 @@ function createDimensionExport() {
       `  let running = true;`,
       `  let animId = null;`,
       `  let currentStage = 0;`,
+      `  let lastProgress = 0;`,
       `  function tick(now) {`,
       `    if (!running) return;`,
-      `    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);`,
       `    const t = s.mode === 'scroll'`,
-      `      ? Math.max(0, Math.min(1, window.scrollY / max))`,
+      `      ? getScrollProgress()`,
       `      : (reduced ? 0 : ((now - start) / 1000 / s.duration) % 1);`,
+      `    lastProgress = t;`,
       `    draw(s, t, { reducedMotion: reduced });`,
       `    if (typeof DimensionStory !== 'undefined' && s.story) {`,
       `      DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced });`,
@@ -647,8 +890,8 @@ function createDimensionExport() {
       `  }`,
       `  function onScroll() {`,
       `    if (s.mode === 'scroll') {`,
-      `      const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);`,
-      `      const t = Math.max(0, Math.min(1, window.scrollY / max));`,
+      `      const t = getScrollProgress();`,
+      `      lastProgress = t;`,
       `      draw(s, t, { reducedMotion: reduced });`,
       `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
       `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced });`,
@@ -656,8 +899,7 @@ function createDimensionExport() {
       `    }`,
       `  }`,
       `  function onResize() {`,
-      `    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);`,
-      `    const t = s.mode === 'scroll' ? Math.max(0, Math.min(1, window.scrollY / max)) : 0;`,
+      `    const t = s.mode === 'scroll' ? getScrollProgress() : lastProgress;`,
       `    draw(s, t, { reducedMotion: reduced });`,
       `  }`,
       `  function jumpToStage(idx) {`,
@@ -665,10 +907,17 @@ function createDimensionExport() {
       `    const ch = s.story.chapters[idx];`,
       `    currentStage = idx;`,
       `    if (s.mode === 'scroll') {`,
-      `      const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);`,
-      `      window.scrollTo({ top: ch.progress * max, behavior: reduced ? 'auto' : 'smooth' });`,
+      `      const m = getScrollMetrics();`,
+      `      const targetTop = idx === 0 ? 0 : (m.start + ch.progress * m.max);`,
+      `      window.scrollTo({ top: targetTop, behavior: reduced ? 'auto' : 'smooth' });`,
       `    } else {`,
+      `      running = false;`,
+      `      if (animId) { cancelAnimationFrame(animId); animId = null; }`,
+      `      lastProgress = ch.progress;`,
       `      draw(s, ch.progress, { reducedMotion: reduced });`,
+      `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
+      `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, ch.progress, { reducedMotion: reduced });`,
+      `      }`,
       `    }`,
       `  }`,
       `  window.jumpToStage = jumpToStage;`,
@@ -695,6 +944,7 @@ function createDimensionExport() {
       `      if (animId) cancelAnimationFrame(animId);`,
       `      window.removeEventListener('scroll', onScroll);`,
       `      window.removeEventListener('resize', onResize);`,
+      `      if (draw && typeof draw.dispose === 'function') draw.dispose();`,
       `      try {`,
       `        const gl = c.getContext('webgl') || c.getContext('experimental-webgl');`,
       `        if (gl) {`,
@@ -707,16 +957,17 @@ function createDimensionExport() {
       `  window.__dimensionPlayer = player;`,
       `} catch (err) {`,
       `  const fallback = document.querySelector('.webgl-fallback');`,
-      `  if (fallback) fallback.textContent = 'WebGL Unavailable: ' + err.message;`,
+      `  if (fallback) { fallback.hidden = false; fallback.textContent = 'WebGL Unavailable: ' + err.message; }`,
       `}`
-    ].join('\n');
+    ].join('\n').replace(/\r\n?/g, '\n');
 
+    const csp = buildScriptCSP(scriptBody);
     const html = [
       '<!doctype html><html lang="en">',
       '<head>',
       '  <meta charset="utf-8">',
       '  <meta name="viewport" content="width=device-width, initial-scale=1">',
-      '  <meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; img-src data: blob:; connect-src \'none\'; object-src \'none\';">',
+      `  <meta http-equiv="Content-Security-Policy" content="${csp}">`,
       `  <title>${title}</title>`,
       '  <style>',
       `    :root { --bg: ${s.background}; --text: #f2eefc; --accent: #5eead4; --card-bg: rgba(16, 16, 29, 0.85); --border: rgba(94, 234, 212, 0.2); }`,
@@ -732,6 +983,7 @@ function createDimensionExport() {
       `    main { height: ${mainHeight}; position: relative; }`,
       '    canvas { position: sticky; top: 60px; width: 100%; height: calc(100vh - 60px); display: block; outline: none; }',
       '    canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }',
+      '    .webgl-fallback { position: absolute; inset: 120px 32px auto 32px; z-index: 25; max-width: 560px; padding: 16px 20px; border-radius: 8px; background: rgba(16, 16, 29, 0.92); border: 1px solid var(--border); color: var(--text); font-size: 14px; }',
       '    .hero-banner { position: absolute; top: 32px; left: 32px; z-index: 20; max-width: 480px; pointer-events: none; }',
       '    .hero-banner h1 { margin: 0 0 10px 0; font-size: 32px; font-weight: 900; line-height: 1.2; letter-spacing: -0.02em; color: #ffffff; text-shadow: 0 2px 10px rgba(0,0,0,0.8); }',
       '    .hero-banner p { margin: 0; font-size: 15px; color: #d1c7e8; line-height: 1.5; text-shadow: 0 1px 6px rgba(0,0,0,0.8); }',
@@ -770,42 +1022,15 @@ function createDimensionExport() {
       `      <p>${subtitle}</p>`,
       '    </div>',
       `    <canvas role="img" aria-label="${canvasLabel}" tabindex="0"></canvas>`,
+      '    <p class="webgl-fallback" role="alert" aria-live="polite" hidden></p>',
       `    ${storyOverlayHTML}`,
       '  </main>',
-      '  <div class="stage-nav" role="toolbar" aria-label="Story chapter controls">',
-      '    <button class="stage-btn" type="button" data-stage-idx="0">01 Hero</button>',
-      '    <button class="stage-btn" type="button" data-stage-idx="1">02 Exploded</button>',
-      '    <button class="stage-btn" type="button" data-stage-idx="2">03 Telemetry</button>',
-      '    <button class="stage-btn" type="button" data-stage-idx="3">04 Deploy</button>',
-      '  </div>',
+      stageNavHTML,
       '  <section id="specs" class="specs-section" aria-labelledby="specs-heading">',
       '    <div class="specs-container">',
       '      <h2 id="specs-heading">Technical Specifications</h2>',
       '      <div class="specs-grid">',
-      '        <div class="spec-card">',
-      '          <div class="label">Enclosure Form Factor</div>',
-      '          <div class="val">80 × 40 × 24 mm (IP67 Snap-Fit)</div>',
-      '        </div>',
-      '        <div class="spec-card">',
-      '          <div class="label">Sensing Payload</div>',
-      '          <div class="val">Bosch BME280 (Temp, RH, Baro)</div>',
-      '        </div>',
-      '        <div class="spec-card">',
-      '          <div class="label">Microcontroller</div>',
-      '          <div class="val">ESP32 Dual-Core 240 MHz Xtensa</div>',
-      '        </div>',
-      '        <div class="spec-card">',
-      '          <div class="label">Sleep Power Consumption</div>',
-      '          <div class="val">&lt; 15 µA Deep Sleep</div>',
-      '        </div>',
-      '        <div class="spec-card">',
-      '          <div class="label">Wake Interface</div>',
-      '          <div class="val">4.0 mm Actuator Finger Aperture</div>',
-      '        </div>',
-      '        <div class="spec-card">',
-      '          <div class="label">Data Governance</div>',
-      '          <div class="val">100% Offline · Zero Cloud · Zero PII</div>',
-      '        </div>',
+      specsCardsHTML,
       '      </div>',
       '    </div>',
       '  </section>',
@@ -815,7 +1040,7 @@ function createDimensionExport() {
       `  <script>${scriptBody}</script>`,
       '</body>',
       '</html>'
-    ].join('\n');
+    ].filter(Boolean).join('\n');
 
     return html;
   }

@@ -200,10 +200,14 @@
       const c21 = -(a00 * a12 - a02 * a10);
       const c22 = a00 * a11 - a01 * a10;
 
+      // Exact inverse-transpose (M^-1)^T = cofactor(M) / det(M), preserving sign for mirrored nodes (det < 0).
+      const det = a00 * c00 + a01 * c01 + a02 * c02;
+      const invDet = Math.abs(det) > 1e-12 ? (1 / det) : 1;
+
       return [
-        c00, c10, c20,
-        c01, c11, c21,
-        c02, c12, c22
+        c00 * invDet, c10 * invDet, c20 * invDet,
+        c01 * invDet, c11 * invDet, c21 * invDet,
+        c02 * invDet, c12 * invDet, c22 * invDet
       ];
     },
 
@@ -247,15 +251,23 @@
       if (view.getUint16(offset, false) === 0xffd8) {
         let cur = offset + 2;
         const end = offset + length;
-        while (cur + 4 < end) {
+        while (cur + 1 < end) {
           if (view.getUint8(cur) !== 0xff) break;
-          const marker = view.getUint8(cur + 1);
-          cur += 2;
+          // Skip consecutive 0xFF fill bytes before marker code (ISO/IEC 10918-1 B.1.1.2)
+          while (cur < end && view.getUint8(cur) === 0xff) cur++;
+          if (cur >= end) break;
+          const marker = view.getUint8(cur);
+          cur += 1;
+          if (marker === 0x00) break;
           if (marker === 0xd9 || marker === 0xda) break; // EOI or SOS
+          // Standalone markers without segment length: RST0-RST7 (0xD0-0xD7), TEM (0x01), SOI (0xD8)
+          if ((marker >= 0xd0 && marker <= 0xd7) || marker === 0x01 || marker === 0xd8) continue;
+          if (cur + 2 > end) break;
           const segmentLen = view.getUint16(cur, false);
-          if (cur + segmentLen > end) break;
-          // SOF0 (0xC0) or SOF2 (0xC2)
-          if (marker === 0xc0 || marker === 0xc2) {
+          if (segmentLen < 2) break;
+          // SOF0..SOF3 (0xC0..0xC3): validate dimensions if header bytes are in bounds
+          if (marker >= 0xc0 && marker <= 0xc3) {
+            if (segmentLen < 7 || cur + 7 > end) break;
             const height = view.getUint16(cur + 3, false);
             const width = view.getUint16(cur + 5, false);
             if (width > MAX_TEXTURE_DIMENSION || height > MAX_TEXTURE_DIMENSION) {
@@ -263,6 +275,7 @@
             }
             return { mimeType: 'image/jpeg', width, height, byteLength: length };
           }
+          if (cur + segmentLen > end) break;
           cur += segmentLen;
         }
         return { mimeType: 'image/jpeg', width: 0, height: 0, byteLength: length };
@@ -542,6 +555,11 @@
 
         const worldMatrix = Matrix4.multiply(parentWorldMatrix, localMatrix);
         const normalMatrix = Matrix4.computeNormalMatrix(worldMatrix);
+        const detWorld =
+          worldMatrix[0] * (worldMatrix[5] * worldMatrix[10] - worldMatrix[9] * worldMatrix[6]) -
+          worldMatrix[4] * (worldMatrix[1] * worldMatrix[10] - worldMatrix[9] * worldMatrix[2]) +
+          worldMatrix[8] * (worldMatrix[1] * worldMatrix[6] - worldMatrix[5] * worldMatrix[2]);
+        const mirrored = detWorld < 0;
 
         if (node.mesh !== undefined && this.doc.meshes?.[node.mesh]) {
           const mesh = this.doc.meshes[node.mesh];
@@ -586,6 +604,9 @@
                 }
               }
             } else {
+              if (vertexCount % 3 !== 0) {
+                throw new Error('Non-indexed TRIANGLES primitive vertex count must be divisible by 3.');
+              }
               rawIndices = new Array(vertexCount);
               for (let i = 0; i < vertexCount; i++) rawIndices[i] = i;
             }
@@ -639,7 +660,8 @@
               positions: worldPositions,
               normals: worldNormals,
               indices: rawIndices,
-              material
+              material,
+              mirrored
             });
 
             totalVertices += vertexCount;
@@ -715,8 +737,16 @@
           compositeVertices.push(normX, normY, normZ, n[pi], n[pi + 1], n[pi + 2]);
         }
 
-        for (let i = 0; i < rec.indices.length; i++) {
-          compositeIndices.push(rec.indices[i] + currentVertexOffset);
+        for (let i = 0; i < rec.indices.length; i += 3) {
+          const i0 = rec.indices[i] + currentVertexOffset;
+          const i1 = rec.indices[i + 1] + currentVertexOffset;
+          const i2 = rec.indices[i + 2] + currentVertexOffset;
+          // Per glTF 2.0 §3.7.4, reverse triangle winding under negative-determinant transforms.
+          if (rec.mirrored) {
+            compositeIndices.push(i0, i2, i1);
+          } else {
+            compositeIndices.push(i0, i1, i2);
+          }
         }
 
         currentVertexOffset += count;

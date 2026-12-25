@@ -44,7 +44,7 @@ const mutations = [
   },
   {
     name: 'Disable floating button check on input-only pins',
-    find: "part.type === 'button' && !part.externalPull",
+    find: "part.type === 'button' && part.externalPull !== true",
     replace: 'false'
   }
 ];

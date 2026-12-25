@@ -103,27 +103,39 @@ const FoundryCore = (function makeFoundry() {
     }
 
     if (p.mechanical && typeof p.mechanical === 'object') {
-      const m = p.mechanical;
-      if (m.port !== undefined && typeof m.port !== 'boolean') {
-        errors.push("mechanical.port must be boolean.");
+      let MeshMod = null;
+      if (typeof require === "function") {
+        try { MeshMod = require("./enclosure-mesh.js"); } catch {}
       }
-      for (const [k, min, max] of [
-        ["portWidth", 4, 30],
-        ["portHeight", 3, 20],
-        ["portBottom", 0, 60],
-        ["portOffset", -40, 40],
-        ["fit", 0.15, 1]
-      ]) {
-        if (m[k] !== undefined) {
+      if (!MeshMod && typeof globalThis !== "undefined" && globalThis.EnclosureMesh) {
+        MeshMod = globalThis.EnclosureMesh;
+      }
+      if (MeshMod && typeof MeshMod.validateMechanical === "function") {
+        const mechRes = MeshMod.validateMechanical(p);
+        for (const errMsg of mechRes.errors) {
+          if (!errors.includes(errMsg)) errors.push(errMsg);
+        }
+      } else {
+        const m = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 0, fit: 0.35, ...p.mechanical };
+        if (typeof m.port !== 'boolean') errors.push("mechanical.port must be boolean.");
+        for (const [k, min, max] of [
+          ["portWidth", 4, 30],
+          ["portHeight", 3, 20],
+          ["portBottom", 0, 60],
+          ["portOffset", -40, 40],
+          ["fit", 0.15, 1]
+        ]) {
           if (typeof m[k] !== "number" || !Number.isFinite(m[k]) || m[k] < min || m[k] > max) {
             errors.push("Invalid mechanical." + k + ": expected finite number between " + min + " and " + max + " mm.");
           }
         }
-      }
-      if (typeof m.portBottom === 'number' && typeof p.height === 'number' && typeof p.wall === 'number') {
-        const portHeight = typeof m.portHeight === 'number' ? m.portHeight : 7;
-        if (m.portBottom + portHeight > p.height - p.wall) {
-          errors.push("mechanical.portBottom + portHeight (" + (m.portBottom + portHeight) + " mm) exceeds enclosure inner ceiling (" + (p.height - p.wall) + " mm).");
+        const dimsOk = dimRanges.every(([k, min, max]) => typeof p[k] === "number" && Number.isFinite(p[k]) && p[k] >= min && p[k] <= max);
+        if (m.port === true && dimsOk && errors.length === 0) {
+          const t = p.wall, w = p.boardWidth + 2 * (p.clearance + t), h = p.height;
+          const x = w / 2 + m.portOffset - m.portWidth / 2, z = m.portBottom;
+          if (x < t + 1 || x + m.portWidth > w - t - 1 || z < t + 1 || z + m.portHeight > h - 1) {
+            errors.push("Port opening must leave at least 1 mm of material beyond the floor, side walls and rim (check mechanical.portBottom, portHeight, portWidth, portOffset).");
+          }
         }
       }
     }
@@ -135,12 +147,16 @@ const FoundryCore = (function makeFoundry() {
       }
       ids.add(x.id);
 
+      if (x.externalPull !== undefined && typeof x.externalPull !== "boolean") {
+        errors.push(x.id + ": externalPull must be a boolean when specified.");
+      }
+
       if (types[x.type].pins) {
         if (inputOnlyPins.includes(x.pin)) {
           if (types[x.type].output) {
             errors.push(x.id + ": GPIO " + x.pin + " is an input-only pin on ESP32 and cannot drive an output.");
-          } else if (x.type === "button") {
-            errors.push(x.id + ": GPIO " + x.pin + " lacks internal pull-up resistors on ESP32 and cannot be used for buttons requiring INPUT_PULLUP.");
+          } else if (x.type === "button" && x.externalPull !== true) {
+            errors.push(x.id + ": GPIO " + x.pin + " lacks internal pull-up resistors on ESP32 and cannot be used for buttons requiring INPUT_PULLUP without externalPull: true.");
           }
         } else if (!pins.includes(x.pin)) {
           errors.push(x.id + ": GPIO not in supported output/input pool.");
@@ -245,7 +261,9 @@ const FoundryCore = (function makeFoundry() {
       "  Serial.begin(115200);",
       ...(i2c ? ["  Wire.begin(21, 22);", "  // Configure your actual I2C sensor library separately."] : []),
       ...leds.map(x => `  pinMode(${x.pin}, OUTPUT); digitalWrite(${x.pin}, LOW);`),
-      ...buttons.map(x => `  pinMode(${x.pin}, INPUT_PULLUP);`),
+      ...buttons.map(x => x.externalPull === true
+        ? `  pinMode(${x.pin}, INPUT); // external pull resistor required`
+        : `  pinMode(${x.pin}, INPUT_PULLUP);`),
       "}",
       "void loop() {",
       "  static unsigned long last = 0;",

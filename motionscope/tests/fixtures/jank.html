@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; img-src 'none';">
+  <title>MotionScope Challenge Fixture: Jank vs Optimized</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      margin: 0;
+      padding: 40px;
+      line-height: 1.6;
+    }
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+    }
+    h1 {
+      color: #38bdf8;
+      margin-bottom: 8px;
+    }
+    .subtitle {
+      color: #94a3b8;
+      margin-bottom: 32px;
+    }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 24px;
+      margin-bottom: 24px;
+    }
+    .controls {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+    button {
+      background: #0284c7;
+      color: white;
+      border: none;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    button:hover {
+      background: #0369a1;
+    }
+    button.danger {
+      background: #e11d48;
+    }
+    button.danger:hover {
+      background: #be123c;
+    }
+    button.success {
+      background: #16a34a;
+    }
+    button.success:hover {
+      background: #15803d;
+    }
+    .status {
+      font-family: monospace;
+      background: #0f172a;
+      padding: 12px;
+      border-radius: 6px;
+      border: 1px solid #334155;
+      margin-top: 12px;
+    }
+    .anim-box {
+      width: 100px;
+      height: 100px;
+      background: #818cf8;
+      border-radius: 16px;
+      margin-top: 20px;
+      transition: transform 0.1s linear;
+    }
+    .animating {
+      animation: spin 1s linear infinite;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    #thrash-target {
+      width: 10px;
+      height: 10px;
+      background: #f43f5e;
+      margin-top: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>MotionScope Challenge Fixture</h1>
+    <div class="subtitle">Controlled performance benchmark for testing jank, layout thrashing, and optimization verification.</div>
+
+    <div class="card">
+      <h2>1. Main-Thread Blocking (Long Tasks)</h2>
+      <p>Simulates heavy synchronous computation exceeding 50ms (Long Task violation).</p>
+      <div class="controls">
+        <button id="btn-jank-heavy" class="danger">Trigger Heavy Jank (120ms block)</button>
+        <button id="btn-jank-mild" class="danger">Trigger Mild Jank (60ms block)</button>
+        <button id="btn-smooth" class="success">Run Smooth Work (5ms slice)</button>
+      </div>
+      <div id="status-longtask" class="status">Status: Idle</div>
+    </div>
+
+    <div class="card">
+      <h2>2. Layout Thrashing (Forced Reflows)</h2>
+      <p>Repeatedly reads and writes layout properties in a loop, causing expensive style recalculations and reflows.</p>
+      <div class="controls">
+        <button id="btn-thrash" class="danger">Trigger Layout Thrashing</button>
+        <button id="btn-thrash-optimized" class="success">Run Optimized Batch Update</button>
+      </div>
+      <div id="thrash-target"></div>
+      <div id="status-thrash" class="status">Status: Idle</div>
+    </div>
+
+    <div class="card">
+      <h2>3. Animation &amp; rAF Frame Rate</h2>
+      <p>Visual animation test assessing frame drops during load.</p>
+      <div class="controls">
+        <button id="btn-toggle-anim">Toggle Animation</button>
+      </div>
+      <div id="box" class="anim-box"></div>
+    </div>
+  </div>
+
+  <script>
+    const log = (id, msg) => {
+      document.getElementById(id).textContent = `Status: ${msg} [${new Date().toLocaleTimeString()}]`;
+    };
+
+    document.getElementById('btn-jank-heavy').onclick = () => {
+      log('status-longtask', 'Blocking main thread for 120ms...');
+      const start = performance.now();
+      while (performance.now() - start < 120) {
+        Math.sqrt(Math.random() * 1000000);
+      }
+      log('status-longtask', 'Completed 120ms block (Long Task logged)');
+    };
+
+    document.getElementById('btn-jank-mild').onclick = () => {
+      log('status-longtask', 'Blocking main thread for 60ms...');
+      const start = performance.now();
+      while (performance.now() - start < 60) {
+        Math.sqrt(Math.random() * 1000000);
+      }
+      log('status-longtask', 'Completed 60ms block');
+    };
+
+    document.getElementById('btn-smooth').onclick = () => {
+      log('status-longtask', 'Running smooth chunk (5ms)...');
+      setTimeout(() => {
+        log('status-longtask', 'Smooth chunk executed asynchronously');
+      }, 5);
+    };
+
+    document.getElementById('btn-thrash').onclick = () => {
+      log('status-thrash', 'Thrashing layout...');
+      const target = document.getElementById('thrash-target');
+      for (let i = 0; i < 50; i++) {
+        // Force reflow on every iteration by alternating width write and layout read
+        target.style.width = (10 + (i % 25)) + 'px';
+        void target.offsetWidth;
+      }
+      log('status-thrash', 'Layout thrashing complete (Forced reflows)');
+    };
+
+    document.getElementById('btn-thrash-optimized').onclick = () => {
+      log('status-thrash', 'Running optimized batch layout update...');
+      const target = document.getElementById('thrash-target');
+      requestAnimationFrame(() => {
+        target.style.width = '50px';
+        requestAnimationFrame(() => {
+          log('status-thrash', 'Optimized batch update complete without layout thrashing');
+        });
+      });
+    };
+
+    const box = document.getElementById('box');
+    let animating = false;
+    document.getElementById('btn-toggle-anim').onclick = () => {
+      animating = !animating;
+      box.classList.toggle('animating', animating);
+    };
+  </script>
+</body>
+</html>

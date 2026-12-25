@@ -1,7 +1,7 @@
-name: Zephyr v3.4 verification
+name: Zephyr CI and Smoke
 on:
   pull_request:
-    types: [opened, synchronize, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
   workflow_dispatch:
 permissions:
@@ -11,21 +11,21 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
       - run: node scripts/audit-compliance.cjs
-      - run: node reality/test.cjs && node reality/spatial.test.cjs && node reality/schema.test.cjs && node reality/integrators.test.cjs && node reality/rotation.test.cjs && node scripts/mutate-reality-rotation.cjs && node reality/contacts.test.cjs && node scripts/mutate-reality-contacts.cjs && node reality/expressions.test.cjs && node scripts/mutate-reality-expressions.cjs && node reality/ghost.test.cjs && node scripts/mutate-reality-ghost.cjs && node reality/verification-lab.test.cjs && node scripts/mutate-reality-verification.cjs && node foundry/test.cjs && node foundry/schema.test.cjs && node foundry/assembly.test.cjs && node foundry/enclosure.test.cjs && node foundry/mesh.test.cjs && node foundry/layout.test.cjs && node foundry/placement.test.cjs && node scripts/mutate-foundry-placement.cjs && node foundry/csg.test.cjs && node foundry/rules.test.cjs && node scripts/mutate-foundry-rules.cjs && node foundry/fabrication.test.cjs && node scripts/mutate-foundry-fabrication.cjs && node dimension/test.cjs && node dimension/schema.test.cjs && node dimension/renderer.test.cjs && node dimension/gltf.test.cjs && node dimension/curves.test.cjs && node scripts/mutate-dimension-curves.cjs && node dimension/story.test.cjs && node scripts/mutate-dimension-story.cjs && node dimension/export.test.cjs && node scripts/mutate-dimension-export.cjs && node motionscope/tests/schema.test.cjs && node scripts/mutate-motionscope-metrics.cjs && node motionscope/tests/signals.test.cjs && node scripts/mutate-motionscope-signals.cjs && node motionscope/tests/compare.test.cjs && node scripts/mutate-motionscope-compare.cjs && node scripts/test-review-gate.cjs
+      - run: node reality/test.cjs && node reality/spatial.test.cjs && node reality/schema.test.cjs && node reality/integrators.test.cjs && node reality/rotation.test.cjs && node scripts/mutate-reality-rotation.cjs && node reality/contacts.test.cjs && node scripts/mutate-reality-contacts.cjs && node reality/expressions.test.cjs && node scripts/mutate-reality-expressions.cjs && node reality/ghost.test.cjs && node scripts/mutate-reality-ghost.cjs && node reality/verification-lab.test.cjs && node scripts/mutate-reality-verification.cjs && node reality/stage7b.test.cjs && node foundry/test.cjs && node foundry/schema.test.cjs && node foundry/assembly.test.cjs && node foundry/enclosure.test.cjs && node foundry/mesh.test.cjs && node foundry/layout.test.cjs && node foundry/placement.test.cjs && node scripts/mutate-foundry-placement.cjs && node foundry/csg.test.cjs && node foundry/rules.test.cjs && node scripts/mutate-foundry-rules.cjs && node foundry/fabrication.test.cjs && node scripts/mutate-foundry-fabrication.cjs && node foundry/sensor-node.test.cjs && node scripts/mutate-foundry-sensor-node.cjs && node foundry/stage7a.test.cjs && node dimension/test.cjs && node dimension/schema.test.cjs && node dimension/renderer.test.cjs && node dimension/gltf.test.cjs && node dimension/curves.test.cjs && node scripts/mutate-dimension-curves.cjs && node dimension/story.test.cjs && node scripts/mutate-dimension-story.cjs && node dimension/export.test.cjs && node scripts/mutate-dimension-export.cjs && node dimension/product-launch.test.cjs && node dimension/stage7a.test.cjs && node motionscope/tests/schema.test.cjs && node scripts/mutate-motionscope-metrics.cjs && node motionscope/tests/signals.test.cjs && node scripts/mutate-motionscope-signals.cjs && node motionscope/tests/compare.test.cjs && node scripts/mutate-motionscope-compare.cjs && node scripts/test-review-gate.cjs && node scripts/test-orchestration.cjs && node scripts/verify-governance-sync.cjs && node desktop/stage5.test.cjs --core-only
       - run: npm test --prefix motionscope
   accounting:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
       - run: git fetch origin '+refs/pull/*/head:refs/remotes/origin/pr/*'
@@ -34,16 +34,17 @@ jobs:
     needs: core
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: node desktop/browser-check.cjs
+      - run: node desktop/stage5.test.cjs
       - run: node desktop/offline-export.test.cjs
       - run: node motionscope/tests/installed.test.cjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: zephyr-browser-evidence
           path: screenshots/
@@ -56,8 +57,8 @@ jobs:
       matrix:
         product: [foundry, dimension, reality]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
       - run: node desktop/prepare.cjs ${{ matrix.product }}
@@ -68,7 +69,7 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - run: node desktop/packaged-smoke.cjs ${{ matrix.product }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: zephyr-${{ matrix.product }}-preview
           path: desktop/work/${{ matrix.product }}/dist/*.exe

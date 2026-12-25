@@ -391,20 +391,52 @@
     },
     {
       "round": 26,
+      "taskId": "reality-7",
+      "prNumber": 29,
+      "headSha": "656675535fcc83428708c5b24183649ce907ca7b",
+      "mergeCommit": "74d7e90de85326fc6100dfcabc1ee1b9a25cb54b",
+      "product": "reality",
+      "verdict": "MERGED_WITH_FAILED_CI",
+      "auditedVerdict": "MERGED_WITH_FAILED_CI",
+      "reviewer": "zephyr-adversarial-auditor+zephyr-final-arbiter",
+      "ciVerifiedAtMerge": false,
+      "auditorEvidence": {
+        "auditorCommentId": 8048531966,
+        "arbiterCommentId": 8048533144,
+        "reportId": "AUD-PR29-REMED-6566755",
+        "verdictId": "ARB-PR29-REMED-6566755",
+        "attestationType": "same_account_attestation",
+        "independenceLevel": "same_provider_isolated_context"
+      },
+      "ciAuditNote": "Merged at 2026-12-24T22:44:05Z before browser CI completed; both browser runs (51680401961 & 51680401983) failed at 22:44:51Z-22:45:10Z because reality/index.html omitted contacts.js before verification.js. Repaired in PR #32.",
+      "completedAt": "2026-12-24T22:44:05Z"
+    },
+    {
+      "round": 27,
       "taskId": "dimension-7",
       "prNumber": 28,
       "headSha": "cd6ab52b3955be7d3e33d0c4c68f548dc0d62202",
       "mergeCommit": "d60e4238fc1678bb1caa78866e1754bd87de4aa4",
       "product": "dimension",
-      "verdict": "VERIFIED",
-      "reviewer": "zephyr-final-arbiter",
-      "reviewState": {
-        "commit_sha": "cd6ab52b3955be7d3e33d0c4c68f548dc0d62202",
-        "status": "completed",
-        "has_any_findings": false,
-        "has_unresolved_findings": false
+      "recordedVerdictAtMerge": "VERIFIED",
+      "auditedVerdict": "MERGED_WITH_STALE_AUDIT_AND_FAILED_CI",
+      "verdict": "MERGED_WITH_STALE_AUDIT_AND_FAILED_CI",
+      "reviewer": "zephyr-adversarial-auditor+zephyr-final-arbiter",
+      "ciVerifiedAtMerge": false,
+      "auditorEvidence": {
+        "staleAuditorCommentId": 8048967161,
+        "staleArbiterCommentId": 8048968295,
+        "staleReviewedSha": "efd888cab76176acbda199b0991bc522bf4eb035",
+        "retrospectiveAuditorCommentId": 8049487658,
+        "retrospectiveArbiterCommentId": 8049488070,
+        "attestationType": "same_account_attestation",
+        "independenceLevel": "same_provider_isolated_context"
       },
-      "completedAt": "2026-12-24T23:13:57Z"
+      "retrospectiveAudit": {
+        "finding": "Merged at 2026-12-24T23:13:55Z with failed browser CI and stale-SHA auditor comments (reviewed efd888cab76176acbda199b0991bc522bf4eb035 instead of merged head cd6ab52b3955be7d3e33d0c4c68f548dc0d62202). Independent retrospective dual audit of cd6ab52b confirmed 3-4 P1 defects remain live on main (dimension/app.js non-uniform array scale corruption, dimension/export.js scrollHeight off-screen canvas & hardcoded stage buttons, dimension/product-launch.test.cjs stub 25-cycle lifecycle test).",
+        "status": "OPEN_REMEDIATION_REQUIRED"
+      },
+      "completedAt": "2026-12-24T23:13:55Z"
     }
   ],
   "activePRs": [],
@@ -678,25 +710,169 @@
       "remediationHeadSha": "6ab2fb4f1c8372cc5432fee4116766f29dc7364a",
       "remediationMergeCommit": "ed7892cac69d612082eb3dff97c7d7a0db905854",
       "remediationBranch": "zephyr/round-025-motionscope-compare"
+    },
+    {
+      "id": "reality-verification-browser-missing-contacts-script",
+      "severity": "P0",
+      "round": 26,
+      "prNumber": 29,
+      "status": "BROWSER_LOAD_FIXED_IN_PR_32_LAB_REMEDIATION_OPEN",
+      "remediationHeadSha": "f87dec22dee678eb03255149b42ece46cf1bf6bf",
+      "remediationMergeCommit": "8edc7abbbf2713db358746114041e29c64bd2d91",
+      "notes": "PR #29 merged before browser CI completed; desktop/browser-check.cjs failed because reality/index.html omitted integrators.js, rotation.js, and contacts.js before verification.js. Browser load order was fixed in PR #32 (f87dec22dee678eb03255149b42ece46cf1bf6bf / 8edc7abbbf2713db358746114041e29c64bd2d91); SYS-005 and SYS-006 were verified closed in PR #35 (79ce53923b7eae889b3db54f293f494fadda9791 / 2b92ea5b97fa7575563e463c56540e3765671502); SYS-007 was verified closed in PR #36 (01b3f24a6794a05de373817b580c7a109fa19c30 / 899c53d351367be98035be9f6aef2623437b979e) in docs/engineering/REMEDIATION_REGISTER_HD06.json."
+    },
+    {
+      "id": "dimension-launch-site-stale-audit-p1-defects",
+      "severity": "P1",
+      "round": 27,
+      "prNumber": 28,
+      "status": "OPEN_REMEDIATION_REQUIRED",
+      "notes": "PR #28 merged on cd6ab52b with failed browser CI and stale-SHA auditor comments (efd888c). Retrospective dual audit (#issuecomment-8049487658 & #issuecomment-8049488070) confirmed 3-4 P1 defects in dimension/app.js, dimension/export.js, and dimension/product-launch.test.cjs requiring follow-up remediation PR."
+    }
+  ],
+  "governanceMerges": [
+    {
+      "prNumber": 25,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-24-03",
+      "headSha": "78df56c8a0b355bcbe94d2c186a1bb6617fea434",
+      "mergeCommit": "9b42c8f9afc107d8ac9d2abc317505e2fc1e4dc9",
+      "mergedAt": "2026-12-24T16:02:31Z",
+      "excludedFromProductMilestones": true
+    },
+    {
+      "prNumber": 30,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-24-04",
+      "headSha": "c62818a0b62fee8e872b4676d27210c04f21ae36",
+      "mergeCommit": "1a62a4d6b1acf9163ff902a776361746301ee875",
+      "mergedAt": "2026-12-24T22:02:29Z",
+      "excludedFromProductMilestones": true
+    },
+    {
+      "prNumber": 32,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-25-05",
+      "headSha": "f87dec22dee678eb03255149b42ece46cf1bf6bf",
+      "mergeCommit": "8edc7abbbf2713db358746114041e29c64bd2d91",
+      "mergedAt": "2026-12-24T23:41:25Z",
+      "excludedFromProductMilestones": true
+    },
+    {
+      "prNumber": 33,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-25-06",
+      "excludedFromProductMilestones": true,
+      "headSha": "151660aaf9f2163eac73a4578335816dc53f3b97",
+      "mergeCommit": "bd0b48f5ca348118eb9719799d37f8164ba8d8e1",
+      "mergedAt": "2026-12-25T01:43:00Z"
+    },
+    {
+      "prNumber": 34,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-25-06",
+      "excludedFromProductMilestones": true,
+      "headSha": "5234e3270165cd259c23f8c84284bc5ba2ba40c6",
+      "mergeCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
+      "mergedAt": "2026-12-25T02:20:16Z"
+    },
+    {
+      "prNumber": 35,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-25-06",
+      "excludedFromProductMilestones": true,
+      "headSha": "79ce53923b7eae889b3db54f293f494fadda9791",
+      "mergeCommit": "2b92ea5b97fa7575563e463c56540e3765671502",
+      "mergedAt": "2026-12-25T02:45:18Z"
+    },
+    {
+      "prNumber": 36,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-25-06",
+      "headSha": "01b3f24a6794a05de373817b580c7a109fa19c30",
+      "mergeCommit": "899c53d351367be98035be9f6aef2623437b979e",
+      "mergedAt": "2026-12-25T09:37:07Z",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-25-06 Stage 5: packaging asset manifest, browser-check strictness, packaged smoke verification, compliance/SPDX/SBOM audit, and Electron fuses hardening"
+    },
+    {
+      "prNumber": 37,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-25-06",
+      "headSha": "cfe7884bbe6e2edad2f86c08568e19d9ff9cb3cf",
+      "mergeCommit": "e1d1ff63349a44898a7dc3cc95463569ab2391a2",
+      "mergedAt": "2026-12-25T12:35:44Z",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-25-06 Stage 6A: Foundry P1 remediation (SYS-025, SYS-026, SYS-028, SYS-029, SYS-030, SYS-031), Stage 5 register closure, and durable orchestrator execution log"
+    },
+    {
+      "prNumber": 38,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-25-06",
+      "headSha": "d2896a52874210c8ff461cea5b8bb17884f6cd1c",
+      "mergeCommit": "545b2f44bfa3bc41d7e20cc84e26906cd008dfc5",
+      "mergedAt": "2026-12-25T13:08:15Z",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-25-06 Stage 6B: Dimension P1 remediation (SYS-032, SYS-033, SYS-034, SYS-035), SYS-055, and Stage 6A register closure"
+    },
+    {
+      "prNumber": 39,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-25-06",
+      "headSha": "b0ed9b1bdbd5cab9ce6711bb1e3f217c180c83fb",
+      "mergeCommit": "0fa9fd1661a4591576ad43b8e8303ce3643707a2",
+      "mergedAt": "2026-12-25T13:33:50Z",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-25-06 Stage 6C: MotionScope P1 remediation (SYS-036, SYS-037), Stage 6B register closure, and PR #38 backfill"
+    },
+    {
+      "prNumber": 40,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-25-06",
+      "headSha": "b7bdc3db9c2c8fca654ca952af6a8e0c34e7c5aa",
+      "mergeCommit": "bdcb6e3a6d095409534f3ee5d7da2f378e8fa479",
+      "mergedAt": "2026-12-25T16:34:11Z",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-25-06 Stage 7A: Foundry, Dimension, MotionScope & Infra P2/P3 remediation (SYS-046, SYS-047, SYS-048, SYS-056, SYS-057, SYS-059, SYS-061, SYS-063, SYS-064), PR #39 P2 notes, HD-2026-12-25-08, Stage 6C register closure, and PR #39 backfill"
+    },
+    {
+      "prNumber": 41,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-25-06",
+      "headSha": "4dfa96b4a10edf6e43c2d0c47a5c7e107b51a59a",
+      "mergeCommit": "c1f0b27c7f07f777cdf560840d5ad603e66dae74",
+      "mergedAt": "2026-12-25T17:09:23Z",
+      "auditorReportUrl": "https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071905178",
+      "arbiterVerdictUrl": "https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/41#issuecomment-8071906013",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-25-06 Stage 7B: Reality P2/P3 remediation (SYS-049, SYS-050, SYS-051, SYS-052, SYS-053, SYS-054, SYS-062), AUD-PR37-R4-P2-001, PR #40 P2 follow-ups (AUD-PR40-R3-P2-001..004), Stage 7A register closure, and PR #40 backfill"
+    },
+    {
+      "prNumber": 42,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-25-06",
+      "mergeCommitResolution": "git_history_by_pr_number",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-25-06 Stage 7B register closure (64/64 VERIFIED_CLOSED), PR #41 backfill, containmentActive=false unlocking Stage 8 (foundry-7 PR #27 & motionscope-7 PR #31) while keeping phase5Authorized=false"
     }
   ],
   "rotation": {
     "foundry": 6,
     "dimension": 7,
-    "reality": 6,
+    "reality": 7,
     "motionscope": 6
   },
   "currentState": {
-    "lastCompletedRound": 26,
-    "nextRound": 27,
-    "nextEligibleCoreMilestone": "reality-7",
-    "deferredReleasePhaseStatus": "BLOCKED_UNTIL_CORE_28_COMPLETE"
+    "lastCompletedRound": 27,
+    "nextRound": 28,
+    "nextEligibleCoreMilestone": "foundry-7",
+    "deferredReleasePhaseStatus": "BLOCKED_BY_HD06_REMEDIATION_AND_CORE_28"
   },
   "progressAccounting": {
     "originalFeatureRoadmap": {
       "totalMilestones": 28,
-      "completedMilestones": 25,
-      "completionPercent": 89.3
+      "completedMilestones": 26,
+      "completionPercent": 92.9
     },
     "crossPlatformReleaseReadiness": {
       "phase": 5,
@@ -705,6 +881,14 @@
       "completedMilestones": 0,
       "completionPercent": 0,
       "decisionRef": "HD-2026-12-24-01"
+    },
+    "honestProgressBreakdown": {
+      "mergedCoreMilestones": 26,
+      "historicallyAcceptedMilestones": 24,
+      "currentlyReverifiedMilestones": 0,
+      "mergedWithOpenDefects": 2,
+      "releaseMilestonesCompleted": 0,
+      "governanceMergesExcluded": 13
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",

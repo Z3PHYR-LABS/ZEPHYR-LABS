@@ -37,8 +37,8 @@ const mutations = [
   {
     target: 'ghost',
     name: 'Invert sign of viscous damping work dissipation (producing energy instead of dissipating)',
-    find: 'workDamping -= dampingCoeff * relV * relV * dt;',
-    replace: 'workDamping += dampingCoeff * relV * relV * dt;'
+    find: 'workDamping -= dampingForce * relVMid * subDt;',
+    replace: 'workDamping += dampingForce * relVMid * subDt;'
   },
   {
     target: 'ghost',

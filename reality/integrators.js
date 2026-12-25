@@ -66,7 +66,48 @@ const RealityIntegrators = (function makeIntegrators() {
         throw Error('Numerical instability: invalid or non-finite body parameters');
       }
       // Gravity points downwards along Y-axis in spatial coordinates
-      forces.push([0, -gravity * b.m, 0]);
+      const fx = 0;
+      const fy = -gravity * b.m;
+      const fz = 0;
+      const kDrag = isFiniteNumber(b.drag) && b.drag > 0 ? b.drag : 0;
+      if (includeDamping && kDrag > 0) {
+        const speed = Math.hypot(b.v[0], b.v[1], b.v[2]);
+        forces.push([
+          fx - kDrag * speed * b.v[0],
+          fy - kDrag * speed * b.v[1],
+          fz - kDrag * speed * b.v[2]
+        ]);
+      } else {
+        forces.push([fx, fy, fz]);
+      }
+    }
+
+    const gravG = isFiniteNumber(state.G) && state.G > 0 ? state.G : 0;
+    const softeningSq = isFiniteNumber(options.softeningSq) && options.softeningSq >= 0 ? options.softeningSq : 0;
+    if (gravG > 0) {
+      for (let i = 0; i < n; i++) {
+        for (let j = i + 1; j < n; j++) {
+          const a = bs[i];
+          const b = bs[j];
+          const dx = b.p[0] - a.p[0];
+          const dy = b.p[1] - a.p[1];
+          const dz = b.p[2] - a.p[2];
+          const distSq = dx * dx + dy * dy + dz * dz;
+          const denomSq = distSq + softeningSq;
+          const denom = Math.sqrt(denomSq);
+          if (denom <= 0 || (!softeningSq && denom < 1e-9)) continue;
+          const fMag = (gravG * a.m * b.m) / (denomSq * denom);
+          if (!Number.isFinite(fMag)) {
+            throw Error('Numerical instability: non-finite gravitational force');
+          }
+          forces[i][0] += fMag * dx;
+          forces[i][1] += fMag * dy;
+          forces[i][2] += fMag * dz;
+          forces[j][0] -= fMag * dx;
+          forces[j][1] -= fMag * dy;
+          forces[j][2] -= fMag * dz;
+        }
+      }
     }
 
     for (const j of state.springs ?? []) {
@@ -167,6 +208,9 @@ const RealityIntegrators = (function makeIntegrators() {
           if (isFiniteNumber(j.damping) && j.damping > 0) gammaSum += j.damping * massFactor;
         }
       }
+      if (isFiniteNumber(b.drag) && b.drag > 0 && isFiniteVec3(b.v)) {
+        gammaSum += (2 * b.drag * Math.hypot(b.v[0], b.v[1], b.v[2])) / b.m;
+      }
       const rate = (gammaSum + Math.sqrt(omegaSqSum)) * dt;
       if (rate > maxRate) maxRate = rate;
     }
@@ -195,13 +239,19 @@ const RealityIntegrators = (function makeIntegrators() {
   }
 
   function hasViscousDamping(state) {
-    return (state.springs ?? []).some(j => isFiniteNumber(j.damping) && j.damping > 0);
+    return (state.springs ?? []).some(j => isFiniteNumber(j.damping) && j.damping > 0) ||
+           (state.bodies ?? []).some(b => !b.fixed && isFiniteNumber(b.drag) && b.drag > 0);
   }
 
   function resolveMethodAndOrder(state, options = {}) {
     const dampingPresent = options.damping !== false && hasViscousDamping(state);
-    let method = options.method || 'verlet';
-    if (dampingPresent && options.routeDampedToRK4 === true && (method === 'verlet' || method === 'yoshida' || method === 'yoshida4')) {
+    const hasExplicitMethod = typeof options.method === 'string' && options.method.length > 0;
+    const shouldRouteDamped = dampingPresent && (
+      options.routeDampedToRK4 === true ||
+      (options.routeDampedToRK4 !== false && !hasExplicitMethod)
+    );
+    let method = options.method || (shouldRouteDamped ? 'rk4' : 'verlet');
+    if (shouldRouteDamped && (method === 'verlet' || method === 'yoshida' || method === 'yoshida4')) {
       method = 'rk4';
     }
     let order;
@@ -221,6 +271,34 @@ const RealityIntegrators = (function makeIntegrators() {
     return { method, order, dampingPresent };
   }
 
+  function applyKickWithWork(state, accOpts, kickDt, trackDamping, outMetrics) {
+    const aTotal = computeAccelerations(state, accOpts);
+    const aCons = trackDamping ? computeAccelerations(state, { ...accOpts, damping: false }) : null;
+    let kickDampWork = 0;
+    for (let i = 0; i < state.bodies.length; i++) {
+      const b = state.bodies[i];
+      if (b.fixed) {
+        b.v = [0, 0, 0];
+        continue;
+      }
+      if (trackDamping) {
+        const vxMid = b.v[0] + 0.5 * aTotal[i][0] * kickDt;
+        const vyMid = b.v[1] + 0.5 * aTotal[i][1] * kickDt;
+        const vzMid = b.v[2] + 0.5 * aTotal[i][2] * kickDt;
+        const adx = aTotal[i][0] - aCons[i][0];
+        const ady = aTotal[i][1] - aCons[i][1];
+        const adz = aTotal[i][2] - aCons[i][2];
+        kickDampWork += b.m * (vxMid * adx + vyMid * ady + vzMid * adz) * kickDt;
+      }
+      for (let k = 0; k < 3; k++) {
+        b.v[k] += aTotal[i][k] * kickDt;
+      }
+    }
+    if (trackDamping && outMetrics) {
+      outMetrics.stepDampingWork += kickDampWork;
+    }
+  }
+
   /**
    * Semi-Implicit Euler (Order 1 Symplectic)
    * v(t + dt) = v(t) + a(q(t)) * dt
@@ -229,7 +307,10 @@ const RealityIntegrators = (function makeIntegrators() {
   function semiImplicitEuler(state, dt, options = {}) {
     validateDt(dt);
     assertStability(state, dt, 'euler', options);
-    const acc = computeAccelerations(state, { dt, quasiImplicit: true, ...options });
+    const outMetrics = options.outMetrics && typeof options.outMetrics === 'object' ? options.outMetrics : null;
+    const trackDamping = !!(outMetrics && options.damping !== false && hasViscousDamping(state));
+    if (outMetrics && typeof outMetrics.stepDampingWork !== 'number') outMetrics.stepDampingWork = 0;
+    applyKickWithWork(state, { dt, quasiImplicit: true, ...options }, dt, trackDamping, outMetrics);
     for (let i = 0; i < state.bodies.length; i++) {
       const b = state.bodies[i];
       if (b.fixed) {
@@ -237,7 +318,6 @@ const RealityIntegrators = (function makeIntegrators() {
         continue;
       }
       for (let k = 0; k < 3; k++) {
-        b.v[k] += acc[i][k] * dt;
         b.p[k] += b.v[k] * dt;
       }
     }
@@ -257,11 +337,15 @@ const RealityIntegrators = (function makeIntegrators() {
     assertStability(state, dt, 'verlet', options);
     const bs = state.bodies;
     const n = bs.length;
+    const outMetrics = options.outMetrics && typeof options.outMetrics === 'object' ? options.outMetrics : null;
+    const trackDamping = !!(outMetrics && options.damping !== false && hasViscousDamping(state));
+    if (outMetrics && typeof outMetrics.stepDampingWork !== 'number') outMetrics.stepDampingWork = 0;
+    const accOpts = { dt, quasiImplicit: true, ...options };
 
-    // 1. Initial acceleration a(q_0)
-    const a0 = computeAccelerations(state, { dt, quasiImplicit: true, ...options });
+    // 1. Initial velocity half-step a(q_0)
+    applyKickWithWork(state, accOpts, 0.5 * dt, trackDamping, outMetrics);
 
-    // 2. Velocity half-step and position full-step
+    // 2. Position full-step
     for (let i = 0; i < n; i++) {
       const b = bs[i];
       if (b.fixed) {
@@ -269,24 +353,16 @@ const RealityIntegrators = (function makeIntegrators() {
         continue;
       }
       for (let k = 0; k < 3; k++) {
-        b.v[k] += 0.5 * a0[i][k] * dt;
         b.p[k] += b.v[k] * dt;
       }
     }
 
-    // 3. Acceleration at updated position a(q_{n+1})
-    const a1 = computeAccelerations(state, { dt, quasiImplicit: true, ...options });
+    // 3. Final velocity half-step a(q_{n+1})
+    applyKickWithWork(state, accOpts, 0.5 * dt, trackDamping, outMetrics);
 
-    // 4. Final velocity half-step
     for (let i = 0; i < n; i++) {
       const b = bs[i];
-      if (b.fixed) {
-        b.v = [0, 0, 0];
-        continue;
-      }
-      for (let k = 0; k < 3; k++) {
-        b.v[k] += 0.5 * a1[i][k] * dt;
-      }
+      if (b.fixed) continue;
       if (!b.p.every(isFiniteNumber) || !b.v.every(isFiniteNumber)) {
         throw Error('Numerical instability');
       }
@@ -304,12 +380,17 @@ const RealityIntegrators = (function makeIntegrators() {
   function yoshida4(state, dt, options = {}) {
     validateDt(dt);
     assertStability(state, dt, 'yoshida4', options);
+    const outMetrics = options.outMetrics && typeof options.outMetrics === 'object' ? options.outMetrics : null;
+    const trackDamping = !!(outMetrics && options.damping !== false && hasViscousDamping(state));
+    if (outMetrics && typeof outMetrics.stepDampingWork !== 'number') outMetrics.stepDampingWork = 0;
+
     for (let stage = 0; stage < 3; stage++) {
       const subDt = YOSHIDA_WEIGHTS[stage] * dt;
-      // Verlet sub-step
       const bs = state.bodies;
       const n = bs.length;
-      const a0 = computeAccelerations(state, { dt: Math.abs(subDt), quasiImplicit: true, ...options });
+      const accOpts = { dt: Math.abs(subDt), quasiImplicit: true, ...options };
+
+      applyKickWithWork(state, accOpts, 0.5 * subDt, trackDamping, outMetrics);
 
       for (let i = 0; i < n; i++) {
         const b = bs[i];
@@ -318,21 +399,15 @@ const RealityIntegrators = (function makeIntegrators() {
           continue;
         }
         for (let k = 0; k < 3; k++) {
-          b.v[k] += 0.5 * a0[i][k] * subDt;
           b.p[k] += b.v[k] * subDt;
         }
       }
 
-      const a1 = computeAccelerations(state, { dt: Math.abs(subDt), quasiImplicit: true, ...options });
+      applyKickWithWork(state, accOpts, 0.5 * subDt, trackDamping, outMetrics);
+
       for (let i = 0; i < n; i++) {
         const b = bs[i];
-        if (b.fixed) {
-          b.v = [0, 0, 0];
-          continue;
-        }
-        for (let k = 0; k < 3; k++) {
-          b.v[k] += 0.5 * a1[i][k] * subDt;
-        }
+        if (b.fixed) continue;
         if (!b.p.every(isFiniteNumber) || !b.v.every(isFiniteNumber)) {
           throw Error('Numerical instability');
         }
@@ -351,20 +426,31 @@ const RealityIntegrators = (function makeIntegrators() {
     assertStability(state, dt, 'rk4', options);
     const bs = state.bodies;
     const n = bs.length;
+    const outMetrics = options.outMetrics && typeof options.outMetrics === 'object' ? options.outMetrics : null;
+    const trackDamping = !!(outMetrics && options.damping !== false && hasViscousDamping(state));
+    if (outMetrics && typeof outMetrics.stepDampingWork !== 'number') outMetrics.stepDampingWork = 0;
 
-    // Helper to evaluate accelerations for arbitrary positions & velocities
+    // Helper to evaluate accelerations and optional damping acceleration vector for arbitrary positions & velocities
     function evalState(positions, velocities) {
       const tempState = {
         gravity: state.gravity,
+        G: state.G,
         springs: state.springs,
         bodies: bs.map((b, i) => ({
           p: [...positions[i]],
           v: [...velocities[i]],
           m: b.m,
+          drag: b.drag,
           fixed: b.fixed
         }))
       };
-      return computeAccelerations(tempState, options);
+      const aTotal = computeAccelerations(tempState, options);
+      let aDamp = null;
+      if (trackDamping) {
+        const aCons = computeAccelerations(tempState, { ...options, damping: false });
+        aDamp = aTotal.map((a, i) => [a[0] - aCons[i][0], a[1] - aCons[i][1], a[2] - aCons[i][2]]);
+      }
+      return { a: aTotal, aDamp };
     }
 
     const p0 = bs.map(b => [...b.p]);
@@ -372,7 +458,8 @@ const RealityIntegrators = (function makeIntegrators() {
 
     // Stage 1: k1 = f(y0)
     const k1_p = v0.map(v => [...v]);
-    const k1_v = evalState(p0, v0);
+    const s1 = evalState(p0, v0);
+    const k1_v = s1.a;
 
     // Stage 2: k2 = f(y0 + 0.5 * dt * k1)
     const p1 = bs.map((b, i) => b.fixed ? [...p0[i]] : [
@@ -386,7 +473,8 @@ const RealityIntegrators = (function makeIntegrators() {
       v0[i][2] + 0.5 * dt * k1_v[i][2]
     ]);
     const k2_p = v1.map(v => [...v]);
-    const k2_v = evalState(p1, v1);
+    const s2 = evalState(p1, v1);
+    const k2_v = s2.a;
 
     // Stage 3: k3 = f(y0 + 0.5 * dt * k2)
     const p2 = bs.map((b, i) => b.fixed ? [...p0[i]] : [
@@ -400,7 +488,8 @@ const RealityIntegrators = (function makeIntegrators() {
       v0[i][2] + 0.5 * dt * k2_v[i][2]
     ]);
     const k3_p = v2.map(v => [...v]);
-    const k3_v = evalState(p2, v2);
+    const s3 = evalState(p2, v2);
+    const k3_v = s3.a;
 
     // Stage 4: k4 = f(y0 + dt * k3)
     const p3 = bs.map((b, i) => b.fixed ? [...p0[i]] : [
@@ -414,22 +503,40 @@ const RealityIntegrators = (function makeIntegrators() {
       v0[i][2] + dt * k3_v[i][2]
     ]);
     const k4_p = v3.map(v => [...v]);
-    const k4_v = evalState(p3, v3);
+    const s4 = evalState(p3, v3);
+    const k4_v = s4.a;
 
     // Accumulate weighted stages
+    let stepDampWork = 0;
     for (let i = 0; i < n; i++) {
       const b = bs[i];
       if (b.fixed) {
         b.v = [0, 0, 0];
         continue;
       }
+      const dv0 = (dt / 6) * (k1_v[i][0] + 2 * k2_v[i][0] + 2 * k3_v[i][0] + k4_v[i][0]);
+      const dv1 = (dt / 6) * (k1_v[i][1] + 2 * k2_v[i][1] + 2 * k3_v[i][1] + k4_v[i][1]);
+      const dv2 = (dt / 6) * (k1_v[i][2] + 2 * k2_v[i][2] + 2 * k3_v[i][2] + k4_v[i][2]);
+      if (trackDamping) {
+        stepDampWork += (dt / 6) * b.m * (
+          dot(v0[i], s1.aDamp[i]) +
+          2 * dot(v1[i], s2.aDamp[i]) +
+          2 * dot(v2[i], s3.aDamp[i]) +
+          dot(v3[i], s4.aDamp[i])
+        );
+      }
       for (let k = 0; k < 3; k++) {
         b.p[k] += (dt / 6) * (k1_p[i][k] + 2 * k2_p[i][k] + 2 * k3_p[i][k] + k4_p[i][k]);
-        b.v[k] += (dt / 6) * (k1_v[i][k] + 2 * k2_v[i][k] + 2 * k3_v[i][k] + k4_v[i][k]);
       }
+      b.v[0] += dv0;
+      b.v[1] += dv1;
+      b.v[2] += dv2;
       if (!b.p.every(isFiniteNumber) || !b.v.every(isFiniteNumber)) {
         throw Error('Numerical instability');
       }
+    }
+    if (trackDamping && outMetrics) {
+      outMetrics.stepDampingWork += stepDampWork;
     }
 
     return state;
@@ -470,15 +577,23 @@ const RealityIntegrators = (function makeIntegrators() {
 
     const divisor = Math.pow(2, order) - 1;
 
-    // 1. Coarse step (1 step with dt)
-    const coarseState = safeClone(state);
-    dispatchSingleStep(coarseState, dt, method, options);
+    const { outMetrics: callerMetrics, _suppressCallerMetrics, ...trialOpts } = options;
 
-    // 2. Fine steps (2 steps with dt/2)
+    // 1. Coarse step (1 step with dt) — never accumulates into callerMetrics
+    const coarseState = safeClone(state);
+    dispatchSingleStep(coarseState, dt, method, trialOpts);
+
+    // 2. Fine steps (2 steps with dt/2) — tracked in isolated fineMetrics
     const fineState = safeClone(state);
     const halfDt = dt / 2;
-    dispatchSingleStep(fineState, halfDt, method, options);
-    dispatchSingleStep(fineState, halfDt, method, options);
+    const fineMetrics = { stepDampingWork: 0 };
+    const fineOpts = { ...trialOpts, outMetrics: fineMetrics };
+    dispatchSingleStep(fineState, halfDt, method, fineOpts);
+    dispatchSingleStep(fineState, halfDt, method, fineOpts);
+
+    if (!_suppressCallerMetrics && callerMetrics && typeof callerMetrics === 'object') {
+      callerMetrics.stepDampingWork = (typeof callerMetrics.stepDampingWork === 'number' ? callerMetrics.stepDampingWork : 0) + fineMetrics.stepDampingWork;
+    }
 
     // 3. Compute local error norm and Richardson extrapolation
     let maxPosErr = 0;
@@ -522,7 +637,8 @@ const RealityIntegrators = (function makeIntegrators() {
       errorVel: maxVelErr,
       order,
       dt,
-      method
+      method,
+      stepDampingWork: fineMetrics.stepDampingWork
     };
   }
 
@@ -535,6 +651,15 @@ const RealityIntegrators = (function makeIntegrators() {
     const minDt = isFiniteNumber(options.minDt) && options.minDt > 0 ? options.minDt : 1e-5;
     const maxIterations = Number.isInteger(options.maxIterations) && options.maxIterations > 0 ? options.maxIterations : 10000;
     const { method, order } = resolveMethodAndOrder(state, options);
+    const { outMetrics: callerMetrics, ...trialOpts } = options;
+    if (callerMetrics && typeof callerMetrics === 'object') {
+      if (typeof callerMetrics.stepDampingWork !== 'number') callerMetrics.stepDampingWork = 0;
+      callerMetrics.rejectedSteps = 0;
+      callerMetrics.toleranceExceeded = false;
+      callerMetrics.converged = true;
+      callerMetrics.maxExceededError = 0;
+      callerMetrics.maxError = 0;
+    }
 
     const ratePerSec = computeCourantRate(state, 1.0);
     const maxStableH = ratePerSec > 0 ? getSubstepTarget(method) / ratePerSec : dt;
@@ -545,6 +670,10 @@ const RealityIntegrators = (function makeIntegrators() {
     let t = 0;
     let curH = Math.min(dt, 1 / 120, maxStableH);
     let iterations = 0;
+    let rejectedSteps = 0;
+    let toleranceExceeded = false;
+    let maxExceededError = 0;
+    let maxError = 0;
 
     while (t < dt - 1e-12) {
       if (++iterations > maxIterations) {
@@ -554,22 +683,44 @@ const RealityIntegrators = (function makeIntegrators() {
       let h = Math.min(curH, remaining, maxStableH);
       if (h < minDt) h = Math.min(remaining, minDt);
 
-      const halving = stepHalving(state, h, { ...options, method, order });
+      const halving = stepHalving(state, h, { ...trialOpts, method, order, _suppressCallerMetrics: true });
       const err = halving.error;
+      if (err > maxError) maxError = err;
 
       if (err <= tol || h <= minDt) {
+        if (err > tol && h <= minDt) {
+          toleranceExceeded = true;
+          if (err > maxExceededError) maxExceededError = err;
+          if (callerMetrics && typeof callerMetrics === 'object') {
+            callerMetrics.toleranceExceeded = true;
+            callerMetrics.converged = false;
+            callerMetrics.maxExceededError = maxExceededError;
+          }
+          if (options.strictTolerance === true) {
+            throw Error(`Adaptive integration hit minDt (${minDt}) with error ${err.toExponential(3)} exceeding tolerance ${tol.toExponential(3)}.`);
+          }
+        }
         // Accept step (use extrapolated solution for higher accuracy if requested)
         const chosen = options.extrapolate ? halving.extrapolated : halving.state;
         for (let i = 0; i < state.bodies.length; i++) {
           state.bodies[i].p = [...chosen.bodies[i].p];
           state.bodies[i].v = [...chosen.bodies[i].v];
         }
+        if (callerMetrics && typeof callerMetrics === 'object') {
+          callerMetrics.stepDampingWork += halving.stepDampingWork;
+          callerMetrics.maxError = maxError;
+        }
         t += h;
         // Adjust step size up for next step: h_new = h * safety * (tol / err)^(1/(order+1))
         const factor = err > 1e-15 ? Math.max(0.2, Math.min(2.0, 0.9 * Math.pow(tol / err, 1 / (order + 1)))) : 2.0;
         curH = Math.min(maxStableH, Math.max(minDt, h * factor));
       } else {
-        // Reject and shrink step size
+        // Reject and shrink step size (do not accumulate rejected work into callerMetrics)
+        rejectedSteps += 1;
+        if (callerMetrics && typeof callerMetrics === 'object') {
+          callerMetrics.rejectedSteps = rejectedSteps;
+          callerMetrics.maxError = maxError;
+        }
         const factor = Math.max(0.1, Math.min(0.5, 0.9 * Math.pow(tol / err, 1 / (order + 1))));
         curH = Math.min(maxStableH, Math.max(minDt, h * factor));
       }
@@ -680,7 +831,7 @@ const RealityIntegrators = (function makeIntegrators() {
     const v3 = runInterval('verlet', 0.01);
     const diffV12 = Math.hypot(v1.x - v2.x, (v1.v - v2.v) / omega);
     const diffV23 = Math.hypot(v2.x - v3.x, (v2.v - v3.v) / omega);
-    const verletHalvingRatio = diffV23 > 1e-14 ? diffV12 / diffV23 : 4.0;
+    const verletHalvingRatio = diffV23 > 1e-14 ? diffV12 / diffV23 : null;
 
     // Order 4 (Yoshida & RK4): h, h/2, h/4 -> ratio diff(h, h/2) / diff(h/2, h/4) -> ~16.0
     const y1 = runInterval('yoshida', 0.04);
@@ -688,14 +839,14 @@ const RealityIntegrators = (function makeIntegrators() {
     const y3 = runInterval('yoshida', 0.01);
     const diffY12 = Math.hypot(y1.x - y2.x, (y1.v - y2.v) / omega);
     const diffY23 = Math.hypot(y2.x - y3.x, (y2.v - y3.v) / omega);
-    const yoshidaHalvingRatio = diffY23 > 1e-14 ? diffY12 / diffY23 : 16.0;
+    const yoshidaHalvingRatio = diffY23 > 1e-14 ? diffY12 / diffY23 : null;
 
     const r1 = runInterval('rk4', 0.04);
     const r2 = runInterval('rk4', 0.02);
     const r3 = runInterval('rk4', 0.01);
     const diffR12 = Math.hypot(r1.x - r2.x, (r1.v - r2.v) / omega);
     const diffR23 = Math.hypot(r2.x - r3.x, (r2.v - r3.v) / omega);
-    const rk4HalvingRatio = diffR23 > 1e-14 ? diffR12 / diffR23 : 16.0;
+    const rk4HalvingRatio = diffR23 > 1e-14 ? diffR12 / diffR23 : null;
 
     return {
       methods: results,
@@ -704,19 +855,19 @@ const RealityIntegrators = (function makeIntegrators() {
           method: 'verlet',
           ratio: verletHalvingRatio,
           expectedRatio: 4.0,
-          verified: Math.abs(verletHalvingRatio - 4.0) < 0.25
+          verified: verletHalvingRatio !== null && Math.abs(verletHalvingRatio - 4.0) < 0.25
         },
         order4Yoshida: {
           method: 'yoshida',
           ratio: yoshidaHalvingRatio,
           expectedRatio: 16.0,
-          verified: Math.abs(yoshidaHalvingRatio - 16.0) < 0.8
+          verified: yoshidaHalvingRatio !== null && Math.abs(yoshidaHalvingRatio - 16.0) < 0.8
         },
         order4RK4: {
           method: 'rk4',
           ratio: rk4HalvingRatio,
           expectedRatio: 16.0,
-          verified: Math.abs(rk4HalvingRatio - 16.0) < 0.8
+          verified: rk4HalvingRatio !== null && Math.abs(rk4HalvingRatio - 16.0) < 0.8
         }
       }
     };
@@ -751,6 +902,23 @@ const RealityIntegrators = (function makeIntegrators() {
         elastic += 0.5 * (j.k ?? 0) * Math.pow(d - (j.length ?? d), 2);
       }
 
+      const gravG = isFiniteNumber(s.G) && s.G > 0 ? s.G : 0;
+      const softeningSq = isFiniteNumber(options.softeningSq) && options.softeningSq >= 0 ? options.softeningSq : 0;
+      if (gravG > 0) {
+        for (let i = 0; i < s.bodies.length; i++) {
+          for (let j = i + 1; j < s.bodies.length; j++) {
+            const a = s.bodies[i];
+            const b = s.bodies[j];
+            const dx = b.p[0] - a.p[0];
+            const dy = b.p[1] - a.p[1];
+            const dz = b.p[2] - a.p[2];
+            const denom = Math.sqrt(dx * dx + dy * dy + dz * dz + softeningSq);
+            if (denom <= 0 || (!softeningSq && denom < 1e-9)) continue;
+            gravity -= (gravG * a.m * b.m) / denom;
+          }
+        }
+      }
+
       const total = kinetic + gravity + elastic;
       return {
         kinetic,
@@ -765,10 +933,10 @@ const RealityIntegrators = (function makeIntegrators() {
     const e0 = computeEnergy(stateBefore);
     const e1 = computeEnergy(stateAfter);
     const deltaE = e1.total - e0.total;
-    const hasDamping = (stateBefore.springs ?? []).some(j => (j.damping ?? 0) > 0);
+    const hasDamping = hasViscousDamping(stateBefore);
 
     const isConservative = !hasDamping && Math.abs(e0.total) > 1e-9;
-    const relativeEnergyDrift = isConservative ? Math.abs(deltaE) / e0.total : 0;
+    const relativeEnergyDrift = isConservative ? Math.abs(deltaE) / Math.abs(e0.total) : 0;
 
     // Linear momentum conservation for isolated systems (zero gravity and all bodies free)
     const isIsolated = (stateBefore.gravity === 0) && stateBefore.bodies.every(b => !b.fixed);
@@ -796,18 +964,26 @@ const RealityIntegrators = (function makeIntegrators() {
    */
   function step(state, dt = 1 / 240, options = {}) {
     validateDt(dt);
-    const method = options.method || 'verlet';
-
-    if (method === 'adaptive') {
-      return adaptiveStep(state, dt, options);
+    if (options.outMetrics && typeof options.outMetrics === 'object') {
+      options.outMetrics.stepDampingWork = 0;
     }
-    if (method === 'step-halving') {
-      const res = stepHalving(state, dt, options);
+
+    if (options.method === 'adaptive') {
+      const { method: _outer, subMethod, ...innerOpts } = options;
+      return adaptiveStep(state, dt, subMethod !== undefined ? { ...innerOpts, method: subMethod } : innerOpts);
+    }
+    if (options.method === 'step-halving') {
+      const { method: _outer, subMethod, ...innerOpts } = options;
+      const res = stepHalving(state, dt, subMethod !== undefined ? { ...innerOpts, method: subMethod } : innerOpts);
       return options.extrapolate ? res.extrapolated : res.state;
     }
 
+    const { method } = resolveMethodAndOrder(state, options);
+
     const rate = computeCourantRate(state, dt);
-    const target = getSubstepTarget(method);
+    const target = method === 'rk4' && options.damping !== false && hasViscousDamping(state)
+      ? 0.2
+      : getSubstepTarget(method);
     const limit = getStabilityLimit(method);
     if (rate > target) {
       if (options.substepping === false) {
