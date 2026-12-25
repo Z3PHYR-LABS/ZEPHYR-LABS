@@ -173,13 +173,18 @@ test('AUD-PR39-R2-004: recoverInterruptedSession clears corrupted journal with t
   assert.equal((await engine.get(JOURNAL_KEY))[JOURNAL_KEY], undefined);
 });
 
-import { validate as validateSchema } from '../extension/schema.js';
+import { validate as validateSchema, migrate as migrateSchema } from '../extension/schema.js';
+import { createRequire } from 'node:module';
+const requireCjs = createRequire(import.meta.url);
+const SchemaCjs = requireCjs('../schema.cjs');
 import { loadReport, pruneOldSessions, MANIFEST_PREFIX } from '../extension/storage.js';
 
 test('ARB-PR40-002 / AUD-PR40-004: demo-server blocks null bytes, POST, directories, symlinks, and emits CSP header', async () => {
   const linkPath = path.join(EXT_DIR, '__tmp_r2_escape_link');
+  const dirPath = path.join(EXT_DIR, '__tmp_r3_dir');
   try {
     fs.symlinkSync(path.join(MS_ROOT, 'package.json'), linkPath);
+    fs.mkdirSync(dirPath, { recursive: true });
     const child = spawn(process.execPath, [path.join(MS_ROOT, 'demo-server.mjs')], {
       env: { ...process.env, PORT: '0' },
       stdio: ['ignore', 'pipe', 'pipe']
@@ -208,6 +213,9 @@ test('ARB-PR40-002 / AUD-PR40-004: demo-server blocks null bytes, POST, director
       });
       assert.equal(nullStatus, 400);
 
+      const dirRes = await fetch(`http://127.0.0.1:${port}/__tmp_r3_dir/`);
+      assert.equal(dirRes.status, 403);
+
       const symRes = await fetch(`http://127.0.0.1:${port}/__tmp_r2_escape_link`);
       assert.equal(symRes.status, 403);
     } finally {
@@ -215,10 +223,11 @@ test('ARB-PR40-002 / AUD-PR40-004: demo-server blocks null bytes, POST, director
     }
   } finally {
     if (fs.existsSync(linkPath)) fs.unlinkSync(linkPath);
+    if (fs.existsSync(dirPath)) fs.rmdirSync(dirPath);
   }
 });
 
-test('AUD-PR40-002: inactivity-gap starts at prev.time + f.dt so active frame duration is not double-counted', () => {
+test('AUD-PR40-002: inactivity-gap spans [prev.time, f.time - f.dt] so active frame duration is not double-counted', () => {
   const report = {
     durationMs: 5000,
     frames: [
@@ -260,5 +269,22 @@ test('AUD-PR40-005: recoverInterruptedSession rejects non-string sessionId and l
   // pruneOldSessions must cap chunk key generation without hanging
   const pruneRes = await pruneOldSessions(engine, 1);
   assert.equal(pruneRes.prunedCount, 1);
+});
+
+test('AUD-PR40-R3-P2-004: migrate() does not coerce array entries in loaf e.scripts into empty objects', () => {
+  const input = {
+    schemaVersion: 1,
+    durationMs: 1000,
+    frames: [{ time: 16.7, dt: 16.7 }],
+    events: [{ kind: 'loaf', time: 10, duration: 60, scripts: [['bad-array'], { invoker: 'fn', duration: 25 }] }],
+    animations: []
+  };
+  const mEsm = migrateSchema(input);
+  assert.equal(mEsm.events[0].scripts[0], 'script', 'ESM migrate() must treat array script entry as non-object fallback');
+  assert.deepEqual(mEsm.events[0].scripts[1], { invoker: 'fn', duration: 25 });
+
+  const mCjs = SchemaCjs.migrate(input);
+  assert.equal(mCjs.events[0].scripts[0], 'script', 'CJS migrate() must treat array script entry as non-object fallback');
+  assert.deepEqual(mCjs.events[0].scripts[1], { invoker: 'fn', duration: 25 });
 });
 

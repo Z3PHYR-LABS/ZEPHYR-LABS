@@ -29,7 +29,7 @@ const mutations = [
   },
   {
     name: 'Corrupt sqrt dimensional exponent parity check',
-    find: 'if (Math.abs(exp % 2) > EPSILON && Math.abs(Math.round(exp) - exp) < EPSILON) {',
+    find: 'if (Math.abs(Math.round(exp) - exp) > EPSILON || Math.abs(Math.round(exp) % 2) !== 0) {',
     replace: 'if (false) {'
   },
   {

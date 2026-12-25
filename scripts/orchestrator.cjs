@@ -1285,11 +1285,11 @@ function extractCiState(checks, requiredChecks = REQUIRED_CI_CHECKS) {
   return 'passed';
 }
 
-function applyPlanStateUpdate(state, plan) {
+function applyPlanStateUpdate(state, plan, options = {}) {
   if (plan.action === 'NOOP') {
     state.metrics.noopPollsSkipped += 1;
     state.lastStateDigest = plan.digest;
-  } else if (plan.invokeAi) {
+  } else if (plan.invokeAi && options.heartbeat !== true) {
     state.metrics.aiInvocationsTriggered += 1;
   }
   return state;
@@ -1297,7 +1297,7 @@ function applyPlanStateUpdate(state, plan) {
 
 const MAX_EXECUTION_LOG_ENTRIES = 30;
 
-function recordExecutionLog(state, { owner = null, snapshot = {}, plan = {}, timestamp = new Date().toISOString() } = {}) {
+function recordExecutionLog(state, { owner = null, snapshot = {}, plan = {}, heartbeat = false, timestamp = new Date().toISOString() } = {}) {
   state.mainSha = snapshot.mainSha || null;
   state.updatedAt = timestamp;
   state.openPrSummary = (Array.isArray(snapshot.openPrs) ? snapshot.openPrs : []).map(p => ({
@@ -1311,6 +1311,7 @@ function recordExecutionLog(state, { owner = null, snapshot = {}, plan = {}, tim
   log.push({
     timestamp,
     owner: owner || null,
+    heartbeat: heartbeat === true,
     mainSha: snapshot.mainSha || null,
     mainCiState: snapshot.mainCiState || 'unknown',
     action: plan.action || null,
@@ -1633,6 +1634,7 @@ function main() {
   const force = args.includes('--force');
   const dryRun = args.includes('--dry-run');
   const localOnly = args.includes('--local-only');
+  const heartbeat = args.includes('--heartbeat');
 
   if (cmd === 'quota-report') {
     console.log(JSON.stringify(estimateQuotaSavings(), null, 2));
@@ -1839,11 +1841,11 @@ function main() {
           force
         });
 
-        applyPlanStateUpdate(state, plan);
-        recordExecutionLog(state, { owner, snapshot, plan });
+        applyPlanStateUpdate(state, plan, { heartbeat });
+        recordExecutionLog(state, { owner, snapshot, plan, heartbeat });
         saveState(state, DEFAULT_RUNTIME_STATE_FILE);
 
-        console.log(JSON.stringify({ cmd, stateBackend: DEFAULT_STATE_BRANCH, snapshot, plan, metrics: state.metrics }, null, 2));
+        console.log(JSON.stringify({ cmd, heartbeat, stateBackend: DEFAULT_STATE_BRANCH, snapshot, plan, metrics: state.metrics }, null, 2));
       } finally {
         const rel = releaseDistributedLock({
           repoDir: REPO_ROOT,
@@ -1889,11 +1891,11 @@ function main() {
         force
       });
 
-      applyPlanStateUpdate(state, plan);
-      recordExecutionLog(state, { owner: lock.holder.owner, snapshot, plan });
+      applyPlanStateUpdate(state, plan, { heartbeat });
+      recordExecutionLog(state, { owner: lock.holder.owner, snapshot, plan, heartbeat });
       saveState(state, DEFAULT_RUNTIME_STATE_FILE);
 
-      console.log(JSON.stringify({ cmd, stateBackend: 'local-only', snapshot, plan, metrics: state.metrics }, null, 2));
+      console.log(JSON.stringify({ cmd, heartbeat, stateBackend: 'local-only', snapshot, plan, metrics: state.metrics }, null, 2));
     } finally {
       releaseRunLock(DEFAULT_LOCK_FILE, lock.holder.owner);
     }

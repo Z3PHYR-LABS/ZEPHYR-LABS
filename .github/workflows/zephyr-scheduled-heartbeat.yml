@@ -25,4 +25,4 @@ jobs:
       - name: Run autonomous orchestration heartbeat (state lock + executionLog)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/orchestrator.cjs plan --allow-triad
+        run: node scripts/orchestrator.cjs plan --allow-triad --heartbeat

@@ -268,9 +268,15 @@
     if (eocdOffset !== -1) {
       const totalEntries = view.getUint16(eocdOffset + 10, true);
       const cdOffset = view.getUint32(eocdOffset + 16, true);
+      if (cdOffset > eocdOffset) {
+        throw new Error(`Invalid 3MF ZIP central directory offset ${cdOffset} exceeds EOCD offset ${eocdOffset}`);
+      }
 
       let p = cdOffset;
-      for (let i = 0; i < totalEntries && p + 46 <= eocdOffset; i++) {
+      for (let i = 0; i < totalEntries; i++) {
+        if (p + 46 > eocdOffset) {
+          throw new Error(`Invalid 3MF ZIP central directory truncated at entry ${i} of ${totalEntries}`);
+        }
         if (view.getUint32(p, true) !== 0x02014b50) {
           throw new Error(`Invalid 3MF ZIP central directory entry signature at offset ${p}`);
         }

@@ -44,8 +44,8 @@ const mutations = [
   },
   {
     name: 'Bypass maximum angular speed guard',
-    find: 'if (speed0 > MAX_ANGULAR_SPEED) {',
-    replace: 'if (false && speed0 > MAX_ANGULAR_SPEED) {'
+    find: 'const MAX_ANGULAR_SPEED = 500.0;',
+    replace: 'const MAX_ANGULAR_SPEED = Infinity;'
   },
   {
     name: 'Corrupt RK4 stage time propagation',
