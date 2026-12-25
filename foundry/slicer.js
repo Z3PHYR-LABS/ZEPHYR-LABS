@@ -92,11 +92,27 @@
       }
     }
 
-    // Merge points that are practically identical or below 0.05 mm threshold
-    if (segments.length >= 2) {
-      const dist = Math.hypot(segments[0][0] - segments[1][0], segments[0][1] - segments[1][1]);
+    // Deduplicate points (e.g., plane passing through a vertex) and orient segment by triangle outward normal
+    const unique = [];
+    for (const pt of segments) {
+      if (!unique.some(u => Math.hypot(u[0] - pt[0], u[1] - pt[1]) < 1e-4)) {
+        unique.push(pt);
+      }
+    }
+
+    if (unique.length >= 2) {
+      let p0 = unique[0];
+      let p1 = unique[1];
+      const dist = Math.hypot(p0[0] - p1[0], p0[1] - p1[1]);
       if (dist > 0.05) {
-        return [segments[0], segments[1]];
+        const n = cross(sub(b, a), sub(c, a));
+        const orient = (p1[1] - p0[1]) * n[0] - (p1[0] - p0[0]) * n[1];
+        if (orient < 0) {
+          const tmp = p0;
+          p0 = p1;
+          p1 = tmp;
+        }
+        return [p0, p1];
       }
     }
 
@@ -104,7 +120,7 @@
   }
 
   /**
-   * Chains 2D segments into closed polygon contours.
+   * Chains directed 2D segments into closed polygon contours without reversing segment orientation.
    */
   function assembleContours(segments) {
     if (!segments || segments.length === 0) return [];
@@ -125,30 +141,18 @@
         for (let i = 0; i < remaining.length; i++) {
           const seg = remaining[i];
           const dTailStart = Math.hypot(tail[0] - seg[0][0], tail[1] - seg[0][1]);
-          const dTailEnd = Math.hypot(tail[0] - seg[1][0], tail[1] - seg[1][1]);
 
           if (dTailStart < 0.05) {
             contour.push(seg[1]);
             remaining.splice(i, 1);
             extended = true;
             break;
-          } else if (dTailEnd < 0.05) {
-            contour.push(seg[0]);
-            remaining.splice(i, 1);
-            extended = true;
-            break;
           }
 
-          const dHeadStart = Math.hypot(head[0] - seg[0][0], head[1] - seg[0][1]);
           const dHeadEnd = Math.hypot(head[0] - seg[1][0], head[1] - seg[1][1]);
 
           if (dHeadEnd < 0.05) {
             contour.unshift(seg[0]);
-            remaining.splice(i, 1);
-            extended = true;
-            break;
-          } else if (dHeadStart < 0.05) {
-            contour.unshift(seg[1]);
             remaining.splice(i, 1);
             extended = true;
             break;
@@ -532,14 +536,17 @@
     const buttons = (project?.parts || []).filter(p => p.type === 'button');
     let buttonPass = true;
     let buttonStatus = 'verified';
+    const failButton = (status) => {
+      if (buttonPass) buttonStatus = status;
+      buttonPass = false;
+    };
     for (const btn of buttons) {
       const pl = btn.placement || {};
       if (pl.inside) {
         // Enclosure height must permit finger reach or button actuator clearance
         const freeHeadroom = (project.height - project.wall - 2) - (pl.y + (pl.h || 6));
         if (freeHeadroom < 0) {
-          buttonPass = false;
-          buttonStatus = 'ceiling_collision';
+          failButton('ceiling_collision');
           findings.push(`Button ${btn.id} penetrates upper ceiling / lid (headroom ${freeHeadroom.toFixed(1)} mm < 0 mm).`);
           continue;
         }
@@ -554,10 +561,9 @@
         const hasAperture = Boolean(ap);
         if (!hasAperture) {
           if (assemblyState === 'closed' && !allowLidOffService) {
-            buttonPass = false;
-            buttonStatus = 'unverified_lid_off_only';
+            failButton('unverified_lid_off_only');
             findings.push(`Tactile button '${btn.id}' lacks modeled external access or actuator aperture through lid (enclosed under unperforated lid; external actuation in closed assembly is unverified; lid-off service access only per AGENTS.md).`);
-          } else {
+          } else if (buttonPass) {
             buttonStatus = 'lid_off_service_only';
           }
         } else {
@@ -578,34 +584,30 @@
           const apY1 = apBy - dia / 2;
           const apY2 = apBy + dia / 2;
           if (apX1 < 0 || apX2 > w || apY1 < 0 || apY2 > l) {
-            buttonPass = false;
-            buttonStatus = 'aperture_out_of_envelope';
+            failButton('aperture_out_of_envelope');
             findings.push(`Button '${btn.id}' actuator aperture [${apX1.toFixed(1)}..${apX2.toFixed(1)}, ${apY1.toFixed(1)}..${apY2.toFixed(1)}] exceeds outer lid envelope [0..${w.toFixed(1)}, 0..${l.toFixed(1)}].`);
           } else if (dia < 4.0) {
-            buttonPass = false;
-            buttonStatus = 'aperture_too_small';
+            failButton('aperture_too_small');
             findings.push(`Button '${btn.id}' actuator aperture diameter (${dia} mm) is below 4.0 mm finger access minimum.`);
           } else if (assemblyState === 'closed' && !allowLidOffService) {
             // Require manufactured aperture in enclosure mesh (HD-2026-12-24-03 / AGENTS.md)
             // Metadata alone cannot certify actuation without real through-opening in lid mesh
             const lidTris = meshes?.lid?.tris || options.meshes?.lid?.tris;
             if (!lidTris) {
-              buttonPass = false;
-              buttonStatus = 'mesh_unverified';
+              failButton('mesh_unverified');
               findings.push(`Tactile button '${btn.id}' declares actuator metadata, but enclosure lid mesh was not provided to verify manufactured physical opening (external actuation unverified per AGENTS.md).`);
             } else {
               const bx = w / 2 + (pl.x || 0);
               const by = l / 2 + (pl.z !== undefined ? pl.z : (pl.y || 0));
               const solidAtButton = hasSolidFaceAt(lidTris, bx, by, 0);
               if (solidAtButton) {
-                buttonPass = false;
-                buttonStatus = 'mesh_lacks_aperture';
+                failButton('mesh_lacks_aperture');
                 findings.push(`Actuator metadata declared on button '${btn.id}', but manufactured lid mesh contains no through-aperture aligned with button (exported lid mesh remains solid; external actuation unverified per AGENTS.md).`);
-              } else {
+              } else if (buttonPass) {
                 buttonStatus = 'aperture_verified';
               }
             }
-          } else {
+          } else if (buttonPass) {
             buttonStatus = 'lid_off_service_only';
           }
         }
@@ -728,7 +730,7 @@
         totalLayers: baseSlice.layerCount + lidSlice.layerCount,
         filamentMassGrams: printEstimates.massGrams,
         printTime: printEstimates.printTimeFormatted,
-        closedContours: true,
+        closedContours: Boolean(baseSlice.allContoursClosed && lidSlice.allContoursClosed),
         connectorShroudClearance: humanFit.checks.connectorShroud.pass,
         frictionFitToleranceMm: humanFit.checks.frictionFit.fitToleranceMm,
         wireRoutingClearanceMm: humanFit.checks.wireRouting.clearanceMm

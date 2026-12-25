@@ -1,31 +1,31 @@
 {
   "schemaVersion": 1,
-  "window": 27,
+  "window": 28,
   "honestProgressBreakdown": {
-    "mergedCoreMilestones": 26,
-    "historicallyAcceptedMilestones": 24,
+    "mergedCoreMilestones": 27,
+    "historicallyAcceptedMilestones": 25,
     "currentlyReverifiedMilestones": 0,
     "mergedWithOpenDefects": 2,
     "releaseMilestonesCompleted": 0,
     "governanceMergesExcluded": 13
   },
   "summary": {
-    "totalRoundsCompleted": 27,
-    "featureRoundsCompleted": 26,
+    "totalRoundsCompleted": 28,
+    "featureRoundsCompleted": 27,
     "remediationRounds": 1,
     "roundsPerProduct": {
       "foundry": 6,
       "dimension": 7,
       "reality": 7,
-      "motionscope": 6
+      "motionscope": 7
     },
     "rotationParity": "EQUAL_OR_TARGETING_PARITY",
-    "verificationRate": "85.2%",
+    "verificationRate": "85.7%",
     "unresolvedRoundDefects": 2,
     "openRegisterP0P1Issues": 0,
     "unresolvedP0P1Defects": 2,
-    "epistemicGatedMerges": 23,
-    "triadVerifiedRounds": 0
+    "epistemicGatedMerges": 24,
+    "triadVerifiedRounds": 1
   },
   "rounds": [
     {
@@ -189,6 +189,12 @@
       "taskId": "dimension-7",
       "product": "dimension",
       "verdict": "MERGED_WITH_STALE_AUDIT_AND_FAILED_CI"
+    },
+    {
+      "round": 28,
+      "taskId": "motionscope-7",
+      "product": "motionscope",
+      "verdict": "VERIFIED"
     }
   ]
 }

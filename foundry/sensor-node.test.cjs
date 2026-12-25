@@ -651,3 +651,84 @@ test('Determinism & immutability of sensor node audit', () => {
   assert.deepEqual(audit1.slicer.printEstimates, audit2.slicer.printEstimates, 'Slicer print estimates must be deterministic');
   assert.deepEqual(audit1.humanFit.checks, audit2.humanFit.checks, 'Human fit checks must be deterministic');
 });
+
+test('Falsification (ARB-PR27-P1-001 / AUD-PR27-001): sliceMesh volume is invariant to cyclic vertex permutation [a,b,c]->[b,c,a] and triangle order reversal', () => {
+  const project = Core.sensorNode();
+  const meshes = EnclosureMesh.build(project);
+  const orig = Slicer.sliceMesh(meshes.base.tris, { layerHeight: 0.20 });
+
+  // Cyclically permute vertices [a,b,c] -> [b,c,a] on every triangle AND reverse triangle array order
+  const permuted = meshes.base.tris.map(([a, b, c]) => [b, c, a]).reverse();
+  const slicedPerm = Slicer.sliceMesh(permuted, { layerHeight: 0.20 });
+
+  const relDiff = Math.abs(slicedPerm.totalSlicedVolume - orig.totalSlicedVolume) / orig.totalSlicedVolume;
+  assert.equal(slicedPerm.allContoursClosed, true, 'Permuted watertight mesh must have all contours closed');
+  assert.ok(relDiff < 0.005, `Permuted sliced volume (${slicedPerm.totalSlicedVolume.toFixed(2)}) must match original (${orig.totalSlicedVolume.toFixed(2)}) within 0.5%, got ${(relDiff * 100).toFixed(2)}%`);
+
+  // Also test [c,a,b] permutation on inner-cavity triangles only
+  const innerPermuted = meshes.base.tris.map(([a, b, c], idx) => (idx % 2 === 0 ? [c, a, b] : [a, b, c]));
+  const slicedInner = Slicer.sliceMesh(innerPermuted, { layerHeight: 0.20 });
+  const relDiffInner = Math.abs(slicedInner.totalSlicedVolume - orig.totalSlicedVolume) / orig.totalSlicedVolume;
+  assert.ok(relDiffInner < 0.005, `Mixed cyclic permutation volume (${slicedInner.totalSlicedVolume.toFixed(2)}) must match original (${orig.totalSlicedVolume.toFixed(2)}) within 0.5%`);
+});
+
+test('Falsification (ARB-PR27-P1-002 / AUD-PR27-002): auditAll().evidenceSummary.closedContours reflects actual unclosed mesh contours', () => {
+  const project = Core.sensorNode();
+  const meshes = EnclosureMesh.build(project);
+  const layout = Layout.inspect(project);
+
+  // Open single-triangle mesh cannot produce closed contours
+  const brokenMeshes = {
+    ...meshes,
+    base: { tris: [[[0, 0, 0], [10, 0, 1], [0, 10, 1]]] }
+  };
+  const res = Slicer.auditAll(project, brokenMeshes, layout, { allowLidOffService: true });
+  assert.equal(res.slicer.allContoursClosed, false, 'Open mesh must fail slicer.allContoursClosed');
+  assert.equal(res.evidenceSummary.closedContours, false, 'evidenceSummary.closedContours must not be hardcoded true on open mesh');
+});
+
+test('Falsification (ARB-PR27-P2-001 / AUD-PR27-003): multi-button auditHumanFit preserves failing status when a later button passes', () => {
+  const project = Core.sensorNode();
+  // Button 1: enclosed without aperture (must fail)
+  // Button 2: enclosed with valid 6mm aperture (passes)
+  project.parts.push({
+    id: 'second_button',
+    type: 'button',
+    pin: 23,
+    placement: {
+      inside: true,
+      x: -10,
+      z: 10,
+      y: 13.5,
+      w: 6,
+      l: 6,
+      h: 5,
+      rotation: [0, 0, 0],
+      actuatorPath: { diameter: 6 }
+    }
+  });
+  const meshes = EnclosureMesh.build(project);
+  const layout = Layout.inspect(project);
+  const fit = Slicer.auditHumanFit(project, layout, { assemblyState: 'closed' }, meshes);
+  assert.equal(fit.checks.fingerReach.pass, false, 'First failing button must keep fingerReach.pass === false');
+  assert.notEqual(fit.checks.fingerReach.status, 'aperture_verified', 'Passing second button must not overwrite failing status with aperture_verified');
+  assert.equal(fit.checks.fingerReach.status, 'unverified_lid_off_only', 'First failure status must be preserved');
+});
+
+test('Falsification (AUD-PR27-004): app.js computeCsgVolumeSummary accounts for modeled buttonApertures cutout volume in expectedLid', () => {
+  const vm = require('node:vm');
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const fnMatch = appSrc.match(/function computeCsgVolumeSummary\([\s\S]*?\n\}/) || appSrc.match(/function computeCsgVolumeSummary\([^\n]+/);
+  assert.ok(fnMatch, 'computeCsgVolumeSummary must exist in foundry/app.js');
+  const sandbox = { EnclosureMesh };
+  vm.runInNewContext(`${fnMatch[0]}\nthis.computeCsgVolumeSummary = computeCsgVolumeSummary;`, sandbox);
+
+  const project = Core.sensorNode();
+  const btn = project.parts.find(p => p.type === 'button');
+  btn.placement.actuatorPath = { diameter: 6 };
+
+  const summary = sandbox.computeCsgVolumeSummary(project);
+  assert.equal(summary.ok, true, `computeCsgVolumeSummary must pass with modeled 6mm lid aperture (delta=${summary.delta}, lidVol=${summary.lidVol}, expectedLid=${summary.expectedLid})`);
+  assert.ok(summary.delta < 1e-3, `Volume delta must be < 1e-3 mm³, got ${summary.delta}`);
+});
+
