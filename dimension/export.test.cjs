@@ -306,3 +306,160 @@ test('DimensionExport: mock 25-cycle mount, render, and destroy player lifecycle
   assert.ok(heapDeltaMB <= 10.0, `Sustained heap growth must be <= 10 MB, got ${heapDeltaMB.toFixed(2)} MB`);
   assert.ok(maxCycleTime <= 150.0, `Interaction freeze per cycle must be <= 150 ms, got ${maxCycleTime.toFixed(2)} ms`);
 });
+
+test('DimensionExport (SYS-035): rejects CSS injection in background both with Core and standalone', () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const badBg = '#000000; background-image: url(javascript:alert(1)); } body { color: red';
+  const base = DimensionCore.defaults();
+
+  // With DimensionCore present
+  assert.throws(
+    () => DimensionExport.validateExportScene({ ...base, background: badBg }),
+    /background/i,
+    'validateExportScene must reject CSS injection in background even when DimensionCore is present'
+  );
+
+  // Standalone (without DimensionCore or require)
+  const src = fs.readFileSync(path.join(__dirname, 'export.js'), 'utf8');
+  const sandbox = { globalThis: {} };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(src, sandbox);
+  const standaloneExport = sandbox.DimensionExport;
+  assert.ok(standaloneExport, 'Standalone DimensionExport must load without Core');
+
+  assert.throws(
+    () => standaloneExport.validateExportScene({ schema: 1, mode: 'time', duration: 6, background: badBg, camera: { yaw: 0, pitch: 0, distance: 8 }, objects: [] }),
+    /background/i,
+    'Standalone validateExportScene must reject CSS injection in background'
+  );
+  assert.throws(
+    () => standaloneExport.exportHTML({ schema: 1, mode: 'time', duration: 6, background: 'red', camera: { yaw: 0, pitch: 0, distance: 8 }, objects: [] }),
+    /background/i,
+    'Standalone exportHTML must reject non-hex background'
+  );
+});
+
+test('DimensionExport (SYS-035): auditAccessibility computes real WCAG 2.1 luminance contrast (>= 4.5:1)', () => {
+  const whiteBgScene = { ...DimensionCore.defaults(), background: '#ffffff' };
+  const htmlWhite = DimensionExport.exportHTML(whiteBgScene);
+  const auditWhite = DimensionExport.auditAccessibility(htmlWhite);
+  assert.equal(auditWhite.pass, false, '#ffffff background with light #f2eefc text must fail WCAG contrast audit');
+  assert.ok(
+    auditWhite.violations.some(v => v.rule === 'color-contrast'),
+    `Expected color-contrast violation, got ${JSON.stringify(auditWhite.violations)}`
+  );
+
+  const launchWhite = DimensionExport.exportLaunchSite(whiteBgScene);
+  const auditLaunchWhite = DimensionExport.auditAccessibility(launchWhite);
+  assert.equal(auditLaunchWhite.pass, false, 'exportLaunchSite with #ffffff background and --text:#f2eefc must fail contrast');
+  assert.ok(auditLaunchWhite.violations.some(v => v.rule === 'color-contrast'));
+
+  // Default dark scene must still pass cleanly
+  const darkAudit = DimensionExport.auditAccessibility(DimensionExport.exportHTML(DimensionCore.defaults()));
+  assert.equal(darkAudit.pass, true, `Dark scene must pass WCAG contrast audit: ${JSON.stringify(darkAudit.violations)}`);
+});
+
+test('DimensionExport (SYS-055): all HTML exporters emit exact SHA-256 script-src CSP with zero unsafe-inline', () => {
+  const crypto = require('node:crypto');
+  const scene = DimensionCore.defaults();
+  const cases = [
+    { name: 'exportHTML (time)', html: DimensionExport.exportHTML(scene) },
+    { name: 'exportHTML (scroll)', html: DimensionExport.exportHTML({ ...scene, mode: 'scroll' }) },
+    { name: 'exportESMHTML', html: DimensionExport.exportESMHTML(scene) },
+    { name: 'exportLaunchSite', html: DimensionExport.exportLaunchSite(scene) }
+  ];
+
+  for (const c of cases) {
+    const cspMatch = c.html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i);
+    assert.ok(cspMatch, `${c.name} must contain CSP meta tag`);
+    const scriptSrcMatch = cspMatch[1].match(/script-src\s+([^;]+)/i);
+    assert.ok(scriptSrcMatch, `${c.name} CSP must declare script-src`);
+    const scriptSrc = scriptSrcMatch[1];
+    assert.ok(!scriptSrc.includes("'unsafe-inline'"), `${c.name} script-src must NOT contain 'unsafe-inline': ${scriptSrc}`);
+    assert.ok(!scriptSrc.includes("'unsafe-eval'"), `${c.name} script-src must NOT contain 'unsafe-eval': ${scriptSrc}`);
+
+    const scriptMatch = c.html.match(/<script(?:\s+type="module")?>([\s\S]*?)<\/script>/i);
+    assert.ok(scriptMatch, `${c.name} must contain inline script tag`);
+    const expectedHash = crypto.createHash('sha256').update(scriptMatch[1], 'utf8').digest('base64');
+    assert.equal(
+      scriptSrc.trim(),
+      `'sha256-${expectedHash}'`,
+      `${c.name} script-src SHA-256 hash mismatch`
+    );
+  }
+});
+
+test('DimensionExport (AUD-PR38-056b2ffa-001): CRLF engine sources normalize to LF and emit identical SHA-256 CSP hash', () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const crypto = require('node:crypto');
+
+  const exportSrc = fs.readFileSync(path.join(__dirname, 'export.js'), 'utf8');
+  const makeSandbox = (useCrlf) => {
+    const eol = s => useCrlf ? s.replace(/\n/g, '\r\n') : s.replace(/\r\n?/g, '\n');
+    const sb = {
+      globalThis: {},
+      DimensionCurvesSource: eol('function c() {\n  return 1;\n}'),
+      DimensionStorySource: eol('function st() {\n  return 2;\n}'),
+      DimensionFactorySource: eol('function f() {\n  return { renderer: () => () => {} };\n}')
+    };
+    sb.globalThis = sb;
+    vm.runInNewContext(exportSrc, sb);
+    return sb.DimensionExport;
+  };
+
+  const minimalScene = {
+    schema: 1,
+    duration: 6,
+    mode: 'time',
+    background: '#10101d',
+    camera: { yaw: 0, pitch: 0, distance: 8 },
+    objects: []
+  };
+
+  const lfHtml = makeSandbox(false).exportHTML(minimalScene);
+  const crlfHtml = makeSandbox(true).exportHTML(minimalScene);
+
+  const extract = html => ({
+    csp: html.match(/script-src\s+([^;]+)/i)[1].trim(),
+    script: html.match(/<script>([\s\S]*?)<\/script>/i)[1]
+  });
+  const lf = extract(lfHtml);
+  const crlf = extract(crlfHtml);
+
+  assert.equal(crlf.script.includes('\r'), false, 'Exported script body must contain zero CR characters');
+  assert.equal(crlf.script, lf.script, 'CRLF sources must normalize identically to LF script output');
+  assert.equal(crlf.csp, lf.csp, 'CRLF sources must emit the exact same SHA-256 CSP hash as LF');
+  const expected = `'sha256-${crypto.createHash('sha256').update(lf.script, 'utf8').digest('base64')}'`;
+  assert.equal(crlf.csp, expected);
+});
+
+test('DimensionExport (AUD-PR38-056b2ffa-003): exportLaunchSite jumpToStage pauses rAF in time mode and scrolls to top:0 for stage 0', () => {
+  const base = DimensionCore.defaults();
+  const timeStoryScene = {
+    ...base,
+    mode: 'time',
+    story: {
+      chapters: [
+        { id: 'hero', progress: 0, title: 'Hero', camera: { yaw: 0, pitch: 0, distance: 8 } },
+        { id: 'end', progress: 1, title: 'End', camera: { yaw: 1, pitch: 0.2, distance: 8 } }
+      ]
+    }
+  };
+  const timeHtml = DimensionExport.exportLaunchSite(timeStoryScene);
+  const jumpMatch = timeHtml.match(/^  function jumpToStage\(idx\) \{[\s\S]*?\n  \}/m);
+  assert.ok(jumpMatch, 'exportLaunchSite must define indented jumpToStage(idx)');
+  const jumpSrc = jumpMatch[0];
+  assert.ok(jumpSrc.includes('running = false;'), 'jumpToStage must pause rAF loop in time mode');
+  assert.ok(jumpSrc.includes('cancelAnimationFrame(animId)'), 'jumpToStage must cancel pending rAF in time mode');
+  assert.ok(jumpSrc.includes('DimensionStory.syncStoryDOM('), 'jumpToStage must sync story DOM in non-scroll mode');
+  assert.ok(jumpSrc.includes('idx === 0 ? 0'), 'jumpToStage must scroll to top: 0 for stage 0 in scroll mode');
+  assert.ok(jumpSrc.includes('lastProgress = ch.progress;'), 'jumpToStage must update lastProgress in non-scroll mode');
+
+  const resizeMatch = timeHtml.match(/^  function onResize\(\) \{[\s\S]*?\n  \}/m);
+  assert.ok(resizeMatch, 'exportLaunchSite must define onResize()');
+  assert.ok(resizeMatch[0].includes('lastProgress'), 'onResize must reuse lastProgress in non-scroll mode');
+});

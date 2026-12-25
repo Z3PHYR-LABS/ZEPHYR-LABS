@@ -536,13 +536,13 @@
       "rootCause": "Placeholder orthogonal grid shipped with aspirational cylindrical metadata.",
       "dependencies": [],
       "correctivePr": 37,
-      "correctiveCommit": null,
+      "correctiveCommit": "e1d1ff63349a44898a7dc3cc95463569ab2391a2",
       "acceptanceTest": "Actual 10mm through-bore and 8mm cylindrical boss with verified topology/volume/genus.",
       "negativeFalsificationTest": "Volume and cross-section test fails if interior bore is solid.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #37; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #37 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/37#issuecomment-8066286368, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/37#issuecomment-8066286879)."
     },
     {
       "id": "SYS-026",
@@ -556,13 +556,13 @@
       "rootCause": "5-wall shell instead of open-through perimeter cut.",
       "dependencies": [],
       "correctivePr": 37,
-      "correctiveCommit": null,
+      "correctiveCommit": "e1d1ff63349a44898a7dc3cc95463569ab2391a2",
       "acceptanceTest": "build_lid() cuts through both >Z and <Z (or explicit inner box cut) matching STL/OpenSCAD.",
       "negativeFalsificationTest": "Test asserts generated Python does not use single-face .faces('>Z').shell on lip.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #37; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #37 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/37#issuecomment-8066286368, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/37#issuecomment-8066286879)."
     },
     {
       "id": "SYS-027",
@@ -596,13 +596,13 @@
       "rootCause": "get() defaults rotation:[0,0,0] shadowing turn/yaw; keepout orientation composition omitted.",
       "dependencies": [],
       "correctivePr": 37,
-      "correctiveCommit": null,
+      "correctiveCommit": "e1d1ff63349a44898a7dc3cc95463569ab2391a2",
       "acceptanceTest": "turn/yaw/Rotate 90 update orientation properly; keepout OBBs compose R_component * R_keepout.",
       "negativeFalsificationTest": "Rotated component keepout axes match rotated frame and detect rotated blocker.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #37; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #37 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/37#issuecomment-8066286368, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/37#issuecomment-8066286879)."
     },
     {
       "id": "SYS-029",
@@ -616,13 +616,13 @@
       "rootCause": "Minimal hand-rolled GLB serializer omitted split normals, spec bounds, Y-up, and scale.",
       "dependencies": [],
       "correctivePr": 37,
-      "correctiveCommit": null,
+      "correctiveCommit": "e1d1ff63349a44898a7dc3cc95463569ab2391a2",
       "acceptanceTest": "Split (pos,normal) vertices, min/max on all POSITION accessors, alphaMode BLEND, Y-up, caliperScale applied.",
       "negativeFalsificationTest": "GLB validator test fails if Lid min/max missing or caliperScale ignored.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #37; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #37 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/37#issuecomment-8066286368, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/37#issuecomment-8066286879)."
     },
     {
       "id": "SYS-030",
@@ -636,13 +636,13 @@
       "rootCause": "Fixed keepout polygons not cross-checked in DRC loop.",
       "dependencies": [],
       "correctivePr": 37,
-      "correctiveCommit": null,
+      "correctiveCommit": "e1d1ff63349a44898a7dc3cc95463569ab2391a2",
       "acceptanceTest": "Zero pads overlap any keepout zone; internal DRC asserts pad-vs-keepout clearance.",
       "negativeFalsificationTest": "DRC test rejects any pad intersecting RF or Connector keepout.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #37; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #37 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/37#issuecomment-8066286368, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/37#issuecomment-8066286879)."
     },
     {
       "id": "SYS-031",
@@ -659,13 +659,13 @@
         "SYS-028"
       ],
       "correctivePr": 37,
-      "correctiveCommit": null,
+      "correctiveCommit": "e1d1ff63349a44898a7dc3cc95463569ab2391a2",
       "acceptanceTest": "Unify Foundry port/externalPull validation; wire browser UI controls for key Foundry & Reality capabilities.",
       "negativeFalsificationTest": "Browser E2E tests exercise wired controls and unified validation.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #37; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #37 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/37#issuecomment-8066286368, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/37#issuecomment-8066286879)."
     },
     {
       "id": "SYS-032",
@@ -678,14 +678,14 @@
       "baselineEvidence": "field('Scale', o.scale, ...) binds 3-element array [2.8,0.8,1.8] to <input type='number'>.",
       "rootCause": "UI assumes scalar scale and lacks Number.isFinite guard.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 38,
       "correctiveCommit": null,
       "acceptanceTest": "Render Scale X/Y/Z controls for array scale preserving array type.",
       "negativeFalsificationTest": "Editing scale on product-launch.json preserves 3-element array.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 6 remediation."
+      "remainingLimitations": "Implemented in PR #38; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-033",
@@ -698,14 +698,14 @@
       "baselineEvidence": "Full-document scrollHeight scrolls sticky canvas off-screen at stage 04; hardcodes Sentinel-1 IP67 specs and 4 stage buttons; queries nonexistent .webgl-fallback.",
       "rootCause": "Static Sentinel-1 template mixed with full-doc scroll math.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 38,
       "correctiveCommit": null,
       "acceptanceTest": "<main>-scoped scroll progress, dynamic chapters/specs without unverified IP67 claim, present .webgl-fallback.",
       "negativeFalsificationTest": "Playwright stage 04 keeps canvas visible; non-launch export has no IP67 text.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 6 remediation."
+      "remainingLimitations": "Implemented in PR #38; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-034",
@@ -720,14 +720,14 @@
       "dependencies": [
         "SYS-033"
       ],
-      "correctivePr": null,
+      "correctivePr": 38,
       "correctiveCommit": null,
       "acceptanceTest": "Real 25-cycle player mount/render/destroy test wired into package.json test:core and CI.",
       "negativeFalsificationTest": "Leaking WebGL buffer/program fails 25-cycle test.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 6 remediation."
+      "remainingLimitations": "Implemented in PR #38; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-035",
@@ -740,14 +740,14 @@
       "baselineEvidence": "gltf.js:255 cur += segmentLen loops forever on 0; cofactor matrix ignores det sign; curves.js:445 omits .pose fallback & clamps slerp(...,2); export.js:104 omits standalone hex check & auditAccessibility() computes zero contrast.",
       "rootCause": "Missing marker length guard, unsigned cofactor, clamped slerp reuse, and regex-only a11y.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 38,
       "correctiveCommit": null,
       "acceptanceTest": "Guard segmentLen<2, signed normal matrix, pose fallback + reflected Squad phantoms, unconditional hex validation & luminance contrast >=4.5:1.",
       "negativeFalsificationTest": "segmentLen=0 JPEG terminates cleanly; #ffffff background fails contrast check.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 6 remediation."
+      "remainingLimitations": "Implemented in PR #38; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-036",
@@ -1172,14 +1172,14 @@
         "SYS-033",
         "SYS-034"
       ],
-      "correctivePr": null,
+      "correctivePr": 38,
       "correctiveCommit": null,
       "acceptanceTest": "Keep 25-cycle canvas in layout (>=320x240), add launch-site offline Playwright test, use SHA-256 script-src CSP.",
       "negativeFalsificationTest": "Assert gl.drawingBufferWidth >= 320 and zero unsafe-inline in script-src.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 6 remediation."
+      "remainingLimitations": "Implemented in PR #38; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-056",

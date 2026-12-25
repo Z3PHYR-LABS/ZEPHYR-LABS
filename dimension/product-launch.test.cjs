@@ -218,44 +218,273 @@ test('ProductLaunch: standalone ESM export executes and exports named scene and 
   assert(!/^\s*import\s+/m.test(esm), 'Offline ESM export must not have external import statements');
 });
 
-test('ProductLaunch: 25-cycle mount, chapter traversal, and destroy lifecycle bounds memory and timing', () => {
+test('ProductLaunch (SYS-034): 25-cycle real ESM player mount, chapter traversal, and destroy leaks zero WebGL resources', async () => {
+  const os = require('node:os');
+  const { pathToFileURL } = require('node:url');
   const scene = JSON.parse(fs.readFileSync(examplePath, 'utf8'));
+  const esmSource = DimensionExport.exportESM(scene);
 
-  let heapDelta = 0;
-  let maxTime = 0;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zephyr-launch-esm-'));
+  const mjsPath = path.join(tmpDir, 'launch-player.mjs');
+  fs.writeFileSync(mjsPath, esmSource, 'utf8');
 
-  if (typeof gc === 'function') gc();
-  const startHeap = process.memoryUsage().heapUsed;
-
-  for (let cycle = 0; cycle < 25; cycle++) {
-    const t0 = performance.now();
-    
-    // Simulate player lifecycle
-    const mockCanvas = {
-      getContext: () => null,
-      getBoundingClientRect: () => ({ width: 1440, height: 900 })
-    };
-
-    // Cycle through all chapters
-    for (const ch of scene.story.chapters) {
-      const p = DimensionCore.pose(scene.objects[0], ch.progress);
-      assert(p.length === 6 && p.every(Number.isFinite));
-      const cam = DimensionStory.sampleCamera(scene.story, ch.progress, {
-        viewportWidth: 1440,
-        viewportHeight: 900
-      });
-      assert(Number.isFinite(cam.yaw) && Number.isFinite(cam.pitch));
+  class TrackingWebGLContext {
+    constructor({ leakBufferOnDelete = false, leakProgramOnDelete = false } = {}) {
+      this.lost = false;
+      this.buffers = new Set();
+      this.shaders = new Set();
+      this.programs = new Set();
+      this.textures = new Set();
+      this.createdBuffers = 0;
+      this.createdPrograms = 0;
+      this.leakBufferOnDelete = leakBufferOnDelete;
+      this.leakProgramOnDelete = leakProgramOnDelete;
     }
-
-    const t1 = performance.now();
-    if (t1 - t0 > maxTime) maxTime = t1 - t0;
+    isContextLost() { return this.lost; }
+    getExtension(name) {
+      if (name === 'WEBGL_lose_context') {
+        return { loseContext: () => { this.lost = true; } };
+      }
+      return null;
+    }
+    createBuffer() { const b = { id: ++this.createdBuffers }; this.buffers.add(b); return b; }
+    deleteBuffer(b) { if (!this.leakBufferOnDelete) this.buffers.delete(b); }
+    createShader() { const s = { id: this.shaders.size + 1 }; this.shaders.add(s); return s; }
+    deleteShader(s) { this.shaders.delete(s); }
+    detachShader() {}
+    createProgram() { const p = { id: ++this.createdPrograms }; this.programs.add(p); return p; }
+    deleteProgram(p) { if (!this.leakProgramOnDelete) this.programs.delete(p); }
+    createTexture() { const t = { id: this.textures.size + 1 }; this.textures.add(t); return t; }
+    deleteTexture(t) { this.textures.delete(t); }
+    attachShader() {}
+    shaderSource() {}
+    compileShader() {}
+    getShaderParameter() { return true; }
+    linkProgram() {}
+    getProgramParameter() { return true; }
+    useProgram() {}
+    enable() {}
+    viewport() {}
+    clearColor() {}
+    clear() {}
+    getUniformLocation() { return {}; }
+    getAttribLocation() { return 0; }
+    enableVertexAttribArray() {}
+    bindBuffer() {}
+    bufferData() {}
+    vertexAttribPointer() {}
+    uniform1f() {}
+    uniform3fv() {}
+    drawElements() {}
   }
 
-  if (typeof gc === 'function') gc();
-  heapDelta = (process.memoryUsage().heapUsed - startHeap) / (1024 * 1024);
+  function runPlayerCycle(createDimensionPlayer, gl) {
+    const canvas = {
+      width: 1440,
+      height: 900,
+      getContext: (type) => (type === 'webgl' || type === 'experimental-webgl') ? gl : null,
+      getBoundingClientRect: () => ({ width: 1440, height: 900 })
+    };
+    const player = createDimensionPlayer(canvas, { scene, autoPlay: false });
+    for (const ch of scene.story.chapters) {
+      player.draw(ch.progress);
+    }
+    assert(gl.buffers.size > 0, 'Active player must allocate WebGL buffers');
+    assert(gl.programs.size > 0, 'Active player must allocate WebGL program');
+    player.destroy();
+    assert.equal(gl.buffers.size, 0, `Leaked ${gl.buffers.size} WebGL buffer(s) after destroy()`);
+    assert.equal(gl.programs.size, 0, `Leaked ${gl.programs.size} WebGL program(s) after destroy()`);
+    assert.equal(gl.shaders.size, 0, `Leaked ${gl.shaders.size} WebGL shader(s) after destroy()`);
+    assert.equal(gl.textures.size, 0, `Leaked ${gl.textures.size} WebGL texture(s) after destroy()`);
+    assert.equal(gl.isContextLost(), true, 'WebGL context must be lost after destroy()');
+  }
 
-  assert(heapDelta < 10.0, `Heap growth over 25 cycles must be < 10 MB (was ${heapDelta.toFixed(2)} MB)`);
-  assert(maxTime < 150.0, `Per-cycle freeze must be < 150 ms (was ${maxTime.toFixed(2)} ms)`);
+  try {
+    const mod = await import(pathToFileURL(mjsPath).href);
+    assert.equal(typeof mod.createDimensionPlayer, 'function');
+
+    // Negative self-test: leaking buffer or program MUST fail the leak assertion
+    assert.throws(
+      () => runPlayerCycle(mod.createDimensionPlayer, new TrackingWebGLContext({ leakBufferOnDelete: true })),
+      /Leaked \d+ WebGL buffer/
+    );
+    assert.throws(
+      () => runPlayerCycle(mod.createDimensionPlayer, new TrackingWebGLContext({ leakProgramOnDelete: true })),
+      /Leaked \d+ WebGL program/
+    );
+
+    if (typeof gc === 'function') gc();
+    const startHeap = process.memoryUsage().heapUsed;
+    let maxTime = 0;
+
+    for (let cycle = 0; cycle < 25; cycle++) {
+      const t0 = performance.now();
+      const gl = new TrackingWebGLContext();
+      runPlayerCycle(mod.createDimensionPlayer, gl);
+      const elapsed = performance.now() - t0;
+      if (elapsed > maxTime) maxTime = elapsed;
+    }
+
+    if (typeof gc === 'function') gc();
+    const heapDelta = (process.memoryUsage().heapUsed - startHeap) / (1024 * 1024);
+
+    assert(heapDelta < 10.0, `Heap growth over 25 cycles must be < 10 MB (was ${heapDelta.toFixed(2)} MB)`);
+    assert(maxTime < 150.0, `Per-cycle freeze must be < 150 ms (was ${maxTime.toFixed(2)} ms)`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('ProductLaunch (SYS-032): inspector renders Scale X/Y/Z for array scale and preserves 3-element finite array', () => {
+  const vm = require('node:vm');
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+
+  class FakeEl {
+    constructor(tag) {
+      this.tagName = tag.toUpperCase();
+      this.children = [];
+      this.attrs = new Map();
+      this.style = { setProperty() {} };
+      this.classList = { toggle() {} };
+      this._text = '';
+      this.value = '';
+      this.className = '';
+      this.disabled = false;
+      this.type = '';
+      this.min = '';
+      this.max = '';
+      this.step = '';
+      this.onchange = null;
+      this.oninput = null;
+      this.onclick = null;
+    }
+    click() {}
+    set textContent(v) { this._text = String(v); }
+    get textContent() {
+      return this._text + this.children.map(c => c.textContent).join('');
+    }
+    append(...nodes) { this.children.push(...nodes); }
+    replaceChildren(...nodes) { this.children = nodes; }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    getAttribute(k) { return this.attrs.get(k); }
+    querySelector(sel) {
+      if (sel === 'input') {
+        for (const c of this.children) {
+          if (c.tagName === 'INPUT') return c;
+          const nested = c.querySelector(sel);
+          if (nested) return nested;
+        }
+      }
+      return null;
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      if (sel === 'input' && this.tagName === 'INPUT') out.push(this);
+      if (sel === 'label' && this.tagName === 'LABEL') out.push(this);
+      for (const c of this.children) out.push(...c.querySelectorAll(sel));
+      return out;
+    }
+  }
+
+  const els = new Map();
+  const getEl = id => {
+    if (!els.has(id)) els.set(id, new FakeEl(id === 'view' ? 'canvas' : 'div'));
+    return els.get(id);
+  };
+  const fakeDoc = {
+    getElementById: getEl,
+    createElement: tag => new FakeEl(tag)
+  };
+  const launchCore = {
+    ...DimensionCore,
+    renderer: () => () => {}
+  };
+  const sandbox = {
+    document: fakeDoc,
+    DimensionCore: launchCore,
+    requestAnimationFrame: () => 0,
+    matchMedia: () => ({ matches: false }),
+    URL: { createObjectURL: () => 'blob:test', revokeObjectURL() {} },
+    Blob: class {},
+    setTimeout: () => 0
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(appSrc, sandbox);
+
+  // Load product-launch scene where base_enclosure has scale [2.8, 0.8, 1.8]
+  getEl('load-launch').onclick();
+  const savedBefore = JSON.parse(getEl('save').onclick ? (() => {
+    let captured = '';
+    sandbox.Blob = class { constructor(parts) { captured = parts.join(''); } };
+    getEl('save').onclick();
+    return captured;
+  })() : '{}');
+  assert.deepEqual(savedBefore.objects[0].scale, [2.8, 0.8, 1.8]);
+
+  const inspector = getEl('inspector');
+  const scaleLabels = inspector.querySelectorAll('label').filter(l => /^Scale [XYZ]$/.test(l._text));
+  assert.equal(scaleLabels.length, 3, `Expected 3 separate Scale X/Y/Z controls for array scale, got ${scaleLabels.length}`);
+
+  const scaleInputs = scaleLabels.map(l => l.querySelector('input'));
+  assert.deepEqual(scaleInputs.map(i => Number(i.value)), [2.8, 0.8, 1.8]);
+
+  // Valid edit on Scale X preserves 3-element array
+  scaleInputs[0].value = '2.2';
+  scaleInputs[0].onchange();
+  // Invalid edit (NaN / empty string) must NOT corrupt array into 0.1 or NaN
+  scaleInputs[1].value = 'not-a-number';
+  scaleInputs[1].onchange();
+  scaleInputs[2].value = '';
+  scaleInputs[2].onchange();
+
+  let capturedAfter = '';
+  sandbox.Blob = class { constructor(parts) { capturedAfter = parts.join(''); } };
+  getEl('save').onclick();
+  const savedAfter = JSON.parse(capturedAfter);
+  assert(Array.isArray(savedAfter.objects[0].scale), 'scale must remain a 3-element array after editing');
+  assert.equal(savedAfter.objects[0].scale.length, 3, 'scale array must preserve length 3');
+  assert(savedAfter.objects[0].scale.every(Number.isFinite), `scale array must stay finite: ${JSON.stringify(savedAfter.objects[0].scale)}`);
+  assert.deepEqual(savedAfter.objects[0].scale, [2.2, 0.8, 1.8]);
+});
+
+test('ProductLaunch (SYS-033): exportLaunchSite scopes scroll to <main>, uses dynamic chapters/specs, includes .webgl-fallback, omits unverified IP67, and escapes U+2028/U+2029', () => {
+  const launchScene = JSON.parse(fs.readFileSync(examplePath, 'utf8'));
+  const launchHtml = DimensionExport.exportLaunchSite(launchScene);
+
+  // Real .webgl-fallback element must exist
+  assert(launchHtml.includes('class="webgl-fallback"'), 'exportLaunchSite must render a real .webgl-fallback element');
+  // Scroll progress must be scoped to #main / <main> (not document.documentElement.scrollHeight - window.innerHeight)
+  assert(launchHtml.includes('mainEl.offsetHeight - window.innerHeight'), 'exportLaunchSite must scope scroll progress to <main>');
+  assert(!launchHtml.includes('IP67'), 'Launch site export must NOT contain unverified IP67 certification claim');
+
+  // Non-launch scene export must NOT contain hardcoded Sentinel-1 / IP67 specs or 4 hardcoded stage buttons
+  const defaultScene = DimensionCore.defaults();
+  const defaultHtml = DimensionExport.exportLaunchSite(defaultScene);
+  const defaultMarkup = defaultHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+  assert(!defaultHtml.includes('IP67'), 'Non-launch export must contain zero IP67 text anywhere');
+  assert(!defaultMarkup.includes('Sentinel-1'), 'Non-launch export markup must contain zero hardcoded Sentinel-1 text');
+  assert(!defaultMarkup.includes('BME280'), 'Non-launch export markup must contain zero hardcoded BME280 text');
+  assert.equal((defaultMarkup.match(/data-stage-idx="/g) || []).length, 0, 'Time-mode non-story export must render 0 stage buttons');
+
+  // 2-chapter custom scroll scene must render exactly 2 stage buttons
+  const twoChapterScene = {
+    ...defaultScene,
+    mode: 'scroll',
+    name: 'Custom Two-Beat\u2028Launch\u2029Scene',
+    description: 'Line\u2028break and\u2029paragraph break',
+    story: {
+      chapters: [
+        { id: 'intro', progress: 0, title: 'Intro Beat', camera: { yaw: 0, pitch: 0, distance: 8 } },
+        { id: 'finale', progress: 1, title: 'Finale Beat', camera: { yaw: 1, pitch: 0.2, distance: 8 } }
+      ]
+    }
+  };
+  const twoHtml = DimensionExport.exportLaunchSite(twoChapterScene);
+  assert.equal((twoHtml.match(/data-stage-idx="/g) || []).length, 2, '2-chapter scene must render exactly 2 dynamic stage buttons');
+  const scriptContent = twoHtml.match(/<script>([\s\S]*?)<\/script>/)[1];
+  assert(!scriptContent.includes('\u2028'), 'Script body must not contain literal U+2028');
+  assert(!scriptContent.includes('\u2029'), 'Script body must not contain literal U+2029');
+  assert(scriptContent.includes('\\u2028') && scriptContent.includes('\\u2029'), 'Script JSON must escape U+2028/U+2029');
 });
 
 test('ProductLaunch: DimensionCore.loadProductLaunch() returns pristine cloned scene', () => {

@@ -657,4 +657,125 @@ assert.throws(() => {
   assert.equal(validated.objects[0].shape, 'imported');
 }
 
-console.log('Passed all 23 Dimension glTF 2.0 falsification checks cleanly.');
+// ---------------------------------------------------------------------------
+// 8. Stage 6B (SYS-035): JPEG segmentLen<2 & Mirrored-Node Normal Matrix Sign
+// ---------------------------------------------------------------------------
+
+// Check 24: Malformed JPEG with segmentLen === 0 or 1 terminates cleanly without infinite loop
+{
+  const zeroLenJpeg = Buffer.from([
+    0xff, 0xd8,             // SOI
+    0xff, 0xe0, 0x00, 0x00, // APP0 with invalid segmentLen = 0
+    0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x20, 0x01, 0x01
+  ]);
+  const view0 = new DataView(zeroLenJpeg.buffer, zeroLenJpeg.byteOffset, zeroLenJpeg.byteLength);
+  const info0 = ImageValidator.inspectImage(view0, 0, zeroLenJpeg.byteLength);
+  assert.equal(info0.mimeType, 'image/jpeg');
+  assert.equal(info0.width, 0);
+  assert.equal(info0.height, 0);
+
+  const oneLenJpeg = Buffer.from([
+    0xff, 0xd8,             // SOI
+    0xff, 0xe0, 0x00, 0x01, // APP0 with invalid segmentLen = 1
+    0xff, 0xd9              // EOI
+  ]);
+  const view1 = new DataView(oneLenJpeg.buffer, oneLenJpeg.byteOffset, oneLenJpeg.byteLength);
+  const info1 = ImageValidator.inspectImage(view1, 0, oneLenJpeg.byteLength);
+  assert.equal(info1.mimeType, 'image/jpeg');
+  assert.equal(info1.width, 0);
+  assert.equal(info1.height, 0);
+}
+
+// Check 25: Mirrored node (negative determinant) preserves normal direction sign
+{
+  const mMirrored = Matrix4.fromTRS([0, 0, 0], [0, 0, 0, 1], [-1, 1, 1]);
+  const nMat = Matrix4.computeNormalMatrix(mMirrored);
+
+  const nx = Matrix4.transformNormal(nMat, [1, 0, 0]);
+  assert(Math.abs(nx[0] - (-1)) < 1e-6, `Mirrored X normal must be [-1,0,0], got [${nx}]`);
+  assert(Math.abs(nx[1]) < 1e-6 && Math.abs(nx[2]) < 1e-6);
+
+  const ny = Matrix4.transformNormal(nMat, [0, 1, 0]);
+  assert(Math.abs(ny[1] - 1) < 1e-6, `Mirrored Y normal must stay [0,1,0], got [${ny}]`);
+  assert(Math.abs(ny[0]) < 1e-6 && Math.abs(ny[2]) < 1e-6);
+
+  const nz = Matrix4.transformNormal(nMat, [0, 0, 1]);
+  assert(Math.abs(nz[2] - 1) < 1e-6, `Mirrored Z normal must stay [0,0,1], got [${nz}]`);
+
+  // Non-uniform mirrored scale (-1, 2, 1): normal (1, 1, 0)/sqrt(2) -> (-1, 0.5, 0) normalized
+  const mMirrorNonUni = Matrix4.fromTRS([0, 0, 0], [0, 0, 0, 1], [-1, 2, 1]);
+  const nMat2 = Matrix4.computeNormalMatrix(mMirrorNonUni);
+  const n2 = Matrix4.transformNormal(nMat2, [Math.SQRT1_2, Math.SQRT1_2, 0]);
+  assert(Math.abs(n2[0] - (-2 / Math.sqrt(5))) < 1e-5, `Expected -2/sqrt(5), got ${n2[0]}`);
+  assert(Math.abs(n2[1] - (1 / Math.sqrt(5))) < 1e-5, `Expected +1/sqrt(5), got ${n2[1]}`);
+}
+
+// Check 26 (AUD-PR38-056b2ffa-002): Mirrored node reverses triangle index winding ([0,1,2] -> [0,2,1])
+{
+  const bin = Buffer.alloc(44);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => view.setFloat32(i * 4, v, true));
+  [0, 1, 2].forEach((idx, i) => view.setUint16(36 + i * 2, idx, true));
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ scale: [-1, 1, 1], mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: 44 }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 36 },
+      { buffer: 0, byteOffset: 36, byteLength: 6 }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+      { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }
+    ]
+  }, bin);
+
+  const res = parseGLB(glb);
+  assert.deepEqual(res.mesh.indices, [0, 2, 1], `Mirrored [-1,1,1] node must swap winding to [0,2,1], got ${JSON.stringify(res.mesh.indices)}`);
+}
+
+// Check 27 (AUD-PR38-056b2ffa-004): JPEG 0xFF fill bytes, standalone markers, and SOF0-SOF3 dimension enforcement
+{
+  const fillOversized = Buffer.from([0xff, 0xd8, 0xff, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x10, 0x00, 0x10, 0x00, 0x01, 0x01]);
+  const vFill = new DataView(fillOversized.buffer, fillOversized.byteOffset, fillOversized.byteLength);
+  assert.throws(() => ImageValidator.inspectImage(vFill, 0, fillOversized.byteLength), /exceed limit of 2048/);
+
+  // Standalone RST0 (0xFFD0) followed by SOF1 (0xFFC1) oversized 4096x256
+  const rstSof1 = Buffer.from([0xff, 0xd8, 0xff, 0xd0, 0xff, 0xc1, 0x00, 0x0b, 0x08, 0x01, 0x00, 0x10, 0x00, 0x01, 0x01, 0x11, 0x00]);
+  const vRst = new DataView(rstSof1.buffer, rstSof1.byteOffset, rstSof1.byteLength);
+  assert.throws(() => ImageValidator.inspectImage(vRst, 0, rstSof1.byteLength), /exceed limit of 2048/);
+
+  // Valid SOF3 (0xFFC3) 512x256 with 0xFF fill bytes
+  const sof3Valid = Buffer.from([0xff, 0xd8, 0xff, 0xff, 0xff, 0xc3, 0x00, 0x0b, 0x08, 0x01, 0x00, 0x02, 0x00, 0x01, 0x01, 0x11, 0x00]);
+  const vSof3 = new DataView(sof3Valid.buffer, sof3Valid.byteOffset, sof3Valid.byteLength);
+  const info3 = ImageValidator.inspectImage(vSof3, 0, sof3Valid.byteLength);
+  assert.equal(info3.mimeType, 'image/jpeg');
+  assert.equal(info3.width, 512);
+  assert.equal(info3.height, 256);
+}
+
+// Check 28 (AUD-PR38-d9bed43b-003): Non-indexed TRIANGLES with vertexCount not divisible by 3 throws
+{
+  const bin = Buffer.alloc(48); // 4 vertices * 3 floats * 4 bytes
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  [0,0,0, 1,0,0, 0,1,0, 1,1,0].forEach((v, i) => view.setFloat32(i * 4, v, true));
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    buffers: [{ byteLength: 48 }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 48 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 4, type: 'VEC3' }]
+  }, bin);
+
+  assert.throws(() => parseGLB(glb), /divisible by 3/i);
+}
+
+console.log('Passed all 28 Dimension glTF 2.0 falsification checks cleanly.');
