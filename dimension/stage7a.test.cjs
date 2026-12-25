@@ -156,4 +156,20 @@ test('SYS-063: dimension/app.js formats STAGE 10 with padStart(2,"0") and render
   assert(htmlSrc.includes('id="story-stages"'), 'dimension/index.html must preserve #story-stages container');
 });
 
+test('AUD-PR40-008: product-launch.json status_ring lies flat without intersecting base_enclosure or transparent_lid', () => {
+  const scene = JSON.parse(fs.readFileSync(path.join(__dirname, 'examples/product-launch.json'), 'utf8'));
+  const base = scene.objects.find(o => o.id === 'base_enclosure');
+  const ring = scene.objects.find(o => o.id === 'status_ring');
+  const lid = scene.objects.find(o => o.id === 'transparent_lid');
+  assert(base && ring && lid);
+  assert.equal(ring.from[3], 0, 'status_ring should lie flat (rx === 0) in assembled state');
+  const baseMaxY = base.from[1] + base.scale[1];
+  const lidMinY = lid.from[1] - lid.scale[1];
+  const ringHalfY = 0.3 * ring.scale[1];
+  const ringMinY = ring.from[1] - ringHalfY;
+  const ringMaxY = ring.from[1] + ringHalfY;
+  assert(ringMinY >= baseMaxY - 1e-6, `status_ring bottom (${ringMinY}) must clear base_enclosure top (${baseMaxY})`);
+  assert(ringMaxY <= lidMinY + 1e-6, `status_ring top (${ringMaxY}) must clear transparent_lid bottom (${lidMinY})`);
+});
+
 console.log(`PASS: ${passed} Dimension Stage 7A tests passed.`);

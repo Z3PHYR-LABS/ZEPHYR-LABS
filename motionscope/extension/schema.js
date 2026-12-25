@@ -305,6 +305,8 @@ export function validate(report) {
               if (s.pauseDuration != null && (!Number.isFinite(s.pauseDuration) || s.pauseDuration < 0 || s.pauseDuration > MAX_MS)) {
                 throw new Error(`Invalid script pauseDuration in loaf at index ${i}.`);
               }
+            } else {
+              throw new Error(`Invalid script entry in loaf at index ${i}: expected string or object.`);
             }
           }
         }

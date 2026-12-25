@@ -180,7 +180,8 @@ export async function pruneOldSessions(engine = getStorageEngine(), quotaBytes =
 
   const buildSessionKeys = entry => {
     const keysToRemove = new Set([entry.key]);
-    const totalChunks = entry.manifest.totalChunks || 0;
+    const rawTotal = entry.manifest.totalChunks || 0;
+    const totalChunks = Number.isInteger(rawTotal) && rawTotal > 0 ? Math.min(rawTotal, MAX_CHUNKS_PER_SESSION) : 0;
     for (let c = 0; c < totalChunks; c++) {
       keysToRemove.add(`${CHUNK_PREFIX}${entry.sessionId}:${c}`);
     }
@@ -245,7 +246,7 @@ export async function recoverInterruptedSession(engine = getStorageEngine()) {
 
   if (journal.status === 'writing') {
     const { sessionId, totalChunks } = journal;
-    if (!sessionId || !Number.isInteger(totalChunks) || totalChunks <= 0 || totalChunks > MAX_CHUNKS_PER_SESSION) {
+    if (typeof sessionId !== 'string' || !sessionId || !Number.isInteger(totalChunks) || totalChunks <= 0 || totalChunks > MAX_CHUNKS_PER_SESSION) {
       // Corrupt journal, clear it without unbounded key allocation
       await engine.remove(JOURNAL_KEY);
       return { recovered: false, action: 'cleared_invalid', reason: 'Invalid journal payload' };
@@ -433,7 +434,7 @@ export async function loadReport(sessionId, options = {}) {
   }
 
   const totalChunks = manifest.totalChunks;
-  if (!Number.isInteger(totalChunks) || totalChunks <= 0) {
+  if (!Number.isInteger(totalChunks) || totalChunks <= 0 || totalChunks > MAX_CHUNKS_PER_SESSION) {
     throw new Error(`Invalid totalChunks in manifest: ${totalChunks}`);
   }
 

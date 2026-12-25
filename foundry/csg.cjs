@@ -257,12 +257,12 @@ class Polygon {
 }
 
 class BSPNode {
-  constructor(polygons = null) {
+  constructor(polygons = null, checkCancelled = null) {
     this.plane = null;
     this.front = null;
     this.back = null;
     this.polygons = [];
-    if (polygons) this.build(polygons);
+    if (polygons) this.build(polygons, checkCancelled);
   }
 
   clone() {
@@ -445,7 +445,7 @@ class OrthogonalCSG {
     for (let i = 0; i < nx; i++) {
       for (let j = 0; j < ny; j++) {
         for (let k = 0; k < nz; k++) {
-          if (checkCancelled && (++iter & 15) === 0) checkCancelled();
+          if (checkCancelled && (iter++ & 15) === 0) checkCancelled();
           const mid = [
             (xs[i] + xs[i + 1]) / 2,
             (ys[j] + ys[j + 1]) / 2,
@@ -468,7 +468,7 @@ class OrthogonalCSG {
     return out;
   }
 
-  toTriangles() {
+  toTriangles(checkCancelled) {
     if (this.boxes.length === 0) return [];
 
     const xs = range(this.boxes.flatMap(b => [b.min[0], b.max[0]]));
@@ -490,9 +490,11 @@ class OrthogonalCSG {
       tris.push([a, b, c], [a, c, d]);
     };
 
+    let iter = 0;
     for (let i = 0; i < nx; i++) {
       for (let j = 0; j < ny; j++) {
         for (let k = 0; k < nz; k++) {
+          if (checkCancelled && (iter++ & 15) === 0) checkCancelled();
           if (!filled(i, j, k)) continue;
 
           const a = xs[i], b = xs[i + 1];
@@ -515,13 +517,15 @@ class OrthogonalCSG {
   }
 }
 
-function stitchBSPPolygons(polygons, tol = 1e-4) {
+function stitchBSPPolygons(polygons, tol = 1e-4, checkCancelled = null) {
   if (!polygons || polygons.length === 0) return [];
   const points = [];
   const key = p => `${Math.round(p[0] * 1e4) / 1e4},${Math.round(p[1] * 1e4) / 1e4},${Math.round(p[2] * 1e4) / 1e4}`;
   const pointMap = new Map();
 
-  for (const poly of polygons) {
+  for (let pIdx = 0; pIdx < polygons.length; pIdx++) {
+    if (checkCancelled && (pIdx & 31) === 0) checkCancelled();
+    const poly = polygons[pIdx];
     for (const v of poly.vertices) {
       const arr = [v.pos.x, v.pos.y, v.pos.z];
       const k = key(arr);
@@ -546,7 +550,9 @@ function stitchBSPPolygons(polygons, tol = 1e-4) {
   }
 
   const allTris = [];
-  for (const poly of polygons) {
+  for (let pIdx = 0; pIdx < polygons.length; pIdx++) {
+    if (checkCancelled && (pIdx & 15) === 0) checkCancelled();
+    const poly = polygons[pIdx];
     const verts = poly.vertices.map(v => [v.pos.x, v.pos.y, v.pos.z]);
     const stitchedVerts = [];
     const n = verts.length;
@@ -622,8 +628,8 @@ class CSG {
     return csg;
   }
 
-  toTriangles() {
-    return stitchBSPPolygons(this.polygons);
+  toTriangles(checkCancelled) {
+    return stitchBSPPolygons(this.polygons, 1e-4, checkCancelled);
   }
 
   _asCSG(solid, checkCancelled) {
@@ -638,8 +644,8 @@ class CSG {
     const rhs = this._asCSG(other, checkCancelled);
     if (this.polygons.length === 0) return rhs.clone();
     if (rhs.polygons.length === 0) return this.clone();
-    const a = new BSPNode(this.clone().polygons);
-    const b = new BSPNode(rhs.clone().polygons);
+    const a = new BSPNode(this.clone().polygons, checkCancelled);
+    const b = new BSPNode(rhs.clone().polygons, checkCancelled);
     a.clipTo(b, checkCancelled);
     b.clipTo(a, checkCancelled);
     b.invert();
@@ -653,8 +659,8 @@ class CSG {
     const rhs = this._asCSG(other, checkCancelled);
     if (this.polygons.length === 0) return CSG.fromPolygons([]);
     if (rhs.polygons.length === 0) return this.clone();
-    const a = new BSPNode(this.clone().polygons);
-    const b = new BSPNode(rhs.clone().polygons);
+    const a = new BSPNode(this.clone().polygons, checkCancelled);
+    const b = new BSPNode(rhs.clone().polygons, checkCancelled);
     a.invert();
     a.clipTo(b, checkCancelled);
     b.clipTo(a, checkCancelled);
@@ -671,8 +677,8 @@ class CSG {
     if (this.polygons.length === 0 || rhs.polygons.length === 0) {
       return CSG.fromPolygons([]);
     }
-    const a = new BSPNode(this.clone().polygons);
-    const b = new BSPNode(rhs.clone().polygons);
+    const a = new BSPNode(this.clone().polygons, checkCancelled);
+    const b = new BSPNode(rhs.clone().polygons, checkCancelled);
     a.invert();
     b.clipTo(a, checkCancelled);
     b.invert();
@@ -1124,7 +1130,7 @@ class CSGJobManager {
       throw new Error(`Job cancelled: ${job.jobId}`);
     }
 
-    const tris = resultSolid.toTriangles();
+    const tris = resultSolid.toTriangles(checkCancelled);
     if (tris.length === 0) {
       job.result = {
         triangles: [],
@@ -1218,7 +1224,7 @@ class CSGJobManager {
       throw new Error(`Job cancelled: ${job.jobId}`);
     }
 
-    const tris = resultSolid.toTriangles();
+    const tris = resultSolid.toTriangles(checkCancelled);
 
     await yieldFn();
     if (this.isCancelled(job.jobId)) {

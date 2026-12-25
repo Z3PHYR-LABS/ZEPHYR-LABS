@@ -172,3 +172,91 @@ test('AUD-PR39-R2-004: recoverInterruptedSession clears corrupted journal with t
   assert.equal(res.action, 'cleared_invalid');
   assert.equal((await engine.get(JOURNAL_KEY))[JOURNAL_KEY], undefined);
 });
+
+import { validate as validateSchema } from '../extension/schema.js';
+import { loadReport, pruneOldSessions, MANIFEST_PREFIX } from '../extension/storage.js';
+
+test('ARB-PR40-002 / AUD-PR40-004: demo-server blocks null bytes, POST, directories, symlinks, and emits CSP header', async () => {
+  const linkPath = path.join(EXT_DIR, '__tmp_r2_escape_link');
+  try {
+    fs.symlinkSync(path.join(MS_ROOT, 'package.json'), linkPath);
+    const child = spawn(process.execPath, [path.join(MS_ROOT, 'demo-server.mjs')], {
+      env: { ...process.env, PORT: '0' },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    try {
+      const port = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('demo-server startup timeout')), 5000);
+        let out = '';
+        child.stdout.on('data', chunk => {
+          out += chunk.toString('utf8');
+          const m = out.match(/127\.0\.0\.1:(\d+)/);
+          if (m) { clearTimeout(timer); resolve(Number(m[1])); }
+        });
+        child.once('exit', code => { clearTimeout(timer); reject(new Error(`exit ${code}`)); });
+      });
+      const okRes = await fetch(`http://127.0.0.1:${port}/report.html`);
+      assert.equal(okRes.status, 200);
+      assert.match(okRes.headers.get('content-security-policy') || '', /connect-src 'none'/);
+
+      const postRes = await fetch(`http://127.0.0.1:${port}/report.html`, { method: 'POST' });
+      assert.equal(postRes.status, 405);
+
+      const nullStatus = await new Promise((resolve, reject) => {
+        const req = http.get({ host: '127.0.0.1', port, path: '/report.html%00.js' }, r => { r.resume(); resolve(r.statusCode); });
+        req.on('error', reject);
+      });
+      assert.equal(nullStatus, 400);
+
+      const symRes = await fetch(`http://127.0.0.1:${port}/__tmp_r2_escape_link`);
+      assert.equal(symRes.status, 403);
+    } finally {
+      child.kill('SIGTERM');
+    }
+  } finally {
+    if (fs.existsSync(linkPath)) fs.unlinkSync(linkPath);
+  }
+});
+
+test('AUD-PR40-002: inactivity-gap starts at prev.time + f.dt so active frame duration is not double-counted', () => {
+  const report = {
+    durationMs: 5000,
+    frames: [
+      { time: 1000, dt: 20 },
+      { time: 3000, dt: 20 }
+    ],
+    events: []
+  };
+  const seg = segmentVisibleIntervals(report);
+  assert.equal(seg.hiddenGaps.length, 1);
+  assert.equal(seg.hiddenGaps[0].start, 1020);
+  assert.equal(seg.hiddenGaps[0].end, 3000);
+  assert.equal(seg.hiddenDurationMs, 1980);
+});
+
+test('AUD-PR40-003: schema validate() rejects non-string/non-object entries (null) in loaf e.scripts', () => {
+  const bad = {
+    schemaVersion: 1,
+    durationMs: 1000,
+    frames: [{ time: 16.7, dt: 16.7 }],
+    events: [{ kind: 'loaf', time: 10, duration: 60, scripts: [null] }],
+    animations: []
+  };
+  assert.throws(() => validateSchema(bad), /script/i);
+});
+
+test('AUD-PR40-005: recoverInterruptedSession rejects non-string sessionId and loadReport/pruneOldSessions enforce MAX_CHUNKS_PER_SESSION', async () => {
+  const engine = makeMemEngine();
+  await engine.set({ [JOURNAL_KEY]: { status: 'writing', sessionId: 12345, totalChunks: 1 } });
+  assert.equal((await recoverInterruptedSession(engine)).action, 'cleared_invalid');
+
+  await engine.set({
+    [`${MANIFEST_PREFIX}oversize`]: { sessionId: 'oversize', totalChunks: MAX_CHUNKS_PER_SESSION + 500000, recordedAt: 1 }
+  });
+  await assert.rejects(() => loadReport('oversize', { engine }), /totalChunks|limit|invalid|max/i);
+
+  // pruneOldSessions must cap chunk key generation without hanging
+  const pruneRes = await pruneOldSessions(engine, 1);
+  assert.equal(pruneRes.prunedCount, 1);
+});
+

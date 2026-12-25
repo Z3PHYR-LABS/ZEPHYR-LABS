@@ -293,6 +293,7 @@ function renderEvents() {
     detail.append(el('small', e.kind === 'loaf' ? `${format(e.duration)} ms${e.blockingDuration ? ' · block ' + format(e.blockingDuration) + 'ms' : ''}${e.renderStart != null ? ' · render ' + format(e.renderStart) + 'ms' : ''}${e.styleAndLayoutStart != null ? ' · layout ' + format(e.styleAndLayoutStart) + 'ms' : ''}` : e.kind === 'dpr' ? `DPR ${format(e.dpr, 2)}${e.scale ? ' (scale ' + format(e.scale, 2) + ')' : ''}` : e.duration != null ? `${format(e.duration)} ms` : e.value != null ? `Shift ${format(e.value, 4)}${e.hadRecentInput ? ' · recent input' : ''}` : e.name || e.state || e.target || ''));
     if (e.kind === 'loaf' && Array.isArray(e.scripts) && e.scripts.length > 0) {
       for (const s of e.scripts.slice(0, 5)) {
+        if (typeof s !== 'string' && (!s || typeof s !== 'object')) continue;
         const label = typeof s === 'string'
           ? s
           : [

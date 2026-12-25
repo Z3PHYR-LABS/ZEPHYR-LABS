@@ -2065,6 +2065,11 @@ check('HD-2026-12-25-06 [R3 AUD-PR33-R3-001..005]: phase5Authorized consistency,
       i.auditorCResult = 'VERIFIED';
     }
   }
+  // Ensure a non-foundry P1 remains OPEN regardless of live register state
+  const openNonFoundryP1 = partialOpenReg.issues.find(i => i.product !== 'foundry' && (i.severity === 'P0' || i.severity === 'P1'));
+  if (openNonFoundryP1) {
+    openNonFoundryP1.status = 'OPEN';
+  }
   const revL = JSON.parse(JSON.stringify(ledger));
   const revD = JSON.parse(JSON.stringify(dag));
   const revM = JSON.parse(JSON.stringify(metrics));
@@ -2237,6 +2242,130 @@ check('SYS-059: quoted ZEPHYR markers inside JSON strings or code fences do not 
   assert.equal(gate({ ...basePayload, comments: [reportComment, verdictComment, malformedMarker] }), false, 'Standalone malformed marker must fail closed');
 });
 
+// 31. Falsification (AUD-PR40-001 / ARB-PR40-001): Inline backtick spans at line start MUST NOT open CommonMark code fences and hide blocking markers
+check('AUD-PR40-001 / ARB-PR40-001: inline ```note``` at line start cannot hide blocking audit/verdict markers', () => {
+  const headSha = 'b'.repeat(40);
+  const cleanB = {
+    id: 59101,
+    user: { id: 1, login: 'Z3PHYR-LABS' },
+    author_association: 'OWNER',
+    created_at: '2026-12-25T12:00:00Z',
+    updated_at: '2026-12-25T12:00:00Z',
+    body: '<!-- ZEPHYR_AUDIT_REPORT_V1 -->\n```json\n' + JSON.stringify({
+      schema: 'ZEPHYR_AUDIT_REPORT_V1',
+      reportId: 'AUD-PR40-FENCE-1',
+      auditorIdentity: 'zephyr-adversarial-auditor',
+      attestationType: 'same_account_attestation',
+      prNumber: 40,
+      reviewedHeadSha: headSha,
+      status: 'clean',
+      findings: []
+    }) + '\n```'
+  };
+  const cleanC = {
+    id: 59102,
+    user: { id: 1, login: 'Z3PHYR-LABS' },
+    author_association: 'OWNER',
+    created_at: '2026-12-25T12:00:05Z',
+    updated_at: '2026-12-25T12:00:05Z',
+    body: '<!-- ZEPHYR_AI_VERDICT_V3 -->\n```json\n' + JSON.stringify({
+      protocolVersion: '3.4',
+      verdictId: 'ARB-PR40-FENCE-1',
+      reviewerIdentity: 'zephyr-final-arbiter',
+      builderIdentity: 'zephyr-principal-builder',
+      auditorIdentity: 'zephyr-adversarial-auditor',
+      modelProvider: 'google-antigravity',
+      modelFamily: 'gemini-4',
+      independenceLevel: 'same_provider_isolated_context',
+      attestationType: 'same_account_attestation',
+      prNumber: 40,
+      reviewedHeadSha: headSha,
+      clearedFindingIds: [],
+      verdict: 'VERIFIED',
+      findings: []
+    }) + '\n```'
+  };
+  const basePayload = {
+    prNumber: 40,
+    headSha,
+    prHeadSha: headSha,
+    currentHeadSha: headSha,
+    baseRefName: 'main',
+    ownerId: 1,
+    allowTriadArbiterAttestation: true,
+    ciPassed: true,
+    ciHeadSha: headSha,
+    requiredCiChecks: ['core'],
+    ciChecks: [{ name: 'core', status: 'completed', conclusion: 'success', head_sha: headSha, app: { id: 15368 } }],
+    comments: [cleanB, cleanC],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(basePayload), true, 'Baseline clean pair must pass');
+
+  // Case 1: Leading inline ```note``` before a blocking Agent B report MUST NOT suppress it
+  const hiddenBlocker = {
+    id: 59103,
+    user: { id: 1, login: 'Z3PHYR-LABS' },
+    author_association: 'OWNER',
+    created_at: '2026-12-25T12:01:00Z',
+    updated_at: '2026-12-25T12:01:00Z',
+    body: [
+      '```note```',
+      '<!-- ZEPHYR_AUDIT_REPORT_V1 -->',
+      '```json',
+      JSON.stringify({
+        schema: 'ZEPHYR_AUDIT_REPORT_V1',
+        reportId: 'AUD-PR40-FENCE-BLOCK',
+        auditorIdentity: 'zephyr-adversarial-auditor',
+        attestationType: 'same_account_attestation',
+        prNumber: 40,
+        reviewedHeadSha: headSha,
+        status: 'findings_raised',
+        findings: [{ id: 'P1-HIDDEN', severity: 'P1' }]
+      }),
+      '```'
+    ].join('\n')
+  };
+  assert.equal(gate.countStandaloneMarkers(hiddenBlocker.body, '<!-- ZEPHYR_AUDIT_REPORT_V1 -->'), 1, 'Inline ```note``` must not open a fence');
+  assert.equal(gate({ ...basePayload, comments: [cleanB, cleanC, hiddenBlocker] }), false, 'Blocking report after inline ```note``` MUST fail closed');
+
+  // Case 2: Clean VERIFIED + inline ```note``` + second blocking marker -> count === 2, gate() === false
+  const smuggledPair = {
+    id: 59104,
+    user: { id: 1, login: 'Z3PHYR-LABS' },
+    author_association: 'OWNER',
+    created_at: '2026-12-25T12:01:05Z',
+    updated_at: '2026-12-25T12:01:05Z',
+    body: [
+      cleanC.body,
+      '```note```',
+      '<!-- ZEPHYR_AI_VERDICT_V3 -->',
+      '```json',
+      JSON.stringify({
+        protocolVersion: '3.4',
+        verdictId: 'ARB-PR40-FENCE-BLOCK',
+        reviewerIdentity: 'zephyr-final-arbiter',
+        builderIdentity: 'zephyr-principal-builder',
+        auditorIdentity: 'zephyr-adversarial-auditor',
+        modelProvider: 'google-antigravity',
+        modelFamily: 'gemini-4',
+        independenceLevel: 'same_provider_isolated_context',
+        attestationType: 'same_account_attestation',
+        prNumber: 40,
+        reviewedHeadSha: headSha,
+        clearedFindingIds: [],
+        verdict: 'CHANGES_REQUIRED',
+        findings: [{ id: 'P1-SMUGGLED', severity: 'P1' }]
+      }),
+      '```'
+    ].join('\n')
+  };
+  assert.equal(gate.countStandaloneMarkers(smuggledPair.body, '<!-- ZEPHYR_AI_VERDICT_V3 -->'), 2, 'Must detect both verdict markers after inline ```note```');
+  assert.equal(gate({ ...basePayload, comments: [cleanB, smuggledPair] }), false, 'Smuggled second marker after inline ```note``` MUST fail closed');
+});
+
 console.log(`All ${passed} gate regression tests passed cleanly.`);
+
 
 

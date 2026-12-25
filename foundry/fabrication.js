@@ -292,47 +292,50 @@
         const name = decodeUTF8(nameBytes);
 
         // Read data from local header
-        if (localHeaderOffset + 30 <= buf.length && view.getUint32(localHeaderOffset, true) === 0x04034b50) {
-          const locNameLen = view.getUint16(localHeaderOffset + 26, true);
-          const locExtraLen = view.getUint16(localHeaderOffset + 28, true);
-          const dataStart = localHeaderOffset + 30 + locNameLen + locExtraLen;
-          if (dataStart + compSize > buf.length) {
-            throw new Error(`Truncated 3MF ZIP entry data for ${name}`);
-          }
-          const rawData = buf.subarray(dataStart, dataStart + compSize);
-
-          let uncompressedData;
-          if (method === 0) {
-            uncompressedData = rawData;
-          } else if (method === 8) {
-            // Deflated - enforce strict output cap against zip-bombs
-            if (typeof require === 'function') {
-              const zlib = require('node:zlib');
-              uncompressedData = new Uint8Array(zlib.inflateRawSync(rawData, { maxOutputLength: MAX_ZIP_ENTRY_BYTES }));
-            } else {
-              throw new Error('Deflated 3MF requires zlib support');
-            }
-          } else {
-            throw new Error(`Unsupported ZIP compression method: ${method}`);
-          }
-
-          if (uncompressedData.length > MAX_ZIP_ENTRY_BYTES) {
-            throw new Error(`3MF ZIP entry ${name} exceeds maximum allowed size (${MAX_ZIP_ENTRY_BYTES} bytes)`);
-          }
-          totalExtractedBytes += uncompressedData.length;
-          if (totalExtractedBytes > MAX_ZIP_TOTAL_BYTES) {
-            throw new Error(`3MF ZIP archive exceeds total extracted size limit (${MAX_ZIP_TOTAL_BYTES} bytes)`);
-          }
-          if (uncompSize > 0 && uncompressedData.length !== uncompSize) {
-            throw new Error(`3MF ZIP size mismatch for ${name}: expected ${uncompSize}, got ${uncompressedData.length}`);
-          }
-          const actualCrc = crc32(uncompressedData);
-          if (actualCrc !== expectedCrc) {
-            throw new Error(`3MF ZIP CRC32 mismatch for ${name}: expected 0x${expectedCrc.toString(16)}, got 0x${actualCrc.toString(16)}`);
-          }
-
-          files.set(name, uncompressedData);
+        if (localHeaderOffset + 30 > buf.length || view.getUint32(localHeaderOffset, true) !== 0x04034b50) {
+          throw new Error(`Invalid 3MF ZIP local header offset or signature for ${name}`);
         }
+        const locNameLen = view.getUint16(localHeaderOffset + 26, true);
+        const locExtraLen = view.getUint16(localHeaderOffset + 28, true);
+        const dataStart = localHeaderOffset + 30 + locNameLen + locExtraLen;
+        if (dataStart + compSize > buf.length) {
+          throw new Error(`Truncated 3MF ZIP entry data for ${name}`);
+        }
+        const rawData = buf.subarray(dataStart, dataStart + compSize);
+        const remainingBudget = MAX_ZIP_TOTAL_BYTES - totalExtractedBytes;
+        if (remainingBudget <= 0) {
+          throw new Error(`3MF ZIP archive exceeds total extracted size limit (${MAX_ZIP_TOTAL_BYTES} bytes)`);
+        }
+        const entryCap = Math.min(MAX_ZIP_ENTRY_BYTES, remainingBudget);
+
+        let uncompressedData;
+        if (method === 0) {
+          uncompressedData = rawData;
+        } else if (method === 8) {
+          // Deflated - enforce strict remaining-budget output cap against zip-bombs
+          if (typeof require === 'function') {
+            const zlib = require('node:zlib');
+            uncompressedData = new Uint8Array(zlib.inflateRawSync(rawData, { maxOutputLength: entryCap }));
+          } else {
+            throw new Error('Deflated 3MF requires zlib support');
+          }
+        } else {
+          throw new Error(`Unsupported ZIP compression method: ${method}`);
+        }
+
+        if (uncompressedData.length > entryCap) {
+          throw new Error(`3MF ZIP entry ${name} exceeds remaining extracted size limit (${entryCap} bytes)`);
+        }
+        totalExtractedBytes += uncompressedData.length;
+        if (uncompressedData.length !== uncompSize) {
+          throw new Error(`3MF ZIP size mismatch for ${name}: expected ${uncompSize}, got ${uncompressedData.length}`);
+        }
+        const actualCrc = crc32(uncompressedData);
+        if (actualCrc !== expectedCrc) {
+          throw new Error(`3MF ZIP CRC32 mismatch for ${name}: expected 0x${expectedCrc.toString(16)}, got 0x${actualCrc.toString(16)}`);
+        }
+
+        files.set(name, uncompressedData);
 
         p += 46 + nameLen + extraLen + commentLen;
       }
@@ -344,6 +347,7 @@
       }
 
       while (p + 30 <= buf.length && view.getUint32(p, true) === 0x04034b50) {
+        const flags = view.getUint16(p + 6, true);
         const method = view.getUint16(p + 8, true);
         const expectedCrc = view.getUint32(p + 14, true);
         const compSize = view.getUint32(p + 18, true);
@@ -356,24 +360,29 @@
         if (uncompSize > MAX_ZIP_ENTRY_BYTES || compSize > MAX_ZIP_ENTRY_BYTES || dataStart + compSize > buf.length) {
           throw new Error(`3MF ZIP entry ${name} exceeds size or buffer bounds`);
         }
+        const remainingBudget = MAX_ZIP_TOTAL_BYTES - totalExtractedBytes;
+        if (remainingBudget <= 0) {
+          throw new Error(`3MF ZIP archive exceeds total extracted size limit (${MAX_ZIP_TOTAL_BYTES} bytes)`);
+        }
+        const entryCap = Math.min(MAX_ZIP_ENTRY_BYTES, remainingBudget);
         const rawData = buf.subarray(dataStart, dataStart + compSize);
 
         let uncompressedData = rawData;
         if (method === 8) {
           if (typeof require === 'function') {
             const zlib = require('node:zlib');
-            uncompressedData = new Uint8Array(zlib.inflateRawSync(rawData, { maxOutputLength: MAX_ZIP_ENTRY_BYTES }));
+            uncompressedData = new Uint8Array(zlib.inflateRawSync(rawData, { maxOutputLength: entryCap }));
           } else {
             throw new Error('Deflated 3MF requires zlib support');
           }
         } else if (method !== 0) {
           throw new Error(`Unsupported ZIP compression method: ${method}`);
         }
-        totalExtractedBytes += uncompressedData.length;
-        if (totalExtractedBytes > MAX_ZIP_TOTAL_BYTES) {
-          throw new Error(`3MF ZIP archive exceeds total extracted size limit (${MAX_ZIP_TOTAL_BYTES} bytes)`);
+        if (uncompressedData.length > entryCap) {
+          throw new Error(`3MF ZIP entry ${name} exceeds remaining extracted size limit (${entryCap} bytes)`);
         }
-        if (uncompSize > 0 && uncompressedData.length !== uncompSize) {
+        totalExtractedBytes += uncompressedData.length;
+        if ((flags & 0x08) === 0 && uncompressedData.length !== uncompSize) {
           throw new Error(`3MF ZIP size mismatch for ${name}: expected ${uncompSize}, got ${uncompressedData.length}`);
         }
         const actualCrc = crc32(uncompressedData);

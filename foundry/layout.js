@@ -376,6 +376,9 @@ const FoundryLayout = (function layoutFactory() {
   function checkLidLocatingLip(b, d) {
     const lipWidth = d.lipWidth ?? 2;
     const lipDepth = d.lipDepth ?? 2;
+    if (!Number.isFinite(lipWidth) || !Number.isFinite(lipDepth) || lipWidth <= 0 || lipDepth <= 0) {
+      return { interferes: false, excess: 0 };
+    }
     const band = Math.max(0.5, lipWidth + 0.5);
     const perimeterX = d.w / 2 - band;
     const perimeterZ = d.l / 2 - band;

@@ -751,6 +751,29 @@ function gate(x) {
   return false;
 }
 
+function stepFenceState(line, state) {
+  const m = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+  if (!m) return false;
+  const tok = m[1];
+  const rest = m[2];
+  if (!state.inFence) {
+    // CommonMark §4.5: backtick fence info strings MUST NOT contain backticks.
+    // Inline code spans like ```note``` at line start do NOT open a fenced code block.
+    if (tok[0] === '`' && rest.includes('`')) return false;
+    state.inFence = true;
+    state.fenceChar = tok[0];
+    state.fenceLen = tok.length;
+    return true;
+  }
+  if (tok[0] === state.fenceChar && tok.length >= state.fenceLen && rest.trim() === '') {
+    state.inFence = false;
+    state.fenceChar = null;
+    state.fenceLen = 0;
+    return true;
+  }
+  return false;
+}
+
 function countStandaloneMarkers(body, marker) {
   if (typeof body !== 'string' || !body) return 0;
   const lines = body.split(/\r?\n/);
@@ -758,25 +781,10 @@ function countStandaloneMarkers(body, marker) {
   const startRe = new RegExp(`^[ \\t]*(?:<!-- ZEPHYR_(?:AUDIT_REPORT_V1|AI_VERDICT_V3) -->)`);
   const globalRe = new RegExp(escaped, 'g');
   let count = 0;
-  let inFence = false;
-  let fenceChar = null;
-  let fenceLen = 0;
+  const state = { inFence: false, fenceChar: null, fenceLen: 0 };
   for (const line of lines) {
-    const fenceMatch = line.match(/^[ \t]*(`{3,}|~{3,})/);
-    if (fenceMatch) {
-      const tok = fenceMatch[1];
-      if (!inFence) {
-        inFence = true;
-        fenceChar = tok[0];
-        fenceLen = tok.length;
-      } else if (tok[0] === fenceChar && tok.length >= fenceLen && line.trim() === tok) {
-        inFence = false;
-        fenceChar = null;
-        fenceLen = 0;
-      }
-      continue;
-    }
-    if (inFence) continue;
+    if (stepFenceState(line, state)) continue;
+    if (state.inFence) continue;
     if (startRe.test(line)) {
       const matches = line.match(globalRe);
       if (matches) count += matches.length;
@@ -788,26 +796,11 @@ function countStandaloneMarkers(body, marker) {
 function extractMarkerJson(body, marker) {
   if (typeof body !== 'string' || !body) return null;
   const lines = body.split(/\r?\n/);
-  let inFence = false;
-  let fenceChar = null;
-  let fenceLen = 0;
+  const state = { inFence: false, fenceChar: null, fenceLen: 0 };
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    const fenceMatch = line.match(/^[ \t]*(`{3,}|~{3,})/);
-    if (fenceMatch) {
-      const tok = fenceMatch[1];
-      if (!inFence) {
-        inFence = true;
-        fenceChar = tok[0];
-        fenceLen = tok.length;
-      } else if (tok[0] === fenceChar && tok.length >= fenceLen && line.trim() === tok) {
-        inFence = false;
-        fenceChar = null;
-        fenceLen = 0;
-      }
-      continue;
-    }
-    if (inFence) continue;
+    if (stepFenceState(line, state)) continue;
+    if (state.inFence) continue;
     if (line.trim() !== marker) continue;
     let j = i + 1;
     while (j < lines.length && lines[j].trim() === '') j += 1;
@@ -816,7 +809,7 @@ function extractMarkerJson(body, marker) {
     let k = j + 1;
     let closed = false;
     while (k < lines.length) {
-      if (/^[ \t]*```[ \t]*$/.test(lines[k])) {
+      if (/^ {0,3}```[ \t]*$/.test(lines[k])) {
         closed = true;
         break;
       }

@@ -300,7 +300,7 @@ export function segmentVisibleIntervals(report, options = {}) {
     if (interFrameGap > gapThresholdMs || insideKnownGap) {
       if (!fullyCoveredByKnownGap && interFrameGap > gapThresholdMs) {
         hiddenGaps.push({
-          start: prev.time,
+          start: prev.time + f.dt,
           end: f.time,
           durationMs: interFrameGap,
           reason: 'inactivity-gap'

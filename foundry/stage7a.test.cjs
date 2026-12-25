@@ -305,6 +305,77 @@ function makeRawZipEntry(name, compData, uncompData, method, crcOverride) {
     assert(/four orthogonal orientations/i.test(htmlSrc), 'foundry/index.html must mention "four orthogonal orientations"');
   });
 
+  await test('ARB-PR40-004 / AUD-PR40-006: extractZip rejects uncompSize=0 lying header, invalid local header offset, and cumulative > 32 MB budget', () => {
+    // 1. Lying uncompSize=0 for non-empty payload in central directory
+    const payload = Buffer.from('<model/>', 'utf8');
+    const lyingZip = makeRawZipEntry('3D/3dmodel.model', payload, payload, 0);
+    // Zero out CD uncompSize at offset: local + 24
+    const cdOffset = lyingZip.readUInt32LE(lyingZip.length - 6);
+    lyingZip.writeUInt32LE(0, cdOffset + 24);
+    assert.throws(() => FoundryFabrication.extractZip(lyingZip), /size mismatch/i);
+
+    // 2. Invalid local header offset / signature in central directory
+    const badLocZip = makeRawZipEntry('3D/3dmodel.model', payload, payload, 0);
+    const cdOffset2 = badLocZip.readUInt32LE(badLocZip.length - 6);
+    badLocZip.writeUInt32LE(999999, cdOffset2 + 42);
+    assert.throws(() => FoundryFabrication.extractZip(badLocZip), /local header|invalid|offset|bounds/i);
+
+    // 3. Cumulative total > 32 MB across 3 valid-individually 12 MB deflated entries
+    const entry12MB = Buffer.alloc(12 * 1024 * 1024, 0x42);
+    const comp12MB = zlib.deflateRawSync(entry12MB);
+    const crc12 = zlib.crc32(entry12MB) >>> 0;
+    const locals = [];
+    const cds = [];
+    let off = 0;
+    for (let i = 0; i < 3; i++) {
+      const nb = Buffer.from(`e${i}.xml`, 'utf8');
+      const lh = Buffer.alloc(30 + nb.length + comp12MB.length);
+      lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0, 6); lh.writeUInt16LE(8, 8);
+      lh.writeUInt32LE(crc12, 14); lh.writeUInt32LE(comp12MB.length, 18); lh.writeUInt32LE(entry12MB.length, 22);
+      lh.writeUInt16LE(nb.length, 26); nb.copy(lh, 30); comp12MB.copy(lh, 30 + nb.length);
+      locals.push(lh);
+
+      const ch = Buffer.alloc(46 + nb.length);
+      ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(0, 8); ch.writeUInt16LE(8, 10);
+      ch.writeUInt32LE(crc12, 16); ch.writeUInt32LE(comp12MB.length, 20); ch.writeUInt32LE(entry12MB.length, 24);
+      ch.writeUInt16LE(nb.length, 28); ch.writeUInt32LE(off, 42); nb.copy(ch, 46);
+      cds.push(ch);
+      off += lh.length;
+    }
+    const cdAll = Buffer.concat(cds);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(3, 8); eocd.writeUInt16LE(3, 10);
+    eocd.writeUInt32LE(cdAll.length, 12); eocd.writeUInt32LE(off, 16);
+    const multiZip = Buffer.concat([...locals, cdAll, eocd]);
+    assert.throws(() => FoundryFabrication.extractZip(multiZip), /ERR_BUFFER_TOO_LARGE|larger than|limit|size|length|maxOutputLength|budget/i);
+  });
+
+  await test('AUD-PR40-007: checkCancelled propagates through OrthogonalCSG.toTriangles, BSPNode constructor, and stitchBSPPolygons', async () => {
+    const ortho = OrthogonalCSG.box({ size: [10, 10, 10], center: [0, 0, 0] });
+    let orthoHit = 0;
+    assert.throws(() => ortho.toTriangles(() => { orthoHit++; throw new Error('Job cancelled'); }), /cancelled/i);
+    assert(orthoHit >= 1, 'OrthogonalCSG.toTriangles must invoke checkCancelled');
+
+    const mgr = new CSGJobManager();
+    const cylA = CSG.cylinder({ radius: 5, height: 10, segments: 16, center: [0, 0, 0] });
+    const cylB = CSG.cylinder({ radius: 3, height: 12, segments: 16, center: [1, 0, 0] });
+    let calls = 0;
+    mgr.isCancelled = () => (++calls >= 4);
+    assert.throws(() => mgr.execute({ jobId: 'cancel-bsp', op: 'subtract', solidA: cylA, solidB: cylB }), /cancelled/i);
+
+    const esm = await import(pathToFileURL(path.join(__dirname, 'core/csg.js')).href);
+    const eOrtho = esm.OrthogonalCSG.box({ size: [10, 10, 10], center: [0, 0, 0] });
+    let eHit = 0;
+    assert.throws(() => eOrtho.toTriangles(() => { eHit++; throw new Error('Job cancelled'); }), /cancelled/i);
+    assert(eHit >= 1, 'ESM OrthogonalCSG.toTriangles must invoke checkCancelled');
+  });
+
+  await test('AUD-PR40-009: checkLidLocatingLip returns no interference when lipDepth<=0 or lipWidth<=0', () => {
+    const obb = FoundryLayout.obb('top-part', [18, 17, 0], [2, 2, 2], [0, 0, 0]);
+    assert.equal(FoundryLayout.checkLidLocatingLip(obb, { w: 40, l: 64, top: 18, wall: 2, lipWidth: 2, lipDepth: 0 }).interferes, false);
+    assert.equal(FoundryLayout.checkLidLocatingLip(obb, { w: 40, l: 64, top: 18, wall: 2, lipWidth: 0, lipDepth: 2 }).interferes, false);
+  });
+
   console.log(`PASS: ${passed} Foundry Stage 7A tests passed.`);
 })().catch(err => {
   console.error('FAIL:', err);
