@@ -450,10 +450,16 @@ test('DimensionExport (AUD-PR38-056b2ffa-003): exportLaunchSite jumpToStage paus
     }
   };
   const timeHtml = DimensionExport.exportLaunchSite(timeStoryScene);
-  const jumpMatch = timeHtml.match(/function jumpToStage\(idx\) \{[\s\S]*?\n\}/);
-  assert.ok(jumpMatch, 'exportLaunchSite must define jumpToStage(idx)');
+  const jumpMatch = timeHtml.match(/^  function jumpToStage\(idx\) \{[\s\S]*?\n  \}/m);
+  assert.ok(jumpMatch, 'exportLaunchSite must define indented jumpToStage(idx)');
   const jumpSrc = jumpMatch[0];
   assert.ok(jumpSrc.includes('running = false;'), 'jumpToStage must pause rAF loop in time mode');
   assert.ok(jumpSrc.includes('cancelAnimationFrame(animId)'), 'jumpToStage must cancel pending rAF in time mode');
+  assert.ok(jumpSrc.includes('DimensionStory.syncStoryDOM('), 'jumpToStage must sync story DOM in non-scroll mode');
   assert.ok(jumpSrc.includes('idx === 0 ? 0'), 'jumpToStage must scroll to top: 0 for stage 0 in scroll mode');
+  assert.ok(jumpSrc.includes('lastProgress = ch.progress;'), 'jumpToStage must update lastProgress in non-scroll mode');
+
+  const resizeMatch = timeHtml.match(/^  function onResize\(\) \{[\s\S]*?\n  \}/m);
+  assert.ok(resizeMatch, 'exportLaunchSite must define onResize()');
+  assert.ok(resizeMatch[0].includes('lastProgress'), 'onResize must reuse lastProgress in non-scroll mode');
 });

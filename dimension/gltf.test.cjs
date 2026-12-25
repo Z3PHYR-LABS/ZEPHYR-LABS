@@ -758,4 +758,24 @@ assert.throws(() => {
   assert.equal(info3.height, 256);
 }
 
-console.log('Passed all 27 Dimension glTF 2.0 falsification checks cleanly.');
+// Check 28 (AUD-PR38-d9bed43b-003): Non-indexed TRIANGLES with vertexCount not divisible by 3 throws
+{
+  const bin = Buffer.alloc(48); // 4 vertices * 3 floats * 4 bytes
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  [0,0,0, 1,0,0, 0,1,0, 1,1,0].forEach((v, i) => view.setFloat32(i * 4, v, true));
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    buffers: [{ byteLength: 48 }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 48 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 4, type: 'VEC3' }]
+  }, bin);
+
+  assert.throws(() => parseGLB(glb), /divisible by 3/i);
+}
+
+console.log('Passed all 28 Dimension glTF 2.0 falsification checks cleanly.');

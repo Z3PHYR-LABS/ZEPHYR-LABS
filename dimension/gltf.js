@@ -604,6 +604,9 @@
                 }
               }
             } else {
+              if (vertexCount % 3 !== 0) {
+                throw new Error('Non-indexed TRIANGLES primitive vertex count must be divisible by 3.');
+              }
               rawIndices = new Array(vertexCount);
               for (let i = 0; i < vertexCount; i++) rawIndices[i] = i;
             }
