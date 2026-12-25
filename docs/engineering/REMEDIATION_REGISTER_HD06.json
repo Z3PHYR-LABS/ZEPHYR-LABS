@@ -1161,7 +1161,7 @@
     {
       "id": "SYS-055",
       "severity": "P2",
-      "stage": 5,
+      "stage": 6,
       "product": "dimension",
       "file": "desktop/offline-export.test.cjs",
       "line": 355,
@@ -1179,7 +1179,7 @@
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 5 remediation."
+      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 6 remediation."
     },
     {
       "id": "SYS-056",

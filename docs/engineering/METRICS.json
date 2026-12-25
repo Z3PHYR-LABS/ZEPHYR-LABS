@@ -4,7 +4,7 @@
   "honestProgressBreakdown": {
     "mergedCoreMilestones": 26,
     "historicallyAcceptedMilestones": 24,
-    "currentlyReverifiedMilestones": 24,
+    "currentlyReverifiedMilestones": 0,
     "mergedWithOpenDefects": 2,
     "releaseMilestonesCompleted": 0,
     "governanceMergesExcluded": 4
@@ -21,7 +21,9 @@
     },
     "rotationParity": "EQUAL_OR_TARGETING_PARITY",
     "verificationRate": "85.2%",
-    "unresolvedP0P1Defects": 2,
+    "unresolvedRoundDefects": 2,
+    "openRegisterP0P1Issues": 37,
+    "unresolvedP0P1Defects": 37,
     "epistemicGatedMerges": 23,
     "triadVerifiedRounds": 0
   },

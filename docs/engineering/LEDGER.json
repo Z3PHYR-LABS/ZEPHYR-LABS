@@ -795,7 +795,7 @@
     "honestProgressBreakdown": {
       "mergedCoreMilestones": 26,
       "historicallyAcceptedMilestones": 24,
-      "currentlyReverifiedMilestones": 24,
+      "currentlyReverifiedMilestones": 0,
       "mergedWithOpenDefects": 2,
       "releaseMilestonesCompleted": 0,
       "governanceMergesExcluded": 4

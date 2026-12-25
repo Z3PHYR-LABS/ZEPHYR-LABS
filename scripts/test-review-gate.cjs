@@ -1193,7 +1193,8 @@ function loadAccountingFixtures() {
   return {
     ledger: JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs/engineering/LEDGER.json'), 'utf8')),
     dag: JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs/engineering/ROADMAP_DAG.json'), 'utf8')),
-    metrics: JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs/engineering/METRICS.json'), 'utf8'))
+    metrics: JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs/engineering/METRICS.json'), 'utf8')),
+    remediationRegister: JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs/engineering/REMEDIATION_REGISTER_HD06.json'), 'utf8'))
   };
 }
 
@@ -1282,6 +1283,14 @@ check('HD-2026-12-24-03 accounting: governance-only merges do not inflate produc
   const { ledger, dag, metrics } = loadAccountingFixtures();
   const govLedger = JSON.parse(JSON.stringify(ledger));
   const govMetrics = JSON.parse(JSON.stringify(metrics));
+  // Backfill any live deferred governance entry so adding synthetic newer round #250 tests rotation isolation cleanly
+  for (const g of govLedger.governanceMerges || []) {
+    if (g.mergeCommitResolution === 'git_history_by_pr_number') {
+      delete g.mergeCommitResolution;
+      g.headSha = HEAD_PR8;
+      g.mergeCommit = HEAD_PR8;
+    }
+  }
   govLedger.rounds.push({
     round: 25,
     kind: 'governance',
@@ -1293,10 +1302,13 @@ check('HD-2026-12-24-03 accounting: governance-only merges do not inflate produc
     verdict: 'VERIFIED',
     reviewer: 'chatgpt-codex-connector[bot]'
   });
+  govMetrics.rounds.push({ round: 25, taskId: 'governance-hd-2026-12-24-03', product: 'governance', verdict: 'VERIFIED' });
   govMetrics.summary.totalRoundsCompleted += 1;
   govMetrics.window += 1;
   govMetrics.summary.remediationRounds += 1;
   govMetrics.summary.epistemicGatedMerges += 1;
+  const effVerified = govLedger.rounds.filter(r => (r.auditedVerdict || r.verdict) === 'VERIFIED').length;
+  govMetrics.summary.verificationRate = (Math.round((effVerified / govLedger.rounds.length) * 1000) / 10).toFixed(1) + '%';
   // Valid governance-only merge leaves product rotation & featureRoundsCompleted unchanged
   const okRes = validateAccounting({ ledger: govLedger, dag, metrics: govMetrics, checkGitHistory: false });
   assert.equal(okRes.ok, true, 'Governance-only merge should pass without changing product counts: ' + okRes.errors.join('; '));
@@ -1415,12 +1427,72 @@ check('Post-merge reconciliation: missing/corrupt baseline or git log failure fa
   assert.equal(r2.gitHistoryVerification, 'FAILED');
 });
 
-// 27. HD-2026-12-25-06 Stage 1 regression tests (SYS-002, SYS-016, SYS-017)
-check('HD-2026-12-25-06 [1]: post-merge accounting passes for pre-registered governance PR #33 via git_history_by_pr_number and reports honest counts', () => {
-  const { ledger, dag, metrics } = loadAccountingFixtures();
+// Helper: derive expected breakdown metrics dynamically from fixture objects (no hardcoded 26/24/2/0)
+function deriveExpectedCounts(ledger, dag) {
+  const coreTasks = dag.tasks.filter(t => t.phase <= 4);
+  const coreIds = new Set(coreTasks.map(t => t.id));
+  const mergedCoreMilestones = coreTasks.filter(t => t.status === 'completed').length;
+  const openDefectIds = new Set();
+  for (const r of ledger.rounds) {
+    if (!coreIds.has(r.taskId)) continue;
+    const eff = r.auditedVerdict || r.verdict;
+    if (
+      r.retrospectiveAudit?.status === 'OPEN_REMEDIATION_REQUIRED' ||
+      ((eff === 'MERGED_WITH_UNRESOLVED_P1_DEFECTS' ||
+        eff === 'MERGED_WITH_FAILED_CI' ||
+        eff === 'MERGED_WITH_STALE_AUDIT_AND_FAILED_CI') &&
+        !r.remediationPrNumber)
+    ) {
+      openDefectIds.add(r.taskId);
+    }
+  }
+  const mergedWithOpenDefects = openDefectIds.size;
+  const historicallyAcceptedMilestones = mergedCoreMilestones - mergedWithOpenDefects;
+  const triadVerifiedRounds = ledger.rounds.filter(
+    r =>
+      r.reviewer === 'zephyr-adversarial-auditor+zephyr-final-arbiter' &&
+      (r.auditedVerdict || r.verdict) === 'VERIFIED' &&
+      r.ciVerifiedAtMerge !== false
+  ).length;
+  return {
+    mergedCoreMilestones,
+    historicallyAcceptedMilestones,
+    mergedWithOpenDefects,
+    triadVerifiedRounds
+  };
+}
+
+// Helper: isolated synthetic PR #33/#34 governance fixture (independent of future live LEDGER state)
+function makeSyntheticGovFixture() {
+  const { ledger, dag, metrics, remediationRegister } = loadAccountingFixtures();
+  const l = JSON.parse(JSON.stringify(ledger));
+  const d = JSON.parse(JSON.stringify(dag));
+  const m = JSON.parse(JSON.stringify(metrics));
+  const reg = JSON.parse(JSON.stringify(remediationRegister));
+  // Strip any live governance entry >= #33 so tests stay deterministic forever
+  l.governanceMerges = l.governanceMerges.filter(g => g.prNumber < 33);
+  const pr33 = {
+    prNumber: 33,
+    kind: 'governance',
+    decisionRef: 'HD-2026-12-25-06',
+    mergeCommitResolution: 'git_history_by_pr_number',
+    excludedFromProductMilestones: true
+  };
+  l.governanceMerges.push(pr33);
+  const govCount = l.governanceMerges.length;
+  l.progressAccounting.honestProgressBreakdown.governanceMergesExcluded = govCount;
+  d.progressAccounting.honestProgressBreakdown.governanceMergesExcluded = govCount;
+  m.honestProgressBreakdown.governanceMergesExcluded = govCount;
+  return { ledger: l, dag: d, metrics: m, remediationRegister: reg };
+}
+
+// 27. HD-2026-12-25-06 Stage 1 regression tests (SYS-002, SYS-016, SYS-017, SYS-041)
+check('HD-2026-12-25-06 [1]: synthetic pre-registered governance PR #33 passes via git_history_by_pr_number with dynamically derived honest counts', () => {
+  const { ledger, dag, metrics, remediationRegister } = makeSyntheticGovFixture();
+  const expected = deriveExpectedCounts(ledger, dag);
   const pr33MergeSha = 'a'.repeat(40);
   const res = validateAccounting({
-    ledger, dag, metrics,
+    ledger, dag, metrics, remediationRegister,
     checkGitHistory: true, requireFullHistory: true,
     shallowCheckFn: () => false, gitCheckFn: () => true, headCheckFn: () => true,
     mergedPrsFn: () => [
@@ -1429,15 +1501,16 @@ check('HD-2026-12-25-06 [1]: post-merge accounting passes for pre-registered gov
   });
   assert.equal(res.ok, true, 'PR #33 deferred governance merge should pass: ' + res.errors.join('; '));
   assert.equal(res.summary.mergedPrsReconciled, 1);
-  assert.equal(res.summary.mergedCoreMilestones, 26);
-  assert.equal(res.summary.historicallyAcceptedMilestones, 24);
-  assert.equal(res.summary.mergedWithOpenDefects, 2);
-  assert.equal(res.summary.triadVerifiedRounds, 0);
+  assert.equal(res.summary.mergedCoreMilestones, expected.mergedCoreMilestones);
+  assert.equal(res.summary.historicallyAcceptedMilestones, expected.historicallyAcceptedMilestones);
+  assert.equal(res.summary.mergedWithOpenDefects, expected.mergedWithOpenDefects);
+  assert.equal(res.summary.currentlyReverifiedMilestones, 0);
+  assert.equal(res.summary.triadVerifiedRounds, expected.triadVerifiedRounds);
   assert.equal(res.summary.governanceMergesExcluded, ledger.governanceMerges.length);
 });
 
-check('HD-2026-12-25-06 [2]: subsequent governance PR #34 backfilling PR #33 passes; >1 unresolved, older unresolved, missing decisionRef, or round deferral fail closed', () => {
-  const { ledger, dag, metrics } = loadAccountingFixtures();
+check('HD-2026-12-25-06 [2]: synthetic PR #34 backfilling PR #33 passes; >1 unresolved, older unresolved vs gov or product PR, missing decisionRef, or round deferral fail closed', () => {
+  const { ledger, dag, metrics, remediationRegister } = makeSyntheticGovFixture();
   const pr33Head = 'b'.repeat(40);
   const pr33Merge = 'c'.repeat(40);
   const pr34Merge = 'd'.repeat(40);
@@ -1464,7 +1537,7 @@ check('HD-2026-12-25-06 [2]: subsequent governance PR #34 backfilling PR #33 pas
   m34.honestProgressBreakdown.governanceMergesExcluded = newGovCount;
 
   const ok34 = validateAccounting({
-    ledger: l34, dag: d34, metrics: m34,
+    ledger: l34, dag: d34, metrics: m34, remediationRegister,
     checkGitHistory: true, requireFullHistory: true,
     shallowCheckFn: () => false, gitCheckFn: () => true, headCheckFn: () => true,
     mergedPrsFn: () => [
@@ -1484,11 +1557,11 @@ check('HD-2026-12-25-06 [2]: subsequent governance PR #34 backfilling PR #33 pas
     mergeCommitResolution: 'git_history_by_pr_number',
     excludedFromProductMilestones: true
   });
-  const twoRes = validateAccounting({ ledger: lTwo, dag, metrics, checkGitHistory: false });
+  const twoRes = validateAccounting({ ledger: lTwo, dag, metrics, remediationRegister, checkGitHistory: false });
   assert.equal(twoRes.ok, false);
   assert(twoRes.errors.some(e => e.includes('allows at most 1 entry')));
 
-  // Older governance entry left unresolved while newer entry exists MUST fail closed
+  // Older governance entry left unresolved while newer governance entry exists MUST fail closed
   const lOlder = JSON.parse(JSON.stringify(ledger));
   lOlder.governanceMerges.push({
     prNumber: 34,
@@ -1498,21 +1571,40 @@ check('HD-2026-12-25-06 [2]: subsequent governance PR #34 backfilling PR #33 pas
     mergeCommit: 'f'.repeat(40),
     excludedFromProductMilestones: true
   });
-  const olderRes = validateAccounting({ ledger: lOlder, dag, metrics, checkGitHistory: false });
+  const olderRes = validateAccounting({ ledger: lOlder, dag, metrics, remediationRegister, checkGitHistory: false });
   assert.equal(olderRes.ok, false);
-  assert(olderRes.errors.some(e => e.includes('older governance entries must record exact 40-char')));
+  assert(olderRes.errors.some(e => e.includes('must record exact 40-char')));
+
+  // AUD-PR33-004 / ARB-PR33-005: newer product PR #34 in rounds[] while governance PR #33 is still deferred MUST fail closed
+  const lProdNewer = JSON.parse(JSON.stringify(ledger));
+  const dProdNewer = JSON.parse(JSON.stringify(dag));
+  const mProdNewer = JSON.parse(JSON.stringify(metrics));
+  dProdNewer.tasks.find(t => t.id === 'foundry-7').status = 'completed';
+  lProdNewer.rounds.push({
+    round: 28,
+    taskId: 'foundry-7',
+    prNumber: 34,
+    headSha: '1'.repeat(40),
+    mergeCommit: '2'.repeat(40),
+    product: 'foundry',
+    verdict: 'VERIFIED',
+    reviewer: 'chatgpt-codex-connector[bot]'
+  });
+  const prodNewerRes = validateAccounting({ ledger: lProdNewer, dag: dProdNewer, metrics: mProdNewer, remediationRegister, checkGitHistory: false });
+  assert.equal(prodNewerRes.ok, false);
+  assert(prodNewerRes.errors.some(e => e.includes('PR #33') && e.includes('PR #34') && e.includes('must record exact 40-char')));
 
   // Missing decisionRef on deferred entry MUST fail closed
   const lNoRef = JSON.parse(JSON.stringify(ledger));
   delete lNoRef.governanceMerges.find(g => g.prNumber === 33).decisionRef;
-  const noRefRes = validateAccounting({ ledger: lNoRef, dag, metrics, checkGitHistory: false });
+  const noRefRes = validateAccounting({ ledger: lNoRef, dag, metrics, remediationRegister, checkGitHistory: false });
   assert.equal(noRefRes.ok, false);
   assert(noRefRes.errors.some(e => e.includes('non-empty decisionRef')));
 
   // Product milestone round using mergeCommitResolution MUST fail closed
   const lBadRound = JSON.parse(JSON.stringify(ledger));
   lBadRound.rounds[0].mergeCommitResolution = 'git_history_by_pr_number';
-  const badRoundRes = validateAccounting({ ledger: lBadRound, dag, metrics, checkGitHistory: false });
+  const badRoundRes = validateAccounting({ ledger: lBadRound, dag, metrics, remediationRegister, checkGitHistory: false });
   assert.equal(badRoundRes.ok, false);
   assert(badRoundRes.errors.some(e => e.includes('cannot use mergeCommitResolution')));
 });
@@ -1648,7 +1740,7 @@ check('HD-2026-12-25-06 [4 & 5]: path-based metadata allowlist rejects chore(led
   badDef.defects.find(d => d.id === 'reality-verification-browser-missing-contacts-script').remediationHeadSha = 'bad';
   assert.equal(validateAccounting({ ledger: badDef, dag, metrics, checkGitHistory: false }).ok, false);
 
-  // Duplicate non-metadata PR commit in mergedPrs fails closed
+  // Duplicate non-metadata PR commit in mergedPrs fails closed AND sets gitHistoryVerification='FAILED' (ARB-PR33-008)
   const dupMergedRes = validateAccounting({
     ledger, dag, metrics,
     checkGitHistory: true, requireFullHistory: true,
@@ -1659,14 +1751,8 @@ check('HD-2026-12-25-06 [4 & 5]: path-based metadata allowlist rejects chore(led
     ]
   });
   assert.equal(dupMergedRes.ok, false);
+  assert.equal(dupMergedRes.gitHistoryVerification, 'FAILED');
   assert(dupMergedRes.errors.some(e => e.includes('duplicate PR commit: PR #33')));
-
-  // SYS-017: Phase 5 completion rejected while core defects or HD-06 blockers remain open
-  const p5Dag = JSON.parse(JSON.stringify(dag));
-  p5Dag.tasks.find(t => t.phase === 5).status = 'completed';
-  const p5Res = validateAccounting({ ledger, dag: p5Dag, metrics, checkGitHistory: false });
-  assert.equal(p5Res.ok, false);
-  assert(p5Res.errors.some(e => e.includes('Phase 5 cross-platform release milestones cannot be completed')));
 
   // SYS-041: METRICS.json triadVerifiedRounds mismatch fails closed
   const badTriad = JSON.parse(JSON.stringify(metrics));
@@ -1676,6 +1762,170 @@ check('HD-2026-12-25-06 [4 & 5]: path-based metadata allowlist rejects chore(led
   assert(triadRes.errors.some(e => e.includes('triadVerifiedRounds')));
 });
 
+// 28. Falsification tests for Agent B & Agent C PR #33 findings
+check('HD-2026-12-25-06 [remediation AUD-PR33-002..005, ARB-PR33-001..008]: currentlyReverified, register DAG/Phase-5 gate, METRICS strictness, auditedVerdict, and gitHistoryVerification', () => {
+  const { ledger, dag, metrics, remediationRegister } = loadAccountingFixtures();
+
+  // [AUD-PR33-002 / ARB-PR33-001] live currentlyReverifiedMilestones === 0 and strict cross-file equality
+  assert.equal(ledger.progressAccounting.honestProgressBreakdown.currentlyReverifiedMilestones, 0);
+  assert.equal(dag.progressAccounting.honestProgressBreakdown.currentlyReverifiedMilestones, 0);
+  assert.equal(metrics.honestProgressBreakdown.currentlyReverifiedMilestones, 0);
+  const diffRevMetrics = JSON.parse(JSON.stringify(metrics));
+  diffRevMetrics.honestProgressBreakdown.currentlyReverifiedMilestones = 1;
+  const diffRevRes = validateAccounting({ ledger, dag, metrics: diffRevMetrics, remediationRegister, checkGitHistory: false });
+  assert.equal(diffRevRes.ok, false);
+  assert(diffRevRes.errors.some(e => e.includes('currentlyReverifiedMilestones') && e.includes('must match')));
+
+  // Claiming currentlyReverifiedMilestones > 0 while all 4 products have open P0/P1 issues MUST fail closed
+  const inflatedL = JSON.parse(JSON.stringify(ledger));
+  const inflatedD = JSON.parse(JSON.stringify(dag));
+  const inflatedM = JSON.parse(JSON.stringify(metrics));
+  inflatedL.progressAccounting.honestProgressBreakdown.currentlyReverifiedMilestones = 24;
+  inflatedD.progressAccounting.honestProgressBreakdown.currentlyReverifiedMilestones = 24;
+  inflatedM.honestProgressBreakdown.currentlyReverifiedMilestones = 24;
+  const inflatedRes = validateAccounting({
+    ledger: inflatedL, dag: inflatedD, metrics: inflatedM, remediationRegister, checkGitHistory: false
+  });
+  assert.equal(inflatedRes.ok, false);
+  assert(inflatedRes.errors.some(e => e.includes('currentlyReverifiedMilestones') && e.includes('open P0/P1')));
+
+  // [ARB-PR33-007] REMEDIATION_REGISTER_HD06.json dependency stage ordering: dep.stage <= issue.stage for ALL 64 issues
+  const regById = new Map(remediationRegister.issues.map(i => [i.id, i]));
+  for (const issue of remediationRegister.issues) {
+    for (const depId of issue.dependencies) {
+      const dep = regById.get(depId);
+      assert(dep, `${issue.id} missing dependency ${depId}`);
+      assert(dep.stage <= issue.stage, `${issue.id} (stage ${issue.stage}) depends on later-stage ${depId} (stage ${dep.stage})`);
+    }
+  }
+
+  // [AUD-PR33-003 / ARB-PR33-002] Register corruption & stage inversion rejected
+  const badReg = JSON.parse(JSON.stringify(remediationRegister));
+  badReg.issues.find(i => i.id === 'SYS-055').stage = 5;
+  const badStageRes = validateAccounting({ ledger, dag, metrics, remediationRegister: badReg, checkGitHistory: false });
+  assert.equal(badStageRes.ok, false);
+  assert(badStageRes.errors.some(e => e.includes('SYS-055') && e.includes('stage')));
+
+  const badCountReg = JSON.parse(JSON.stringify(remediationRegister));
+  badCountReg.severityCounts.P0 = 99;
+  const badCountRes = validateAccounting({ ledger, dag, metrics, remediationRegister: badCountReg, checkGitHistory: false });
+  assert.equal(badCountRes.ok, false);
+  assert(badCountRes.errors.some(e => e.includes('severityCounts')));
+
+  // [AUD-PR33-003 / ARB-PR33-002] 28/28 completed core milestones, 0 open round defects, deferredReleasePhaseStatus='READY':
+  // REMEDIATION_REGISTER_HD06.json (phase5Authorized: false / containmentActive: true / open issues) MUST STILL block Phase 5!
+  const makeClean28Fixture = () => {
+    const l28 = JSON.parse(JSON.stringify(ledger));
+    const d28 = JSON.parse(JSON.stringify(dag));
+    const m28 = JSON.parse(JSON.stringify(metrics));
+    l28.governanceMerges = l28.governanceMerges.filter(g => g.prNumber < 33);
+    for (const t of d28.tasks) {
+      if (t.phase <= 4) t.status = 'completed';
+    }
+    // Remediate rounds 26 & 27 cleanly and add foundry-7 & motionscope-7
+    for (const r of l28.rounds) {
+      if (r.prNumber === 28 || r.prNumber === 29) {
+        r.auditedVerdict = 'VERIFIED';
+        r.verdict = 'VERIFIED';
+        if (r.retrospectiveAudit) r.retrospectiveAudit.status = 'RESOLVED';
+        r.ciVerifiedAtMerge = true;
+      }
+    }
+    l28.rounds.push(
+      { round: 28, taskId: 'foundry-7', prNumber: 40, headSha: '1'.repeat(40), mergeCommit: '2'.repeat(40), product: 'foundry', verdict: 'VERIFIED', reviewer: 'chatgpt-codex-connector[bot]' },
+      { round: 29, taskId: 'motionscope-7', prNumber: 41, headSha: '3'.repeat(40), mergeCommit: '4'.repeat(40), product: 'motionscope', verdict: 'VERIFIED', reviewer: 'chatgpt-codex-connector[bot]' }
+    );
+    l28.rotation = { foundry: 7, dimension: 7, reality: 7, motionscope: 7 };
+    l28.currentState.deferredReleasePhaseStatus = 'READY';
+    l28.progressAccounting.originalFeatureRoadmap = { totalMilestones: 28, completedMilestones: 28, completionPercent: 100 };
+    l28.progressAccounting.crossPlatformReleaseReadiness.completedMilestones = 1;
+    l28.progressAccounting.crossPlatformReleaseReadiness.completionPercent = 16.7;
+    d28.tasks.find(t => t.phase === 5).status = 'completed';
+    d28.progressAccounting.originalFeatureRoadmap = { ...d28.progressAccounting.originalFeatureRoadmap, completedMilestones: 28, completionPercent: 100 };
+    d28.progressAccounting.crossPlatformReleaseReadiness.completedMilestones = 1;
+    d28.progressAccounting.crossPlatformReleaseReadiness.completionPercent = 16.7;
+    const govCount = l28.governanceMerges.length;
+    const bd = {
+      mergedCoreMilestones: 28,
+      historicallyAcceptedMilestones: 28,
+      currentlyReverifiedMilestones: 0,
+      mergedWithOpenDefects: 0,
+      releaseMilestonesCompleted: 1,
+      governanceMergesExcluded: govCount
+    };
+    l28.progressAccounting.honestProgressBreakdown = { ...bd };
+    d28.progressAccounting.honestProgressBreakdown = { ...bd };
+    m28.honestProgressBreakdown = { ...bd };
+    m28.window = l28.rounds.length;
+    m28.rounds = l28.rounds.map(r => ({ round: r.round, taskId: r.taskId, product: r.product, verdict: r.auditedVerdict || r.verdict }));
+    const verCount = l28.rounds.filter(r => (r.auditedVerdict || r.verdict) === 'VERIFIED').length;
+    const triadCount = deriveExpectedCounts(l28, d28).triadVerifiedRounds;
+    m28.summary = {
+      totalRoundsCompleted: l28.rounds.length,
+      featureRoundsCompleted: 28,
+      remediationRounds: 1,
+      roundsPerProduct: { foundry: 7, dimension: 7, reality: 7, motionscope: 7 },
+      rotationParity: 'EQUAL_OR_TARGETING_PARITY',
+      verificationRate: (Math.round((verCount / l28.rounds.length) * 1000) / 10).toFixed(1) + '%',
+      unresolvedRoundDefects: 0,
+      openRegisterP0P1Issues: 0,
+      unresolvedP0P1Defects: 0,
+      epistemicGatedMerges: verCount,
+      triadVerifiedRounds: triadCount
+    };
+    return { l28, d28, m28 };
+  };
+
+  // Blocked by open remediationRegister even though core is 28/28, mergedWithOpenDefects===0, deferredReleasePhaseStatus==='READY'
+  const blocked28 = makeClean28Fixture();
+  const openP0P1Count = remediationRegister.issues.filter(i => (i.severity === 'P0' || i.severity === 'P1') && i.status !== 'CLOSED' && i.status !== 'VERIFIED_CLOSED').length;
+  blocked28.m28.summary.openRegisterP0P1Issues = openP0P1Count;
+  blocked28.m28.summary.unresolvedP0P1Defects = openP0P1Count;
+  const blockedRes = validateAccounting({
+    ledger: blocked28.l28, dag: blocked28.d28, metrics: blocked28.m28,
+    remediationRegister, checkGitHistory: false
+  });
+  assert.equal(blockedRes.ok, false);
+  assert(blockedRes.errors.some(e => e.includes('remediation register') || e.includes('phase5Authorized')));
+
+  // Positive control: once ALL register issues are closed, containmentActive=false, and phase5Authorized=true, 28/28 + Phase 5 passes!
+  const clear28 = makeClean28Fixture();
+  const closedReg = JSON.parse(JSON.stringify(remediationRegister));
+  closedReg.containmentActive = false;
+  closedReg.phase5Authorized = true;
+  for (const i of closedReg.issues) i.status = 'VERIFIED_CLOSED';
+  const clearRes = validateAccounting({
+    ledger: clear28.l28, dag: clear28.d28, metrics: clear28.m28,
+    remediationRegister: closedReg, checkGitHistory: false
+  });
+  assert.equal(clearRes.ok, true, 'Clean 28/28 + closed authorized register should pass Phase 5: ' + clearRes.errors.join('; '));
+
+  // [AUD-PR33-005 / ARB-PR33-003] METRICS.json unconditional validation & honest unresolvedP0P1Defects === 37
+  assert.equal(metrics.summary.unresolvedRoundDefects, 2);
+  assert.equal(metrics.summary.openRegisterP0P1Issues, 37);
+  assert.equal(metrics.summary.unresolvedP0P1Defects, 37);
+  const omitRate = JSON.parse(JSON.stringify(metrics));
+  delete omitRate.summary.verificationRate;
+  assert.equal(validateAccounting({ ledger, dag, metrics: omitRate, remediationRegister, checkGitHistory: false }).ok, false);
+  const lieDefects = JSON.parse(JSON.stringify(metrics));
+  lieDefects.summary.unresolvedP0P1Defects = 2;
+  assert.equal(validateAccounting({ ledger, dag, metrics: lieDefects, remediationRegister, checkGitHistory: false }).ok, false);
+
+  // [ARB-PR33-008] auditedVerdict overrides verdict for epistemicGatedMerges / triadVerifiedRounds & all reconciliation errors fail gitHistoryVerification
+  const auditOverride = JSON.parse(JSON.stringify(ledger));
+  auditOverride.rounds.find(r => r.prNumber === 26).auditedVerdict = 'MERGED_WITH_FAILED_CI';
+  const aoRes = validateAccounting({ ledger: auditOverride, dag, metrics, remediationRegister, checkGitHistory: false });
+  assert.equal(aoRes.ok, false);
+  assert(aoRes.errors.some(e => e.includes('epistemicGatedMerges') || e.includes('verificationRate')));
+
+  const driftRes = validateAccounting({
+    ledger, dag, metrics, remediationRegister,
+    checkGitHistory: true, requireFullHistory: true,
+    shallowCheckFn: () => false, gitCheckFn: () => true, headCheckFn: () => true,
+    mergedPrsFn: () => [{ sha: 'f'.repeat(40), prNumber: 999, subject: 'feat: drift (#999)' }]
+  });
+  assert.equal(driftRes.ok, false);
+  assert.equal(driftRes.gitHistoryVerification, 'FAILED');
+});
+
 console.log(`All ${passed} gate regression tests passed cleanly.`);
-
-
