@@ -5,12 +5,16 @@
  *
  * Copies all runtime assets, worker scripts, example JSON fixtures, license
  * notices, desktop README (unsigned Windows SmartScreen caveat), and the
- * electron-builder afterPack fuse-hardening hook into desktop/work/<product>/.
+ * electron-builder afterPack fuse-hardening & artifact-exclusion hook into
+ * desktop/work/<product>/.
  *
  * Verifies automatically that every relative HTML resource (<script src>,
- * <link href>, <a href="*.html">, <img src>), Worker script, importScripts(),
- * static ES import, and product example JSON reference resolves to an existing
- * file inside the prepared bundle without escaping the bundle directory.
+ * <link href>, <a href="*.html">, <img src>), Worker script (including
+ * two-statement `const workerUrl = new URL('./...'); new Worker(workerUrl)`),
+ * importScripts(), static/dynamic ES import, relative require('./...'), and
+ * product example JSON reference resolves to a real file inside the prepared
+ * bundle (with fs.realpathSync symlink containment) AND is included in
+ * package.json build.files.
  *
  * License: MIT
  */
@@ -63,6 +67,7 @@ const PRODUCT_ASSETS = {
     'core/csg.js',
     'core/csg-worker.js',
     'board-rules.js',
+    'board-rules.cjs',
     'fabrication.js'
   ],
   dimension: [
@@ -76,6 +81,10 @@ const PRODUCT_ASSETS = {
     'curves.js',
     'story.js',
     'export.js',
+    'core/curves.js',
+    'core/story.js',
+    'core/export.js',
+    'core/gltf.js',
     'examples/product-launch.json'
   ]
 };
@@ -130,16 +139,33 @@ function parseJsAssetReferences(source) {
     refs.push({ kind, ref: clean });
   };
 
-  // new Worker(new URL('./worker.js', ...))
-  const workerUrlRe = /new\s+Worker\s*\(\s*new\s+URL\s*\(\s*(['"])([^'"]+)\1/g;
   let m;
+
+  // 1. new Worker(new URL('./worker.js', ...))
+  const workerUrlRe = /new\s+Worker\s*\(\s*new\s+URL\s*\(\s*(['"])([^'"]+)\1/g;
   while ((m = workerUrlRe.exec(source)) !== null) addRef('worker', m[2]);
 
-  // new Worker('./worker.js')
+  // 2. new Worker('./worker.js')
   const workerDirectRe = /new\s+Worker\s*\(\s*(['"])([^'"]+)\1/g;
   while ((m = workerDirectRe.exec(source)) !== null) addRef('worker', m[2]);
 
-  // importScripts('a.js', 'b.js')
+  // 3. Two-statement `const/let/var workerUrl = new URL('./worker.js', ...); ... new Worker(workerUrl)`
+  const urlBindings = new Map();
+  const urlBindRe = /\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+URL\s*\(\s*(['"])([^'"]+)\2/g;
+  while ((m = urlBindRe.exec(source)) !== null) {
+    const arr = urlBindings.get(m[1]) || [];
+    arr.push(m[3]);
+    urlBindings.set(m[1], arr);
+  }
+  const workerIdentRe = /new\s+Worker\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*[,)]/g;
+  while ((m = workerIdentRe.exec(source)) !== null) {
+    const targets = urlBindings.get(m[1]);
+    if (targets) {
+      for (const target of targets) addRef('worker', target);
+    }
+  }
+
+  // 4. importScripts('a.js', 'b.js')
   const importScriptsRe = /importScripts\s*\(([^)]+)\)/g;
   while ((m = importScriptsRe.exec(source)) !== null) {
     const argRe = /(['"])([^'"]+)\1/g;
@@ -147,17 +173,32 @@ function parseJsAssetReferences(source) {
     while ((a = argRe.exec(m[1])) !== null) addRef('importScripts', a[2]);
   }
 
-  // Static ES module imports/exports from relative paths
+  // 5. Static ES module imports/exports from relative paths
   const esmRe = /(?:^|[;\n])\s*(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?(['"])(\.\.?\/[^'"]+)\1/g;
   while ((m = esmRe.exec(source)) !== null) addRef('esm', m[2]);
 
-  // path.join(__dirname, 'examples', 'file.json')
+  // 6. Dynamic import('./...')
+  const dynImportRe = /\bimport\s*\(\s*(['"])(\.\/[^'"]+)\1\s*\)/g;
+  while ((m = dynImportRe.exec(source)) !== null) addRef('dynamic-import', m[2]);
+
+  // 7. Relative same-dir/sub-dir require('./...')
+  const reqRe = /\brequire\s*\(\s*(['"])(\.\/[^'"]+)\1\s*\)/g;
+  while ((m = reqRe.exec(source)) !== null) addRef('require', m[2]);
+
+  // 8. path.join(__dirname, 'examples', 'file.json')
   const pathJoinExampleRe = /path\.join\s*\(\s*__dirname\s*,\s*(['"])examples\1\s*,\s*(['"])([^'"]+\.json)\2/g;
   while ((m = pathJoinExampleRe.exec(source)) !== null) addRef('example', `examples/${m[3]}`);
 
-  // Quoted relative examples/*.json references (ignoring parent ../product/examples/... fallbacks)
-  const quotedExampleRe = /(['"])(\.\/)?(examples\/[A-Za-z0-9_.-]+\.json)\1/g;
-  while ((m = quotedExampleRe.exec(source)) !== null) addRef('example', m[3]);
+  // 9. Quoted relative JSON asset references (`./foo.json`, `examples/foo.json`)
+  const quotedJsonRe = /(['"])(\.\/)?((?:examples\/)[A-Za-z0-9_./-]+\.json|[A-Za-z0-9_-]+\.json)\1/g;
+  while ((m = quotedJsonRe.exec(source)) !== null) {
+    const raw = m[3];
+    // Skip non-asset metadata filenames written as download names or package.json checks
+    if (/^(package|dimension-scene|foundry-project|foundry-fit-report|experiment)\.json$/i.test(raw)) continue;
+    if (m[2] === './' || raw.startsWith('examples/')) {
+      addRef('example', raw);
+    }
+  }
 
   return refs;
 }
@@ -171,7 +212,7 @@ function listFilesRecursive(baseDir, relPrefix = '') {
     const full = path.join(baseDir, entry.name);
     if (entry.isDirectory()) {
       out.push(...listFilesRecursive(full, rel));
-    } else if (entry.isFile()) {
+    } else if (entry.isFile() || entry.isSymbolicLink()) {
       out.push(rel);
     }
   }
@@ -180,16 +221,27 @@ function listFilesRecursive(baseDir, relPrefix = '') {
 
 function verifyAssetManifest(id, bundleDir, { repoRoot = REPO_ROOT } = {}) {
   if (!Object.hasOwn(PRODUCT_NAMES, id)) {
-    return { ok: false, checkedFiles: 0, missing: [], errors: [`Unknown product: ${id}`] };
+    return { ok: false, checkedFiles: 0, checkedReferences: 0, missing: [], errors: [`Unknown product: ${id}`] };
   }
   const absBundle = path.resolve(bundleDir);
   const missing = [];
   const errors = [];
   const checkedRefs = new Set();
+  const requiredBuildFiles = new Set();
 
   if (!fs.existsSync(absBundle)) {
-    return { ok: false, checkedFiles: 0, missing: [absBundle], errors: [`Bundle directory does not exist: ${absBundle}`] };
+    return { ok: false, checkedFiles: 0, checkedReferences: 0, missing: [absBundle], errors: [`Bundle directory does not exist: ${absBundle}`] };
   }
+  const realBundleRoot = fs.realpathSync(absBundle);
+
+  const isInsideRealBundle = fullPath => {
+    try {
+      const realTarget = fs.realpathSync(fullPath);
+      return realTarget === realBundleRoot || realTarget.startsWith(realBundleRoot + path.sep);
+    } catch {
+      return false;
+    }
+  };
 
   const checkRef = (fromRel, kind, ref) => {
     const key = `${fromRel} -> ${kind}:${ref}`;
@@ -202,24 +254,44 @@ function verifyAssetManifest(id, bundleDir, { repoRoot = REPO_ROOT } = {}) {
       errors.push(`Asset reference escapes bundle root: ${fromRel} references "${ref}"`);
       return;
     }
-    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+    if (!fs.existsSync(resolved)) {
       const relTarget = path.relative(absBundle, resolved).replace(/\\/g, '/');
       missing.push(relTarget);
       errors.push(`Missing ${kind} asset "${ref}" (resolved: ${relTarget}) referenced by ${fromRel}`);
+      return;
     }
+    if (!isInsideRealBundle(resolved)) {
+      const relTarget = path.relative(absBundle, resolved).replace(/\\/g, '/');
+      errors.push(`Symlink escapes bundle root: ${fromRel} references "${ref}" (${relTarget})`);
+      return;
+    }
+    if (!fs.statSync(resolved).isFile()) {
+      const relTarget = path.relative(absBundle, resolved).replace(/\\/g, '/');
+      missing.push(relTarget);
+      errors.push(`Referenced ${kind} asset is not a regular file: ${relTarget} (from ${fromRel})`);
+      return;
+    }
+    const relTarget = path.relative(absBundle, resolved).replace(/\\/g, '/');
+    requiredBuildFiles.add(relTarget);
   };
 
-  // Ensure index.html exists and verify all declared source assets are present
   const required = getProductAssets(id);
   for (const rel of required) {
     const full = path.join(absBundle, rel);
-    if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
+    if (!fs.existsSync(full)) {
       if (!missing.includes(rel)) missing.push(rel);
       errors.push(`Missing declared product asset: ${rel}`);
+    } else if (!isInsideRealBundle(full)) {
+      errors.push(`Declared asset symlink escapes bundle root: ${rel}`);
+    } else if (!fs.statSync(full).isFile()) {
+      if (!missing.includes(rel)) missing.push(rel);
+      errors.push(`Declared product asset is not a regular file: ${rel}`);
+    } else {
+      requiredBuildFiles.add(rel.replace(/\\/g, '/'));
     }
   }
 
-  // Also cross-check against live source HTML files so newly added <script src> tags fail closed
+  // Cross-check against live source HTML files so newly added <script src> tags fail closed
   const srcProductDir = path.join(repoRoot, id);
   if (fs.existsSync(srcProductDir)) {
     for (const srcHtml of fs.readdirSync(srcProductDir).filter(f => f.endsWith('.html'))) {
@@ -235,8 +307,12 @@ function verifyAssetManifest(id, bundleDir, { repoRoot = REPO_ROOT } = {}) {
   const bundleFiles = listFilesRecursive(absBundle);
   for (const rel of bundleFiles) {
     if (rel === 'main.cjs' || rel === 'after-pack.cjs') continue;
-    const ext = path.extname(rel).toLowerCase();
     const full = path.join(absBundle, rel);
+    if (!isInsideRealBundle(full)) {
+      errors.push(`Symlink escapes bundle root: ${rel}`);
+      continue;
+    }
+    const ext = path.extname(rel).toLowerCase();
     if (ext === '.html') {
       const html = fs.readFileSync(full, 'utf8');
       for (const { kind, ref } of parseHtmlReferences(html)) {
@@ -247,6 +323,24 @@ function verifyAssetManifest(id, bundleDir, { repoRoot = REPO_ROOT } = {}) {
       for (const { kind, ref } of parseJsAssetReferences(js)) {
         checkRef(rel, kind, ref);
       }
+    }
+  }
+
+  // Verify every required/discovered asset is listed in package.json build.files
+  const pkgPath = path.join(absBundle, 'package.json');
+  if (fs.existsSync(pkgPath) && isInsideRealBundle(pkgPath)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      const buildFiles = new Set(
+        Array.isArray(pkg.build?.files) ? pkg.build.files.map(f => String(f).replace(/\\/g, '/').replace(/^\.\//, '')) : []
+      );
+      for (const reqFile of requiredBuildFiles) {
+        if (!buildFiles.has(reqFile)) {
+          errors.push(`package.json build.files missing required/referenced asset: ${reqFile}`);
+        }
+      }
+    } catch (err) {
+      errors.push(`Failed to parse bundle package.json: ${err.message}`);
     }
   }
 
@@ -264,6 +358,14 @@ function copyFileEnsuringDir(src, dest) {
   fs.copyFileSync(src, dest);
 }
 
+function cleanStaleWorkDir(outDir) {
+  if (!fs.existsSync(outDir)) return;
+  for (const entry of fs.readdirSync(outDir)) {
+    if (entry === 'node_modules' || entry === 'dist') continue;
+    fs.rmSync(path.join(outDir, entry), { recursive: true, force: true });
+  }
+}
+
 function prepareProduct(id, { repoRoot = REPO_ROOT, desktopDir = __dirname, outDir = null } = {}) {
   if (!Object.hasOwn(PRODUCT_NAMES, id)) {
     throw new Error('Usage: node desktop/prepare.cjs reality|foundry|dimension');
@@ -271,6 +373,7 @@ function prepareProduct(id, { repoRoot = REPO_ROOT, desktopDir = __dirname, outD
   const assets = getProductAssets(id);
   const out = outDir ? path.resolve(outDir) : path.join(desktopDir, 'work', id);
   fs.mkdirSync(out, { recursive: true });
+  cleanStaleWorkDir(out);
 
   for (const name of assets) {
     const src = path.join(repoRoot, id, name);
@@ -354,6 +457,7 @@ module.exports = {
   parseHtmlReferences,
   parseJsAssetReferences,
   verifyAssetManifest,
+  cleanStaleWorkDir,
   prepareProduct
 };
 

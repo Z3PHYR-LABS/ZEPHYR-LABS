@@ -6,12 +6,14 @@ const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
 const { PRODUCT_NAMES, verifyAssetManifest } = require('./prepare.cjs');
+const { verifyNoWaivedPackagesInResources } = require('./after-pack.cjs');
 
 const VALID_PRODUCTS = new Set(['foundry', 'dimension', 'reality']);
 const APP_READY_TARGET_MS = 15000;
 const EXTRACTION_TIMEOUT_MS = 45000;
 const SMOKE_TOTAL_TIMEOUT_MS = EXTRACTION_TIMEOUT_MS + APP_READY_TARGET_MS;
 const MIN_EXE_BYTES = 10 * 1024 * 1024;
+const OFFLINE_PROBE_URL = 'https://example.invalid/zephyr-offline-smoke';
 const FUSE_SENTINEL = 'dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX';
 const FUSE_STATE_DISABLE = 48; // '0'
 const FUSE_STATE_ENABLE = 49; // '1'
@@ -101,24 +103,36 @@ function verifyPreparedBundle(workDir, product) {
   return manifest;
 }
 
+function requireEmptyArray(value, label) {
+  assert(Array.isArray(value), `Smoke report ${label} must be an array (found ${typeof value})`);
+  assert.deepEqual(value, [], `Unexpected ${label}: ${JSON.stringify(value)}`);
+}
+
 function validateSmokeReport(report, product) {
-  assert(report && typeof report === 'object', 'Smoke report must be a JSON object');
+  assert(report && typeof report === 'object' && !Array.isArray(report), 'Smoke report must be a JSON object');
   assert.equal(report.passed, true, `Smoke report failed: ${report.error || JSON.stringify(report)}`);
   assert.equal(report.product, product, `Smoke report product mismatch: expected ${product}, got ${report.product}`);
   assert.equal(report.windowCreated, true, 'Smoke report must confirm renderer window creation');
   assert.equal(report.didFinishLoad, true, 'Smoke report must confirm did-finish-load completed');
   assert.equal(report.readyState, 'complete', `Expected document.readyState==='complete', got ${report.readyState}`);
   assert(Number(report.domReadyTextLength) > 0, 'Smoke report must confirm non-empty rendered DOM text');
-  assert.deepEqual(report.consoleErrors || [], [], `Unexpected renderer console errors: ${JSON.stringify(report.consoleErrors)}`);
-  assert.deepEqual(report.didFailLoadErrors || [], [], `Unexpected did-fail-load errors: ${JSON.stringify(report.didFailLoadErrors)}`);
+  requireEmptyArray(report.consoleErrors, 'consoleErrors');
+  requireEmptyArray(report.didFailLoadErrors, 'didFailLoadErrors');
   assert.equal(report.renderProcessGone, null, `Renderer process crashed: ${JSON.stringify(report.renderProcessGone)}`);
   assert.equal(report.unresponsive, false, 'Renderer became unresponsive');
-  assert.deepEqual(report.missingGlobals || [], [], `Missing expected product globals: ${JSON.stringify(report.missingGlobals)}`);
-  assert.deepEqual(report.missingSelectors || [], [], `Missing expected UI selectors: ${JSON.stringify(report.missingSelectors)}`);
-  assert.deepEqual(report.missingLocalScripts || [], [], `Missing local <script src> files: ${JSON.stringify(report.missingLocalScripts)}`);
-  assert(report.offlineBlocking && report.offlineBlocking.allBlocked === true, `Offline blocking check failed: ${JSON.stringify(report.offlineBlocking)}`);
+  requireEmptyArray(report.missingGlobals, 'missingGlobals');
+  requireEmptyArray(report.missingSelectors, 'missingSelectors');
+  requireEmptyArray(report.missingLocalScripts, 'missingLocalScripts');
+  assert(report.offlineBlocking && typeof report.offlineBlocking === 'object', 'Smoke report missing offlineBlocking object');
   assert.equal(report.offlineBlocking.handlerAllBlocked, true, 'onBeforeRequest handler must block all disallowed schemes');
   assert.equal(report.offlineBlocking.rendererFetchBlocked, true, 'Renderer fetch(https://...) must be blocked offline');
+  assert.equal(report.offlineBlocking.probeInterceptedByWebRequest, true, 'Live webRequest.onBeforeRequest must intercept external https:// probe');
+  assert(Array.isArray(report.offlineBlocking.blockedRequestsObserved), 'offlineBlocking.blockedRequestsObserved must be an array');
+  assert(
+    report.offlineBlocking.blockedRequestsObserved.some(u => typeof u === 'string' && u.startsWith(OFFLINE_PROBE_URL)),
+    `blockedRequestsObserved must contain live probe URL ${OFFLINE_PROBE_URL}`
+  );
+  assert.equal(report.offlineBlocking.allBlocked, true, `Offline blocking check failed: ${JSON.stringify(report.offlineBlocking)}`);
 }
 
 function listWindowsProcesses() {
@@ -154,9 +168,12 @@ async function runWindowsExeSmoke(exePath, product, workDir) {
   const stat = fs.statSync(exePath);
   assert(stat.size >= MIN_EXE_BYTES, `Packaged EXE suspiciously small (${stat.size} bytes): ${exePath}`);
 
-  // Verify Electron fuses on unpacked binary prior to launching portable EXE
-  const unpackedExe = path.join(workDir, 'dist', 'win-unpacked', `${PRODUCT_NAMES[product]}.exe`);
+  const winUnpackedDir = path.join(workDir, 'dist', 'win-unpacked');
+  const unpackedExe = path.join(winUnpackedDir, `${PRODUCT_NAMES[product]}.exe`);
   const fuseResult = verifyElectronFuses(unpackedExe);
+
+  // HD-2026-12-25-07 Condition 3: prove zero node_modules / zero waived packages in packed app.asar
+  const artifactCheck = verifyNoWaivedPackagesInResources(path.join(winUnpackedDir, 'resources'));
 
   const reportDir = fs.mkdtempSync(path.join(os.tmpdir(), `zephyr-smoke-${product}-`));
   const reportPath = path.join(reportDir, 'report.json');
@@ -176,12 +193,12 @@ async function runWindowsExeSmoke(exePath, product, workDir) {
 
   let exited = null;
   let spawnError = null;
+  let unpackedPid = null;
   child.on('error', err => { spawnError = err; });
   child.on('exit', (code, signal) => { exited = { code, signal, atMs: Math.round(performance.now() - spawnStart) }; });
 
   try {
     let extractedAtMs = null;
-    let unpackedPid = null;
     let report = null;
     const deadline = spawnStart + SMOKE_TOTAL_TIMEOUT_MS;
 
@@ -212,7 +229,6 @@ async function runWindowsExeSmoke(exePath, product, workDir) {
       }
 
       if (exited && !report) {
-        // Give one final flush check before failing
         await new Promise(r => setTimeout(r, 250));
         if (fs.existsSync(reportPath)) {
           const text = fs.readFileSync(reportPath, 'utf8').trim();
@@ -233,7 +249,6 @@ async function runWindowsExeSmoke(exePath, product, workDir) {
 
     validateSmokeReport(report, product);
 
-    // Wait briefly for wrapper exit and verify no non-zero failure exit
     const exitWaitDeadline = performance.now() + 5000;
     while (!exited && performance.now() < exitWaitDeadline) {
       await new Promise(r => setTimeout(r, 150));
@@ -253,13 +268,18 @@ async function runWindowsExeSmoke(exePath, product, workDir) {
       appReadyTargetMs: APP_READY_TARGET_MS,
       securityInvariantsPassed: true,
       fuseVerification: fuseResult,
+      artifactContainment: artifactCheck,
       rendererSmokePassed: true,
       offlineBlockingVerified: true,
+      probeInterceptedByWebRequest: true,
       consoleErrorCount: report.consoleErrors.length,
       didFailLoadCount: report.didFailLoadErrors.length,
       crashed: false
     };
   } finally {
+    if (unpackedPid && unpackedPid !== child.pid) {
+      killTree(unpackedPid);
+    }
     killTree(child.pid);
     try {
       fs.rmSync(reportDir, { recursive: true, force: true });
@@ -304,11 +324,13 @@ async function main() {
 }
 
 module.exports = {
+  OFFLINE_PROBE_URL,
   verifyElectronSecurity,
   readFuseWireFromBuffer,
   verifyFuseStates,
   verifyElectronFuses,
   verifyPreparedBundle,
+  verifyNoWaivedPackagesInResources,
   validateSmokeReport,
   runWindowsExeSmoke
 };

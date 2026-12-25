@@ -142,6 +142,27 @@ Authoritative owner decision establishing containment and staged remediation acr
    - **Stages 4–7 — Scientific, Security, Packaging & Product Remediation:** Fix all P0/P1/P2/P3 defects in `reality/`, `foundry/`, `dimension/`, `motionscope/`, `desktop/`, compliance/SBOM/license auditing, and remaining gate/doc polish. Zero unverified claims, zero hardcoded `passed:true` shortcuts, and deterministic negative falsification tests before fixes.
    - **Stages 8–9 — Honest Accounting & Explicit Phase 5 Gate:** Maintain truthful completion accounting separating merged vs. accepted vs. reverified vs. open-defect milestones; require explicit owner authorization before activating Phase 5 cross-platform release work.
 
+## HD-2026-12-25-07 — Narrowly Scoped Build-Time-Only Unbundled Dependency Exception (Owner Decision — AUTHORIZED, 2026-12-25)
+Authoritative owner decision authorizing an exact, **package-pinned**, build-time-only exception strictly for the 12 unbundled `dev: true` transitive dependencies currently locked in `desktop/package-lock.json` (`AUD-PR36-001` / `ARB-PR36-001`). This is **not** a blanket license exception and does **not** expand the runtime/bundled allowlist (`MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `CC0-1.0`, `zlib`):
+
+1. **Exact Scope (12 Package-Pinned Entries Only — `desktop/package-lock.json`, `dev: true`):**
+   - `node_modules/argparse` — `argparse@2.0.1` (`Python-2.0`) via `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> js-yaml@4.3.3 -> argparse@2.0.1`
+   - `node_modules/chownr` — `chownr@3.0.0` (`BlueOak-1.0.0`) via `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> tar@7.5.24 -> chownr@3.0.0`
+   - `node_modules/graceful-fs` — `graceful-fs@4.2.12` (`BlueOak-1.0.0`) via **both** `electron@45.8.2 -> @electron/get@5.1.1 -> graceful-fs@4.2.12` and `electron-builder@26.18.0 -> fs-extra@10.1.0 -> graceful-fs@4.2.12`
+   - `node_modules/isexe` — `isexe@3.1.5` (`BlueOak-1.0.0`) via `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> which@5.0.0 -> isexe@3.1.5`
+   - `node_modules/minimatch` — `minimatch@10.2.6` (`BlueOak-1.0.0`) via `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> minimatch@10.2.6`
+   - `node_modules/minipass` — `minipass@7.1.3` (`BlueOak-1.0.0`) via `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> tar@7.5.24 -> minipass@7.1.3`
+   - `node_modules/node-gyp/node_modules/isexe` — `isexe@4.0.0` (`BlueOak-1.0.0`) via `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> @electron/rebuild@4.2.1 -> node-gyp@12.4.0 -> which@6.0.1 -> isexe@4.0.0`
+   - `node_modules/sax` — `sax@1.8.1` (`BlueOak-1.0.0`) via `electron-builder@26.18.0 -> builder-util-runtime@9.7.0 -> sax@1.8.1`
+   - `node_modules/tar` — `tar@7.5.24` (`BlueOak-1.0.0`) via `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> tar@7.5.24`
+   - `node_modules/tar/node_modules/yallist` — `yallist@5.0.0` (`BlueOak-1.0.0`) via `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> tar@7.5.24 -> yallist@5.0.0`
+   - `node_modules/truncate-utf8-bytes` — `truncate-utf8-bytes@1.0.2` (`WTFPL`) via `electron-builder@26.18.0 -> builder-util@26.16.0 -> sanitize-filename@1.6.5 -> truncate-utf8-bytes@1.0.2`
+   - `node_modules/tslib` — `tslib@2.9.1` (`0BSD`) via `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> @peculiar/webcrypto@1.7.2 -> tslib@2.9.1`
+2. **Fail-Closed Pinning Enforcement:** `scripts/audit-compliance.cjs` must match exact `lockfile`, exact `lockKey`, exact `name`, exact `version`, exact `license`, and `dev: true`. Any new package, version bump, license change, or unexpected path using `0BSD`, `BlueOak-1.0.0`, `Python-2.0`, or `WTFPL` (or any copyleft/restricted license `GPL*`, `AGPL*`, `SSPL*`, `CC-BY-NC*`, `LGPL*`) must fail closed with exit code `1`.
+3. **Packaged Artifact Exclusion Proof:** Both `desktop/after-pack.cjs` and `desktop/packaged-smoke.cjs` must inspect the actual packed `resources/app.asar` (and `resources/app.asar.unpacked` if present) and fail closed if any `node_modules/` entry or any of the 12 waived packages appears inside the distributed application artifact.
+4. **Transparency & Re-Review:** `THIRD_PARTY_NOTICES.md`, `SBOM.spdx.json`, and `desktop/README.md` must cite `HD-2026-12-25-07` explicitly with verified provenance chains (never inventing unapproved citations such as `HD-2026-12-25-06 §9`). Any future upgrade, replacement, or bundling of these packages requires fresh owner review.
+5. **Hard Floors Preserved:** Strict runtime license allowlist, integrity hash enforcement (`sha512`/`sha256` only; `sha1` rejected), SPDX `WITH` exception fail-closed review, security boundaries, and exact-head dual-auditor merge gates remain strictly unchanged.
+
 
 
 

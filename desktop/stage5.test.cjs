@@ -1,12 +1,20 @@
 'use strict';
 
 /**
- * Deterministic unit & negative falsification tests for HD-2026-12-25-06 Stage 5:
- * - SYS-007: desktop/prepare.cjs asset completeness & HTML/Worker/example manifest verifier
- * - SYS-018: scripts/audit-compliance.cjs full lockfile scan, SPDX parser, GPL blocker, SBOM/notices
- * - SYS-019: desktop/browser-check.cjs strict HTTP >= 400 / console.error failure & no insecure dimension/app.js fallback
- * - SYS-020: desktop/packaged-smoke.cjs + desktop/main.cjs smoke report validation & offline blocking
- * - SYS-060: Electron fuses configuration/binary wire verifier & unsigned Windows SmartScreen caveat
+ * Deterministic unit & negative falsification tests for HD-2026-12-25-06 Stage 5
+ * and HD-2026-12-25-07 (R2 remediation):
+ * - SYS-007 / AUD-PR36-003 / AUD-PR36-005: desktop/prepare.cjs asset completeness,
+ *   two-statement Worker URL discovery, stale-file cleanup, symlink containment, build.files check
+ * - SYS-018 / HD-2026-12-25-07 / AUD-PR36-001 / AUD-PR36-002 / AUD-PR36-004:
+ *   exact 12 package-pinned build-only waivers, HUMAN_DECISIONS.md cross-check,
+ *   SPDX WITH fail-closed, sha512/sha256 integrity (sha1 rejected), non-hyphenated copyleft,
+ *   lockfileVersion >= 2, SBOM/notices accuracy (zero fabricated citations)
+ * - SYS-019 / AUD-PR36-005: browser-check.cjs strict HTTP >= 400 / console.error / symlink 403
+ *   & no insecure dimension/app.js fallback
+ * - SYS-020 / AUD-PR36-006 / Windows 8.3 CI bug: main.cjs canonical file:// (~ vs %7E),
+ *   live webRequest probe interception, strict validateSmokeReport array/probe checks
+ * - SYS-060 / AUD-PR36-007: afterPack() fuse hardening + error handling + ASAR exclusion proof
+ * - AUD-PR36-008: --core-only mode runs without Playwright/Chromium
  */
 
 const fs = require('node:fs');
@@ -14,10 +22,11 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const assert = require('node:assert/strict');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const FUSE_SENTINEL = 'dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX';
+const CORE_ONLY = process.argv.includes('--core-only');
 
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -25,6 +34,35 @@ function makeTempDir(prefix) {
 
 function rmrf(dir) {
   fs.rmSync(dir, { recursive: true, force: true });
+}
+
+function buildSyntheticAsar(asarPath, treeObj) {
+  const jsonBuf = Buffer.from(JSON.stringify(treeObj), 'utf8');
+  const padding = (4 - (jsonBuf.length % 4)) % 4;
+  const paddedLen = jsonBuf.length + padding;
+  const headerBuf = Buffer.alloc(16 + paddedLen);
+  headerBuf.writeUInt32LE(4, 0);
+  headerBuf.writeUInt32LE(8 + paddedLen, 4);
+  headerBuf.writeUInt32LE(4 + paddedLen, 8);
+  headerBuf.writeUInt32LE(jsonBuf.length, 12);
+  jsonBuf.copy(headerBuf, 16);
+  fs.mkdirSync(path.dirname(asarPath), { recursive: true });
+  fs.writeFileSync(asarPath, headerBuf);
+}
+
+function setupMinimalComplianceFixture(tmp) {
+  for (const p of ['foundry', 'dimension', 'reality', 'motionscope']) {
+    fs.mkdirSync(path.join(tmp, p), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, p, 'LICENSE'), path.join(tmp, p, 'LICENSE'));
+  }
+  fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(tmp, 'LICENSE'));
+  fs.mkdirSync(path.join(tmp, 'docs', 'engineering'), { recursive: true });
+  for (const f of ['ROADMAP_DAG.json', 'LEDGER.json', 'METRICS.json', 'REMEDIATION_REGISTER_HD06.json', 'HUMAN_DECISIONS.md']) {
+    fs.copyFileSync(path.join(ROOT, 'docs', 'engineering', f), path.join(tmp, 'docs', 'engineering', f));
+  }
+  fs.copyFileSync(path.join(ROOT, 'package-lock.json'), path.join(tmp, 'package-lock.json'));
+  fs.mkdirSync(path.join(tmp, 'desktop'), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'desktop', 'package-lock.json'), path.join(tmp, 'desktop', 'package-lock.json'));
 }
 
 let passed = 0;
@@ -37,93 +75,121 @@ async function test(name, fn) {
     console.log(`PASS: ${name}`);
     passed += 1;
   } catch (err) {
-    console.error(`FAIL: ${name}\n  -> ${err && err.stack ? err.stack.split('\n').slice(0, 3).join('\n     ') : err}`);
+    console.error(`FAIL: ${name}\n  -> ${err && err.stack ? err.stack.split('\n').slice(0, 4).join('\n     ') : err}`);
     failed += 1;
     failures.push(name);
   }
 }
 
 async function main() {
-  // ── SYS-007: desktop/prepare.cjs asset manifest completeness ───────────────
-  await test('SYS-007: prepare.cjs packages all Reality scripts/workers/examples and Dimension launch JSON', () => {
+  // ── SYS-007 / AUD-PR36-003 / AUD-PR36-005: desktop/prepare.cjs ──────────────
+  await test('SYS-007: prepare.cjs packages all Reality/Dimension/Foundry assets, shims, workers & cleans stale files', () => {
     const prepare = require('./prepare.cjs');
-    assert.equal(typeof prepare.verifyAssetManifest, 'function', 'prepare.cjs must export verifyAssetManifest');
-    assert.equal(typeof prepare.prepareProduct, 'function', 'prepare.cjs must export prepareProduct');
-
     const tmp = makeTempDir('zephyr-s5-prep-');
     try {
       for (const product of ['reality', 'dimension', 'foundry']) {
         const outDir = path.join(tmp, product);
+        fs.mkdirSync(outDir, { recursive: true });
+        fs.writeFileSync(path.join(outDir, 'stale-obsolete.js'), '// stale');
         prepare.prepareProduct(product, { outDir });
+        assert.equal(fs.existsSync(path.join(outDir, 'stale-obsolete.js')), false, `${product} must remove stale files`);
         const check = prepare.verifyAssetManifest(product, outDir);
         assert.equal(check.ok, true, `${product} manifest failed: ${check.errors.join('; ')}`);
       }
-      for (const reqFile of [
-        'ghost.js',
-        'sweep.js',
-        'sweep-worker.js',
-        'verification.js',
-        'examples/verification-lab.json',
-        'DESKTOP_README.md',
-        'after-pack.cjs'
-      ]) {
+      for (const reqFile of ['ghost.js', 'sweep.js', 'sweep-worker.js', 'verification.js', 'examples/verification-lab.json', 'DESKTOP_README.md', 'THIRD_PARTY_NOTICES.md', 'after-pack.cjs']) {
         assert.equal(fs.existsSync(path.join(tmp, 'reality', reqFile)), true, `reality missing ${reqFile}`);
       }
-      assert.equal(
-        fs.existsSync(path.join(tmp, 'dimension', 'examples', 'product-launch.json')),
-        true,
-        'dimension missing examples/product-launch.json'
-      );
-      for (const reqFile of ['csg.js', 'csg.cjs', 'csg-worker.cjs', 'core/csg.js', 'core/csg-worker.js']) {
+      for (const reqFile of ['examples/product-launch.json', 'core/curves.js', 'core/story.js', 'core/export.js', 'core/gltf.js']) {
+        assert.equal(fs.existsSync(path.join(tmp, 'dimension', reqFile)), true, `dimension missing ${reqFile}`);
+      }
+      for (const reqFile of ['csg.js', 'csg.cjs', 'csg-worker.cjs', 'core/csg.js', 'core/csg-worker.js', 'board-rules.cjs']) {
         assert.equal(fs.existsSync(path.join(tmp, 'foundry', reqFile)), true, `foundry missing ${reqFile}`);
       }
-      const realityPkg = JSON.parse(fs.readFileSync(path.join(tmp, 'reality', 'package.json'), 'utf8'));
-      assert.equal(realityPkg.build.afterPack, './after-pack.cjs', 'build.afterPack must configure after-pack.cjs');
-      assert(realityPkg.build.files.includes('ghost.js'), 'build.files must include ghost.js');
-      assert(realityPkg.build.files.includes('sweep-worker.js'), 'build.files must include sweep-worker.js');
-      assert(realityPkg.build.files.includes('verification.js'), 'build.files must include verification.js');
-      assert(realityPkg.build.files.includes('DESKTOP_README.md'), 'build.files must include DESKTOP_README.md');
     } finally {
       rmrf(tmp);
     }
   });
 
-  await test('SYS-007 NEGATIVE: omitting any <script src> or worker file fails verifyAssetManifest', () => {
+  await test('AUD-PR36-003: parseJsAssetReferences discovers two-statement Worker URLs from real sweep.js & csg.js', () => {
+    const prepare = require('./prepare.cjs');
+    const sweepSrc = fs.readFileSync(path.join(ROOT, 'reality', 'sweep.js'), 'utf8');
+    const sweepRefs = prepare.parseJsAssetReferences(sweepSrc);
+    assert(sweepRefs.some(r => r.kind === 'worker' && r.ref === './sweep-worker.js'), `sweep.js must detect ./sweep-worker.js, got ${JSON.stringify(sweepRefs)}`);
+
+    const csgSrc = fs.readFileSync(path.join(ROOT, 'foundry', 'csg.js'), 'utf8');
+    const csgRefs = prepare.parseJsAssetReferences(csgSrc);
+    assert(csgRefs.some(r => r.kind === 'worker' && r.ref === './csg-worker.cjs'), `csg.js must detect ./csg-worker.cjs, got ${JSON.stringify(csgRefs)}`);
+    assert(csgRefs.some(r => r.kind === 'worker' && r.ref === './core/csg-worker.js'), `csg.js must detect ./core/csg-worker.js, got ${JSON.stringify(csgRefs)}`);
+  });
+
+  await test('SYS-007 / AUD-PR36-005 NEGATIVE: missing script/worker/example, escaping symlink, and omitted build.files fail verifyAssetManifest', () => {
     const prepare = require('./prepare.cjs');
     const tmp = makeTempDir('zephyr-s5-prep-neg-');
     try {
       const outDir = path.join(tmp, 'reality');
       prepare.prepareProduct('reality', { outDir });
 
-      // Remove <script src="verification.js">
       fs.unlinkSync(path.join(outDir, 'verification.js'));
-      const res1 = prepare.verifyAssetManifest('reality', outDir);
-      assert.equal(res1.ok, false, 'Removing verification.js must fail verifyAssetManifest');
-      assert(res1.missing.some(m => m.includes('verification.js')), 'Missing list must name verification.js');
-
-      // Restore verification.js, remove sweep-worker.js (Worker reference)
+      assert.equal(prepare.verifyAssetManifest('reality', outDir).ok, false);
       fs.copyFileSync(path.join(ROOT, 'reality', 'verification.js'), path.join(outDir, 'verification.js'));
-      fs.unlinkSync(path.join(outDir, 'sweep-worker.js'));
-      const res2 = prepare.verifyAssetManifest('reality', outDir);
-      assert.equal(res2.ok, false, 'Removing sweep-worker.js must fail verifyAssetManifest');
-      assert(res2.missing.some(m => m.includes('sweep-worker.js')), 'Missing list must name sweep-worker.js');
 
-      // Dimension example JSON removal
+      fs.unlinkSync(path.join(outDir, 'sweep-worker.js'));
+      assert.equal(prepare.verifyAssetManifest('reality', outDir).ok, false);
+      fs.copyFileSync(path.join(ROOT, 'reality', 'sweep-worker.js'), path.join(outDir, 'sweep-worker.js'));
+
+      // Symlink escaping bundle root
+      const outside = path.join(tmp, 'secret.js');
+      fs.writeFileSync(outside, '// outside');
+      fs.unlinkSync(path.join(outDir, 'ghost.js'));
+      fs.symlinkSync(outside, path.join(outDir, 'ghost.js'));
+      const symRes = prepare.verifyAssetManifest('reality', outDir);
+      assert.equal(symRes.ok, false, 'Symlink escaping bundle root must fail');
+      assert(symRes.errors.some(e => /symlink escapes/i.test(e)), `Expected symlink escape error, got ${symRes.errors.join('; ')}`);
+      fs.unlinkSync(path.join(outDir, 'ghost.js'));
+      fs.copyFileSync(path.join(ROOT, 'reality', 'ghost.js'), path.join(outDir, 'ghost.js'));
+
+      // Asset missing from package.json build.files
+      const pkgPath = path.join(outDir, 'package.json');
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      pkg.build.files = pkg.build.files.filter(f => f !== 'verification.js');
+      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
+      const bfRes = prepare.verifyAssetManifest('reality', outDir);
+      assert.equal(bfRes.ok, false, 'Asset omitted from build.files must fail');
+      assert(bfRes.errors.some(e => e.includes('build.files') && e.includes('verification.js')));
+
+      // Dimension example JSON missing
       const dimDir = path.join(tmp, 'dimension');
       prepare.prepareProduct('dimension', { outDir: dimDir });
       fs.unlinkSync(path.join(dimDir, 'examples', 'product-launch.json'));
-      const res3 = prepare.verifyAssetManifest('dimension', dimDir);
-      assert.equal(res3.ok, false, 'Removing product-launch.json must fail verifyAssetManifest');
-      assert(res3.missing.some(m => m.includes('product-launch.json')), 'Missing list must name product-launch.json');
+      assert.equal(prepare.verifyAssetManifest('dimension', dimDir).ok, false);
     } finally {
       rmrf(tmp);
     }
   });
 
-  // ── SYS-019: browser-check.cjs strictness & dimension/app.js no insecure fallback ──
-  await test('SYS-019: browser-check server serves export.js, launch JSON, Reality workers & blocks traversal', async () => {
+  // ── SYS-019 / AUD-PR36-005: browser-check.cjs & dimension/app.js ────────────
+  await test('SYS-019 / AUD-PR36-005: browser-check server serves valid assets, blocks traversal & escaping symlinks', async () => {
     const bc = require('./browser-check.cjs');
-    assert.equal(typeof bc.createProductServer, 'function', 'browser-check.cjs must export createProductServer');
+    const tmp = makeTempDir('zephyr-s5-bc-sym-');
+    try {
+      fs.mkdirSync(path.join(tmp, 'dimension'), { recursive: true });
+      const outside = path.join(tmp, 'outside.js');
+      fs.writeFileSync(outside, 'secret');
+      fs.symlinkSync(outside, path.join(tmp, 'dimension', 'escape.js'));
+      const symServer = bc.createProductServer(tmp);
+      await new Promise(r => symServer.listen(0, '127.0.0.1', r));
+      try {
+        const res = await new Promise((resolve, reject) => {
+          http.get(`http://127.0.0.1:${symServer.address().port}/dimension/escape.js`, r => { r.resume(); r.on('end', () => resolve(r.statusCode)); }).on('error', reject);
+        });
+        assert.equal(res, 403, `Expected 403 for symlink escaping productRoot, got ${res}`);
+      } finally {
+        symServer.close();
+      }
+    } finally {
+      rmrf(tmp);
+    }
+
     const server = bc.createProductServer(ROOT);
     await new Promise(r => server.listen(0, '127.0.0.1', r));
     try {
@@ -136,31 +202,13 @@ async function main() {
           }).on('error', reject);
         });
 
-      const okPaths = [
-        '/dimension/export.js',
-        '/dimension/examples/product-launch.json',
-        '/reality/ghost.js',
-        '/reality/sweep.js',
-        '/reality/sweep-worker.js',
-        '/reality/verification.js',
-        '/reality/examples/verification-lab.json',
-        '/foundry/index.html'
-      ];
-      for (const p of okPaths) {
-        const res = await fetchStatus(p);
-        assert.equal(res.status, 200, `Expected HTTP 200 for ${p}, got ${res.status}`);
+      for (const p of ['/dimension/export.js', '/dimension/examples/product-launch.json', '/reality/ghost.js', '/reality/sweep.js', '/reality/sweep-worker.js', '/reality/verification.js', '/reality/examples/verification-lab.json', '/foundry/index.html']) {
+        assert.equal((await fetchStatus(p)).status, 200, `Expected HTTP 200 for ${p}`);
       }
       assert((await fetchStatus('/dimension/examples/product-launch.json')).contentType.includes('application/json'));
-
-      for (const badPath of [
-        '/dimension/../package.json',
-        '/dimension/%2e%2e/package.json',
-        '/scripts/audit-compliance.cjs',
-        '/dimension/export.test.cjs',
-        '/dimension/does-not-exist.js'
-      ]) {
-        const res = await fetchStatus(badPath);
-        assert(res.status === 403 || res.status === 404, `Expected 403/404 for ${badPath}, got ${res.status}`);
+      for (const badPath of ['/dimension/../package.json', '/dimension/%2e%2e/package.json', '/scripts/audit-compliance.cjs', '/dimension/export.test.cjs', '/dimension/does-not-exist.js']) {
+        const st = (await fetchStatus(badPath)).status;
+        assert(st === 403 || st === 404, `Expected 403/404 for ${badPath}, got ${st}`);
       }
     } finally {
       server.close();
@@ -169,34 +217,24 @@ async function main() {
 
   await test('SYS-019 NEGATIVE: missing script / HTTP 404 fails browser-check error gate', async () => {
     const bc = require('./browser-check.cjs');
-    assert.equal(typeof bc.assertCleanPageDiagnostics, 'function', 'browser-check.cjs must export assertCleanPageDiagnostics');
-    assert.throws(
-      () => bc.assertCleanPageDiagnostics({ pageErrors: [], consoleErrors: [], httpErrors: [{ status: 404, url: '/dimension/export.js' }], requestFailures: [] }),
-      /404/
-    );
-    assert.throws(
-      () => bc.assertCleanPageDiagnostics({ pageErrors: [], consoleErrors: ['Failed to load resource: 404'], httpErrors: [], requestFailures: [] }),
-      /console/i
-    );
+    assert.throws(() => bc.assertCleanPageDiagnostics({ pageErrors: [], consoleErrors: [], httpErrors: [{ status: 404, url: '/dimension/export.js' }], requestFailures: [] }), /404/);
+    assert.throws(() => bc.assertCleanPageDiagnostics({ pageErrors: [], consoleErrors: ['Failed to load resource: 404'], httpErrors: [], requestFailures: [] }), /console/i);
 
-    // End-to-end negative check via real Chromium when Playwright is installed
+    if (CORE_ONLY) {
+      console.log('  (skipping live Chromium launch under --core-only)');
+      return;
+    }
+
     const tmp = makeTempDir('zephyr-s5-bc-neg-');
     try {
       const dimDir = path.join(tmp, 'dimension');
       fs.mkdirSync(dimDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(dimDir, 'index.html'),
-        '<!doctype html><meta charset="utf-8"><script src="missing.js"></script><p>test</p>'
-      );
+      fs.writeFileSync(path.join(dimDir, 'index.html'), '<!doctype html><meta charset="utf-8"><script src="missing.js"></script><p>test</p>');
       const server = bc.createProductServer(tmp);
       await new Promise(r => server.listen(0, '127.0.0.1', r));
       const base = `http://127.0.0.1:${server.address().port}`;
       try {
-        await assert.rejects(
-          () => bc.checkSinglePageForErrors(base + '/dimension/index.html'),
-          /404|console|HTTP/i,
-          'checkSinglePageForErrors must reject HTTP 404 / missing script'
-        );
+        await assert.rejects(() => bc.checkSinglePageForErrors(base + '/dimension/index.html'), /404|console|HTTP/i);
       } finally {
         server.close();
       }
@@ -207,38 +245,62 @@ async function main() {
 
   await test('SYS-019: dimension/app.js removes insecure inline export fallback', () => {
     const src = fs.readFileSync(path.join(ROOT, 'dimension', 'app.js'), 'utf8');
-    assert(!src.includes('DimensionFactorySource'), 'dimension/app.js must not contain inline DimensionFactorySource HTML export fallback');
-    assert(!src.includes('<!doctype html>'), 'dimension/app.js must not construct inline HTML documents');
-    assert(src.includes('C.export.exportHTML'), 'dimension/app.js must delegate to C.export.exportHTML');
-    assert(/export\.js.*not loaded/i.test(src), 'dimension/app.js must fail explicitly when export.js is missing');
+    assert(!src.includes('DimensionFactorySource'));
+    assert(!src.includes('<!doctype html>'));
+    assert(src.includes('C.export.exportHTML'));
+    assert(/export\.js.*not loaded/i.test(src));
   });
 
-  // ── SYS-020: packaged-smoke.cjs & main.cjs real verification ───────────────
+  // ── SYS-020 / Windows 8.3 bug / AUD-PR36-006: main.cjs & packaged-smoke.cjs ──
+  await test('Windows CI Regression: main.cjs allows 8.3 short-path tilde (~ and %7E) and blocks traversal/sibling/UNC', () => {
+    const vm = require('node:vm');
+    const mainSrc = fs.readFileSync(path.join(ROOT, 'desktop', 'main.cjs'), 'utf8');
+    const mod = { exports: {} };
+    vm.runInNewContext(mainSrc, {
+      require: m => (m === 'electron' ? { app: null, BrowserWindow: function () {}, session: {} } : require(m)),
+      module: mod,
+      __dirname: path.join(ROOT, 'desktop'),
+      URL,
+      Promise,
+      Set,
+      console,
+      process: { platform: 'win32', env: {} }
+    });
+    const { isAllowedAppFileUrl, isAllowedNavigationUrl, shouldBlockRequest } = mod.exports;
+    const winBundle = 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\3NxVxswu\\resources\\app.asar';
+
+    // Positive: literal ~, %7E, lowercase drive letter, nested asset
+    assert.equal(isAllowedAppFileUrl('file:///C:/Users/RUNNER~1/AppData/Local/Temp/3NxVxswu/resources/app.asar/index.html', winBundle, 'win32'), true);
+    assert.equal(isAllowedAppFileUrl('file:///C:/Users/RUNNER%7E1/AppData/Local/Temp/3NxVxswu/resources/app.asar/index.html', winBundle, 'win32'), true);
+    assert.equal(isAllowedAppFileUrl('file:///c:/Users/RUNNER~1/AppData/Local/Temp/3NxVxswu/resources/app.asar/sweep-worker.js', winBundle, 'win32'), true);
+    assert.equal(shouldBlockRequest('file:///C:/Users/RUNNER~1/AppData/Local/Temp/3NxVxswu/resources/app.asar/index.html', winBundle, 'win32'), false);
+    assert.equal(isAllowedNavigationUrl('file:///C:/Users/RUNNER~1/AppData/Local/Temp/3NxVxswu/resources/app.asar/spatial.html', winBundle, ['index.html', 'spatial.html'], 'win32'), true);
+
+    // Negative: sibling prefix, traversal, UNC hostname, encoded slash, external schemes
+    assert.equal(isAllowedAppFileUrl('file:///C:/Users/RUNNER~1/AppData/Local/Temp/3NxVxswu/resources/app.asar-evil/index.html', winBundle, 'win32'), false);
+    assert.equal(isAllowedAppFileUrl('file:///C:/Users/RUNNER~1/AppData/Local/Temp/3NxVxswu/resources/app.asar/../secret.txt', winBundle, 'win32'), false);
+    assert.equal(isAllowedAppFileUrl('file://evil-host/C:/Users/RUNNER~1/AppData/Local/Temp/3NxVxswu/resources/app.asar/index.html', winBundle, 'win32'), false);
+    assert.equal(isAllowedAppFileUrl('file:///C:/Users/RUNNER~1/AppData/Local/Temp/3NxVxswu/resources/app.asar%2f..%2fsecret.txt', winBundle, 'win32'), false);
+    assert.equal(isAllowedAppFileUrl('file:///C:/etc/passwd', winBundle, 'win32'), false);
+    assert.equal(shouldBlockRequest('wss://evil.example/socket', winBundle, 'win32'), true);
+    assert.equal(isAllowedNavigationUrl('file:///C:/Users/RUNNER~1/AppData/Local/Temp/3NxVxswu/resources/app.asar/other.html', winBundle, ['index.html', 'spatial.html'], 'win32'), false);
+  });
+
   await test('SYS-020 NEGATIVE: removing verification.js from desktop/work/reality fails packaged-smoke.cjs', () => {
     const prepare = require('./prepare.cjs');
     const workDir = path.join(ROOT, 'desktop', 'work', 'reality');
     const backupExists = fs.existsSync(workDir);
     const tmpBackup = backupExists ? makeTempDir('zephyr-s5-bk-') : null;
     try {
-      if (backupExists) {
-        fs.cpSync(workDir, path.join(tmpBackup, 'reality'), { recursive: true });
-      }
+      if (backupExists) fs.cpSync(workDir, path.join(tmpBackup, 'reality'), { recursive: true });
       prepare.prepareProduct('reality', { outDir: workDir });
-      // First dry-run passes when complete
-      const okRun = spawnSync(process.execPath, [path.join(ROOT, 'desktop', 'packaged-smoke.cjs'), 'reality', '--dry-run'], {
-        cwd: ROOT,
-        encoding: 'utf8'
-      });
-      assert.equal(okRun.status, 0, `Complete reality dry-run must exit 0: ${okRun.stderr}`);
+      const okRun = spawnSync(process.execPath, [path.join(ROOT, 'desktop', 'packaged-smoke.cjs'), 'reality', '--dry-run'], { cwd: ROOT, encoding: 'utf8' });
+      assert.equal(okRun.status, 0, okRun.stderr);
 
-      // Remove verification.js -> MUST FAIL
       fs.unlinkSync(path.join(workDir, 'verification.js'));
-      const badRun = spawnSync(process.execPath, [path.join(ROOT, 'desktop', 'packaged-smoke.cjs'), 'reality', '--dry-run'], {
-        cwd: ROOT,
-        encoding: 'utf8'
-      });
-      assert.notEqual(badRun.status, 0, 'Removing verification.js must cause packaged-smoke.cjs to exit non-zero');
-      assert(badRun.stderr.includes('verification.js'), `stderr must mention verification.js: ${badRun.stderr}`);
+      const badRun = spawnSync(process.execPath, [path.join(ROOT, 'desktop', 'packaged-smoke.cjs'), 'reality', '--dry-run'], { cwd: ROOT, encoding: 'utf8' });
+      assert.notEqual(badRun.status, 0);
+      assert(badRun.stderr.includes('verification.js'));
     } finally {
       rmrf(workDir);
       if (backupExists && tmpBackup) {
@@ -248,10 +310,8 @@ async function main() {
     }
   });
 
-  await test('SYS-020: validateSmokeReport rejects hanging/console-error/missing-global/offline-bypass reports', () => {
+  await test('SYS-020 / AUD-PR36-006: validateSmokeReport enforces strict arrays and live webRequest probe interception', () => {
     const smoke = require('./packaged-smoke.cjs');
-    assert.equal(typeof smoke.validateSmokeReport, 'function', 'packaged-smoke.cjs must export validateSmokeReport');
-
     const good = {
       product: 'reality',
       passed: true,
@@ -269,30 +329,27 @@ async function main() {
       offlineBlocking: {
         handlerAllBlocked: true,
         rendererFetchBlocked: true,
-        allBlocked: true
+        probeInterceptedByWebRequest: true,
+        allBlocked: true,
+        blockedRequestsObserved: [smoke.OFFLINE_PROBE_URL]
       }
     };
     assert.doesNotThrow(() => smoke.validateSmokeReport(good, 'reality'));
-    assert.throws(() => smoke.validateSmokeReport({ ...good, passed: false }, 'reality'));
-    assert.throws(() => smoke.validateSmokeReport({ ...good, consoleErrors: ['Uncaught ReferenceError: x'] }, 'reality'));
-    assert.throws(() => smoke.validateSmokeReport({ ...good, didFailLoadErrors: [{ errorCode: -6, url: 'file:///verification.js' }] }, 'reality'));
-    assert.throws(() => smoke.validateSmokeReport({ ...good, missingGlobals: ['RealityVerification'] }, 'reality'));
-    assert.throws(() => smoke.validateSmokeReport({ ...good, offlineBlocking: { handlerAllBlocked: true, rendererFetchBlocked: false, allBlocked: false } }, 'reality'));
+    assert.throws(() => smoke.validateSmokeReport({ ...good, consoleErrors: undefined }, 'reality'), /array/i);
+    assert.throws(() => smoke.validateSmokeReport({ ...good, missingGlobals: null }, 'reality'), /array/i);
+    assert.throws(() => smoke.validateSmokeReport({ ...good, offlineBlocking: { ...good.offlineBlocking, probeInterceptedByWebRequest: false } }, 'reality'), /webRequest/i);
+    assert.throws(() => smoke.validateSmokeReport({ ...good, offlineBlocking: { ...good.offlineBlocking, blockedRequestsObserved: [] } }, 'reality'), /probe URL/i);
+    assert.throws(() => smoke.validateSmokeReport({ ...good, didFailLoadErrors: [{ errorCode: -20, url: 'file:///index.html' }] }, 'reality'));
     assert.throws(() => smoke.validateSmokeReport({ ...good, didFinishLoad: false }, 'reality'));
   });
 
-  await test('SYS-020: desktop/main.cjs smoke mode handles console-message (Electron 45 object & legacy args) and exits cleanly', async () => {
+  await test('SYS-020: desktop/main.cjs smoke mode verifies live webRequest interception and console-message errors', async () => {
     const vm = require('node:vm');
-    const { pathToFileURL } = require('node:url');
     const tmp = makeTempDir('zephyr-s5-main-');
-    const reportPath = path.join(tmp, 'smoke-report.json');
-    try {
-      const mainSrc = fs.readFileSync(path.join(ROOT, 'desktop', 'main.cjs'), 'utf8');
+    const runScenario = async ({ triggerError = false, fireWebRequestProbe = true, reportFile }) => {
       const listeners = {};
       let capturedCb = null;
       let exitCode = null;
-      let loaded = false;
-
       const mockElectron = {
         app: {
           whenReady: () => Promise.resolve(),
@@ -308,212 +365,233 @@ async function main() {
           }
         },
         BrowserWindow: function () {
-          this.on = (ev, fn) => { listeners['win:' + ev] = fn; };
+          this.on = () => {};
           this.webContents = {
             setWindowOpenHandler: () => {},
             on: (ev, fn) => { listeners[ev] = fn; },
             executeJavaScript: async code => {
-              if (code.includes('zephyr-offline-smoke')) return true;
-              return {
-                readyState: 'complete',
-                domReadyTextLength: 200,
-                missingGlobals: [],
-                missingSelectors: [],
-                missingLocalScripts: []
-              };
+              if (code.includes('zephyr-offline-smoke')) {
+                if (fireWebRequestProbe && capturedCb) {
+                  capturedCb({ url: 'https://example.invalid/zephyr-offline-smoke' }, () => {});
+                }
+                return true;
+              }
+              return { readyState: 'complete', domReadyTextLength: 200, missingGlobals: [], missingSelectors: [], missingLocalScripts: [] };
             }
           };
           this.loadFile = () => {
-            loaded = true;
             setImmediate(() => {
+              if (triggerError && listeners['console-message']) {
+                listeners['console-message']({ level: 'error', message: 'Uncaught ReferenceError: boom' });
+              }
               if (listeners['did-finish-load']) listeners['did-finish-load']();
             });
           };
         }
       };
-
-      const fakeProc = {
-        env: {
-          ZEPHYR_PACKAGED_SMOKE: '1',
-          ZEPHYR_SMOKE_PRODUCT: 'reality',
-          ZEPHYR_SMOKE_REPORT: reportPath,
-          ZEPHYR_SMOKE_SETTLE_MS: '5'
-        }
-      };
-      const fakeRequire = m => (m === 'electron' ? mockElectron : require(m));
+      const mainSrc = fs.readFileSync(path.join(ROOT, 'desktop', 'main.cjs'), 'utf8');
       vm.runInNewContext(mainSrc, {
-        require: fakeRequire,
+        require: m => (m === 'electron' ? mockElectron : require(m)),
         __dirname: path.join(ROOT, 'desktop'),
         URL,
         Promise,
         Set,
         console,
-        process: fakeProc,
-        setTimeout,
-        clearTimeout,
-        setImmediate
-      });
-
-      await new Promise(r => setTimeout(r, 80));
-      assert.equal(loaded, true, 'main.cjs must call loadFile');
-      assert.equal(typeof capturedCb, 'function');
-      assert.equal(fs.existsSync(reportPath), true, 'main.cjs smoke mode must write ZEPHYR_SMOKE_REPORT');
-      const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
-      assert.equal(report.passed, true, `Expected smoke report passed=true, got ${JSON.stringify(report)}`);
-      assert.equal(exitCode, 0, 'main.cjs smoke mode must exit 0 when clean');
-
-      // Verify Electron 45 console-message object with error fails smoke mode
-      let blockRes = null;
-      capturedCb({ url: 'wss://evil.example/socket' }, r => { blockRes = r; });
-      assert.equal(blockRes.cancel, true);
-      let allowRes = null;
-      capturedCb({ url: pathToFileURL(path.join(ROOT, 'desktop', 'index.html')).href }, r => { allowRes = r; });
-      assert.equal(allowRes.cancel, false);
-
-      // Re-run with simulated Electron 45 error console-message
-      const reportPath2 = path.join(tmp, 'smoke-report-err.json');
-      let exitCode2 = null;
-      const mockElectron2 = {
-        ...mockElectron,
-        app: { ...mockElectron.app, exit: code => { exitCode2 = code; } },
-        BrowserWindow: function () {
-          this.on = (ev, fn) => { listeners['win2:' + ev] = fn; };
-          this.webContents = {
-            setWindowOpenHandler: () => {},
-            on: (ev, fn) => { listeners['wc2:' + ev] = fn; },
-            executeJavaScript: async code => code.includes('zephyr-offline-smoke') ? true : { readyState: 'complete', domReadyTextLength: 200, missingGlobals: [], missingSelectors: [], missingLocalScripts: [] }
-          };
-          this.loadFile = () => {
-            setImmediate(() => {
-              listeners['wc2:console-message']({ level: 'error', message: 'Uncaught ReferenceError: boom' });
-              listeners['wc2:did-finish-load']();
-            });
-          };
-        }
-      };
-      vm.runInNewContext(mainSrc, {
-        require: m => (m === 'electron' ? mockElectron2 : require(m)),
-        __dirname: path.join(ROOT, 'desktop'),
-        URL,
-        Promise,
-        Set,
-        console,
-        process: { env: { ...fakeProc.env, ZEPHYR_SMOKE_REPORT: reportPath2 } },
+        process: { platform: 'linux', env: { ZEPHYR_PACKAGED_SMOKE: '1', ZEPHYR_SMOKE_PRODUCT: 'reality', ZEPHYR_SMOKE_REPORT: reportFile, ZEPHYR_SMOKE_SETTLE_MS: '5' } },
         setTimeout,
         clearTimeout,
         setImmediate
       });
       await new Promise(r => setTimeout(r, 80));
-      const report2 = JSON.parse(fs.readFileSync(reportPath2, 'utf8'));
-      assert.equal(report2.passed, false, 'console-message error must set passed=false');
-      assert.equal(exitCode2, 1, 'console-message error must exit 1');
-    } finally {
-      rmrf(tmp);
-    }
-  });
+      return { exitCode, report: JSON.parse(fs.readFileSync(reportFile, 'utf8')) };
+    };
 
-  // ── SYS-018: scripts/audit-compliance.cjs ──────────────────────────────────
-  await test('SYS-018: audit-compliance.cjs scans root + desktop lockfiles, verifies LICENSE/NOTICES/SBOM', () => {
-    const audit = require(path.join(ROOT, 'scripts', 'audit-compliance.cjs'));
-    assert.equal(typeof audit.auditCompliance, 'function', 'audit-compliance.cjs must export auditCompliance');
-    assert.equal(typeof audit.parseSpdxExpression, 'function', 'audit-compliance.cjs must export parseSpdxExpression');
-
-    const res = audit.auditCompliance({ repoDir: ROOT, checkArtifacts: true });
-    assert.equal(res.ok, true, `auditCompliance failed: ${res.errors.join('; ')}`);
-    assert(res.totalPackagesAudited >= 286, `Expected >=286 packages audited (root + desktop), got ${res.totalPackagesAudited}`);
-    assert(fs.existsSync(path.join(ROOT, 'LICENSE')), 'Root LICENSE missing');
-    assert(fs.existsSync(path.join(ROOT, 'THIRD_PARTY_NOTICES.md')), 'THIRD_PARTY_NOTICES.md missing');
-    assert(fs.existsSync(path.join(ROOT, 'SBOM.spdx.json')), 'SBOM.spdx.json missing');
-
-    const sbom = JSON.parse(fs.readFileSync(path.join(ROOT, 'SBOM.spdx.json'), 'utf8'));
-    assert.equal(sbom.spdxVersion, 'SPDX-2.3');
-    assert(Array.isArray(sbom.packages) && sbom.packages.length >= 286);
-
-    const notices = fs.readFileSync(path.join(ROOT, 'THIRD_PARTY_NOTICES.md'), 'utf8');
-    assert(notices.includes('HD-2026-12-25-06'), 'THIRD_PARTY_NOTICES.md must cite HD-2026-12-25-06 waiver');
-    assert(notices.includes('BlueOak-1.0.0') && notices.includes('Python-2.0') && notices.includes('0BSD') && notices.includes('WTFPL'));
-
-    // Verify SPDX compound expression evaluation
-    assert.equal(audit.evaluateSpdxForPolicy('(MIT OR CC0-1.0)', { isDev: false }).ok, true);
-    assert.equal(audit.evaluateSpdxForPolicy('WTFPL OR ISC', { isDev: false }).ok, true);
-    assert.equal(audit.evaluateSpdxForPolicy('MIT AND GPL-3.0-only', { isDev: true }).ok, false);
-    assert.equal(audit.evaluateSpdxForPolicy('GPL-3.0-only', { isDev: true }).ok, false);
-    assert.equal(audit.evaluateSpdxForPolicy('LGPL-2.1-only', { isDev: false }).ok, false);
-    assert.equal(audit.evaluateSpdxForPolicy('BlueOak-1.0.0', { isDev: false }).ok, false);
-    assert.equal(audit.evaluateSpdxForPolicy('BlueOak-1.0.0', { isDev: true, allowBuildWaiver: true }).ok, true);
-    assert.equal(audit.evaluateSpdxForPolicy('CC-BY-NC-4.0', { isDev: true, allowBuildWaiver: true }).ok, false);
-    assert.equal(audit.evaluateSpdxForPolicy('SSPL-1.0', { isDev: true, allowBuildWaiver: true }).ok, false);
-  });
-
-  await test('SYS-018 NEGATIVE: injecting GPL-3.0-only dev dependency into desktop/package-lock.json exits 1', () => {
-    const tmp = makeTempDir('zephyr-s5-gpl-');
     try {
-      // Copy minimal structure required by audit-compliance.cjs
-      for (const p of ['foundry', 'dimension', 'reality', 'motionscope']) {
-        fs.mkdirSync(path.join(tmp, p), { recursive: true });
-        fs.copyFileSync(path.join(ROOT, p, 'LICENSE'), path.join(tmp, p, 'LICENSE'));
-      }
-      fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(tmp, 'LICENSE'));
-      fs.mkdirSync(path.join(tmp, 'docs', 'engineering'), { recursive: true });
-      for (const f of ['ROADMAP_DAG.json', 'LEDGER.json', 'METRICS.json', 'REMEDIATION_REGISTER_HD06.json']) {
-        fs.copyFileSync(path.join(ROOT, 'docs', 'engineering', f), path.join(tmp, 'docs', 'engineering', f));
-      }
-      fs.copyFileSync(path.join(ROOT, 'package-lock.json'), path.join(tmp, 'package-lock.json'));
-      fs.mkdirSync(path.join(tmp, 'desktop'), { recursive: true });
-      const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'desktop', 'package-lock.json'), 'utf8'));
-      lock.packages['node_modules/evil-gpl-tool'] = {
-        version: '1.0.0',
-        resolved: 'https://registry.npmjs.org/evil-gpl-tool/-/evil-gpl-tool-1.0.0.tgz',
-        integrity: 'sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==',
-        dev: true,
-        license: 'GPL-3.0-only'
-      };
-      fs.writeFileSync(path.join(tmp, 'desktop', 'package-lock.json'), JSON.stringify(lock, null, 2));
+      const ok = await runScenario({ reportFile: path.join(tmp, 'ok.json') });
+      assert.equal(ok.report.passed, true);
+      assert.equal(ok.report.offlineBlocking.probeInterceptedByWebRequest, true);
+      assert.equal(ok.exitCode, 0);
 
-      const res = spawnSync(
-        process.execPath,
-        [path.join(ROOT, 'scripts', 'audit-compliance.cjs'), '--repo-dir', tmp, '--no-git', '--skip-artifacts'],
-        { encoding: 'utf8' }
-      );
-      assert.equal(res.status, 1, `Expected exit 1 on GPL-3.0-only dev dep, got ${res.status} stdout=${res.stdout} stderr=${res.stderr}`);
-      assert((res.stderr + res.stdout).includes('GPL-3.0-only') || (res.stderr + res.stdout).includes('evil-gpl-tool'));
+      const err = await runScenario({ triggerError: true, reportFile: path.join(tmp, 'err.json') });
+      assert.equal(err.report.passed, false);
+      assert.equal(err.exitCode, 1);
+
+      const noProbe = await runScenario({ fireWebRequestProbe: false, reportFile: path.join(tmp, 'noprobe.json') });
+      assert.equal(noProbe.report.passed, false, 'Without live webRequest probe interception, smoke check must fail');
+      assert.equal(noProbe.exitCode, 1);
     } finally {
       rmrf(tmp);
     }
   });
 
-  // ── SYS-060: Electron fuses hardening & SmartScreen caveat ─────────────────
-  await test('SYS-060: fuse wire verifier checks RunAsNode/NodeOptions/NodeCliInspect disabled & SmartScreen documented', () => {
+  // ── SYS-018 / HD-2026-12-25-07 / AUD-PR36-001,002,004: audit-compliance.cjs ──
+  await test('SYS-018 / HD-2026-12-25-07: exact 12 pinned waivers, verified decisionRef, zero fabricated refs, strict SPDX & integrity', () => {
+    const audit = require(path.join(ROOT, 'scripts', 'audit-compliance.cjs'));
+    const afterPack = require('./after-pack.cjs');
+
+    assert.equal(audit.HD07_PINNED_BUILD_WAIVERS.length, 12, 'Must pin exact 12 HD-2026-12-25-07 entries');
+    const uniqueNames = [...new Set(audit.HD07_PINNED_BUILD_WAIVERS.map(w => w.name))].sort();
+    assert.deepEqual([...afterPack.HD07_WAIVED_PACKAGE_NAMES].sort(), uniqueNames, 'after-pack.cjs waived names must match audit-compliance.cjs exactly');
+
+    assert.deepEqual(audit.verifyDecisionRefsInHumanDecisions(ROOT), []);
+    const res = audit.auditCompliance({ repoDir: ROOT, checkArtifacts: true });
+    assert.equal(res.ok, true, res.errors.join('; '));
+    assert.equal(res.totalPackagesAudited, 286);
+    assert.equal(res.buildDevWaiverPackages, 12);
+
+    // Zero references to non-existent HD-2026-12-25-06 §9 anywhere in Stage 5 artifacts/scripts
+    for (const rel of ['THIRD_PARTY_NOTICES.md', 'SBOM.spdx.json', 'desktop/README.md', 'scripts/audit-compliance.cjs']) {
+      const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+      assert(!text.includes('HD-2026-12-25-06 §9'), `${rel} must not cite non-existent HD-2026-12-25-06 §9`);
+      assert(text.includes('HD-2026-12-25-07'), `${rel} must cite HD-2026-12-25-07`);
+    }
+
+    // Check graceful-fs dual provenance (electron downloader + electron-builder)
+    const notices = fs.readFileSync(path.join(ROOT, 'THIRD_PARTY_NOTICES.md'), 'utf8');
+    assert(notices.includes('electron@45.8.2 -> @electron/get@5.1.1 -> graceful-fs@4.2.12'));
+
+    // SPDX WITH exceptions fail closed (AUD-PR36-002 / ARB-PR36-002)
+    assert.equal(audit.evaluateSpdxForPolicy('MIT WITH GPL-3.0-linking-exception', { isDev: true }).ok, false);
+    assert.equal(audit.evaluateSpdxForPolicy('MIT WITH NonCommercial-Restriction', { isDev: false }).ok, false);
+    assert.deepEqual(audit.evaluateSpdxForPolicy('MIT WITH Some-Exception', { isDev: true }).selected, ['MIT WITH Some-Exception']);
+
+    // Non-hyphenated copyleft blocked (AUD-PR36-004)
+    for (const badLic of ['GPLv3', 'LGPLv3', 'AGPLv3', 'SSPLv1', 'GPL-3.0-only', 'CC-BY-NC-4.0']) {
+      assert.equal(audit.isForbiddenLicenseId(badLic), true, `Must forbid ${badLic}`);
+    }
+
+    // Integrity hash validation rejects garbage, sha1, truncated sha512
+    assert.equal(audit.integrityToSpdxChecksum('not-a-hash'), null);
+    assert.equal(audit.integrityToSpdxChecksum('sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk='), null);
+    assert.equal(audit.integrityToSpdxChecksum('sha512-AAAA'), null);
+    const validSha256 = 'sha256-' + Buffer.alloc(32, 7).toString('base64');
+    assert.equal(audit.integrityToSpdxChecksum(validSha256).algorithm, 'SHA256');
+  });
+
+  await test('SYS-018 / HD-2026-12-25-07 NEGATIVE: GPL, 13th BlueOak/0BSD/WTFPL/Python-2.0, version bump, sha1, and lockfileVersion 1 all exit 1', () => {
+    const tmp = makeTempDir('zephyr-s5-comp-neg-');
+    try {
+      const runWithDesktopLockMutator = mutator => {
+        const sub = path.join(tmp, String(Math.random()).slice(2));
+        setupMinimalComplianceFixture(sub);
+        const lockPath = path.join(sub, 'desktop', 'package-lock.json');
+        const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+        mutator(lock);
+        fs.writeFileSync(lockPath, JSON.stringify(lock, null, 2));
+        return spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'audit-compliance.cjs'), '--repo-dir', sub, '--no-git', '--skip-artifacts'], { encoding: 'utf8' });
+      };
+      const fakeSha512 = 'sha512-' + Buffer.alloc(64, 1).toString('base64');
+
+      // 1. GPL-3.0-only dev dep
+      const rGpl = runWithDesktopLockMutator(l => {
+        l.packages['node_modules/evil-gpl'] = { version: '1.0.0', integrity: fakeSha512, dev: true, license: 'GPL-3.0-only' };
+      });
+      assert.equal(rGpl.status, 1);
+
+      // 2. 13th BlueOak-1.0.0 / WTFPL / 0BSD / Python-2.0 unpinned package MUST FAIL (no blanket waiver!)
+      for (const lic of ['BlueOak-1.0.0', '0BSD', 'Python-2.0', 'WTFPL']) {
+        const r13 = runWithDesktopLockMutator(l => {
+          l.packages[`node_modules/unpinned-${lic.toLowerCase().replace(/[^a-z0-9]/g, '')}`] = { version: '1.0.0', integrity: fakeSha512, dev: true, license: lic };
+        });
+        assert.equal(r13.status, 1, `13th unpinned ${lic} package must exit 1`);
+      }
+
+      // 3. Version bump on pinned package (argparse 2.0.1 -> 2.0.2) MUST FAIL
+      const rBump = runWithDesktopLockMutator(l => {
+        l.packages['node_modules/argparse'].version = '2.0.2';
+      });
+      assert.equal(rBump.status, 1, 'Version bump on HD-07 pinned package must exit 1');
+
+      // 4. sha1 integrity hash MUST FAIL
+      const rSha1 = runWithDesktopLockMutator(l => {
+        l.packages['node_modules/electron'].integrity = 'sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk=';
+      });
+      assert.equal(rSha1.status, 1, 'sha1 integrity must exit 1');
+
+      // 5. Garbage integrity hash MUST FAIL
+      const rBadHash = runWithDesktopLockMutator(l => {
+        l.packages['node_modules/electron'].integrity = 'not-a-hash';
+      });
+      assert.equal(rBadHash.status, 1, 'Malformed integrity must exit 1');
+
+      // 6. lockfileVersion 1 MUST FAIL
+      const rOldLock = runWithDesktopLockMutator(l => {
+        l.lockfileVersion = 1;
+      });
+      assert.equal(rOldLock.status, 1, 'lockfileVersion 1 must exit 1');
+
+      // 7. Empty packages map MUST FAIL
+      const rEmpty = runWithDesktopLockMutator(l => {
+        l.packages = { '': l.packages[''] };
+      });
+      assert.equal(rEmpty.status, 1, 'Empty packages map must exit 1');
+    } finally {
+      rmrf(tmp);
+    }
+  });
+
+  // ── SYS-060 / HD-2026-12-25-07 / AUD-PR36-007: fuses & ASAR exclusion proof ──
+  await test('SYS-060 / AUD-PR36-007: afterPack() fuse hardening, error paths & ASAR waived-package exclusion proof', async () => {
     const afterPack = require('./after-pack.cjs');
     const smoke = require('./packaged-smoke.cjs');
-    assert.equal(typeof smoke.readFuseWireFromBuffer, 'function');
-    assert.equal(typeof smoke.verifyElectronFuses, 'function');
-    assert.equal(afterPack.FUSE_CONFIG[0], false, 'RunAsNode must be false');
-    assert.equal(afterPack.FUSE_CONFIG[2], false, 'EnableNodeOptionsEnvironmentVariable must be false');
-    assert.equal(afterPack.FUSE_CONFIG[3], false, 'EnableNodeCliInspectArguments must be false');
+    const tmp = makeTempDir('zephyr-s5-asar-');
+    try {
+      // Synthetic fuse wire checks
+      const buildBuf = states => Buffer.concat([Buffer.from('PREFIX'), Buffer.from(FUSE_SENTINEL), Buffer.from([1, states.length, ...states]), Buffer.from('SUFFIX')]);
+      assert.deepEqual(smoke.verifyFuseStates(smoke.readFuseWireFromBuffer(buildBuf([48, 49, 48, 48, 48, 49, 48, 49]))), { ok: true, errors: [] });
+      assert.equal(smoke.verifyFuseStates(smoke.readFuseWireFromBuffer(buildBuf([49, 49, 48, 48, 48, 49, 48, 49]))).ok, false);
 
-    // Synthetic hardened binary buffer
-    const buildBuf = states => Buffer.concat([Buffer.from('PREFIX'), Buffer.from(FUSE_SENTINEL), Buffer.from([1, states.length, ...states]), Buffer.from('SUFFIX')]);
-    const hardened = buildBuf([48, 49, 48, 48, 48, 49, 48, 49]); // RunAsNode=0, Cookie=1, NodeOpts=0, Inspect=0, AsarIntegrity=0, OnlyAsar=1
-    const wire = smoke.readFuseWireFromBuffer(hardened);
-    assert.deepEqual(smoke.verifyFuseStates(wire), { ok: true, errors: [] });
+      // Missing binary error path
+      await assert.rejects(
+        () => afterPack({ electronPlatformName: 'win32', appOutDir: tmp, packager: { appInfo: { productFilename: 'Missing' } } }),
+        /not found/i
+      );
 
-    // Negative falsification: RunAsNode enabled (49) MUST fail!
-    const unhardened = buildBuf([49, 49, 48, 48, 48, 49, 48, 49]);
-    const badWire = smoke.readFuseWireFromBuffer(unhardened);
-    const badCheck = smoke.verifyFuseStates(badWire);
-    assert.equal(badCheck.ok, false, 'RunAsNode=ENABLE must fail fuse verification');
-    assert(badCheck.errors.some(e => e.includes('RunAsNode')));
+      // Create mock packed app output with clean app.asar
+      const appOut = path.join(tmp, 'win-unpacked');
+      const exePath = path.join(appOut, 'Zephyr Reality.exe');
+      fs.mkdirSync(path.join(appOut, 'resources'), { recursive: true });
+      fs.writeFileSync(exePath, 'mock-exe');
+      const cleanAsar = path.join(appOut, 'resources', 'app.asar');
+      buildSyntheticAsar(cleanAsar, { files: { 'index.html': {}, 'main.cjs': {}, 'verification.js': {} } });
 
-    // SmartScreen caveat documented in desktop/README.md
-    const readme = fs.readFileSync(path.join(ROOT, 'desktop', 'README.md'), 'utf8');
-    assert(/SmartScreen/i.test(readme), 'desktop/README.md must document SmartScreen caveat');
-    assert(/unsigned/i.test(readme), 'desktop/README.md must explain unsigned Windows builds');
-    assert(/fuses/i.test(readme), 'desktop/README.md must document Electron Fuses hardening');
-    assert(readme.includes('Zephyr CI and Smoke'), 'desktop/README.md must reference Zephyr CI and Smoke (not legacy workflow name)');
+      const mockFuses = {
+        FuseVersion: { V1: '1' },
+        FuseV1Options: { RunAsNode: 0, EnableCookieEncryption: 1, EnableNodeOptionsEnvironmentVariable: 2, EnableNodeCliInspectArguments: 3, OnlyLoadAppFromAsar: 5 },
+        flipFuses: async () => 1,
+        getCurrentFuseWire: async () => ({ 0: 48, 1: 49, 2: 48, 3: 48, 5: 49 })
+      };
+      const cleanRes = await afterPack(
+        { electronPlatformName: 'win32', appOutDir: appOut, packager: { appInfo: { productFilename: 'Zephyr Reality' } } },
+        { fusesModule: mockFuses }
+      );
+      assert.equal(cleanRes.ok, true);
+      assert.equal(cleanRes.asarEntryCount, 3);
+
+      // Unhardened fuse wire fails afterPack
+      const badFuses = { ...mockFuses, getCurrentFuseWire: async () => ({ 0: 49, 1: 49, 2: 48, 3: 48, 5: 49 }) };
+      await assert.rejects(
+        () => afterPack({ electronPlatformName: 'win32', appOutDir: appOut, packager: { appInfo: { productFilename: 'Zephyr Reality' } } }, { fusesModule: badFuses }),
+        /RunAsNode/
+      );
+
+      // Injecting a waived package (graceful-fs) into app.asar MUST FAIL artifact check
+      buildSyntheticAsar(cleanAsar, { files: { 'index.html': {}, 'graceful-fs': { files: { 'index.js': {} } } } });
+      assert.throws(() => afterPack.verifyNoWaivedPackagesInResources(path.join(appOut, 'resources')), /graceful-fs/);
+
+      // Injecting node_modules/ into app.asar MUST FAIL artifact check
+      buildSyntheticAsar(cleanAsar, { files: { 'index.html': {}, node_modules: { files: { 'foo': { files: { 'index.js': {} } } } } } });
+      assert.throws(() => afterPack.verifyNoWaivedPackagesInResources(path.join(appOut, 'resources')), /node_modules/);
+
+      // SmartScreen & workflow docs
+      const readme = fs.readFileSync(path.join(ROOT, 'desktop', 'README.md'), 'utf8');
+      assert(/SmartScreen/i.test(readme) && /unsigned/i.test(readme) && /fuses/i.test(readme) && readme.includes('Zephyr CI and Smoke'));
+    } finally {
+      rmrf(tmp);
+    }
   });
 
-  console.log(`\nStage 5 tests finished: ${passed} passed, ${failed} failed.`);
+  console.log(`\nStage 5 tests finished${CORE_ONLY ? ' (--core-only)' : ''}: ${passed} passed, ${failed} failed.`);
   if (failed > 0) {
     console.error('Failed tests:', failures.join(', '));
     process.exitCode = 1;

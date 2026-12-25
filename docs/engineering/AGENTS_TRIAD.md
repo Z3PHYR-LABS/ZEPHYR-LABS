@@ -1,4 +1,4 @@
-# ZEPHYR LABS — Single-Orchestrator Three-Agent Architecture (`HD-2026-12-24-04`, `HD-2026-12-25-05`, `HD-2026-12-25-06`)
+# ZEPHYR LABS — Single-Orchestrator Three-Agent Architecture (`HD-2026-12-24-04`, `HD-2026-12-25-05`, `HD-2026-12-25-06`, `HD-2026-12-25-07`)
 
 ## 1. Architecture Summary
 - **Single Autonomous Orchestrator Trigger:** `a9fa2f09-ddf4-508c-902a-ca8e55dbc978` (`cron "*/20 * * * *" UTC`, `model_tier: "flash_lite"`, zero duplicate triggers).

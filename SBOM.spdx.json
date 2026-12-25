@@ -3,13 +3,13 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "zephyr-labs",
-  "documentNamespace": "https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/spdx/4aed3cb85badacea",
+  "documentNamespace": "https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/spdx/469d2f2bf5eae611",
   "creationInfo": {
     "created": "2026-12-25T00:00:00Z",
     "creators": [
       "Tool: zephyr-audit-compliance-1.0"
     ],
-    "comment": "Deterministic SPDX 2.3 SBOM generated from repository package-lock.json and desktop/package-lock.json."
+    "comment": "Deterministic SPDX 2.3 SBOM generated from repository package-lock.json and desktop/package-lock.json (HD-2026-12-25-07)."
   },
   "packages": [
     {
@@ -38,7 +38,7 @@
           "referenceLocator": "pkg:npm/@electron-internal/extract-zip@1.0.11"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron-internal/extract-zip; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -62,7 +62,7 @@
           "referenceLocator": "pkg:npm/@electron/asar@3.4.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/asar; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -86,7 +86,7 @@
           "referenceLocator": "pkg:npm/balanced-match@1.0.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/asar/node_modules/balanced-match; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -110,7 +110,7 @@
           "referenceLocator": "pkg:npm/brace-expansion@1.1.22"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/asar/node_modules/brace-expansion; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -134,7 +134,7 @@
           "referenceLocator": "pkg:npm/minimatch@3.1.5"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/asar/node_modules/minimatch; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -158,7 +158,7 @@
           "referenceLocator": "pkg:npm/@electron/fuses@1.8.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/fuses; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -182,7 +182,7 @@
           "referenceLocator": "pkg:npm/fs-extra@9.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/fuses/node_modules/fs-extra; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -206,7 +206,7 @@
           "referenceLocator": "pkg:npm/@electron/get@5.1.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/get; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -230,7 +230,7 @@
           "referenceLocator": "pkg:npm/@electron/notarize@2.5.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/notarize; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -254,7 +254,7 @@
           "referenceLocator": "pkg:npm/fs-extra@9.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/notarize/node_modules/fs-extra; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -278,7 +278,7 @@
           "referenceLocator": "pkg:npm/@electron/osx-sign@1.3.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/osx-sign; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -302,7 +302,7 @@
           "referenceLocator": "pkg:npm/isbinaryfile@4.0.10"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/osx-sign/node_modules/isbinaryfile; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -326,7 +326,7 @@
           "referenceLocator": "pkg:npm/@electron/rebuild@4.2.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/rebuild; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -350,7 +350,7 @@
           "referenceLocator": "pkg:npm/@electron/universal@2.0.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/universal; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -374,7 +374,7 @@
           "referenceLocator": "pkg:npm/balanced-match@1.0.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/universal/node_modules/balanced-match; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -398,7 +398,7 @@
           "referenceLocator": "pkg:npm/brace-expansion@2.1.8"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/universal/node_modules/brace-expansion; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -422,7 +422,7 @@
           "referenceLocator": "pkg:npm/fs-extra@11.4.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/universal/node_modules/fs-extra; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -446,7 +446,7 @@
           "referenceLocator": "pkg:npm/minimatch@9.0.9"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/universal/node_modules/minimatch; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -470,7 +470,7 @@
           "referenceLocator": "pkg:npm/@electron/windows-sign@1.2.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/windows-sign; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -494,7 +494,7 @@
           "referenceLocator": "pkg:npm/fs-extra@11.4.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@electron/windows-sign/node_modules/fs-extra; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -518,7 +518,7 @@
           "referenceLocator": "pkg:npm/@isaacs/fs-minipass@4.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@isaacs/fs-minipass; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -542,7 +542,7 @@
           "referenceLocator": "pkg:npm/@malept/cross-spawn-promise@2.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@malept/cross-spawn-promise; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -566,7 +566,7 @@
           "referenceLocator": "pkg:npm/@malept/flatpak-bundler@0.4.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@malept/flatpak-bundler; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -590,7 +590,7 @@
           "referenceLocator": "pkg:npm/fs-extra@9.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@malept/flatpak-bundler/node_modules/fs-extra; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -614,7 +614,7 @@
           "referenceLocator": "pkg:npm/@noble/hashes@1.8.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@noble/hashes; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -638,7 +638,7 @@
           "referenceLocator": "pkg:npm/@peculiar/asn1-schema@2.11.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@peculiar/asn1-schema; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -662,7 +662,7 @@
           "referenceLocator": "pkg:npm/@peculiar/json-schema@1.1.12"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@peculiar/json-schema; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -686,7 +686,7 @@
           "referenceLocator": "pkg:npm/@peculiar/utils@2.0.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@peculiar/utils; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -710,7 +710,7 @@
           "referenceLocator": "pkg:npm/@peculiar/webcrypto@1.7.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@peculiar/webcrypto; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -734,7 +734,7 @@
           "referenceLocator": "pkg:npm/@sindresorhus/is@4.6.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@sindresorhus/is; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -758,7 +758,7 @@
           "referenceLocator": "pkg:npm/@szmarczak/http-timer@4.0.6"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@szmarczak/http-timer; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -782,7 +782,7 @@
           "referenceLocator": "pkg:npm/@types/cacheable-request@6.0.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@types/cacheable-request; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -806,7 +806,7 @@
           "referenceLocator": "pkg:npm/@types/debug@4.1.13"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@types/debug; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -830,7 +830,7 @@
           "referenceLocator": "pkg:npm/@types/fs-extra@9.0.13"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@types/fs-extra; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -854,7 +854,7 @@
           "referenceLocator": "pkg:npm/@types/http-cache-semantics@4.2.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@types/http-cache-semantics; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -878,7 +878,7 @@
           "referenceLocator": "pkg:npm/@types/keyv@3.1.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@types/keyv; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -902,7 +902,7 @@
           "referenceLocator": "pkg:npm/@types/ms@2.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@types/ms; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -926,7 +926,7 @@
           "referenceLocator": "pkg:npm/@types/node@24.19.5"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@types/node; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -950,7 +950,7 @@
           "referenceLocator": "pkg:npm/@types/responselike@1.0.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@types/responselike; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -974,7 +974,7 @@
           "referenceLocator": "pkg:npm/@xmldom/xmldom@0.8.15"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/@xmldom/xmldom; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -998,7 +998,7 @@
           "referenceLocator": "pkg:npm/abbrev@4.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/abbrev; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1022,7 +1022,7 @@
           "referenceLocator": "pkg:npm/agent-base@7.1.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/agent-base; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1046,7 +1046,7 @@
           "referenceLocator": "pkg:npm/ajv@8.20.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/ajv; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1070,7 +1070,7 @@
           "referenceLocator": "pkg:npm/ansi-regex@5.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/ansi-regex; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1094,7 +1094,7 @@
           "referenceLocator": "pkg:npm/ansi-styles@4.3.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/ansi-styles; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1118,7 +1118,7 @@
           "referenceLocator": "pkg:npm/app-builder-lib@26.18.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/app-builder-lib; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1142,7 +1142,7 @@
           "referenceLocator": "pkg:npm/@electron/get@3.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/app-builder-lib/node_modules/@electron/get; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1166,7 +1166,7 @@
           "referenceLocator": "pkg:npm/fs-extra@8.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/app-builder-lib/node_modules/@electron/get/node_modules/fs-extra; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1190,7 +1190,7 @@
           "referenceLocator": "pkg:npm/semver@6.3.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/app-builder-lib/node_modules/@electron/get/node_modules/semver; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1214,7 +1214,7 @@
           "referenceLocator": "pkg:npm/ci-info@4.3.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/app-builder-lib/node_modules/ci-info; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1238,7 +1238,7 @@
           "referenceLocator": "pkg:npm/env-paths@2.2.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/app-builder-lib/node_modules/env-paths; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1262,7 +1262,7 @@
           "referenceLocator": "pkg:npm/jsonfile@4.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/app-builder-lib/node_modules/jsonfile; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1286,7 +1286,7 @@
           "referenceLocator": "pkg:npm/semver@7.7.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/app-builder-lib/node_modules/semver; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1310,7 +1310,7 @@
           "referenceLocator": "pkg:npm/universalify@0.1.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/app-builder-lib/node_modules/universalify; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1334,7 +1334,7 @@
           "referenceLocator": "pkg:npm/argparse@2.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-06 §9",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/argparse; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-07; provenance=electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> js-yaml@4.3.3 -> argparse@2.0.1",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1358,7 +1358,7 @@
           "referenceLocator": "pkg:npm/asn1js@3.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/asn1js; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1382,7 +1382,7 @@
           "referenceLocator": "pkg:npm/async@3.2.6"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/async; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1406,7 +1406,7 @@
           "referenceLocator": "pkg:npm/async-exit-hook@2.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/async-exit-hook; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1430,7 +1430,7 @@
           "referenceLocator": "pkg:npm/asynckit@0.4.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/asynckit; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1454,7 +1454,7 @@
           "referenceLocator": "pkg:npm/at-least-node@1.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/at-least-node; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1478,7 +1478,7 @@
           "referenceLocator": "pkg:npm/aws4@1.13.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/aws4; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1502,7 +1502,7 @@
           "referenceLocator": "pkg:npm/balanced-match@4.0.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/balanced-match; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1526,7 +1526,7 @@
           "referenceLocator": "pkg:npm/base64-js@1.5.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/base64-js; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1550,7 +1550,7 @@
           "referenceLocator": "pkg:npm/bluebird@3.7.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/bluebird; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1574,7 +1574,7 @@
           "referenceLocator": "pkg:npm/boolean@3.2.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/boolean; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1598,7 +1598,7 @@
           "referenceLocator": "pkg:npm/brace-expansion@5.1.6"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/brace-expansion; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1622,7 +1622,7 @@
           "referenceLocator": "pkg:npm/buffer-from@1.1.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/buffer-from; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1646,7 +1646,7 @@
           "referenceLocator": "pkg:npm/builder-util@26.16.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/builder-util; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1670,7 +1670,7 @@
           "referenceLocator": "pkg:npm/builder-util-runtime@9.7.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/builder-util-runtime; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1694,7 +1694,7 @@
           "referenceLocator": "pkg:npm/bytestreamjs@2.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/bytestreamjs; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1718,7 +1718,7 @@
           "referenceLocator": "pkg:npm/cacheable-lookup@5.0.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/cacheable-lookup; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1742,7 +1742,7 @@
           "referenceLocator": "pkg:npm/cacheable-request@7.0.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/cacheable-request; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1766,7 +1766,7 @@
           "referenceLocator": "pkg:npm/call-bind-apply-helpers@1.0.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/call-bind-apply-helpers; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1790,7 +1790,7 @@
           "referenceLocator": "pkg:npm/chalk@4.1.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/chalk; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1814,7 +1814,7 @@
           "referenceLocator": "pkg:npm/chownr@3.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-06 §9",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/chownr; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-07; provenance=electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> tar@7.5.24 -> chownr@3.0.0",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1838,7 +1838,7 @@
           "referenceLocator": "pkg:npm/chromium-pickle-js@0.2.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/chromium-pickle-js; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1862,7 +1862,7 @@
           "referenceLocator": "pkg:npm/ci-info@4.5.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/ci-info; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1886,7 +1886,7 @@
           "referenceLocator": "pkg:npm/cliui@8.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/cliui; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1910,7 +1910,7 @@
           "referenceLocator": "pkg:npm/clone-response@1.0.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/clone-response; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1934,7 +1934,7 @@
           "referenceLocator": "pkg:npm/color-convert@2.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/color-convert; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1958,7 +1958,7 @@
           "referenceLocator": "pkg:npm/color-name@1.1.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/color-name; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -1982,7 +1982,7 @@
           "referenceLocator": "pkg:npm/combined-stream@1.0.8"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/combined-stream; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2006,7 +2006,7 @@
           "referenceLocator": "pkg:npm/commander@5.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/commander; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2030,7 +2030,7 @@
           "referenceLocator": "pkg:npm/compare-version@0.1.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/compare-version; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2054,7 +2054,7 @@
           "referenceLocator": "pkg:npm/concat-map@0.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/concat-map; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2078,7 +2078,7 @@
           "referenceLocator": "pkg:npm/core-util-is@1.0.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/core-util-is; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2102,7 +2102,7 @@
           "referenceLocator": "pkg:npm/cross-dirname@0.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/cross-dirname; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2126,7 +2126,7 @@
           "referenceLocator": "pkg:npm/cross-spawn@7.1.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/cross-spawn; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2150,7 +2150,7 @@
           "referenceLocator": "pkg:npm/isexe@2.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/cross-spawn/node_modules/isexe; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2174,7 +2174,7 @@
           "referenceLocator": "pkg:npm/which@2.0.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/cross-spawn/node_modules/which; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2198,7 +2198,7 @@
           "referenceLocator": "pkg:npm/debug@4.4.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/debug; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2222,7 +2222,7 @@
           "referenceLocator": "pkg:npm/decompress-response@6.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/decompress-response; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2246,7 +2246,7 @@
           "referenceLocator": "pkg:npm/mimic-response@3.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/decompress-response/node_modules/mimic-response; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2270,7 +2270,7 @@
           "referenceLocator": "pkg:npm/defer-to-connect@2.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/defer-to-connect; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2294,7 +2294,7 @@
           "referenceLocator": "pkg:npm/define-data-property@1.1.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/define-data-property; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2318,7 +2318,7 @@
           "referenceLocator": "pkg:npm/define-properties@1.2.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/define-properties; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2342,7 +2342,7 @@
           "referenceLocator": "pkg:npm/delayed-stream@1.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/delayed-stream; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2366,7 +2366,7 @@
           "referenceLocator": "pkg:npm/detect-node@2.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/detect-node; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2390,7 +2390,7 @@
           "referenceLocator": "pkg:npm/dir-compare@4.2.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/dir-compare; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2414,7 +2414,7 @@
           "referenceLocator": "pkg:npm/balanced-match@1.0.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/dir-compare/node_modules/balanced-match; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2438,7 +2438,7 @@
           "referenceLocator": "pkg:npm/brace-expansion@1.1.22"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/dir-compare/node_modules/brace-expansion; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2462,7 +2462,7 @@
           "referenceLocator": "pkg:npm/minimatch@3.1.5"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/dir-compare/node_modules/minimatch; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2486,7 +2486,7 @@
           "referenceLocator": "pkg:npm/dmg-builder@26.18.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/dmg-builder; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2510,7 +2510,7 @@
           "referenceLocator": "pkg:npm/dotenv@16.6.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/dotenv; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2534,7 +2534,7 @@
           "referenceLocator": "pkg:npm/dotenv-expand@11.0.7"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/dotenv-expand; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2558,7 +2558,7 @@
           "referenceLocator": "pkg:npm/dunder-proto@1.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/dunder-proto; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2582,7 +2582,7 @@
           "referenceLocator": "pkg:npm/duplexer2@0.1.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/duplexer2; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2606,7 +2606,7 @@
           "referenceLocator": "pkg:npm/ejs@3.1.10"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/ejs; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2630,7 +2630,7 @@
           "referenceLocator": "pkg:npm/electron@45.8.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/electron; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2654,7 +2654,7 @@
           "referenceLocator": "pkg:npm/electron-builder@26.18.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/electron-builder; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2678,7 +2678,7 @@
           "referenceLocator": "pkg:npm/electron-builder-squirrel-windows@26.18.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/electron-builder-squirrel-windows; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2702,7 +2702,7 @@
           "referenceLocator": "pkg:npm/electron-publish@26.18.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/electron-publish; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2726,7 +2726,7 @@
           "referenceLocator": "pkg:npm/electron-winstaller@5.4.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/electron-winstaller; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2750,7 +2750,7 @@
           "referenceLocator": "pkg:npm/fs-extra@7.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/electron-winstaller/node_modules/fs-extra; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2774,7 +2774,7 @@
           "referenceLocator": "pkg:npm/jsonfile@4.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/electron-winstaller/node_modules/jsonfile; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2798,7 +2798,7 @@
           "referenceLocator": "pkg:npm/universalify@0.1.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/electron-winstaller/node_modules/universalify; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2822,7 +2822,7 @@
           "referenceLocator": "pkg:npm/emoji-regex@8.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/emoji-regex; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2846,7 +2846,7 @@
           "referenceLocator": "pkg:npm/end-of-stream@1.4.5"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/end-of-stream; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2870,7 +2870,7 @@
           "referenceLocator": "pkg:npm/env-paths@3.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/env-paths; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2894,7 +2894,7 @@
           "referenceLocator": "pkg:npm/err-code@2.0.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/err-code; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2918,7 +2918,7 @@
           "referenceLocator": "pkg:npm/es-define-property@1.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/es-define-property; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2942,7 +2942,7 @@
           "referenceLocator": "pkg:npm/es-errors@1.3.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/es-errors; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2966,7 +2966,7 @@
           "referenceLocator": "pkg:npm/es-object-atoms@1.1.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/es-object-atoms; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -2990,7 +2990,7 @@
           "referenceLocator": "pkg:npm/es-set-tostringtag@2.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/es-set-tostringtag; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3014,7 +3014,7 @@
           "referenceLocator": "pkg:npm/es6-error@4.1.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/es6-error; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3038,7 +3038,7 @@
           "referenceLocator": "pkg:npm/escalade@3.2.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/escalade; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3062,7 +3062,7 @@
           "referenceLocator": "pkg:npm/escape-string-regexp@4.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/escape-string-regexp; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3086,7 +3086,7 @@
           "referenceLocator": "pkg:npm/exponential-backoff@3.1.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/exponential-backoff; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3110,7 +3110,7 @@
           "referenceLocator": "pkg:npm/fast-deep-equal@3.1.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/fast-deep-equal; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3134,7 +3134,7 @@
           "referenceLocator": "pkg:npm/fast-uri@3.1.9"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/fast-uri; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3158,7 +3158,7 @@
           "referenceLocator": "pkg:npm/fdir@6.5.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/fdir; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3182,7 +3182,7 @@
           "referenceLocator": "pkg:npm/filelist@1.0.6"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/filelist; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3206,7 +3206,7 @@
           "referenceLocator": "pkg:npm/balanced-match@1.0.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/filelist/node_modules/balanced-match; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3230,7 +3230,7 @@
           "referenceLocator": "pkg:npm/brace-expansion@2.1.8"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/filelist/node_modules/brace-expansion; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3254,7 +3254,7 @@
           "referenceLocator": "pkg:npm/minimatch@5.1.9"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/filelist/node_modules/minimatch; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3278,7 +3278,7 @@
           "referenceLocator": "pkg:npm/form-data@4.0.7"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/form-data; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3302,7 +3302,7 @@
           "referenceLocator": "pkg:npm/fs-extra@10.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/fs-extra; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3326,7 +3326,7 @@
           "referenceLocator": "pkg:npm/fs.realpath@1.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/fs.realpath; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3350,7 +3350,7 @@
           "referenceLocator": "pkg:npm/function-bind@1.1.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/function-bind; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3374,7 +3374,7 @@
           "referenceLocator": "pkg:npm/get-caller-file@2.0.5"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/get-caller-file; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3398,7 +3398,7 @@
           "referenceLocator": "pkg:npm/get-intrinsic@1.3.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/get-intrinsic; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3422,7 +3422,7 @@
           "referenceLocator": "pkg:npm/get-proto@1.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/get-proto; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3446,7 +3446,7 @@
           "referenceLocator": "pkg:npm/get-stream@5.2.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/get-stream; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3470,7 +3470,7 @@
           "referenceLocator": "pkg:npm/glob@7.2.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/glob; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3494,7 +3494,7 @@
           "referenceLocator": "pkg:npm/balanced-match@1.0.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/glob/node_modules/balanced-match; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3518,7 +3518,7 @@
           "referenceLocator": "pkg:npm/brace-expansion@1.1.22"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/glob/node_modules/brace-expansion; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3542,7 +3542,7 @@
           "referenceLocator": "pkg:npm/minimatch@3.1.5"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/glob/node_modules/minimatch; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3566,7 +3566,7 @@
           "referenceLocator": "pkg:npm/global-agent@3.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/global-agent; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3590,7 +3590,7 @@
           "referenceLocator": "pkg:npm/globalthis@1.0.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/globalthis; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3614,7 +3614,7 @@
           "referenceLocator": "pkg:npm/gopd@1.2.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/gopd; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3638,7 +3638,7 @@
           "referenceLocator": "pkg:npm/got@11.8.6"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/got; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3662,7 +3662,7 @@
           "referenceLocator": "pkg:npm/graceful-fs@4.2.12"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-06 §9",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/graceful-fs; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-07; provenance=electron@45.8.2 -> @electron/get@5.1.1 -> graceful-fs@4.2.12; electron-builder@26.18.0 -> fs-extra@10.1.0 -> graceful-fs@4.2.12",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3686,7 +3686,7 @@
           "referenceLocator": "pkg:npm/has-flag@4.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/has-flag; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3710,7 +3710,7 @@
           "referenceLocator": "pkg:npm/has-property-descriptors@1.0.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/has-property-descriptors; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3734,7 +3734,7 @@
           "referenceLocator": "pkg:npm/has-symbols@1.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/has-symbols; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3758,7 +3758,7 @@
           "referenceLocator": "pkg:npm/has-tostringtag@1.0.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/has-tostringtag; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3782,7 +3782,7 @@
           "referenceLocator": "pkg:npm/hasown@2.0.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/hasown; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3806,7 +3806,7 @@
           "referenceLocator": "pkg:npm/hosted-git-info@4.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/hosted-git-info; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3830,7 +3830,7 @@
           "referenceLocator": "pkg:npm/http-cache-semantics@4.3.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/http-cache-semantics; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3854,7 +3854,7 @@
           "referenceLocator": "pkg:npm/http-proxy-agent@7.0.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/http-proxy-agent; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3878,7 +3878,7 @@
           "referenceLocator": "pkg:npm/http2-wrapper@1.0.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/http2-wrapper; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3902,7 +3902,7 @@
           "referenceLocator": "pkg:npm/https-proxy-agent@7.0.6"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/https-proxy-agent; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3926,7 +3926,7 @@
           "referenceLocator": "pkg:npm/inflight@1.0.6"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/inflight; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3950,7 +3950,7 @@
           "referenceLocator": "pkg:npm/inherits@2.0.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/inherits; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3974,7 +3974,7 @@
           "referenceLocator": "pkg:npm/is-fullwidth-code-point@3.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/is-fullwidth-code-point; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -3998,7 +3998,7 @@
           "referenceLocator": "pkg:npm/isarray@1.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/isarray; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4022,7 +4022,7 @@
           "referenceLocator": "pkg:npm/isbinaryfile@5.0.7"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/isbinaryfile; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4046,7 +4046,7 @@
           "referenceLocator": "pkg:npm/isexe@3.1.5"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-06 §9",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/isexe; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-07; provenance=electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> which@5.0.0 -> isexe@3.1.5",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4070,7 +4070,7 @@
           "referenceLocator": "pkg:npm/jake@10.9.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/jake; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4094,7 +4094,7 @@
           "referenceLocator": "pkg:npm/jiti@2.7.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/jiti; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4118,7 +4118,7 @@
           "referenceLocator": "pkg:npm/js-yaml@4.3.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/js-yaml; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4142,7 +4142,7 @@
           "referenceLocator": "pkg:npm/json-buffer@3.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/json-buffer; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4166,7 +4166,7 @@
           "referenceLocator": "pkg:npm/json-schema-traverse@1.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/json-schema-traverse; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4190,7 +4190,7 @@
           "referenceLocator": "pkg:npm/json-stringify-safe@5.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/json-stringify-safe; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4214,7 +4214,7 @@
           "referenceLocator": "pkg:npm/json5@2.2.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/json5; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4238,7 +4238,7 @@
           "referenceLocator": "pkg:npm/jsonfile@6.2.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/jsonfile; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4262,7 +4262,7 @@
           "referenceLocator": "pkg:npm/keyv@4.5.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/keyv; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4286,7 +4286,7 @@
           "referenceLocator": "pkg:npm/lazy-val@1.0.5"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/lazy-val; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4310,7 +4310,7 @@
           "referenceLocator": "pkg:npm/lodash@4.18.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/lodash; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4334,7 +4334,7 @@
           "referenceLocator": "pkg:npm/lowercase-keys@2.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/lowercase-keys; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4358,7 +4358,7 @@
           "referenceLocator": "pkg:npm/lru-cache@6.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/lru-cache; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4382,7 +4382,7 @@
           "referenceLocator": "pkg:npm/matcher@3.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/matcher; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4406,7 +4406,7 @@
           "referenceLocator": "pkg:npm/math-intrinsics@1.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/math-intrinsics; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4430,7 +4430,7 @@
           "referenceLocator": "pkg:npm/mime@2.6.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/mime; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4454,7 +4454,7 @@
           "referenceLocator": "pkg:npm/mime-db@1.52.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/mime-db; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4478,7 +4478,7 @@
           "referenceLocator": "pkg:npm/mime-types@2.1.35"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/mime-types; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4502,7 +4502,7 @@
           "referenceLocator": "pkg:npm/mimic-response@1.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/mimic-response; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4526,7 +4526,7 @@
           "referenceLocator": "pkg:npm/minimatch@10.2.6"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-06 §9",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/minimatch; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-07; provenance=electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> minimatch@10.2.6",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4550,7 +4550,7 @@
           "referenceLocator": "pkg:npm/minimist@1.2.8"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/minimist; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4574,7 +4574,7 @@
           "referenceLocator": "pkg:npm/minipass@7.1.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-06 §9",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/minipass; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-07; provenance=electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> tar@7.5.24 -> minipass@7.1.3",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4598,7 +4598,7 @@
           "referenceLocator": "pkg:npm/minizlib@3.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/minizlib; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4622,7 +4622,7 @@
           "referenceLocator": "pkg:npm/mkdirp@0.5.6"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/mkdirp; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4646,7 +4646,7 @@
           "referenceLocator": "pkg:npm/ms@2.1.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/ms; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4670,7 +4670,7 @@
           "referenceLocator": "pkg:npm/node-abi@4.45.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/node-abi; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4694,7 +4694,7 @@
           "referenceLocator": "pkg:npm/node-api-version@0.2.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/node-api-version; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4718,7 +4718,7 @@
           "referenceLocator": "pkg:npm/node-gyp@12.4.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/node-gyp; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4742,7 +4742,7 @@
           "referenceLocator": "pkg:npm/env-paths@2.2.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/node-gyp/node_modules/env-paths; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4766,7 +4766,7 @@
           "referenceLocator": "pkg:npm/isexe@4.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-06 §9",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/node-gyp/node_modules/isexe; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-07; provenance=electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> @electron/rebuild@4.2.1 -> node-gyp@12.4.0 -> which@6.0.1 -> isexe@4.0.0",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4790,7 +4790,7 @@
           "referenceLocator": "pkg:npm/undici@6.29.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/node-gyp/node_modules/undici; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4814,7 +4814,7 @@
           "referenceLocator": "pkg:npm/which@6.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/node-gyp/node_modules/which; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4838,7 +4838,7 @@
           "referenceLocator": "pkg:npm/node-int64@0.4.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/node-int64; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4862,7 +4862,7 @@
           "referenceLocator": "pkg:npm/nopt@9.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/nopt; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4886,7 +4886,7 @@
           "referenceLocator": "pkg:npm/normalize-url@6.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/normalize-url; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4910,7 +4910,7 @@
           "referenceLocator": "pkg:npm/object-keys@1.1.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/object-keys; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4934,7 +4934,7 @@
           "referenceLocator": "pkg:npm/once@1.4.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/once; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4958,7 +4958,7 @@
           "referenceLocator": "pkg:npm/p-cancelable@2.1.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/p-cancelable; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -4982,7 +4982,7 @@
           "referenceLocator": "pkg:npm/p-limit@3.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/p-limit; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5006,7 +5006,7 @@
           "referenceLocator": "pkg:npm/path-is-absolute@1.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/path-is-absolute; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5030,7 +5030,7 @@
           "referenceLocator": "pkg:npm/path-key@3.1.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/path-key; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5054,7 +5054,7 @@
           "referenceLocator": "pkg:npm/pe-library@0.4.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/pe-library; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5078,7 +5078,7 @@
           "referenceLocator": "pkg:npm/picocolors@1.1.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/picocolors; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5102,7 +5102,7 @@
           "referenceLocator": "pkg:npm/picomatch@4.0.7"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/picomatch; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5126,7 +5126,7 @@
           "referenceLocator": "pkg:npm/pkijs@3.4.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/pkijs; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5150,7 +5150,7 @@
           "referenceLocator": "pkg:npm/@noble/hashes@1.8.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/pkijs/node_modules/@noble/hashes; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5174,7 +5174,7 @@
           "referenceLocator": "pkg:npm/plist@3.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/plist; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5198,7 +5198,7 @@
           "referenceLocator": "pkg:npm/postject@1.0.0-alpha.6"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/postject; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5222,7 +5222,7 @@
           "referenceLocator": "pkg:npm/commander@9.5.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/postject/node_modules/commander; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5246,7 +5246,7 @@
           "referenceLocator": "pkg:npm/proc-log@6.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/proc-log; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5270,7 +5270,7 @@
           "referenceLocator": "pkg:npm/process-nextick-args@2.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/process-nextick-args; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5294,7 +5294,7 @@
           "referenceLocator": "pkg:npm/progress@2.0.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/progress; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5318,7 +5318,7 @@
           "referenceLocator": "pkg:npm/promise-retry@2.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/promise-retry; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5342,7 +5342,7 @@
           "referenceLocator": "pkg:npm/proper-lockfile@4.1.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/proper-lockfile; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5366,7 +5366,7 @@
           "referenceLocator": "pkg:npm/pump@3.0.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/pump; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5390,7 +5390,7 @@
           "referenceLocator": "pkg:npm/pvtsutils@1.3.6"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/pvtsutils; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5414,7 +5414,7 @@
           "referenceLocator": "pkg:npm/pvutils@1.2.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/pvutils; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5438,7 +5438,7 @@
           "referenceLocator": "pkg:npm/quick-lru@5.1.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/quick-lru; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5462,7 +5462,7 @@
           "referenceLocator": "pkg:npm/read-binary-file-arch@1.0.6"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/read-binary-file-arch; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5486,7 +5486,7 @@
           "referenceLocator": "pkg:npm/readable-stream@2.3.8"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/readable-stream; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5510,7 +5510,7 @@
           "referenceLocator": "pkg:npm/require-directory@2.1.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/require-directory; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5534,7 +5534,7 @@
           "referenceLocator": "pkg:npm/require-from-string@2.0.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/require-from-string; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5558,7 +5558,7 @@
           "referenceLocator": "pkg:npm/resedit@1.7.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/resedit; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5582,7 +5582,7 @@
           "referenceLocator": "pkg:npm/resolve-alpn@1.2.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/resolve-alpn; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5606,7 +5606,7 @@
           "referenceLocator": "pkg:npm/responselike@2.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/responselike; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5630,7 +5630,7 @@
           "referenceLocator": "pkg:npm/retry@0.12.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/retry; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5654,7 +5654,7 @@
           "referenceLocator": "pkg:npm/rimraf@2.6.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/rimraf; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5678,7 +5678,7 @@
           "referenceLocator": "pkg:npm/roarr@2.15.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/roarr; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5702,7 +5702,7 @@
           "referenceLocator": "pkg:npm/safe-buffer@5.1.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/safe-buffer; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5726,7 +5726,7 @@
           "referenceLocator": "pkg:npm/sanitize-filename@1.6.5"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/sanitize-filename; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5750,7 +5750,7 @@
           "referenceLocator": "pkg:npm/sax@1.8.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-06 §9",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/sax; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-07; provenance=electron-builder@26.18.0 -> builder-util-runtime@9.7.0 -> sax@1.8.1",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5774,7 +5774,7 @@
           "referenceLocator": "pkg:npm/semver@7.8.6"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/semver; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5798,7 +5798,7 @@
           "referenceLocator": "pkg:npm/semver-compare@1.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/semver-compare; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5822,7 +5822,7 @@
           "referenceLocator": "pkg:npm/serialize-error@7.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/serialize-error; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5846,7 +5846,7 @@
           "referenceLocator": "pkg:npm/shebang-command@2.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/shebang-command; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5870,7 +5870,7 @@
           "referenceLocator": "pkg:npm/shebang-regex@3.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/shebang-regex; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5894,7 +5894,7 @@
           "referenceLocator": "pkg:npm/signal-exit@3.0.7"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/signal-exit; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5918,7 +5918,7 @@
           "referenceLocator": "pkg:npm/simple-update-notifier@2.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/simple-update-notifier; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5942,7 +5942,7 @@
           "referenceLocator": "pkg:npm/source-map@0.6.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/source-map; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5966,7 +5966,7 @@
           "referenceLocator": "pkg:npm/source-map-support@0.5.21"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/source-map-support; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -5990,7 +5990,7 @@
           "referenceLocator": "pkg:npm/sprintf-js@1.1.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/sprintf-js; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6014,7 +6014,7 @@
           "referenceLocator": "pkg:npm/stat-mode@1.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/stat-mode; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6038,7 +6038,7 @@
           "referenceLocator": "pkg:npm/string_decoder@1.1.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/string_decoder; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6062,7 +6062,7 @@
           "referenceLocator": "pkg:npm/string-width@4.2.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/string-width; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6086,7 +6086,7 @@
           "referenceLocator": "pkg:npm/strip-ansi@6.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/strip-ansi; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6110,7 +6110,7 @@
           "referenceLocator": "pkg:npm/sumchecker@3.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/sumchecker; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6134,7 +6134,7 @@
           "referenceLocator": "pkg:npm/supports-color@7.2.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/supports-color; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6158,7 +6158,7 @@
           "referenceLocator": "pkg:npm/tar@7.5.24"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-06 §9",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/tar; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-07; provenance=electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> tar@7.5.24",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6182,7 +6182,7 @@
           "referenceLocator": "pkg:npm/yallist@5.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-06 §9",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/tar/node_modules/yallist; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-07; provenance=electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> tar@7.5.24 -> yallist@5.0.0",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6206,7 +6206,7 @@
           "referenceLocator": "pkg:npm/temp@0.9.4"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/temp; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6230,7 +6230,7 @@
           "referenceLocator": "pkg:npm/temp-file@3.4.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/temp-file; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6254,7 +6254,7 @@
           "referenceLocator": "pkg:npm/tiny-async-pool@1.3.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/tiny-async-pool; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6278,7 +6278,7 @@
           "referenceLocator": "pkg:npm/semver@5.7.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/tiny-async-pool/node_modules/semver; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6302,7 +6302,7 @@
           "referenceLocator": "pkg:npm/tinyglobby@0.2.17"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/tinyglobby; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6326,7 +6326,7 @@
           "referenceLocator": "pkg:npm/tmp@0.2.7"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/tmp; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6350,7 +6350,7 @@
           "referenceLocator": "pkg:npm/tmp-promise@3.0.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/tmp-promise; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6374,7 +6374,7 @@
           "referenceLocator": "pkg:npm/truncate-utf8-bytes@1.0.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-06 §9",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/truncate-utf8-bytes; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-07; provenance=electron-builder@26.18.0 -> builder-util@26.16.0 -> sanitize-filename@1.6.5 -> truncate-utf8-bytes@1.0.2",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6398,7 +6398,7 @@
           "referenceLocator": "pkg:npm/tslib@2.9.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-06 §9",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/tslib; scope=devDependencies (build-time-only, unbundled); tier=build-dev-waiver; waiver=HD-2026-12-25-07; provenance=electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> @peculiar/webcrypto@1.7.2 -> tslib@2.9.1",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6422,7 +6422,7 @@
           "referenceLocator": "pkg:npm/type-fest@0.13.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/type-fest; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6446,7 +6446,7 @@
           "referenceLocator": "pkg:npm/undici@7.30.5"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/undici; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6470,7 +6470,7 @@
           "referenceLocator": "pkg:npm/undici-types@7.24.6"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/undici-types; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6494,7 +6494,7 @@
           "referenceLocator": "pkg:npm/universalify@2.0.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/universalify; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6518,7 +6518,7 @@
           "referenceLocator": "pkg:npm/unzipper@0.12.5"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/unzipper; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6542,7 +6542,7 @@
           "referenceLocator": "pkg:npm/fs-extra@11.3.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/unzipper/node_modules/fs-extra; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6566,7 +6566,7 @@
           "referenceLocator": "pkg:npm/utf8-byte-length@1.0.5"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/utf8-byte-length; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6590,7 +6590,7 @@
           "referenceLocator": "pkg:npm/util-deprecate@1.0.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/util-deprecate; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6614,7 +6614,7 @@
           "referenceLocator": "pkg:npm/webcrypto-core@1.9.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/webcrypto-core; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6638,7 +6638,7 @@
           "referenceLocator": "pkg:npm/which@5.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/which; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6662,7 +6662,7 @@
           "referenceLocator": "pkg:npm/wrap-ansi@7.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/wrap-ansi; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6686,7 +6686,7 @@
           "referenceLocator": "pkg:npm/wrappy@1.0.2"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/wrappy; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6710,7 +6710,7 @@
           "referenceLocator": "pkg:npm/xmlbuilder@15.1.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/xmlbuilder; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6734,7 +6734,7 @@
           "referenceLocator": "pkg:npm/y18n@5.0.8"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/y18n; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6758,7 +6758,7 @@
           "referenceLocator": "pkg:npm/yallist@4.0.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/yallist; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6782,7 +6782,7 @@
           "referenceLocator": "pkg:npm/yargs@17.7.3"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/yargs; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6806,7 +6806,7 @@
           "referenceLocator": "pkg:npm/yargs-parser@21.1.1"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/yargs-parser; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6830,7 +6830,7 @@
           "referenceLocator": "pkg:npm/yocto-queue@0.1.0"
         }
       ],
-      "comment": "lockfile=desktop/package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=desktop/package-lock.json; lockKey=node_modules/yocto-queue; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6854,7 +6854,7 @@
           "referenceLocator": "pkg:npm/playwright@1.66.1"
         }
       ],
-      "comment": "lockfile=package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=package-lock.json; lockKey=node_modules/playwright; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",
@@ -6878,7 +6878,7 @@
           "referenceLocator": "pkg:npm/playwright-core@1.66.1"
         }
       ],
-      "comment": "lockfile=package-lock.json; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
+      "comment": "lockfile=package-lock.json; lockKey=node_modules/playwright-core; scope=devDependencies (build-time-only, unbundled); tier=runtime-allowlist",
       "checksums": [
         {
           "algorithm": "SHA512",

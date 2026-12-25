@@ -70,12 +70,24 @@ function createProductServer(baseRoot = DEFAULT_ROOT) {
         res.writeHead(target.status);
         return res.end();
       }
-      const stat = await fs.stat(target.filePath).catch(() => null);
-      if (!stat || !stat.isFile()) {
+      const stat = await fs.lstat(target.filePath).catch(() => null);
+      if (!stat) {
         res.writeHead(404);
         return res.end();
       }
-      const data = await fs.readFile(target.filePath);
+      const productRoot = path.resolve(baseRoot, target.filePath.slice(path.resolve(baseRoot).length + 1).split(path.sep)[0]);
+      const realProductRoot = await fs.realpath(productRoot).catch(() => null);
+      const realTarget = await fs.realpath(target.filePath).catch(() => null);
+      if (!realProductRoot || !realTarget || !realTarget.startsWith(realProductRoot + path.sep)) {
+        res.writeHead(403);
+        return res.end();
+      }
+      const realStat = await fs.stat(realTarget).catch(() => null);
+      if (!realStat || !realStat.isFile()) {
+        res.writeHead(404);
+        return res.end();
+      }
+      const data = await fs.readFile(realTarget);
       res.writeHead(200, { 'Content-Type': target.contentType });
       res.end(data);
     } catch {

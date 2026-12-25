@@ -13,12 +13,14 @@ Zephyr Labs (`foundry/`, `dimension/`, `reality/`, `motionscope/`) is licensed u
 - **Total lockfile entries audited:** 286 (0 runtime, 286 dev/build-time)
 - **Strict runtime/bundled allowlist:** `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `CC0-1.0`, `zlib`
 - **Strictly blocked copyleft/restricted families:** `GPL*`, `AGPL*`, `SSPL*`, `CC-BY-NC*`, `LGPL*` (0 present)
-- **Build-time-only (unbundled) waivered devDependencies (`HD-2026-12-25-06 §9`):** 12
+- **Integrity hashes:** Canonical `sha512` (64-byte) or `sha256` (32-byte) required on every entry (`sha1` rejected)
+- **Exact package-pinned build-time-only exceptions (`HD-2026-12-25-07`):** 12 (no blanket license waiver)
 
 ## Bundled Desktop Runtime Notice (Experimental Windows Previews)
 
 - Product web assets (`foundry/`, `dimension/`, `reality/`, `motionscope/`) ship **0** third-party runtime npm packages.
 - Experimental Electron desktop previews bundle **Electron 45.8.2** (MIT) and its embedded **Chromium** / **Node.js** binaries. When packaged by `electron-builder`, Electron ships `LICENSES.chromium.html` and `LICENSE.electron.txt` inside the application directory covering Chromium third-party components.
+- Both `desktop/after-pack.cjs` and `desktop/packaged-smoke.cjs` inspect the packed `resources/app.asar` archive and verify zero `node_modules/` entries and zero of the 12 `HD-2026-12-25-07` build-time-only packages are distributed in the application artifact.
 
 ## License Distribution Across All Audited Lockfiles
 
@@ -45,23 +47,23 @@ Zephyr Labs (`foundry/`, `dimension/`, `reality/`, `motionscope/`) is licensed u
 | `desktop/package-lock.json` | `type-fest` | `0.13.1` | `(MIT OR CC0-1.0)` | `MIT` |
 | `desktop/package-lock.json` | `utf8-byte-length` | `1.0.5` | `(WTFPL OR MIT)` | `MIT` |
 
-## Build-Time-Only Unbundled devDependencies Under `HD-2026-12-25-06 §9` Waiver
+## Exact 12 Package-Pinned Build-Time-Only Exceptions Under `HD-2026-12-25-07`
 
-The following `dev: true` transitive dependencies come solely from `electron-builder` in `desktop/package-lock.json` and are **not** bundled into the runtime products or `app.asar`. They are listed transparently rather than expanding the runtime allowlist or reclassifying them as MIT:
+The following exact `dev: true` transitive dependencies in `desktop/package-lock.json` are **not** bundled into the runtime products or `resources/app.asar`. This is a package-pinned exception (`lockKey` + `name` + `version` + `license`), not a blanket license waiver; any new package, version bump, or license change fails `node scripts/audit-compliance.cjs`:
 
-| Package | Version | License | Waiver Ref | Rationale |
-| --- | --- | --- | --- | --- |
-| `argparse` | `2.0.1` | `Python-2.0` | HD-2026-12-25-06 §9 | Permissive Python Software Foundation license on unbundled build-time tooling transitive (argparse via electron-builder). |
-| `chownr` | `3.0.0` | `BlueOak-1.0.0` | HD-2026-12-25-06 §9 | Permissive Blue Oak Model License on unbundled build-time tooling transitives (electron-builder/tar/minipass/sax/etc.). |
-| `graceful-fs` | `4.2.12` | `BlueOak-1.0.0` | HD-2026-12-25-06 §9 | Permissive Blue Oak Model License on unbundled build-time tooling transitives (electron-builder/tar/minipass/sax/etc.). |
-| `isexe` | `3.1.5` | `BlueOak-1.0.0` | HD-2026-12-25-06 §9 | Permissive Blue Oak Model License on unbundled build-time tooling transitives (electron-builder/tar/minipass/sax/etc.). |
-| `minimatch` | `10.2.6` | `BlueOak-1.0.0` | HD-2026-12-25-06 §9 | Permissive Blue Oak Model License on unbundled build-time tooling transitives (electron-builder/tar/minipass/sax/etc.). |
-| `minipass` | `7.1.3` | `BlueOak-1.0.0` | HD-2026-12-25-06 §9 | Permissive Blue Oak Model License on unbundled build-time tooling transitives (electron-builder/tar/minipass/sax/etc.). |
-| `isexe` | `4.0.0` | `BlueOak-1.0.0` | HD-2026-12-25-06 §9 | Permissive Blue Oak Model License on unbundled build-time tooling transitives (electron-builder/tar/minipass/sax/etc.). |
-| `sax` | `1.8.1` | `BlueOak-1.0.0` | HD-2026-12-25-06 §9 | Permissive Blue Oak Model License on unbundled build-time tooling transitives (electron-builder/tar/minipass/sax/etc.). |
-| `tar` | `7.5.24` | `BlueOak-1.0.0` | HD-2026-12-25-06 §9 | Permissive Blue Oak Model License on unbundled build-time tooling transitives (electron-builder/tar/minipass/sax/etc.). |
-| `yallist` | `5.0.0` | `BlueOak-1.0.0` | HD-2026-12-25-06 §9 | Permissive Blue Oak Model License on unbundled build-time tooling transitives (electron-builder/tar/minipass/sax/etc.). |
-| `truncate-utf8-bytes` | `1.0.2` | `WTFPL` | HD-2026-12-25-06 §9 | Permissive public-domain-equivalent license on unbundled build-time tooling transitive (truncate-utf8-bytes via electron-builder); revisit if ever bundled. |
-| `tslib` | `2.9.1` | `0BSD` | HD-2026-12-25-06 §9 | Permissive zero-clause BSD license on unbundled build-time tooling transitive (electron-builder). |
+| Lock Key | Package | Version | License | Decision Ref | Verified Provenance Chain |
+| --- | --- | --- | --- | --- | --- |
+| `node_modules/argparse` | `argparse` | `2.0.1` | `Python-2.0` | HD-2026-12-25-07 | `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> js-yaml@4.3.3 -> argparse@2.0.1` |
+| `node_modules/chownr` | `chownr` | `3.0.0` | `BlueOak-1.0.0` | HD-2026-12-25-07 | `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> tar@7.5.24 -> chownr@3.0.0` |
+| `node_modules/graceful-fs` | `graceful-fs` | `4.2.12` | `BlueOak-1.0.0` | HD-2026-12-25-07 | `electron@45.8.2 -> @electron/get@5.1.1 -> graceful-fs@4.2.12; electron-builder@26.18.0 -> fs-extra@10.1.0 -> graceful-fs@4.2.12` |
+| `node_modules/isexe` | `isexe` | `3.1.5` | `BlueOak-1.0.0` | HD-2026-12-25-07 | `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> which@5.0.0 -> isexe@3.1.5` |
+| `node_modules/minimatch` | `minimatch` | `10.2.6` | `BlueOak-1.0.0` | HD-2026-12-25-07 | `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> minimatch@10.2.6` |
+| `node_modules/minipass` | `minipass` | `7.1.3` | `BlueOak-1.0.0` | HD-2026-12-25-07 | `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> tar@7.5.24 -> minipass@7.1.3` |
+| `node_modules/node-gyp/node_modules/isexe` | `isexe` | `4.0.0` | `BlueOak-1.0.0` | HD-2026-12-25-07 | `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> @electron/rebuild@4.2.1 -> node-gyp@12.4.0 -> which@6.0.1 -> isexe@4.0.0` |
+| `node_modules/sax` | `sax` | `1.8.1` | `BlueOak-1.0.0` | HD-2026-12-25-07 | `electron-builder@26.18.0 -> builder-util-runtime@9.7.0 -> sax@1.8.1` |
+| `node_modules/tar` | `tar` | `7.5.24` | `BlueOak-1.0.0` | HD-2026-12-25-07 | `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> tar@7.5.24` |
+| `node_modules/tar/node_modules/yallist` | `yallist` | `5.0.0` | `BlueOak-1.0.0` | HD-2026-12-25-07 | `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> tar@7.5.24 -> yallist@5.0.0` |
+| `node_modules/truncate-utf8-bytes` | `truncate-utf8-bytes` | `1.0.2` | `WTFPL` | HD-2026-12-25-07 | `electron-builder@26.18.0 -> builder-util@26.16.0 -> sanitize-filename@1.6.5 -> truncate-utf8-bytes@1.0.2` |
+| `node_modules/tslib` | `tslib` | `2.9.1` | `0BSD` | HD-2026-12-25-07 | `electron-builder@26.18.0 -> app-builder-lib@26.18.0 -> @peculiar/webcrypto@1.7.2 -> tslib@2.9.1` |
 
 See [`SBOM.spdx.json`](SBOM.spdx.json) for the full SPDX 2.3 inventory with SHA-512 package checksums and package URLs (`purl`).

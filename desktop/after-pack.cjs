@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * electron-builder afterPack hook for Electron Fuses hardening (SYS-060).
+ * electron-builder afterPack hook for Electron Fuses hardening (SYS-060)
+ * and HD-2026-12-25-07 packaged artifact exclusion proof.
  *
  * Uses @electron/fuses (MIT, already pinned via electron-builder/app-builder-lib
  * in desktop/package-lock.json) to flip security fuses on the unpacked binary
@@ -12,11 +13,9 @@
  *   - EnableNodeCliInspectArguments = false
  *   - OnlyLoadAppFromAsar = true
  *
- * Deliberately preserves defaults for:
- *   - EnableEmbeddedAsarIntegrityValidation (requires PE INTEGRITY resource,
- *     omitted under zero-cost win.signAndEditExecutable=false)
- *   - GrantFileProtocolExtraPrivileges (required for file:// Web Workers such
- *     as reality/sweep-worker.js until a custom app:// protocol is adopted)
+ * Also parses resources/app.asar directly (pure Node pickle reader) and fails
+ * closed if any node_modules/ directory or any of the 12 HD-2026-12-25-07
+ * build-time-only waived packages is present in the distributed app artifact.
  */
 
 const fs = require('node:fs');
@@ -35,6 +34,21 @@ const FUSE_V1_INDICES = {
 
 const FUSE_STATE_DISABLE = 48; // ASCII '0'
 const FUSE_STATE_ENABLE = 49; // ASCII '1'
+
+// Must match exact package names in scripts/audit-compliance.cjs HD07_PINNED_BUILD_WAIVERS
+const HD07_WAIVED_PACKAGE_NAMES = [
+  'argparse',
+  'chownr',
+  'graceful-fs',
+  'isexe',
+  'minimatch',
+  'minipass',
+  'sax',
+  'tar',
+  'yallist',
+  'truncate-utf8-bytes',
+  'tslib'
+];
 
 const FUSE_CONFIG = {
   version: '1',
@@ -56,6 +70,89 @@ function resolveTargetBinary(context) {
     return path.join(appOutDir, `${productFilename}.app`);
   }
   return path.join(appOutDir, context.packager.executableName || productFilename);
+}
+
+function resolveResourcesDir(context) {
+  if (context.electronPlatformName === 'darwin') {
+    return path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Resources');
+  }
+  return path.join(context.appOutDir, 'resources');
+}
+
+function readAsarFileList(asarPath) {
+  if (!fs.existsSync(asarPath)) {
+    throw new Error(`Missing packaged ASAR archive: ${asarPath}`);
+  }
+  const buf = fs.readFileSync(asarPath);
+  if (buf.length < 16) {
+    throw new Error(`Truncated ASAR header in ${asarPath}`);
+  }
+  // Standard Chromium Pickle ASAR header: [uint32(4), uint32(headerSize), uint32(headerSize-4), uint32(jsonLen), utf8 json...]
+  const headerPickleSize = buf.readUInt32LE(4);
+  const jsonLen = buf.readUInt32LE(12);
+  const jsonStart = 16;
+  const jsonEnd = jsonStart + jsonLen;
+  if (headerPickleSize < 8 || jsonEnd > buf.length) {
+    throw new Error(`Invalid ASAR pickle header bounds in ${asarPath}`);
+  }
+  const tree = JSON.parse(buf.subarray(jsonStart, jsonEnd).toString('utf8'));
+  const entries = [];
+  function walk(node, prefix) {
+    if (!node || typeof node !== 'object' || !node.files || typeof node.files !== 'object') return;
+    for (const [name, child] of Object.entries(node.files)) {
+      const rel = prefix ? `${prefix}/${name}` : name;
+      entries.push(rel);
+      if (child && child.files) walk(child, rel);
+    }
+  }
+  walk(tree, '');
+  return entries;
+}
+
+function listRelativeTree(dirPath, prefix = '') {
+  const out = [];
+  if (!fs.existsSync(dirPath)) return out;
+  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    out.push(rel);
+    if (entry.isDirectory()) {
+      out.push(...listRelativeTree(path.join(dirPath, entry.name), rel));
+    }
+  }
+  return out;
+}
+
+function findForbiddenArtifactEntries(entries, waivedNames = HD07_WAIVED_PACKAGE_NAMES) {
+  const waivedSet = new Set(waivedNames.map(n => n.toLowerCase()));
+  const violations = [];
+  for (const rawEntry of entries) {
+    const norm = String(rawEntry || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    const parts = norm.split('/').filter(Boolean);
+    if (parts.some(p => p.toLowerCase() === 'node_modules')) {
+      violations.push(`Forbidden node_modules entry in packaged artifact: ${norm}`);
+      continue;
+    }
+    if (parts.some(p => waivedSet.has(p.toLowerCase()))) {
+      violations.push(`Forbidden HD-2026-12-25-07 waived package entry in packaged artifact: ${norm}`);
+    }
+  }
+  return violations;
+}
+
+function verifyNoWaivedPackagesInResources(resourcesDir, waivedNames = HD07_WAIVED_PACKAGE_NAMES) {
+  const asarPath = path.join(resourcesDir, 'app.asar');
+  const asarEntries = readAsarFileList(asarPath);
+  const unpackedDir = path.join(resourcesDir, 'app.asar.unpacked');
+  const unpackedEntries = listRelativeTree(unpackedDir).map(e => `app.asar.unpacked/${e}`);
+  const appDir = path.join(resourcesDir, 'app');
+  const appDirEntries = listRelativeTree(appDir).map(e => `app/${e}`);
+
+  const allEntries = [...asarEntries, ...unpackedEntries, ...appDirEntries];
+  const violations = findForbiddenArtifactEntries(allEntries, waivedNames);
+  if (violations.length > 0) {
+    throw new Error(`Packaged artifact containment check FAILED:\n - ${violations.slice(0, 20).join('\n - ')}`);
+  }
+  return { ok: true, asarEntryCount: asarEntries.length, unpackedEntryCount: unpackedEntries.length, appDirEntryCount: appDirEntries.length };
 }
 
 function verifyAppliedFuseWire(wire) {
@@ -83,12 +180,13 @@ function verifyAppliedFuseWire(wire) {
   return { ok: errors.length === 0, errors };
 }
 
-async function afterPack(context) {
+async function afterPack(context, options = {}) {
   const targetPath = resolveTargetBinary(context);
   if (!fs.existsSync(targetPath)) {
     throw new Error(`afterPack: expected packed Electron binary not found: ${targetPath}`);
   }
-  const { flipFuses, getCurrentFuseWire, FuseVersion, FuseV1Options } = require('@electron/fuses');
+  const fusesMod = options.fusesModule || require('@electron/fuses');
+  const { flipFuses, getCurrentFuseWire, FuseVersion, FuseV1Options } = fusesMod;
   const config = {
     version: FuseVersion.V1,
     [FuseV1Options.RunAsNode]: false,
@@ -103,13 +201,22 @@ async function afterPack(context) {
   if (!check.ok) {
     throw new Error(`afterPack: Electron fuse hardening verification failed for ${targetPath}: ${check.errors.join('; ')}`);
   }
-  console.log(`[afterPack] Verified hardened Electron fuses on ${path.basename(targetPath)}`);
+
+  const resourcesDir = resolveResourcesDir(context);
+  const artifactCheck = verifyNoWaivedPackagesInResources(resourcesDir);
+  console.log(`[afterPack] Verified hardened Electron fuses on ${path.basename(targetPath)} and excluded all HD-2026-12-25-07 build-only deps (${artifactCheck.asarEntryCount} app.asar entries)`);
+  return artifactCheck;
 }
 
 afterPack.FUSE_CONFIG = FUSE_CONFIG;
 afterPack.FUSE_V1_INDICES = FUSE_V1_INDICES;
+afterPack.HD07_WAIVED_PACKAGE_NAMES = HD07_WAIVED_PACKAGE_NAMES;
+afterPack.readAsarFileList = readAsarFileList;
+afterPack.findForbiddenArtifactEntries = findForbiddenArtifactEntries;
+afterPack.verifyNoWaivedPackagesInResources = verifyNoWaivedPackagesInResources;
 afterPack.verifyAppliedFuseWire = verifyAppliedFuseWire;
 afterPack.resolveTargetBinary = resolveTargetBinary;
+afterPack.resolveResourcesDir = resolveResourcesDir;
 afterPack.default = afterPack;
 
 module.exports = afterPack;
