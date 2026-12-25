@@ -136,7 +136,9 @@ jobs:
             let state = 'failure';
             let description = 'Blocked: dual-auditor exact-head gate failed';
 
-            if (result.baseRefName !== 'main') {
+            if (result.prState !== 'OPEN') {
+              description = `Blocked: PR state must be OPEN (got ${String(result.prState || 'unknown')})`;
+            } else if (result.baseRefName !== 'main') {
               description = `Blocked: baseRefName must be main (got ${String(result.baseRefName || 'unknown')})`;
             } else if (result.isDraft === true) {
               description = 'Blocked: draft PR is not eligible for merge';
@@ -144,7 +146,7 @@ jobs:
               description = 'Blocked: PR headSha changed during evaluation';
             } else if (result.ciPassed !== true) {
               description = 'Blocked: required exact-head CI checks not all passing';
-            } else if (result.gatePassed === true) {
+            } else if (result.prState === 'OPEN' && result.gatePassed === true) {
               state = 'success';
               description = 'Verified: exact-head CI + independent dual-auditor gate passed';
             }

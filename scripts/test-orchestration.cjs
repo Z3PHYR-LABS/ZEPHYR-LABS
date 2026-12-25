@@ -775,7 +775,7 @@ test('HD-2026-12-25-05: executeGatedMerge executes merge with exact currentHeadS
   const dryRes = orch.executeGatedMerge(32, {
     allowTriadArbiterAttestation: true,
     dryRun: true,
-    gateCheckFn: () => ({ prNumber: 32, headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true }),
+    gateCheckFn: () => ({ prNumber: 32, headRefName: 'zephyr/hd06-test', title: 'chore(governance): test', headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true }),
     mergeExecFn: () => { throw new Error('Should not execute during dry-run'); }
   });
   assert.equal(dryRes.blocked, false);
@@ -783,7 +783,7 @@ test('HD-2026-12-25-05: executeGatedMerge executes merge with exact currentHeadS
 
   const liveRes = orch.executeGatedMerge(32, {
     allowTriadArbiterAttestation: true,
-    gateCheckFn: () => ({ prNumber: 32, headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true }),
+    gateCheckFn: () => ({ prNumber: 32, headRefName: 'zephyr/hd06-test', title: 'chore(governance): test', headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true }),
     mergeExecFn: (num, sha) => { receivedSha = sha; return `merged #${num}`; }
   });
   assert.equal(liveRes.merged, true);
@@ -1049,10 +1049,10 @@ test('Falsification (SYS-013): extractCiState marks STARTUP_FAILURE, STALE, NEUT
   for (const bad of ['STARTUP_FAILURE', 'STALE', 'NEUTRAL', 'FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED']) {
     assert.equal(orch.extractCiState([{ status: 'COMPLETED', conclusion: bad }]), 'failed', `Expected ${bad} -> failed`);
   }
-  assert.equal(orch.extractCiState([{ status: 'IN_PROGRESS', conclusion: null }]), 'pending');
-  assert.equal(orch.extractCiState([{ status: 'COMPLETED', conclusion: 'SUCCESS' }]), 'passed');
-  assert.equal(orch.extractCiState([{ __typename: 'StatusContext', state: 'FAILURE' }]), 'failed');
-  assert.equal(orch.extractCiState([{ __typename: 'StatusContext', state: 'SUCCESS' }]), 'passed');
+  assert.equal(orch.extractCiState([{ status: 'IN_PROGRESS', conclusion: null }], []), 'pending');
+  assert.equal(orch.extractCiState([{ status: 'COMPLETED', conclusion: 'SUCCESS' }], []), 'passed');
+  assert.equal(orch.extractCiState([{ __typename: 'StatusContext', state: 'FAILURE' }], []), 'failed');
+  assert.equal(orch.extractCiState([{ __typename: 'StatusContext', state: 'SUCCESS' }], []), 'passed');
 });
 
 // 48. Falsification (SYS-015): codex quotaExhausted preserved until resetAt even with empty openPrs
@@ -1500,6 +1500,198 @@ test('Falsification (AUD-PR34-010/ARB-PR34-006): verify-governance-sync catches 
   }
 });
 
+// 58. Falsification (AUD-PR34-R2-001 / ARB-PR34-R2-001): Real CLI `plan` across two fresh clones via zephyr-state
+test('Falsification (AUD-PR34-R2-001/ARB-PR34-R2-001): spawned orchestrator.cjs plan uses zephyr-state across two clones with stubbed gh', () => {
+  const { execFileSync } = require('node:child_process');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'zephyr-cli-dist-'));
+  try {
+    const bareDir = path.join(tmpRoot, 'remote.git');
+    const cloneA = path.join(tmpRoot, 'clone-a');
+    const cloneB = path.join(tmpRoot, 'clone-b');
+    const binDir = path.join(tmpRoot, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const stubGh = path.join(binDir, 'gh');
+    fs.writeFileSync(stubGh, '#!/bin/sh\necho "[]"\n', { mode: 0o755 });
+    const envWithStub = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
+
+    execFileSync('git', ['init', '--bare', bareDir]);
+    execFileSync('git', ['init', '-b', 'main', cloneA]);
+    for (const rel of [
+      'scripts/orchestrator.cjs',
+      'scripts/verify-review-gate.cjs',
+      'docs/engineering/ROADMAP_DAG.json',
+      'docs/engineering/LEDGER.json',
+      'docs/engineering/ORCHESTRATION_STATE.json'
+    ]) {
+      const dst = path.join(cloneA, rel);
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(path.resolve(__dirname, '..', rel), dst);
+    }
+    // Use containmentActive:false in temp fixture so empty openPrs + no ready task reaches clean NOOP
+    fs.mkdirSync(path.join(cloneA, 'docs/engineering'), { recursive: true });
+    fs.writeFileSync(path.join(cloneA, 'docs/engineering/REMEDIATION_REGISTER_HD06.json'), JSON.stringify({ containmentActive: false, issues: [] }), 'utf8');
+    const dag = JSON.parse(fs.readFileSync(path.join(cloneA, 'docs/engineering/ROADMAP_DAG.json'), 'utf8'));
+    dag.tasks = dag.tasks.map(t => ({ ...t, status: 'completed' }));
+    fs.writeFileSync(path.join(cloneA, 'docs/engineering/ROADMAP_DAG.json'), JSON.stringify(dag), 'utf8');
+    fs.writeFileSync(path.join(cloneA, '.gitignore'), '.zephyr-cache/\n', 'utf8');
+    execFileSync('git', ['add', '-A'], { cwd: cloneA });
+    execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@zephyr-labs.local', 'commit', '-m', 'seed'], { cwd: cloneA });
+    execFileSync('git', ['remote', 'add', 'origin', bareDir], { cwd: cloneA });
+    execFileSync('git', ['push', '-u', 'origin', 'main'], { cwd: cloneA });
+    execFileSync('git', ['clone', bareDir, cloneB]);
+
+    // Clone A runs plan -> creates refs/heads/zephyr-state, saves lastStateDigest, releases lock, leaves main clean
+    const outA = JSON.parse(execFileSync('node', ['scripts/orchestrator.cjs', 'plan', '--allow-triad'], { cwd: cloneA, env: envWithStub, encoding: 'utf8' }));
+    assert.equal(outA.plan.action, 'NOOP');
+    assert.equal(execFileSync('git', ['ls-remote', '--heads', 'origin', 'refs/heads/zephyr-state'], { cwd: cloneB, encoding: 'utf8' }).trim() !== '', true);
+    assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: cloneA, encoding: 'utf8' }).trim(), '');
+
+    // Simulate active lease held by Clone A -> Clone B CLI plan MUST return DUPLICATE_BLOCKED
+    const activeLease = orch.acquireDistributedLock({ repoDir: cloneA, owner: 'vm-A-active', nowMs: Date.now(), ttlMs: 120000 });
+    assert.equal(activeLease.acquired, true);
+    const outBlocked = JSON.parse(execFileSync('node', ['scripts/orchestrator.cjs', 'plan', '--allow-triad'], { cwd: cloneB, env: envWithStub, encoding: 'utf8' }));
+    assert.equal(outBlocked.plan.action, 'DUPLICATE_BLOCKED');
+
+    // Release lease preserving lastStateDigest -> Clone B CLI plan reads remote zephyr-state and exits NOOP cleanly
+    const remoteState = orch.loadRemoteStateBranch({ repoDir: cloneA }).state;
+    orch.releaseDistributedLock({ repoDir: cloneA, owner: 'vm-A-active', state: remoteState });
+    const outB = JSON.parse(execFileSync('node', ['scripts/orchestrator.cjs', 'plan', '--allow-triad'], { cwd: cloneB, env: envWithStub, encoding: 'utf8' }));
+    assert.equal(outB.plan.action, 'NOOP');
+    assert.ok(outB.metrics.totalPolls >= 2, `Expected Clone B to inherit Clone A totalPolls>=2, got ${outB.metrics.totalPolls}`);
+    assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: cloneB, encoding: 'utf8' }).trim(), '');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+// 59. Falsification (ARB-PR34-R2-002 / AUD-PR34-R2-003): clock-skew lease steal, corrupt JSON fail-closed, strict release owner
+test('Falsification (ARB-PR34-R2-002/AUD-PR34-R2-003): backward clock skew blocked, corrupt JSON fails closed, releaseDistributedLock requires exact owner', () => {
+  const { execFileSync } = require('node:child_process');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'zephyr-lock-hard-'));
+  try {
+    const bareDir = path.join(tmpRoot, 'remote.git');
+    const cloneA = path.join(tmpRoot, 'clone-a');
+    execFileSync('git', ['init', '--bare', bareDir]);
+    execFileSync('git', ['init', '-b', 'main', cloneA]);
+    fs.writeFileSync(path.join(cloneA, 'README.md'), 'init\n', 'utf8');
+    execFileSync('git', ['add', 'README.md'], { cwd: cloneA });
+    execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@zephyr-labs.local', 'commit', '-m', 'init'], { cwd: cloneA });
+    execFileSync('git', ['remote', 'add', 'origin', bareDir], { cwd: cloneA });
+    execFileSync('git', ['push', '-u', 'origin', 'main'], { cwd: cloneA });
+
+    const t0 = Date.parse('2026-12-25T03:00:00Z');
+    assert.equal(orch.acquireDistributedLock({ repoDir: cloneA, owner: 'vm-1', nowMs: t0, ttlMs: 60000 }).acquired, true);
+
+    // Backward clock skew (t0 - 10000) MUST NOT steal active lease!
+    const skewAttempt = orch.acquireDistributedLock({ repoDir: cloneA, owner: 'vm-2', nowMs: t0 - 10000, ttlMs: 60000 });
+    assert.equal(skewAttempt.acquired, false);
+    assert.equal(skewAttempt.reason, 'LOCK_HELD');
+
+    // Release with wrong owner or null lease rejected
+    assert.equal(orch.releaseDistributedLock({ repoDir: cloneA, owner: 'vm-2' }).released, false);
+    assert.equal(orch.releaseDistributedLock({ repoDir: cloneA, owner: 'vm-1' }).released, true);
+    assert.equal(orch.releaseDistributedLock({ repoDir: cloneA, owner: 'vm-1' }).released, false);
+
+    // Corrupt state.json on zephyr-state MUST fail closed with corrupt: true
+    const badBlob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: cloneA, input: '{not-json', encoding: 'utf8' }).trim();
+    const treeSha = execFileSync('git', ['mktree'], { cwd: cloneA, input: `100644 blob ${badBlob}\tstate.json\n`, encoding: 'utf8' }).trim();
+    const cur = orch.loadRemoteStateBranch({ repoDir: cloneA });
+    const badCommit = execFileSync('git', ['commit-tree', treeSha, '-p', cur.parentSha, '-m', 'corrupt'], {
+      cwd: cloneA,
+      env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' },
+      encoding: 'utf8'
+    }).trim();
+    execFileSync('git', ['push', 'origin', `${badCommit}:refs/heads/zephyr-state`], { cwd: cloneA });
+
+    const corruptLoad = orch.loadRemoteStateBranch({ repoDir: cloneA });
+    assert.equal(corruptLoad.corrupt, true);
+    assert.equal(orch.acquireDistributedLock({ repoDir: cloneA, owner: 'vm-3', nowMs: t0 + 70000 }).acquired, false);
+    assert.equal(orch.releaseDistributedLock({ repoDir: cloneA, owner: 'vm-3' }).released, false);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+// 60. Falsification (AUD-PR34-R2-002): containmentActive filters feature PRs in planner and blocks executeGatedMerge
+test('Falsification (AUD-PR34-R2-002): containmentActive pauses feature PRs in planNextAction and blocks executeGatedMerge', () => {
+  assert.equal(typeof orch.isRemediationOrGovernancePr, 'function', 'isRemediationOrGovernancePr must be exported');
+  assert.equal(orch.isRemediationOrGovernancePr({ headRefName: 'zephyr/hd06-stage2-trusted-gate-coordination-sync', title: 'chore(governance): stage 2' }), true);
+  assert.equal(orch.isRemediationOrGovernancePr({ headRefName: 'zephyr/round-026-foundry-challenge', title: 'feat(foundry): sensor node' }), false);
+  assert.equal(orch.isRemediationOrGovernancePr({ headRefName: 'zephyr/round-030-motionscope-challenge', title: 'feat(motionscope): jank fixture' }), false);
+
+  const state = orch.createInitialState();
+  state.providers.codex.quotaExhausted = true;
+  state.providers.codex.resetAt = '2026-12-26T22:04:00Z';
+  const snap = {
+    mainSha: HEAD_SHA,
+    containmentActive: true,
+    nextRemediationStage: { stage: 4, openCount: 6, issueIds: ['SYS-005'] },
+    openPrs: [
+      { number: 27, headRefName: 'zephyr/round-026-foundry-challenge', title: 'feat(foundry): sensor node', headSha: PRIOR_SHA, ciState: 'failed', auditorStatus: 'conflict', arbiterVerdict: 'conflict' },
+      { number: 31, headRefName: 'zephyr/round-030-motionscope-challenge', title: 'feat(motionscope): challenge', headSha: NEXT_SHA, ciState: 'passed', auditorStatus: 'none', arbiterVerdict: 'none' }
+    ]
+  };
+  assert.equal(orch.planNextAction(snap, state, { allowTriadArbiterAttestation: true }).action, 'REMEDIATE_STAGE');
+
+  const blockedMerge = orch.executeGatedMerge(27, {
+    allowTriadArbiterAttestation: true,
+    containmentActive: true,
+    gateCheckFn: () => ({ prNumber: 27, prState: 'OPEN', baseRefName: 'main', headRefName: 'zephyr/round-026-foundry-challenge', title: 'feat(foundry): sensor node', headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true }),
+    mergeExecFn: () => { throw new Error('Must not merge feature PR during containment'); }
+  });
+  assert.equal(blockedMerge.blocked, true);
+  assert.equal(blockedMerge.reason, 'CONTAINMENT_ACTIVE_FEATURE_PR_PAUSED');
+
+  const allowedGovMerge = orch.executeGatedMerge(34, {
+    allowTriadArbiterAttestation: true,
+    containmentActive: true,
+    dryRun: true,
+    gateCheckFn: () => ({ prNumber: 34, prState: 'OPEN', baseRefName: 'main', headRefName: 'zephyr/hd06-stage2', title: 'chore(governance): stage 2', headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true }),
+    mergeExecFn: () => { throw new Error('dryRun'); }
+  });
+  assert.equal(allowedGovMerge.blocked, false);
+  assert.equal(allowedGovMerge.wouldMerge, true);
+});
+
+// 61. Falsification (AUD-PR34-R2-004..006 / ARB-PR34-R2-003..006): self-approval, cross-SHA replay, missing required CI check, recordHandoff reset & clean advance, digest containment
+test('Falsification (AUD-PR34-R2-004..006/ARB-PR34-R2-003..006): self-approval, cross-SHA ID replay, missing required check, clean dual audit advance, and digest containment', () => {
+  // Self-approval in snapshot parser -> conflict
+  const selfB = makeAgentBReportComment({ auditorIdentity: 'zephyr-principal-builder' }, { id: 9001 });
+  const selfC = makeAgentCVerdictComment({ reviewerIdentity: 'zephyr-principal-builder' }, { id: 9002 });
+  assert.equal(orch.parsePrCommentsSnapshot([selfB], 27, HEAD_SHA).auditorStatus, 'conflict');
+  assert.equal(orch.parsePrCommentsSnapshot([selfC], 27, HEAD_SHA).arbiterVerdict, 'conflict');
+
+  // Cross-SHA reportId replay -> conflict
+  const oldB = makeAgentBReportComment({ reportId: 'DUP-XSHA', reviewedHeadSha: PRIOR_SHA }, { id: 9003 });
+  const newB = makeAgentBReportComment({ reportId: 'DUP-XSHA', reviewedHeadSha: HEAD_SHA }, { id: 9004 });
+  assert.equal(orch.parsePrCommentsSnapshot([oldB, newB], 27, HEAD_SHA).auditorStatus, 'conflict');
+
+  // Missing required check in extractCiState -> pending (never passed!)
+  assert.equal(orch.extractCiState([{ name: 'core', status: 'COMPLETED', conclusion: 'SUCCESS' }], orch.REQUIRED_CI_CHECKS), 'pending');
+
+  // recordHandoff resets completedSteps on headSha change and routes clean dual initial audits to 9_merge_verified_pr (not 5_builder_remediate)
+  const st = orch.createInitialState();
+  orch.recordHandoff(st, { prNumber: 34, headSha: PRIOR_SHA, fromAgent: 'zephyr-principal-builder', toAgent: 'zephyr-adversarial-auditor+zephyr-final-arbiter', stage: '3_automated_ci', summary: 'old' });
+  orch.recordHandoff(st, { prNumber: 34, headSha: HEAD_SHA, fromAgent: 'zephyr-adversarial-auditor', toAgent: 'orchestrator', stage: '4a_auditor_initial', status: 'clean', summary: 'clean B' });
+  assert.deepEqual(st.activeRounds['pr-34'].completedSteps, ['4a_auditor_initial']);
+  orch.recordHandoff(st, { prNumber: 34, headSha: HEAD_SHA, fromAgent: 'zephyr-final-arbiter', toAgent: 'orchestrator', stage: '4b_arbiter_initial', verdict: 'VERIFIED', summary: 'clean C' });
+  assert.equal(st.activeRounds['pr-34'].currentStep, '9_merge_verified_pr');
+
+  // Finding-bearing dual initial audits route to 5_builder_remediate
+  const stF = orch.createInitialState();
+  orch.recordHandoff(stF, { prNumber: 34, headSha: HEAD_SHA, fromAgent: 'zephyr-adversarial-auditor', toAgent: 'orchestrator', stage: '4a_auditor_initial', status: 'findings_raised', summary: 'P1 found' });
+  orch.recordHandoff(stF, { prNumber: 34, headSha: HEAD_SHA, fromAgent: 'zephyr-final-arbiter', toAgent: 'orchestrator', stage: '4b_arbiter_initial', verdict: 'VERIFIED', summary: 'clean C' });
+  assert.equal(stF.activeRounds['pr-34'].currentStep, '5_builder_remediate');
+
+  // computeStateDigest changes when containmentActive or nextRemediationStage changes
+  const d1 = orch.computeStateDigest({ mainSha: HEAD_SHA, containmentActive: false, openPrs: [] });
+  const d2 = orch.computeStateDigest({ mainSha: HEAD_SHA, containmentActive: true, nextRemediationStage: { stage: 4, openCount: 6 }, openPrs: [] });
+  const d3 = orch.computeStateDigest({ mainSha: HEAD_SHA, containmentActive: true, nextRemediationStage: { stage: 5, openCount: 3 }, openPrs: [] });
+  assert.notEqual(d1, d2);
+  assert.notEqual(d2, d3);
+});
+
 console.log(`\nOrchestration validation summary: ${passed} passed, ${process.exitCode ? 'FAILURES DETECTED' : '0 failed'}.`);
+
 
 
