@@ -2141,5 +2141,102 @@ check('HD-2026-12-25-06 [R3 AUD-PR33-R3-001..005]: phase5Authorized consistency,
   assert(brpRes.errors.some(e => e.includes('remediationPrNumber')));
 });
 
+// 30. Falsification (SYS-059): Quoted markers inside JSON summaries/code fences do not cause multi-marker rejection
+check('SYS-059: quoted ZEPHYR markers inside JSON strings or code fences do not cause false-positive multi-marker rejection', () => {
+  const headSha = 'a'.repeat(40);
+  const reportComment = {
+    id: 59001,
+    user: { id: 1, login: 'Z3PHYR-LABS' },
+    author_association: 'OWNER',
+    created_at: '2026-12-25T12:00:00Z',
+    updated_at: '2026-12-25T12:00:00Z',
+    body: [
+      '<!-- ZEPHYR_AUDIT_REPORT_V1 -->',
+      '```json',
+      JSON.stringify({
+        schema: 'ZEPHYR_AUDIT_REPORT_V1',
+        reportId: 'AUD-PR59-QUOTED-1',
+        auditorIdentity: 'zephyr-adversarial-auditor',
+        attestationType: 'same_account_attestation',
+        prNumber: 59,
+        reviewedHeadSha: headSha,
+        status: 'clean',
+        findings: [],
+        summary: 'Verified separate <!-- ZEPHYR_AI_VERDICT_V3 --> and <!-- ZEPHYR_AUDIT_REPORT_V1 --> rules.'
+      }, null, 2),
+      '```'
+    ].join('\n')
+  };
+  const verdictComment = {
+    id: 59002,
+    user: { id: 1, login: 'Z3PHYR-LABS' },
+    author_association: 'OWNER',
+    created_at: '2026-12-25T12:00:05Z',
+    updated_at: '2026-12-25T12:00:05Z',
+    body: [
+      '<!-- ZEPHYR_AI_VERDICT_V3 -->',
+      '```json',
+      JSON.stringify({
+        protocolVersion: '3.4',
+        verdictId: 'ARB-PR59-QUOTED-1',
+        reviewerIdentity: 'zephyr-final-arbiter',
+        builderIdentity: 'zephyr-principal-builder',
+        auditorIdentity: 'zephyr-adversarial-auditor',
+        modelProvider: 'google-antigravity',
+        modelFamily: 'gemini-4',
+        independenceLevel: 'same_provider_isolated_context',
+        attestationType: 'same_account_attestation',
+        prNumber: 59,
+        reviewedHeadSha: headSha,
+        clearedFindingIds: [],
+        verdict: 'VERIFIED',
+        findings: [],
+        summary: 'Checked <!-- ZEPHYR_AUDIT_REPORT_V1 --> independently.'
+      }, null, 2),
+      '```'
+    ].join('\n')
+  };
+  const basePayload = {
+    prNumber: 59,
+    headSha,
+    prHeadSha: headSha,
+    currentHeadSha: headSha,
+    baseRefName: 'main',
+    ownerId: 1,
+    allowTriadArbiterAttestation: true,
+    ciPassed: true,
+    ciHeadSha: headSha,
+    requiredCiChecks: ['core'],
+    ciChecks: [{ name: 'core', status: 'completed', conclusion: 'success', head_sha: headSha, app: { id: 15368 } }],
+    comments: [reportComment, verdictComment],
+    reviews: [],
+    reviewComments: []
+  };
+  assert.equal(gate(basePayload), true, 'Quoted markers inside JSON summary strings must not trigger multi-marker rejection');
+
+  // Prose-only mention outside code block with no marker on its own line must not block
+  const proseComment = {
+    id: 59003,
+    user: { id: 1, login: 'Z3PHYR-LABS' },
+    author_association: 'OWNER',
+    created_at: '2026-12-25T11:59:00Z',
+    updated_at: '2026-12-25T11:59:00Z',
+    body: 'Reminder: please post <!-- ZEPHYR_AUDIT_REPORT_V1 --> separately from your verdict.'
+  };
+  assert.equal(gate({ ...basePayload, comments: [proseComment, reportComment, verdictComment] }), true, 'Inline prose mention must not fail closed');
+
+  // Standalone unparseable marker line from trusted auditor MUST still fail closed
+  const malformedMarker = {
+    id: 59004,
+    user: { id: 1, login: 'Z3PHYR-LABS' },
+    author_association: 'OWNER',
+    created_at: '2026-12-25T12:01:00Z',
+    updated_at: '2026-12-25T12:01:00Z',
+    body: '<!-- ZEPHYR_AUDIT_REPORT_V1 -->\nnot valid json block'
+  };
+  assert.equal(gate({ ...basePayload, comments: [reportComment, verdictComment, malformedMarker] }), false, 'Standalone malformed marker must fail closed');
+});
+
 console.log(`All ${passed} gate regression tests passed cleanly.`);
+
 

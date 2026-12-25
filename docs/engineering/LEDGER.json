@@ -819,9 +819,19 @@
       "prNumber": 39,
       "kind": "governance",
       "decisionRef": "HD-2026-12-25-06",
-      "mergeCommitResolution": "git_history_by_pr_number",
+      "headSha": "b0ed9b1bdbd5cab9ce6711bb1e3f217c180c83fb",
+      "mergeCommit": "0fa9fd1661a4591576ad43b8e8303ce3643707a2",
+      "mergedAt": "2026-12-25T13:33:50Z",
       "excludedFromProductMilestones": true,
       "scope": "HD-2026-12-25-06 Stage 6C: MotionScope P1 remediation (SYS-036, SYS-037), Stage 6B register closure, and PR #38 backfill"
+    },
+    {
+      "prNumber": 40,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-25-06",
+      "mergeCommitResolution": "git_history_by_pr_number",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-25-06 Stage 7A: Foundry, Dimension, MotionScope & Infra P2/P3 remediation (SYS-046, SYS-047, SYS-048, SYS-056, SYS-057, SYS-059, SYS-061, SYS-063, SYS-064), PR #39 P2 notes, HD-2026-12-25-08, Stage 6C register closure, and PR #39 backfill"
     }
   ],
   "rotation": {
@@ -856,7 +866,7 @@
       "currentlyReverifiedMilestones": 0,
       "mergedWithOpenDefects": 2,
       "releaseMilestonesCompleted": 0,
-      "governanceMergesExcluded": 10
+      "governanceMergesExcluded": 11
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",

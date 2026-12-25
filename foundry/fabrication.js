@@ -28,9 +28,29 @@
   // -------------------------------------------------------------
 
   const EPSILON = 1e-5;
+  const MAX_ZIP_ENTRY_BYTES = 16 * 1024 * 1024;
+  const MAX_ZIP_TOTAL_BYTES = 32 * 1024 * 1024;
+  const MIN_CALIPER_SCALE = 0.8;
+  const MAX_CALIPER_SCALE = 1.2;
 
   function isFiniteNumber(x) {
     return typeof x === 'number' && Number.isFinite(x);
+  }
+
+  function resolveCaliperScale(rawScale) {
+    if (!rawScale) return { x: 1, y: 1, z: 1 };
+    const out = {};
+    for (const axis of ['x', 'y', 'z']) {
+      const v = rawScale[axis];
+      if (v === undefined) {
+        out[axis] = 1;
+      } else if (!isFiniteNumber(v) || v < MIN_CALIPER_SCALE || v > MAX_CALIPER_SCALE) {
+        throw new Error(`Invalid caliperScale.${axis}: ${v}. Must be a finite number within [${MIN_CALIPER_SCALE}, ${MAX_CALIPER_SCALE}].`);
+      } else {
+        out[axis] = v;
+      }
+    }
+    return out;
   }
 
   function sub(a, b) {
@@ -243,21 +263,30 @@
     }
 
     const files = new Map();
+    let totalExtractedBytes = 0;
 
     if (eocdOffset !== -1) {
       const totalEntries = view.getUint16(eocdOffset + 10, true);
       const cdOffset = view.getUint32(eocdOffset + 16, true);
 
       let p = cdOffset;
-      for (let i = 0; i < totalEntries && p < eocdOffset; i++) {
+      for (let i = 0; i < totalEntries && p + 46 <= eocdOffset; i++) {
         if (view.getUint32(p, true) !== 0x02014b50) break;
         const method = view.getUint16(p + 10, true);
+        const expectedCrc = view.getUint32(p + 16, true);
         const compSize = view.getUint32(p + 20, true);
         const uncompSize = view.getUint32(p + 24, true);
         const nameLen = view.getUint16(p + 28, true);
         const extraLen = view.getUint16(p + 30, true);
         const commentLen = view.getUint16(p + 32, true);
         const localHeaderOffset = view.getUint32(p + 42, true);
+
+        if (p + 46 + nameLen + extraLen + commentLen > eocdOffset) {
+          throw new Error('Invalid 3MF ZIP central directory entry bounds');
+        }
+        if (uncompSize > MAX_ZIP_ENTRY_BYTES || compSize > MAX_ZIP_ENTRY_BYTES) {
+          throw new Error(`3MF ZIP entry exceeds maximum allowed size (${MAX_ZIP_ENTRY_BYTES} bytes)`);
+        }
 
         const nameBytes = buf.subarray(p + 46, p + 46 + nameLen);
         const name = decodeUTF8(nameBytes);
@@ -267,21 +296,39 @@
           const locNameLen = view.getUint16(localHeaderOffset + 26, true);
           const locExtraLen = view.getUint16(localHeaderOffset + 28, true);
           const dataStart = localHeaderOffset + 30 + locNameLen + locExtraLen;
+          if (dataStart + compSize > buf.length) {
+            throw new Error(`Truncated 3MF ZIP entry data for ${name}`);
+          }
           const rawData = buf.subarray(dataStart, dataStart + compSize);
 
           let uncompressedData;
           if (method === 0) {
             uncompressedData = rawData;
           } else if (method === 8) {
-            // Deflated - handle in Node or modern JS
+            // Deflated - enforce strict output cap against zip-bombs
             if (typeof require === 'function') {
               const zlib = require('node:zlib');
-              uncompressedData = new Uint8Array(zlib.inflateRawSync(rawData));
+              uncompressedData = new Uint8Array(zlib.inflateRawSync(rawData, { maxOutputLength: MAX_ZIP_ENTRY_BYTES }));
             } else {
               throw new Error('Deflated 3MF requires zlib support');
             }
           } else {
             throw new Error(`Unsupported ZIP compression method: ${method}`);
+          }
+
+          if (uncompressedData.length > MAX_ZIP_ENTRY_BYTES) {
+            throw new Error(`3MF ZIP entry ${name} exceeds maximum allowed size (${MAX_ZIP_ENTRY_BYTES} bytes)`);
+          }
+          totalExtractedBytes += uncompressedData.length;
+          if (totalExtractedBytes > MAX_ZIP_TOTAL_BYTES) {
+            throw new Error(`3MF ZIP archive exceeds total extracted size limit (${MAX_ZIP_TOTAL_BYTES} bytes)`);
+          }
+          if (uncompSize > 0 && uncompressedData.length !== uncompSize) {
+            throw new Error(`3MF ZIP size mismatch for ${name}: expected ${uncompSize}, got ${uncompressedData.length}`);
+          }
+          const actualCrc = crc32(uncompressedData);
+          if (actualCrc !== expectedCrc) {
+            throw new Error(`3MF ZIP CRC32 mismatch for ${name}: expected 0x${expectedCrc.toString(16)}, got 0x${actualCrc.toString(16)}`);
           }
 
           files.set(name, uncompressedData);
@@ -298,18 +345,40 @@
 
       while (p + 30 <= buf.length && view.getUint32(p, true) === 0x04034b50) {
         const method = view.getUint16(p + 8, true);
+        const expectedCrc = view.getUint32(p + 14, true);
         const compSize = view.getUint32(p + 18, true);
+        const uncompSize = view.getUint32(p + 22, true);
         const nameLen = view.getUint16(p + 26, true);
         const extraLen = view.getUint16(p + 28, true);
         const nameBytes = buf.subarray(p + 30, p + 30 + nameLen);
         const name = decodeUTF8(nameBytes);
         const dataStart = p + 30 + nameLen + extraLen;
+        if (uncompSize > MAX_ZIP_ENTRY_BYTES || compSize > MAX_ZIP_ENTRY_BYTES || dataStart + compSize > buf.length) {
+          throw new Error(`3MF ZIP entry ${name} exceeds size or buffer bounds`);
+        }
         const rawData = buf.subarray(dataStart, dataStart + compSize);
 
         let uncompressedData = rawData;
-        if (method === 8 && typeof require === 'function') {
-          const zlib = require('node:zlib');
-          uncompressedData = new Uint8Array(zlib.inflateRawSync(rawData));
+        if (method === 8) {
+          if (typeof require === 'function') {
+            const zlib = require('node:zlib');
+            uncompressedData = new Uint8Array(zlib.inflateRawSync(rawData, { maxOutputLength: MAX_ZIP_ENTRY_BYTES }));
+          } else {
+            throw new Error('Deflated 3MF requires zlib support');
+          }
+        } else if (method !== 0) {
+          throw new Error(`Unsupported ZIP compression method: ${method}`);
+        }
+        totalExtractedBytes += uncompressedData.length;
+        if (totalExtractedBytes > MAX_ZIP_TOTAL_BYTES) {
+          throw new Error(`3MF ZIP archive exceeds total extracted size limit (${MAX_ZIP_TOTAL_BYTES} bytes)`);
+        }
+        if (uncompSize > 0 && uncompressedData.length !== uncompSize) {
+          throw new Error(`3MF ZIP size mismatch for ${name}: expected ${uncompSize}, got ${uncompressedData.length}`);
+        }
+        const actualCrc = crc32(uncompressedData);
+        if (actualCrc !== expectedCrc) {
+          throw new Error(`3MF ZIP CRC32 mismatch for ${name}: expected 0x${expectedCrc.toString(16)}, got 0x${actualCrc.toString(16)}`);
         }
         files.set(name, uncompressedData);
         p = dataStart + compSize;
@@ -328,10 +397,7 @@
    */
   function build3MFPackage(objects, options = {}) {
     const packageName = escapeXml(options.name, 'ZephyrFoundry');
-    const scale = options.caliperScale || { x: 1, y: 1, z: 1 };
-    const sx = isFiniteNumber(scale.x) ? scale.x : 1;
-    const sy = isFiniteNumber(scale.y) ? scale.y : 1;
-    const sz = isFiniteNumber(scale.z) ? scale.z : 1;
+    const { x: sx, y: sy, z: sz } = resolveCaliperScale(options.caliperScale);
 
     let objectsXml = '';
     let buildXml = '';
@@ -350,7 +416,8 @@
         const triIdxs = [];
         for (const p of [a, b, c]) {
           const scaled = [p[0] * sx, p[1] * sy, p[2] * sz];
-          const key = qKey(scaled);
+          // Quantize at 1e-4 to match serialized toFixed(4) precision in 3MF XML
+          const key = qKey(scaled, 1e-4);
           let idx = vertMap.get(key);
           if (idx === undefined) {
             idx = vertices.length;
@@ -699,10 +766,7 @@ ${buildXml}  </build>
     if (!Array.isArray(tris)) {
       throw new Error('Invalid triangles array: expected array of triangles');
     }
-    const scale = options.caliperScale || { x: 1, y: 1, z: 1 };
-    const sx = isFiniteNumber(scale.x) ? scale.x : 1;
-    const sy = isFiniteNumber(scale.y) ? scale.y : 1;
-    const sz = isFiniteNumber(scale.z) ? scale.z : 1;
+    const { x: sx, y: sy, z: sz } = resolveCaliperScale(options.caliperScale);
 
     let scaledTris = tris;
     if (sx !== 1 || sy !== 1 || sz !== 1) {
@@ -767,10 +831,8 @@ ${buildXml}  </build>
     const po = isFiniteNumber(mech.portOffset) ? mech.portOffset : 0;
     const fit = isFiniteNumber(mech.fit) ? mech.fit : 0.35;
 
-    const scale = options.caliperScale || { x: 1, y: 1, z: 1 };
-    const sx = isFiniteNumber(scale.x) ? scale.x : 1;
-    const sy = isFiniteNumber(scale.y) ? scale.y : 1;
-    const sz = isFiniteNumber(scale.z) ? scale.z : 1;
+    const bossEnabled = mech.mountingBosses === true;
+    const { x: sx, y: sy, z: sz } = resolveCaliperScale(options.caliperScale || project.caliperScale);
 
     return `// =====================================================================
 // Zephyr Foundry — Parametric Enclosure Specification (OpenSCAD)
@@ -811,7 +873,8 @@ caliper_scale_x = ${sx};
 caliper_scale_y = ${sy};
 caliper_scale_z = ${sz};
 
-// --- 5. Mounting Boss Standoffs ---
+// --- 5. Mounting Boss Standoffs (opt-in to match STL/3MF base mesh by default) ---
+boss_enabled = ${bossEnabled};
 boss_diameter = 6.0;
 boss_hole = 2.8;
 boss_height = 4.0;
@@ -857,16 +920,18 @@ module enclosure_base() {
     port_cutout();
   }
   
-  // Standoff bosses in 4 corners
-  bx1 = wall_thickness + clearance + boss_diameter / 2;
-  bx2 = outer_width - wall_thickness - clearance - boss_diameter / 2;
-  by1 = wall_thickness + clearance + boss_diameter / 2;
-  by2 = outer_length - wall_thickness - clearance - boss_diameter / 2;
-  
-  mounting_boss(bx1, by1);
-  mounting_boss(bx2, by1);
-  mounting_boss(bx1, by2);
-  mounting_boss(bx2, by2);
+  // Standoff bosses in 4 corners (opt-in)
+  if (boss_enabled) {
+    bx1 = wall_thickness + clearance + boss_diameter / 2;
+    bx2 = outer_width - wall_thickness - clearance - boss_diameter / 2;
+    by1 = wall_thickness + clearance + boss_diameter / 2;
+    by2 = outer_length - wall_thickness - clearance - boss_diameter / 2;
+
+    mounting_boss(bx1, by1);
+    mounting_boss(bx2, by1);
+    mounting_boss(bx1, by2);
+    mounting_boss(bx2, by2);
+  }
 }
 
 module enclosure_lid() {
@@ -929,10 +994,8 @@ scale([caliper_scale_x, caliper_scale_y, caliper_scale_z]) {
     const po = isFiniteNumber(mech.portOffset) ? mech.portOffset : 0;
     const fit = isFiniteNumber(mech.fit) ? mech.fit : 0.35;
 
-    const scale = options.caliperScale || project.caliperScale || { x: 1, y: 1, z: 1 };
-    const sx = isFiniteNumber(scale.x) ? scale.x : 1;
-    const sy = isFiniteNumber(scale.y) ? scale.y : 1;
-    const sz = isFiniteNumber(scale.z) ? scale.z : 1;
+    const bossEnabled = mech.mountingBosses === true;
+    const { x: sx, y: sy, z: sz } = resolveCaliperScale(options.caliperScale || project.caliperScale);
 
     return `#!/usr/bin/env python3
 """
@@ -968,6 +1031,11 @@ LIP_DEPTH = 2.0
 LIP_THICKNESS = min(1.5, WALL_THICKNESS)
 
 CALIPER_SCALE = (${sx}, ${sy}, ${sz})
+
+BOSS_ENABLED = ${bossEnabled ? 'True' : 'False'}
+BOSS_DIAMETER = 6.0
+BOSS_HOLE = 2.8
+BOSS_HEIGHT = 4.0
 
 def apply_caliper_scale(solid):
     if not solid or not cq:
@@ -1014,6 +1082,24 @@ def build_base():
             .box(PORT_WIDTH, PORT_HEIGHT, WALL_THICKNESS * 3, centered=(True, True, True))
         )
         base = base.cut(cutout)
+    # Opt-in standoff bosses aligned with OpenSCAD geometry
+    if BOSS_ENABLED:
+        bx1 = WALL_THICKNESS + CLEARANCE + BOSS_DIAMETER / 2
+        bx2 = OUTER_WIDTH - WALL_THICKNESS - CLEARANCE - BOSS_DIAMETER / 2
+        by1 = WALL_THICKNESS + CLEARANCE + BOSS_DIAMETER / 2
+        by2 = OUTER_LENGTH - WALL_THICKNESS - CLEARANCE - BOSS_DIAMETER / 2
+        for (bx, by) in [(bx1, by1), (bx2, by1), (bx1, by2), (bx2, by2)]:
+            boss = (
+                cq.Workplane("XY", origin=(bx, by, WALL_THICKNESS))
+                .circle(BOSS_DIAMETER / 2)
+                .extrude(BOSS_HEIGHT)
+            )
+            hole = (
+                cq.Workplane("XY", origin=(bx, by, WALL_THICKNESS - 0.5))
+                .circle(BOSS_HOLE / 2)
+                .extrude(BOSS_HEIGHT + 1.0)
+            )
+            base = base.union(boss.cut(hole))
     return base
 
 def build_lid():
@@ -1609,19 +1695,6 @@ ${mcuPads.join('\n')}
     return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
   }
 
-  function segmentsIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
-    const cross2 = (ux, uy, vx, vy) => ux * vy - uy * vx;
-    const d1 = cross2(dx - cx, dy - cy, ax - cx, ay - cy);
-    const d2 = cross2(dx - cx, dy - cy, bx - cx, by - cy);
-    const d3 = cross2(bx - ax, by - ay, cx - ax, cy - ay);
-    const d4 = cross2(bx - ax, by - ay, dx - ax, dy - ay);
-    if (((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) &&
-        ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9))) {
-      return true;
-    }
-    return false;
-  }
-
   function clipPolygonHalfPlane(poly, isInside, intersect) {
     const out = [];
     if (poly.length === 0) return out;
@@ -1811,10 +1884,7 @@ ${mcuPads.join('\n')}
 
     const baseTris = model.base.tris || [];
     const lidTris = model.lid.tris || [];
-    const rawScale = options.caliperScale || project?.caliperScale || { x: 1, y: 1, z: 1 };
-    const sx = isFiniteNumber(rawScale.x) && rawScale.x > 0 ? rawScale.x : 1;
-    const sy = isFiniteNumber(rawScale.y) && rawScale.y > 0 ? rawScale.y : 1;
-    const sz = isFiniteNumber(rawScale.z) && rawScale.z > 0 ? rawScale.z : 1;
+    const { x: sx, y: sy, z: sz } = resolveCaliperScale(options.caliperScale || project?.caliperScale);
 
     // Proper right-handed rotation from Foundry Z-up (x, y, z) to glTF 2.0 Y-up (x, z, -y) (det = +1)
     // Round via Math.fround() and normalize -0 -> 0 before min/max computation so accessor extrema match packed Float32Array bit-for-bit.

@@ -1091,8 +1091,8 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
     );
     if (!isTrustedAuditor) continue;
 
-    const auditMarkerCount = (body.match(/<!-- ZEPHYR_AUDIT_REPORT_V1 -->/g) || []).length;
-    const verdictMarkerCount = (body.match(/<!-- ZEPHYR_AI_VERDICT_V3 -->/g) || []).length;
+    const auditMarkerCount = verifyReviewGate.countStandaloneMarkers(body, '<!-- ZEPHYR_AUDIT_REPORT_V1 -->');
+    const verdictMarkerCount = verifyReviewGate.countStandaloneMarkers(body, '<!-- ZEPHYR_AI_VERDICT_V3 -->');
     if (auditMarkerCount === 0 && verdictMarkerCount === 0) continue;
 
     // Reject multi-marker, mixed-marker, or edited comments as conflicts
@@ -1109,14 +1109,14 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
     }
 
     if (auditMarkerCount === 1) {
-      const m = body.match(/<!-- ZEPHYR_AUDIT_REPORT_V1 -->\s*```json\s*([\s\S]*?)```/);
-      if (!m) {
+      const rawJson = verifyReviewGate.extractMarkerJson(body, '<!-- ZEPHYR_AUDIT_REPORT_V1 -->');
+      if (rawJson === null) {
         hasConflict = true;
         auditorStatuses.add('conflict');
         continue;
       }
       try {
-        const r = JSON.parse(m[1]);
+        const r = JSON.parse(rawJson);
         if (!r || typeof r !== 'object' || Array.isArray(r)) {
           hasConflict = true;
           auditorStatuses.add('conflict');
@@ -1157,14 +1157,14 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
         auditorStatuses.add('conflict');
       }
     } else if (verdictMarkerCount === 1) {
-      const m = body.match(/<!-- ZEPHYR_AI_VERDICT_V3 -->\s*```json\s*([\s\S]*?)```/);
-      if (!m) {
+      const rawJson = verifyReviewGate.extractMarkerJson(body, '<!-- ZEPHYR_AI_VERDICT_V3 -->');
+      if (rawJson === null) {
         hasConflict = true;
         arbiterVerdicts.add('conflict');
         continue;
       }
       try {
-        const v = JSON.parse(m[1]);
+        const v = JSON.parse(rawJson);
         if (!v || typeof v !== 'object' || Array.isArray(v)) {
           hasConflict = true;
           arbiterVerdicts.add('conflict');
@@ -1542,7 +1542,7 @@ function executeGatedMerge(prNumber, options = {}) {
 
   if (
     !gateResult ||
-    (gateResult.prState !== undefined && gateResult.prState !== 'OPEN') ||
+    gateResult.prState !== 'OPEN' ||
     (gateResult.baseRefName !== undefined && gateResult.baseRefName !== 'main') ||
     gateResult.isDraft === true ||
     gateResult.gatePassed !== true ||

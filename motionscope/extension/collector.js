@@ -52,7 +52,7 @@
   const sanitizeLoafEntry = (entry, origin = 0) => {
     if (!entry || typeof entry !== 'object') return null;
     const time = Math.max(0, round(entry.startTime - origin));
-    const duration = Math.max(0, round(entry.duration));
+    const duration = Math.min(MAX_MS, Math.max(0, round(entry.duration)));
     const loaf = { kind: 'loaf', time, duration };
     if (Number.isFinite(entry.blockingDuration) && entry.blockingDuration >= 0) {
       loaf.blockingDuration = Math.min(MAX_MS, round(entry.blockingDuration));
@@ -244,7 +244,7 @@
     });
 
     // 2. Fallback long tasks
-    observe('longtask', e => emit('longtask', { duration: round(e.duration) }, e.startTime - origin));
+    observe('longtask', e => emit('longtask', { duration: Math.min(MAX_MS, Math.max(0, round(e.duration))) }, e.startTime - origin));
 
     // 3. Layout Shifts
     observe('layout-shift', e => emit('layout-shift', {
@@ -256,10 +256,10 @@
     observe('event', e => {
       const detail = {
         name: typeof e.name === 'string' ? e.name.slice(0, 64) : 'event',
-        duration: round(e.duration)
+        duration: Math.min(MAX_MS, Math.max(0, round(e.duration)))
       };
       if (Number.isFinite(e.processingStart) && Number.isFinite(e.startTime)) {
-        detail.inputDelay = round(Math.max(0, e.processingStart - e.startTime));
+        detail.inputDelay = Math.min(MAX_MS, round(Math.max(0, e.processingStart - e.startTime)));
       }
       emit('event-timing', detail, e.startTime - origin);
     }, { durationThreshold: 16 });

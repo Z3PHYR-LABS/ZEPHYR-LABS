@@ -225,7 +225,7 @@ async function recoverInterruptedSession(engine = getStorageEngine()) {
 
   if (journal.status === 'writing') {
     const { sessionId, totalChunks } = journal;
-    if (!sessionId || !Number.isInteger(totalChunks) || totalChunks <= 0) {
+    if (!sessionId || !Number.isInteger(totalChunks) || totalChunks <= 0 || totalChunks > MAX_CHUNKS_PER_SESSION) {
       await engine.remove(JOURNAL_KEY);
       return { recovered: false, action: 'cleared_invalid', reason: 'Invalid journal payload' };
     }
@@ -256,8 +256,14 @@ async function recoverInterruptedSession(engine = getStorageEngine()) {
 
 async function saveReport(rawReport, options = {}) {
   const engine = getStorageEngine(options.engine);
-  const maxChunkBytes = options.maxChunkBytes || DEFAULT_CHUNK_SIZE_BYTES;
-  const quotaBytes = options.quotaBytes || DEFAULT_QUOTA_BYTES;
+  const maxChunkBytes = options.maxChunkBytes ?? DEFAULT_CHUNK_SIZE_BYTES;
+  const quotaBytes = options.quotaBytes ?? DEFAULT_QUOTA_BYTES;
+  if (!Number.isFinite(maxChunkBytes) || maxChunkBytes <= 0) {
+    throw new Error(`Invalid maxChunkBytes: ${maxChunkBytes}. Must be a positive finite number.`);
+  }
+  if (!Number.isFinite(quotaBytes) || quotaBytes <= 0) {
+    throw new Error(`Invalid quotaBytes: ${quotaBytes}. Must be a positive finite number.`);
+  }
 
   if (!rawReport || typeof rawReport !== 'object') {
     throw new Error('Report must be a non-null object');

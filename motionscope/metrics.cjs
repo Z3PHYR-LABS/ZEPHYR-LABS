@@ -293,10 +293,11 @@ function segmentVisibleIntervals(report, options = {}) {
 
     const prev = frames[i - 1];
     const interFrameGap = f.time - (prev.time + f.dt);
-    const insideKnownGap = hiddenGaps.some(g => prev.time <= g.start + 2 && f.time >= g.end - 2);
+    const insideKnownGap = hiddenGaps.some(g => prev.time < g.end && f.time > g.start);
+    const fullyCoveredByKnownGap = hiddenGaps.some(g => g.start <= prev.time + 20 && g.end >= f.time - 20);
 
     if (interFrameGap > gapThresholdMs || insideKnownGap) {
-      if (!insideKnownGap && interFrameGap > gapThresholdMs) {
+      if (!fullyCoveredByKnownGap && interFrameGap > gapThresholdMs) {
         hiddenGaps.push({
           start: prev.time,
           end: f.time,
@@ -333,13 +334,28 @@ function segmentVisibleIntervals(report, options = {}) {
     visibleSegments.push(currentSegment);
   }
 
-  const totalHiddenDuration = hiddenGaps.reduce((sum, g) => sum + g.durationMs, 0);
+  const sortedGaps = [...hiddenGaps]
+    .filter(g => Number.isFinite(g.start) && Number.isFinite(g.end) && g.end >= g.start)
+    .sort((a, b) => a.start - b.start);
+  const mergedGaps = [];
+  for (const g of sortedGaps) {
+    const prevGap = mergedGaps[mergedGaps.length - 1];
+    if (prevGap && g.start <= prevGap.end) {
+      prevGap.end = Math.max(prevGap.end, g.end);
+      prevGap.durationMs = Math.max(0, prevGap.end - prevGap.start);
+      if (prevGap.reason !== g.reason) prevGap.reason = 'combined';
+    } else {
+      mergedGaps.push({ ...g, durationMs: Math.max(0, g.end - g.start) });
+    }
+  }
+
+  const totalHiddenDuration = mergedGaps.reduce((sum, g) => sum + g.durationMs, 0);
   const totalVisibleDuration = frames.reduce((sum, f) => sum + f.dt, 0);
 
   return {
     visibleDurationMs: totalVisibleDuration,
     hiddenDurationMs: totalHiddenDuration,
-    hiddenGaps,
+    hiddenGaps: mergedGaps,
     visibleSegments
   };
 }
@@ -367,7 +383,8 @@ function correlateLongTasks(frames, events, options = {}) {
     for (let j = 0; j < candidateTasks.length; j++) {
       const task = candidateTasks[j];
       const taskStart = task.time;
-      const taskEnd = task.time + (task.duration || 50);
+      const taskDuration = (typeof task.duration === 'number' && Number.isFinite(task.duration) && task.duration >= 0) ? task.duration : 0;
+      const taskEnd = task.time + taskDuration;
 
       const overlapStart = Math.max(frameStart, taskStart);
       const overlapEnd = Math.min(frameEnd, taskEnd);

@@ -160,7 +160,12 @@ export class Plane {
     const va = a instanceof Vector3 ? a : a.pos;
     const vb = b instanceof Vector3 ? b : b.pos;
     const vc = c instanceof Vector3 ? c : c.pos;
-    const n = vb.minus(va).cross(vc.minus(va)).unit();
+    const raw = vb.minus(va).cross(vc.minus(va));
+    const len = raw.length();
+    if (!isFiniteNumber(len) || len <= 1e-12) {
+      throw new Error('Degenerate or collinear points cannot define a CSG plane');
+    }
+    const n = raw.dividedBy(len);
     return new Plane(n, n.dot(va));
   }
 
@@ -218,8 +223,15 @@ export class Plane {
             b.push(v.clone());
           }
         }
-        if (f.length >= 3) front.push(new Polygon(f, polygon.shared));
-        if (b.length >= 3) back.push(new Polygon(b, polygon.shared));
+        const hasValidNormal = verts => {
+          if (verts.length < 3) return false;
+          const v0 = verts[0].pos;
+          const v1 = verts[1].pos;
+          const v2 = verts[2].pos;
+          return v1.minus(v0).cross(v2.minus(v0)).length() > 1e-12;
+        };
+        if (hasValidNormal(f)) front.push(new Polygon(f, polygon.shared));
+        if (hasValidNormal(b)) back.push(new Polygon(b, polygon.shared));
         break;
       }
     }
@@ -294,23 +306,25 @@ export class BSPNode {
     this.back = temp;
   }
 
-  clipPolygons(polygons) {
+  clipPolygons(polygons, checkCancelled) {
     if (!this.plane) return polygons.slice();
     let front = [];
     let back = [];
     for (let i = 0; i < polygons.length; i++) {
+      if (checkCancelled && (i & 31) === 0) checkCancelled();
       this.plane.splitPolygon(polygons[i], front, back, front, back);
     }
-    if (this.front) front = this.front.clipPolygons(front);
-    if (this.back) back = this.back.clipPolygons(back);
+    if (this.front) front = this.front.clipPolygons(front, checkCancelled);
+    if (this.back) back = this.back.clipPolygons(back, checkCancelled);
     else back = [];
     return front.concat(back);
   }
 
-  clipTo(bsp) {
-    this.polygons = bsp.clipPolygons(this.polygons);
-    if (this.front) this.front.clipTo(bsp);
-    if (this.back) this.back.clipTo(bsp);
+  clipTo(bsp, checkCancelled) {
+    if (checkCancelled) checkCancelled();
+    this.polygons = bsp.clipPolygons(this.polygons, checkCancelled);
+    if (this.front) this.front.clipTo(bsp, checkCancelled);
+    if (this.back) this.back.clipTo(bsp, checkCancelled);
   }
 
   allPolygons() {
@@ -320,21 +334,22 @@ export class BSPNode {
     return list;
   }
 
-  build(polygons) {
+  build(polygons, checkCancelled) {
     if (!polygons.length) return;
     if (!this.plane) this.plane = polygons[0].plane.clone();
     const front = [];
     const back = [];
     for (let i = 0; i < polygons.length; i++) {
+      if (checkCancelled && (i & 31) === 0) checkCancelled();
       this.plane.splitPolygon(polygons[i], this.polygons, this.polygons, front, back);
     }
     if (front.length) {
       if (!this.front) this.front = new BSPNode();
-      this.front.build(front);
+      this.front.build(front, checkCancelled);
     }
     if (back.length) {
       if (!this.back) this.back = new BSPNode();
-      this.back.build(back);
+      this.back.build(back, checkCancelled);
     }
   }
 }
@@ -399,19 +414,48 @@ export class OrthogonalCSG {
     return false;
   }
 
-  union(other) {
-    return this._combine(other, (inA, inB) => inA || inB);
+  toPolygons(checkCancelled) {
+    const tris = this.toTriangles(checkCancelled);
+    const polys = [];
+    for (const [a, b, c] of tris) {
+      const va = new Vector3(a[0], a[1], a[2]);
+      const vb = new Vector3(b[0], b[1], b[2]);
+      const vc = new Vector3(c[0], c[1], c[2]);
+      const raw = vb.minus(va).cross(vc.minus(va));
+      const len = raw.length();
+      if (!isFiniteNumber(len) || len <= 1e-12) continue;
+      const n = raw.dividedBy(len);
+      polys.push(new Polygon([new Vertex(va, n), new Vertex(vb, n), new Vertex(vc, n)]));
+    }
+    return polys;
   }
 
-  subtract(other) {
-    return this._combine(other, (inA, inB) => inA && !inB);
+  toCSG(checkCancelled) {
+    return CSG.fromPolygons(this.toPolygons(checkCancelled));
   }
 
-  intersect(other) {
-    return this._combine(other, (inA, inB) => inA && inB);
+  union(other, checkCancelled) {
+    if (!other || !Array.isArray(other.boxes)) {
+      return this.toCSG(checkCancelled).union(other, checkCancelled);
+    }
+    return this._combine(other, (inA, inB) => inA || inB, checkCancelled);
   }
 
-  _combine(other, booleanPredicate) {
+  subtract(other, checkCancelled) {
+    if (!other || !Array.isArray(other.boxes)) {
+      return this.toCSG(checkCancelled).subtract(other, checkCancelled);
+    }
+    return this._combine(other, (inA, inB) => inA && !inB, checkCancelled);
+  }
+
+  intersect(other, checkCancelled) {
+    if (!other || !Array.isArray(other.boxes)) {
+      return this.toCSG(checkCancelled).intersect(other, checkCancelled);
+    }
+    return this._combine(other, (inA, inB) => inA && inB, checkCancelled);
+  }
+
+  _combine(other, booleanPredicate, checkCancelled) {
     const allBoxes = [...this.boxes, ...other.boxes];
     const xs = range(allBoxes.flatMap(b => [b.min[0], b.max[0]]));
     const ys = range(allBoxes.flatMap(b => [b.min[1], b.max[1]]));
@@ -421,10 +465,12 @@ export class OrthogonalCSG {
     const nx = xs.length - 1;
     const ny = ys.length - 1;
     const nz = zs.length - 1;
+    let iter = 0;
 
     for (let i = 0; i < nx; i++) {
       for (let j = 0; j < ny; j++) {
         for (let k = 0; k < nz; k++) {
+          if (checkCancelled && (++iter & 15) === 0) checkCancelled();
           const mid = [
             (xs[i] + xs[i + 1]) / 2,
             (ys[j] + ys[j + 1]) / 2,
@@ -609,48 +655,59 @@ export class CSG {
     return stitchBSPPolygons(this.polygons);
   }
 
-  union(other) {
-    if (this.polygons.length === 0) return other.clone();
-    if (other.polygons.length === 0) return this.clone();
+  _asCSG(solid, checkCancelled) {
+    if (solid instanceof CSG || Array.isArray(solid?.polygons)) return solid;
+    if (solid instanceof OrthogonalCSG || (Array.isArray(solid?.boxes) && typeof solid.toPolygons === 'function')) {
+      return CSG.fromPolygons(solid.toPolygons(checkCancelled));
+    }
+    throw new TypeError('Invalid CSG operand: expected CSG or OrthogonalCSG instance');
+  }
+
+  union(other, checkCancelled) {
+    const rhs = this._asCSG(other, checkCancelled);
+    if (this.polygons.length === 0) return rhs.clone();
+    if (rhs.polygons.length === 0) return this.clone();
     const a = new BSPNode(this.clone().polygons);
-    const b = new BSPNode(other.clone().polygons);
-    a.clipTo(b);
-    b.clipTo(a);
+    const b = new BSPNode(rhs.clone().polygons);
+    a.clipTo(b, checkCancelled);
+    b.clipTo(a, checkCancelled);
     b.invert();
-    b.clipTo(a);
+    b.clipTo(a, checkCancelled);
     b.invert();
-    a.build(b.allPolygons());
+    a.build(b.allPolygons(), checkCancelled);
     return CSG.fromPolygons(a.allPolygons());
   }
 
-  subtract(other) {
+  subtract(other, checkCancelled) {
+    const rhs = this._asCSG(other, checkCancelled);
     if (this.polygons.length === 0) return CSG.fromPolygons([]);
-    if (other.polygons.length === 0) return this.clone();
+    if (rhs.polygons.length === 0) return this.clone();
     const a = new BSPNode(this.clone().polygons);
-    const b = new BSPNode(other.clone().polygons);
+    const b = new BSPNode(rhs.clone().polygons);
     a.invert();
-    a.clipTo(b);
-    b.clipTo(a);
+    a.clipTo(b, checkCancelled);
+    b.clipTo(a, checkCancelled);
     b.invert();
-    b.clipTo(a);
+    b.clipTo(a, checkCancelled);
     b.invert();
-    a.build(b.allPolygons());
+    a.build(b.allPolygons(), checkCancelled);
     a.invert();
     return CSG.fromPolygons(a.allPolygons());
   }
 
-  intersect(other) {
-    if (this.polygons.length === 0 || other.polygons.length === 0) {
+  intersect(other, checkCancelled) {
+    const rhs = this._asCSG(other, checkCancelled);
+    if (this.polygons.length === 0 || rhs.polygons.length === 0) {
       return CSG.fromPolygons([]);
     }
     const a = new BSPNode(this.clone().polygons);
-    const b = new BSPNode(other.clone().polygons);
+    const b = new BSPNode(rhs.clone().polygons);
     a.invert();
-    b.clipTo(a);
+    b.clipTo(a, checkCancelled);
     b.invert();
-    a.clipTo(b);
-    b.clipTo(a);
-    a.build(b.allPolygons());
+    a.clipTo(b, checkCancelled);
+    b.clipTo(a, checkCancelled);
+    a.build(b.allPolygons(), checkCancelled);
     a.invert();
     return CSG.fromPolygons(a.allPolygons());
   }
@@ -1085,18 +1142,24 @@ export class CSGJobManager {
       throw new Error(`Job cancelled: ${job.jobId}`);
     }
 
+    const checkCancelled = () => {
+      if (this.isCancelled(job.jobId)) {
+        job.status = 'cancelled';
+        throw new Error(`Job cancelled: ${job.jobId}`);
+      }
+    };
     let resultSolid;
     switch (job.op) {
       case 'union':
-        resultSolid = a.union(b);
+        resultSolid = a.union(b, checkCancelled);
         break;
       case 'subtract':
       case 'difference':
-        resultSolid = a.subtract(b);
+        resultSolid = a.subtract(b, checkCancelled);
         break;
       case 'intersect':
       case 'intersection':
-        resultSolid = a.intersect(b);
+        resultSolid = a.intersect(b, checkCancelled);
         break;
       default:
         throw new Error(`Unknown CSG operation: ${job.op}`);
@@ -1172,18 +1235,24 @@ export class CSGJobManager {
       throw new Error(`Job cancelled: ${job.jobId}`);
     }
 
+    const checkCancelled = () => {
+      if (this.isCancelled(job.jobId)) {
+        job.status = 'cancelled';
+        throw new Error(`Job cancelled: ${job.jobId}`);
+      }
+    };
     let resultSolid;
     switch (job.op) {
       case 'union':
-        resultSolid = a.union(b);
+        resultSolid = a.union(b, checkCancelled);
         break;
       case 'subtract':
       case 'difference':
-        resultSolid = a.subtract(b);
+        resultSolid = a.subtract(b, checkCancelled);
         break;
       case 'intersect':
       case 'intersection':
-        resultSolid = a.intersect(b);
+        resultSolid = a.intersect(b, checkCancelled);
         break;
       default:
         throw new Error(`Unknown CSG operation: ${job.op}`);

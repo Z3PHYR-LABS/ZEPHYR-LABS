@@ -775,7 +775,7 @@ test('HD-2026-12-25-05: executeGatedMerge executes merge with exact currentHeadS
   const dryRes = orch.executeGatedMerge(32, {
     allowTriadArbiterAttestation: true,
     dryRun: true,
-    gateCheckFn: () => ({ prNumber: 32, headRefName: 'zephyr/hd06-test', title: 'chore(governance): test', headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true }),
+    gateCheckFn: () => ({ prNumber: 32, prState: 'OPEN', baseRefName: 'main', headRefName: 'zephyr/hd06-test', title: 'chore(governance): test', headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true }),
     mergeExecFn: () => { throw new Error('Should not execute during dry-run'); }
   });
   assert.equal(dryRes.blocked, false);
@@ -783,7 +783,7 @@ test('HD-2026-12-25-05: executeGatedMerge executes merge with exact currentHeadS
 
   const liveRes = orch.executeGatedMerge(32, {
     allowTriadArbiterAttestation: true,
-    gateCheckFn: () => ({ prNumber: 32, headRefName: 'zephyr/hd06-test', title: 'chore(governance): test', headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true }),
+    gateCheckFn: () => ({ prNumber: 32, prState: 'OPEN', baseRefName: 'main', headRefName: 'zephyr/hd06-test', title: 'chore(governance): test', headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true }),
     mergeExecFn: (num, sha) => { receivedSha = sha; return `merged #${num}`; }
   });
   assert.equal(liveRes.merged, true);
@@ -1953,7 +1953,39 @@ test('Stage 6A: spawned orchestrator.cjs plan persists executionLog (capped at 3
   }
 });
 
+// 63. Falsification (SYS-059): executeGatedMerge rejects prState: undefined & parsePrCommentsSnapshot ignores quoted markers inside JSON strings
+test('Falsification (SYS-059): executeGatedMerge rejects prState:undefined and snapshot parser ignores quoted markers in JSON summary', () => {
+  const undefState = orch.executeGatedMerge(39, {
+    allowTriadArbiterAttestation: true,
+    containmentActive: true,
+    dryRun: true,
+    gateCheckFn: () => ({
+      prNumber: 39,
+      prState: undefined,
+      baseRefName: 'main',
+      headRefName: 'zephyr/hd06-stage7a',
+      title: 'chore(governance): stage 7a',
+      headSha: HEAD_SHA,
+      currentHeadSha: HEAD_SHA,
+      ciPassed: true,
+      gatePassed: true
+    }),
+    mergeExecFn: () => { throw new Error('Must not merge when prState is undefined'); }
+  });
+  assert.equal(undefState.blocked, true, 'executeGatedMerge must block merge when prState is undefined');
+  assert.equal(undefState.reason, 'REVIEW_GATE_FAILED');
+
+  const quotedB = makeAgentBReportComment({
+    reportId: 'AUD-SYS059-1',
+    reviewedHeadSha: HEAD_SHA,
+    summary: 'Cross-checked <!-- ZEPHYR_AI_VERDICT_V3 --> and <!-- ZEPHYR_AUDIT_REPORT_V1 --> separation.'
+  }, { id: 9959 });
+  const snap = orch.parsePrCommentsSnapshot([quotedB], 27, HEAD_SHA);
+  assert.equal(snap.auditorStatus, 'clean', `Quoted marker in JSON summary must not yield conflict (got ${snap.auditorStatus})`);
+});
+
 console.log(`\nOrchestration validation summary: ${passed} passed, ${process.exitCode ? 'FAILURES DETECTED' : '0 failed'}.`);
+
 
 
 
