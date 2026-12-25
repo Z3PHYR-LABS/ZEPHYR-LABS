@@ -57,7 +57,11 @@ function sanitizeString(val, maxLen = 256) {
 function sanitizeUrl(urlStr) {
   if (typeof urlStr !== 'string') return 'local file';
   const trimmed = urlStr.trim();
-  if (trimmed === 'local file' || trimmed === 'Synthetic demo · not a measured website') {
+  if (
+    trimmed === 'local file' ||
+    trimmed === 'Synthetic demo · not a measured website' ||
+    trimmed === 'Synthetic baseline · unoptimized build'
+  ) {
     return trimmed;
   }
   if (/^(javascript|data|vbscript|file):/i.test(trimmed) || /<[^>]*>/i.test(trimmed)) {

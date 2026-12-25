@@ -1,6 +1,7 @@
 import { summarize, validateReport, format, migrate, exportFramesCSV, exportNDJSON } from './metrics.js';
 import { loadLatestReport } from './storage.js';
 import { compareReports, exportComparisonCSV, calculateOverheadMetrics, formatOverheadFinding } from './compare.js';
+import { buildPortableReportZip } from './portable-zip.js';
 
 const $ = id => document.getElementById(id);
 let report = null;
@@ -105,6 +106,7 @@ function setReport(r) {
   $('export').disabled = false;
   if ($('exportCsv')) $('exportCsv').disabled = false;
   if ($('exportNdjson')) $('exportNdjson').disabled = false;
+  if ($('exportZip')) $('exportZip').disabled = false;
 
   const overhead = calculateOverheadMetrics(r.overhead, r.durationMs);
   const overheadLabel = overhead.status === 'unmeasured'
@@ -620,8 +622,14 @@ $('baseline').onchange = e => readFile(e.target, r => {
   renderComparison();
 });
 $('compareDemo').onclick = () => {
-  baseline = demoBaseline();
-  renderComparison();
+  try {
+    baseline = demoBaseline();
+    renderComparison();
+  } catch (err) {
+    baseline = null;
+    comparison = null;
+    $('notice').textContent = `Could not load demo baseline: ${err.message}`;
+  }
 };
 $('clearBaseline').onclick = () => {
   baseline = null;
@@ -772,6 +780,26 @@ if ($('exportNdjson')) {
     a.download = 'motionscope-report.ndjson';
     a.click();
     setTimeout(() => URL.revokeObjectURL(u), 1000);
+  };
+}
+
+if ($('exportZip')) {
+  $('exportZip').onclick = () => {
+    if (!report) return;
+    try {
+      const { bytes } = buildPortableReportZip(report, {
+        baselineReport: baseline || undefined,
+        threshold: Number($('threshold').value)
+      });
+      const u = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+      const a = el('a');
+      a.href = u;
+      a.download = 'motionscope-portable-report.zip';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(u), 1000);
+    } catch (err) {
+      $('notice').textContent = `ZIP export failed: ${err.message}`;
+    }
   };
 }
 

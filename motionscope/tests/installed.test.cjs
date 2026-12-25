@@ -6,6 +6,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const { readPortableZip } = require('../portable-zip.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const EXT_DIR = path.resolve(__dirname, '..', 'extension');
@@ -378,6 +379,52 @@ async function main() {
     assert.equal(ndjsonDownload.suggestedFilename(), 'motionscope-report.ndjson');
     const exportedNdjson = await fsp.readFile(await ndjsonDownload.path(), 'utf8');
     assert(exportedNdjson.includes('"type":"metadata"'));
+
+    // Verify portable report ZIP download works with valid CRC-32 and zero PII leak
+    const [zipDownload] = await Promise.all([
+      reportPage.waitForEvent('download'),
+      reportPage.click('#exportZip')
+    ]);
+    assert.equal(zipDownload.suggestedFilename(), 'motionscope-portable-report.zip');
+    const zipBytes = new Uint8Array(await fsp.readFile(await zipDownload.path()));
+    const parsedZip = readPortableZip(zipBytes);
+    assert.deepEqual(
+      parsedZip.files,
+      ['manifest.json', 'report.json', 'frames.csv', 'report.ndjson', 'summary.html']
+    );
+    const zipDecoder = new TextDecoder('utf-8', { fatal: true });
+    for (const [name, data] of parsedZip.entries.entries()) {
+      const text = zipDecoder.decode(data);
+      assert(!text.includes(SECRET_SENTINEL), `PRIVACY VIOLATION: typed text leaked into ZIP entry ${name}`);
+    }
+    const zipSummaryHtml = zipDecoder.decode(parsedZip.entries.get('summary.html'));
+    assert.match(zipSummaryHtml, /connect-src 'none'/);
+    assert.match(zipSummaryHtml, /script-src 'none'/);
+
+    // Verify A/B comparison ZIP export via #demo -> #compareDemo -> #exportZip (AUD-PR31-03)
+    await reportPage.click('#demo');
+    await reportPage.click('#compareDemo');
+    await reportPage.waitForFunction(() => !document.getElementById('compareWorkspace')?.classList.contains('hidden'));
+    const [abZipDownload] = await Promise.all([
+      reportPage.waitForEvent('download'),
+      reportPage.click('#exportZip')
+    ]);
+    assert.equal(abZipDownload.suggestedFilename(), 'motionscope-portable-report.zip');
+    const abZipBytes = new Uint8Array(await fsp.readFile(await abZipDownload.path()));
+    const parsedAbZip = readPortableZip(abZipBytes);
+    assert.deepEqual(
+      parsedAbZip.files,
+      [
+        'manifest.json',
+        'report.json',
+        'frames.csv',
+        'report.ndjson',
+        'baseline.json',
+        'comparison.json',
+        'comparison.csv',
+        'summary.html'
+      ]
+    );
 
     // Verify 1440x900 and 1280x720 screenshots and no horizontal clipping
     for (const vp of [{ width: 1440, height: 900 }, { width: 1280, height: 720 }]) {
