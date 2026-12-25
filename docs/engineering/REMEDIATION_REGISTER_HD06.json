@@ -25,14 +25,14 @@
       "dependencies": [
         "SYS-002"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Server-side zephyr-review-gate required check blocks raw gh pr merge without valid Agent B + Agent C reports.",
       "negativeFalsificationTest": "Green CI PR with 0 auditor comments is blocked by GitHub merge API.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 2 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-002",
@@ -46,13 +46,13 @@
       "rootCause": "Circular requirement that a PR contain its own future squash mergeCommit SHA under enforce_admins:true.",
       "dependencies": [],
       "correctivePr": 33,
-      "correctiveCommit": null,
+      "correctiveCommit": "bd0b48f5ca348118eb9719799d37f8164ba8d8e1",
       "acceptanceTest": "Full-history accounting passes on main after PR #33 AND after a second subsequent governance merge (PR #34).",
       "negativeFalsificationTest": "Unrecorded merged PR or >1 unresolved governance entry fails closed.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_33",
-      "remainingLimitations": "Awaiting exact-head CI, independent dual audit (Agent B + Agent C), and merge of PR #33, followed by Stage 2 backfill verification on PR #34."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #33 (#issuecomment-8052425621, #issuecomment-8052425962); post-merge accounting passed on main@bd0b48f5."
     },
     {
       "id": "SYS-003",
@@ -67,14 +67,14 @@
       "dependencies": [
         "SYS-002"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Unique check names across all workflows, npm ci everywhere, app.id === 15368 enforced.",
       "negativeFalsificationTest": "Non-15368 check-run named core fails verify-review-gate.cjs.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 2 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-004",
@@ -90,14 +90,14 @@
         "SYS-002",
         "SYS-003"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "All 3 windows (*) checks required in branch protection, REQUIRED_CI_CHECKS, and docs.",
       "negativeFalsificationTest": "OPEN PR missing any single windows (*) check fails review gate.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 2 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-005",
@@ -175,14 +175,14 @@
       "dependencies": [
         "SYS-002"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "SKILL.md synchronized with AGENTS.md/GEMINI.md/HUMAN_DECISIONS.md and checked by automated governance consistency test.",
       "negativeFalsificationTest": "Reintroducing mandatory @codex review fails governance consistency check.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 3 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-009",
@@ -197,14 +197,14 @@
       "dependencies": [
         "SYS-002"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Use created_at and reject edited ZEPHYR_AUDIT_REPORT_V1 / ZEPHYR_AI_VERDICT_V3 comments.",
       "negativeFalsificationTest": "Comment with updated_at !== created_at fails closed.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 2 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-010",
@@ -219,14 +219,14 @@
       "dependencies": [
         "SYS-002"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Reject cross_provider_verified unless attestationType === authenticated_external.",
       "negativeFalsificationTest": "same_account_attestation claiming cross_provider_verified returns false.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 2 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-011",
@@ -241,14 +241,14 @@
       "dependencies": [
         "SYS-002"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Case-insensitive P0/P1/BLOCKER/MAJOR detection blocks merge.",
       "negativeFalsificationTest": "Exact-head inline comment 'p1 regression' returns false.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 2 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-012",
@@ -263,14 +263,14 @@
       "dependencies": [
         "SYS-002"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Path C override of Codex finding requires latestLimitTs >= rcTs or active quota failure on head.",
       "negativeFalsificationTest": "Post-reset Codex P1 newer than old usage limit comment fails closed.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 2 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-013",
@@ -286,14 +286,14 @@
         "SYS-001",
         "SYS-002"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Require prHeadSha & currentHeadSha, assert baseRefName === main, require explicit SUCCESS in ciState, include Commit Statuses.",
       "negativeFalsificationTest": "Omitted currentHeadSha, non-main baseRefName, or STARTUP_FAILURE check fails closed.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 2 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-014",
@@ -308,14 +308,14 @@
       "dependencies": [
         "SYS-002"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Authoritative GitHub-state reconstruction + zero-cost durable state/concurrency mechanism without dirtying main.",
       "negativeFalsificationTest": "Two fresh clones running plan neither dirty main nor lose handoff/NOOP/lock state.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 3 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-015",
@@ -330,14 +330,14 @@
       "dependencies": [
         "SYS-014"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Preserve quotaExhausted until resetAt; reuse strict gate parser in parsePrCommentsSnapshot; fail-closed default false.",
       "negativeFalsificationTest": "Empty openPrs before resetAt preserves quotaExhausted=true; conflicting exact-head comments return conflict.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 3 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-016",
@@ -351,13 +351,13 @@
       "rootCause": "Commit-message convention trusted instead of git diff-tree path validation.",
       "dependencies": [],
       "correctivePr": 33,
-      "correctiveCommit": null,
+      "correctiveCommit": "bd0b48f5ca348118eb9719799d37f8164ba8d8e1",
       "acceptanceTest": "Path-validated 5-file metadata allowlist via git diff-tree; support both squash and merge commits.",
       "negativeFalsificationTest": "chore(ledger): commit touching reality/contacts.js fails accounting.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_33",
-      "remainingLimitations": "Awaiting exact-head CI, independent dual audit (Agent B + Agent C), and merge of PR #33."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #33 (#issuecomment-8052425621, #issuecomment-8052425962); post-merge accounting passed on main@bd0b48f5."
     },
     {
       "id": "SYS-017",
@@ -371,13 +371,13 @@
       "rootCause": "Single completed status conflated merged with verified and did not gate Phase 5 on open remediation issues.",
       "dependencies": [],
       "correctivePr": 33,
-      "correctiveCommit": null,
+      "correctiveCommit": "bd0b48f5ca348118eb9719799d37f8164ba8d8e1",
       "acceptanceTest": "Separate mergedCoreMilestones, historicallyAcceptedMilestones, currentlyReverifiedMilestones, mergedWithOpenDefects, and block Phase 5 until register closed.",
       "negativeFalsificationTest": "Accounting validator rejects Phase 5 completion when any core defect/register blocker is open.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_33",
-      "remainingLimitations": "Awaiting exact-head CI, independent dual audit (Agent B + Agent C), and merge of PR #33; live reverification of dimension-7 and reality-7 remains open until Stages 4 and 6 close."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #33 (#issuecomment-8052425621, #issuecomment-8052425962); post-merge accounting passed on main@bd0b48f5."
     },
     {
       "id": "SYS-018",
@@ -802,14 +802,14 @@
       "dependencies": [
         "SYS-014"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Add MERGE_PR, PROMOTE_DRAFT, FIX_MAIN_CI, uniform plan.action schema, and file/label product detection.",
       "negativeFalsificationTest": "Green dual-verified PR returns plan.action === 'MERGE_PR'.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 3 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-039",
@@ -824,14 +824,14 @@
       "dependencies": [
         "SYS-014"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Model parallel initial audit states 4a_auditor_initial and 4b_arbiter_initial.",
       "negativeFalsificationTest": "Resume state dispatches both auditors independently before sharing.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 3 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-040",
@@ -847,14 +847,14 @@
         "SYS-001",
         "SYS-003"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Run test-orchestration.cjs in package.json test:core & CI; add checkGateForPr integration tests.",
       "negativeFalsificationTest": "Breaking checkGateForPr fails npm run test:core.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 2 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-041",
@@ -870,13 +870,13 @@
         "SYS-002"
       ],
       "correctivePr": 33,
-      "correctiveCommit": null,
+      "correctiveCommit": "bd0b48f5ca348118eb9719799d37f8164ba8d8e1",
       "acceptanceTest": "Validate METRICS window & derived fields, track triadVerifiedRounds, derive coreCompleted dynamically in test.",
       "negativeFalsificationTest": "Mismatched METRICS.json window fails verify-progress-accounting.cjs.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_33",
-      "remainingLimitations": "Awaiting exact-head CI, independent dual audit (Agent B + Agent C), and merge of PR #33."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #33 (#issuecomment-8052425621, #issuecomment-8052425962); post-merge accounting passed on main@bd0b48f5."
     },
     {
       "id": "SYS-042",
@@ -891,14 +891,14 @@
       "dependencies": [
         "SYS-001"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Validate Arbiter schema fields strictly, bind IDs to PR/SHA format, document/handle GraphQL reviewThreads.",
       "negativeFalsificationTest": "Malformed protocolVersion or reused ID format fails closed.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 2 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-043",
@@ -913,14 +913,14 @@
       "dependencies": [
         "SYS-012"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Document and test deterministic clearance rule with explicit clearedFindingIds when quota exhausted.",
       "negativeFalsificationTest": "Unenumerated prior finding still fails closed.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 2 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-044",
@@ -935,14 +935,14 @@
       "dependencies": [
         "SYS-003"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Consolidate redundant workflows, pin third-party Actions to 40-char SHAs, label estimateQuotaSavings as synthetic estimate (never invent measured savings).",
       "negativeFalsificationTest": "Workflow lint checks pinned action SHAs and zero duplicate job runs.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 2 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-045",
@@ -957,14 +957,14 @@
       "dependencies": [
         "SYS-008"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Backfill dimension-7 KB card, 3rd source for KB-0002, and PR #25/#28/#29/#30/#32 lessons.",
       "negativeFalsificationTest": "Intelligence check verifies >=3 sources per KB card.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 3 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-046",
@@ -1240,14 +1240,14 @@
       "dependencies": [
         "SYS-008"
       ],
-      "correctivePr": null,
+      "correctivePr": 34,
       "correctiveCommit": null,
       "acceptanceTest": "Align versions, annotate superseded clauses, enable required_conversation_resolution:true.",
       "negativeFalsificationTest": "Governance consistency check passes.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 3 remediation."
+      "status": "IN_PROGRESS_PR_34",
+      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
     },
     {
       "id": "SYS-059",

@@ -23,6 +23,8 @@ function ownerUser() {
 
 function exactCi(sha) {
   return {
+    prHeadSha: sha,
+    currentHeadSha: sha,
     ciPassed: true,
     ciHeadSha: sha,
     requiredCiChecks: ['core'],
@@ -1055,6 +1057,7 @@ check('HD-2026-12-24-03: exact matching prHeadSha, ciHeadSha, requiredCiChecks, 
   const payload = {
     headSha: HEAD_PR8,
     prHeadSha: HEAD_PR8,
+    currentHeadSha: HEAD_PR8,
     ciHeadSha: HEAD_PR8,
     prNumber: 25,
     ciPassed: true,
@@ -2014,7 +2017,11 @@ check('HD-2026-12-25-06 [R2 AUD-PR33-R2-001..006]: strict register booleans, ope
 
   // AUD-PR33-R2-005b: closing an issue without correctivePr, 40-char correctiveCommit, or non-PENDING auditorBResult/auditorCResult MUST fail closed
   const unverifiedCloseReg = JSON.parse(JSON.stringify(remediationRegister));
-  unverifiedCloseReg.issues.find(i => i.id === 'SYS-002').status = 'VERIFIED_CLOSED';
+  const sys002Unverified = unverifiedCloseReg.issues.find(i => i.id === 'SYS-002');
+  sys002Unverified.status = 'VERIFIED_CLOSED';
+  sys002Unverified.correctiveCommit = null;
+  sys002Unverified.auditorBResult = 'PENDING';
+  sys002Unverified.auditorCResult = 'PENDING';
   const uvcRes = validateAccounting({ ledger, dag, metrics, remediationRegister: unverifiedCloseReg, checkGitHistory: false });
   assert.equal(uvcRes.ok, false);
   assert(uvcRes.errors.some(e => e.includes('SYS-002') && (e.includes('correctiveCommit') || e.includes('auditorBResult'))));

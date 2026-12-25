@@ -19,13 +19,15 @@ const verifyReviewGate = require('./verify-review-gate.cjs');
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_CACHE_DIR = path.join(REPO_ROOT, '.zephyr-cache');
 const DEFAULT_STATE_FILE = path.join(REPO_ROOT, 'docs', 'engineering', 'ORCHESTRATION_STATE.json');
+const DEFAULT_RUNTIME_STATE_FILE = path.join(DEFAULT_CACHE_DIR, 'runtime-state.json');
 const DEFAULT_LOCK_FILE = path.join(DEFAULT_CACHE_DIR, 'orchestrator.lock');
 
 const ENGINEERING_CYCLE_STEPS = [
   '1_select_milestone',
   '2_builder_implement',
   '3_automated_ci',
-  '4_auditor_challenge',
+  '4a_auditor_initial',
+  '4b_arbiter_initial',
   '5_builder_remediate',
   '6_auditor_reverify',
   '7_arbiter_evaluate',
@@ -120,11 +122,30 @@ function loadState(stateFile = DEFAULT_STATE_FILE) {
   }
 }
 
+function loadRuntimeState(runtimeFile = DEFAULT_RUNTIME_STATE_FILE, snapshotFile = DEFAULT_STATE_FILE) {
+  if (fs.existsSync(runtimeFile)) {
+    return loadState(runtimeFile);
+  }
+  return loadState(snapshotFile);
+}
+
 function saveState(state, stateFile = DEFAULT_STATE_FILE) {
   ensureDir(path.dirname(stateFile));
   const next = { ...state, updatedAt: new Date().toISOString() };
   fs.writeFileSync(stateFile, JSON.stringify(next, null, 2) + '\n', 'utf8');
   return next;
+}
+
+function resolveCodexQuotaExhausted(codexProvider, codexLimitDetected, nowMs = Date.now()) {
+  if (codexLimitDetected) return true;
+  if (!codexProvider || !codexProvider.quotaExhausted) return false;
+  if (typeof codexProvider.resetAt === 'string' && codexProvider.resetAt.trim()) {
+    const resetMs = Date.parse(codexProvider.resetAt);
+    if (Number.isFinite(resetMs)) {
+      return nowMs < resetMs;
+    }
+  }
+  return true;
 }
 
 /**
@@ -190,6 +211,7 @@ function releaseRunLock(lockFile = DEFAULT_LOCK_FILE, owner = null) {
 function computeStateDigest(snapshot) {
   const normalized = {
     mainSha: snapshot.mainSha || '',
+    mainCiState: snapshot.mainCiState || 'unknown',
     openPrs: (Array.isArray(snapshot.openPrs) ? snapshot.openPrs : [])
       .map(pr => ({
         number: pr.number,
@@ -417,10 +439,23 @@ function planNextAction(snapshot, state, options = {}) {
     const saved = state.activeRounds[`pr-${pr.number}`];
     if (saved && saved.currentStep !== '11_prepare_next_round') {
       const resumed = resumeRoundState(state, pr.number, sha);
-      if (resumed.nextStep === '4_auditor_challenge' || resumed.nextStep === '6_auditor_reverify') {
-        if (state.auditedShas[pr.number] === sha && resumed.nextStep === '4_auditor_challenge') {
+      if (resumed.nextStep === '4a_auditor_initial' || resumed.nextStep === '4b_arbiter_initial') {
+        if (state.auditedShas[pr.number] === sha) {
           continue; // Already audited exact SHA
         }
+        return {
+          action: 'RESUME_PARALLEL_AUDIT',
+          invokeAi: true,
+          agent: 'zephyr-adversarial-auditor+zephyr-final-arbiter',
+          recommendedTier: failover.auditorTier,
+          prNumber: pr.number,
+          headSha: sha,
+          resumeInfo: resumed,
+          digest,
+          failover
+        };
+      }
+      if (resumed.nextStep === '6_auditor_reverify') {
         return {
           action: 'RESUME_AUDITOR',
           invokeAi: true,
@@ -474,15 +509,75 @@ function planNextAction(snapshot, state, options = {}) {
     };
   }
 
-  // 4. Prioritize failing CI, Agent B findings_raised, or Agent C CHANGES_REQUIRED PRs
+  // 3b. Prioritize repairing red origin/main CI before new work
+  if (snapshot.mainCiState === 'failed') {
+    return {
+      action: 'FIX_MAIN_CI',
+      invokeAi: true,
+      agent: 'zephyr-principal-builder',
+      recommendedTier: failover.builderTier,
+      mainSha: snapshot.mainSha || null,
+      digest,
+      failover
+    };
+  }
+
+  // 4. Prioritize failing CI, Agent B findings_raised/conflict, or Agent C CHANGES_REQUIRED/conflict PRs
   for (const pr of openPrs) {
     const sha = pr.headSha || pr.headRefOid;
-    if (pr.ciState === 'failed' || pr.auditorStatus === 'findings_raised' || pr.arbiterVerdict === 'CHANGES_REQUIRED') {
+    if (
+      pr.ciState === 'failed' ||
+      pr.auditorStatus === 'findings_raised' ||
+      pr.auditorStatus === 'conflict' ||
+      pr.arbiterVerdict === 'CHANGES_REQUIRED' ||
+      pr.arbiterVerdict === 'conflict' ||
+      pr.hasConflict === true
+    ) {
       return {
         action: 'REMEDIATE_PR',
         invokeAi: true,
         agent: 'zephyr-principal-builder',
         recommendedTier: failover.builderTier,
+        prNumber: pr.number,
+        headSha: sha,
+        digest,
+        failover
+      };
+    }
+  }
+
+  // 4b. Promote draft PRs so CI and review gate can run
+  for (const pr of openPrs) {
+    if (pr.isDraft === true) {
+      return {
+        action: 'PROMOTE_DRAFT',
+        invokeAi: false,
+        agent: 'orchestrator',
+        recommendedTier: null,
+        prNumber: pr.number,
+        headSha: pr.headSha || pr.headRefOid,
+        digest,
+        failover
+      };
+    }
+  }
+
+  // 4c. Merge green, dual-verified non-draft PRs when authorized
+  for (const pr of openPrs) {
+    const sha = pr.headSha || pr.headRefOid;
+    if (
+      failover.canAuthorizeMerge &&
+      pr.isDraft !== true &&
+      pr.ciState === 'passed' &&
+      pr.auditorStatus === 'clean' &&
+      pr.arbiterVerdict === 'VERIFIED' &&
+      pr.hasConflict !== true
+    ) {
+      return {
+        action: 'MERGE_PR',
+        invokeAi: false,
+        agent: 'orchestrator',
+        recommendedTier: null,
         prNumber: pr.number,
         headSha: sha,
         digest,
@@ -551,6 +646,8 @@ function estimateQuotaSavings(params = {}) {
   const liteTriggerDrivenUnits = actionableEventsPerDay * actionableTriadUnits + (legacyRunsPerDay - actionableEventsPerDay) * routerLiteUnits;
 
   return {
+    syntheticModelOnly: true,
+    disclaimer: 'Synthetic scenario model only; not measured production telemetry.',
     legacyDailyUnits,
     githubActionsDrivenUnits,
     liteTriggerDrivenUnits,
@@ -592,8 +689,17 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
 
   const list = Array.isArray(comments) ? comments : [];
   let hasCodexLimit = false;
-  let auditorStatus = 'none';
-  let arbiterVerdict = 'none';
+  let hasConflict = false;
+  const auditorStatuses = new Set();
+  const arbiterVerdicts = new Set();
+  const seenReportIds = new Set();
+  const seenVerdictIds = new Set();
+
+  function validAttestation(type, comment) {
+    if (type !== 'same_account_attestation' && type !== 'authenticated_external') return false;
+    if (verifyReviewGate.isTrustedOwner(comment, ownerId) && type !== 'same_account_attestation') return false;
+    return true;
+  }
 
   for (const c of list) {
     if (!c || typeof c !== 'object') continue;
@@ -613,51 +719,139 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
     const verdictMarkerCount = (body.match(/<!-- ZEPHYR_AI_VERDICT_V3 -->/g) || []).length;
     if (auditMarkerCount === 0 && verdictMarkerCount === 0) continue;
 
-    // Reject multi-marker or mixed-marker comments
-    if (auditMarkerCount > 1 || verdictMarkerCount > 1 || (auditMarkerCount > 0 && verdictMarkerCount > 0)) {
+    // Reject multi-marker, mixed-marker, or edited comments as conflicts
+    if (
+      auditMarkerCount > 1 ||
+      verdictMarkerCount > 1 ||
+      (auditMarkerCount > 0 && verdictMarkerCount > 0) ||
+      verifyReviewGate.isEditedComment(c)
+    ) {
+      hasConflict = true;
+      if (auditMarkerCount > 0) auditorStatuses.add('conflict');
+      if (verdictMarkerCount > 0) arbiterVerdicts.add('conflict');
       continue;
     }
 
     if (auditMarkerCount === 1) {
       const m = body.match(/<!-- ZEPHYR_AUDIT_REPORT_V1 -->\s*```json\s*([\s\S]*?)```/);
-      if (m) {
-        try {
-          const r = JSON.parse(m[1]);
-          if (
-            r &&
-            typeof r === 'object' &&
-            r.prNumber === prNumber &&
-            r.reviewedHeadSha === headSha &&
-            r.auditorIdentity === 'zephyr-adversarial-auditor'
-          ) {
-            auditorStatus = r.status || 'unknown';
+      if (!m) {
+        hasConflict = true;
+        auditorStatuses.add('conflict');
+        continue;
+      }
+      try {
+        const r = JSON.parse(m[1]);
+        if (
+          r &&
+          typeof r === 'object' &&
+          r.prNumber === prNumber &&
+          r.reviewedHeadSha === headSha &&
+          r.auditorIdentity === 'zephyr-adversarial-auditor'
+        ) {
+          const rid = typeof r.reportId === 'string' ? r.reportId.trim() : '';
+          const schemaValid = (
+            r.schema === 'ZEPHYR_AUDIT_REPORT_V1' &&
+            Boolean(rid) &&
+            !seenReportIds.has(rid) &&
+            Array.isArray(r.findings) &&
+            validAttestation(r.attestationType, c)
+          );
+          if (rid) seenReportIds.add(rid);
+          if (!schemaValid) {
+            hasConflict = true;
+            auditorStatuses.add('conflict');
+          } else {
+            auditorStatuses.add(r.status || 'unknown');
           }
-        } catch {
-          // Ignore malformed
         }
+      } catch {
+        hasConflict = true;
+        auditorStatuses.add('conflict');
       }
     } else if (verdictMarkerCount === 1) {
       const m = body.match(/<!-- ZEPHYR_AI_VERDICT_V3 -->\s*```json\s*([\s\S]*?)```/);
-      if (m) {
-        try {
-          const v = JSON.parse(m[1]);
-          if (
-            v &&
-            typeof v === 'object' &&
-            v.prNumber === prNumber &&
-            v.reviewedHeadSha === headSha &&
-            v.reviewerIdentity === 'zephyr-final-arbiter'
-          ) {
-            arbiterVerdict = v.verdict || 'unknown';
+      if (!m) {
+        hasConflict = true;
+        arbiterVerdicts.add('conflict');
+        continue;
+      }
+      try {
+        const v = JSON.parse(m[1]);
+        if (
+          v &&
+          typeof v === 'object' &&
+          v.prNumber === prNumber &&
+          v.reviewedHeadSha === headSha &&
+          v.reviewerIdentity === 'zephyr-final-arbiter'
+        ) {
+          const vid = typeof v.verdictId === 'string' ? v.verdictId.trim() : '';
+          const schemaValid = (
+            typeof v.protocolVersion === 'string' &&
+            /^3\.[0-9]+$/.test(v.protocolVersion.trim()) &&
+            Array.isArray(v.clearedFindingIds) &&
+            Boolean(vid) &&
+            !seenVerdictIds.has(vid) &&
+            Array.isArray(v.findings) &&
+            validAttestation(v.attestationType, c) &&
+            (v.independenceLevel !== 'cross_provider_verified' || v.attestationType === 'authenticated_external')
+          );
+          if (vid) seenVerdictIds.add(vid);
+          if (!schemaValid) {
+            hasConflict = true;
+            arbiterVerdicts.add('conflict');
+          } else {
+            arbiterVerdicts.add(v.verdict || 'unknown');
           }
-        } catch {
-          // Ignore malformed
         }
+      } catch {
+        hasConflict = true;
+        arbiterVerdicts.add('conflict');
       }
     }
   }
 
-  return { hasCodexLimit, auditorStatus, arbiterVerdict };
+  let auditorStatus = 'none';
+  if (auditorStatuses.has('conflict') || auditorStatuses.size > 1) {
+    auditorStatus = 'conflict';
+    hasConflict = true;
+  } else if (auditorStatuses.size === 1) {
+    auditorStatus = [...auditorStatuses][0];
+  }
+
+  let arbiterVerdict = 'none';
+  if (arbiterVerdicts.has('conflict') || arbiterVerdicts.size > 1) {
+    arbiterVerdict = 'conflict';
+    hasConflict = true;
+  } else if (arbiterVerdicts.size === 1) {
+    arbiterVerdict = [...arbiterVerdicts][0];
+  }
+
+  return { hasCodexLimit, auditorStatus, arbiterVerdict, hasConflict };
+}
+
+function extractCiState(checks) {
+  const list = Array.isArray(checks) ? checks : [];
+  const nonSkipped = list.filter(c => {
+    const context = c?.context || c?.name || '';
+    if (context === 'zephyr-review-gate') return false;
+    return String(c?.conclusion || '').toUpperCase() !== 'SKIPPED';
+  });
+  if (nonSkipped.length === 0) return 'pending';
+  const anyPending = nonSkipped.some(c => {
+    const status = String(c?.status || '').toUpperCase();
+    if (c?.__typename === 'StatusContext' || (!status && c?.state)) {
+      return String(c?.state || '').toUpperCase() === 'PENDING';
+    }
+    return status !== 'COMPLETED';
+  });
+  if (anyPending) return 'pending';
+  const anyNotSuccess = nonSkipped.some(c => {
+    if (c?.__typename === 'StatusContext' || (!c?.status && c?.state)) {
+      return String(c?.state || '').toUpperCase() !== 'SUCCESS';
+    }
+    return String(c?.conclusion || '').toUpperCase() !== 'SUCCESS';
+  });
+  return anyNotSuccess ? 'failed' : 'passed';
 }
 
 function applyPlanStateUpdate(state, plan) {
@@ -674,16 +868,12 @@ function fetchLiveSnapshot() {
   const mainSha = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
   const rawPrs = runGhJson([
     'pr', 'list', '--state', 'open',
-    '--json', 'number,title,headRefName,headRefOid,createdAt,isDraft,statusCheckRollup'
+    '--json', 'number,title,headRefName,headRefOid,baseRefName,createdAt,isDraft,statusCheckRollup'
   ]);
 
   let codexLimitDetected = false;
   const openPrs = rawPrs.map(pr => {
-    const checks = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : [];
-    const nonSkipped = checks.filter(c => String(c.conclusion || '').toUpperCase() !== 'SKIPPED');
-    const anyFailed = nonSkipped.some(c => ['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED'].includes(String(c.conclusion || '').toUpperCase()));
-    const anyPending = nonSkipped.some(c => String(c.status || '').toUpperCase() !== 'COMPLETED');
-    const ciState = anyFailed ? 'failed' : (anyPending || nonSkipped.length === 0 ? 'pending' : 'passed');
+    const ciState = extractCiState(pr.statusCheckRollup);
 
     const comments = runGhApiPaginatedArray(`repos/Z3PHYR-LABS/ZEPHYR-LABS/issues/${pr.number}/comments`);
     const parsed = parsePrCommentsSnapshot(comments, pr.number, pr.headRefOid, {
@@ -697,11 +887,13 @@ function fetchLiveSnapshot() {
       title: pr.title,
       headRefName: pr.headRefName,
       headSha: pr.headRefOid,
+      baseRefName: pr.baseRefName || 'main',
       isDraft: pr.isDraft,
       ciState,
       codexQuotaExhausted: parsed.hasCodexLimit,
       auditorStatus: parsed.auditorStatus,
-      arbiterVerdict: parsed.arbiterVerdict
+      arbiterVerdict: parsed.arbiterVerdict,
+      hasConflict: parsed.hasConflict
     };
   });
 
@@ -733,38 +925,70 @@ function fetchLiveSnapshot() {
   };
 }
 
-const REQUIRED_CI_CHECKS = ['core', 'accounting', 'browser', 'unit', 'monitor'];
+const REQUIRED_CI_CHECKS = [
+  'core',
+  'accounting',
+  'browser',
+  'unit',
+  'monitor',
+  'windows (foundry)',
+  'windows (dimension)',
+  'windows (reality)'
+];
+const TRUSTED_CI_APP_ID = 15368;
 
 function checkGateForPr(prNumber, options = {}) {
-  const pr = runGhJson(['pr', 'view', String(prNumber), '--json', 'number,headRefOid,state,isDraft']);
+  const apiFn = typeof options.apiFn === 'function' ? options.apiFn : runGhJson;
+  const requiredCiChecks = Array.isArray(options.requiredCiChecks) ? options.requiredCiChecks : REQUIRED_CI_CHECKS;
+  const requiredSet = new Set(requiredCiChecks.map(n => String(n).trim()));
+  const trustedCiAppId = options.trustedCiAppId !== undefined ? options.trustedCiAppId : TRUSTED_CI_APP_ID;
+
+  const pr = apiFn(['pr', 'view', String(prNumber), '--json', 'number,headRefOid,baseRefName,state,isDraft']);
   const headSha = pr.headRefOid;
-  const comments = runGhApiPaginatedArray(`repos/Z3PHYR-LABS/ZEPHYR-LABS/issues/${prNumber}/comments`);
-  const reviews = runGhApiPaginatedArray(`repos/Z3PHYR-LABS/ZEPHYR-LABS/pulls/${prNumber}/reviews`);
-  const reviewComments = runGhApiPaginatedArray(`repos/Z3PHYR-LABS/ZEPHYR-LABS/pulls/${prNumber}/comments`);
-  const checkRuns = runGhApiPaginatedCheckRuns(`repos/Z3PHYR-LABS/ZEPHYR-LABS/commits/${headSha}/check-runs`);
+  const comments = flattenPaginatedArray(apiFn(['api', '--paginate', '--slurp', `repos/Z3PHYR-LABS/ZEPHYR-LABS/issues/${prNumber}/comments`]));
+  const reviews = flattenPaginatedArray(apiFn(['api', '--paginate', '--slurp', `repos/Z3PHYR-LABS/ZEPHYR-LABS/pulls/${prNumber}/reviews`]));
+  const reviewComments = flattenPaginatedArray(apiFn(['api', '--paginate', '--slurp', `repos/Z3PHYR-LABS/ZEPHYR-LABS/pulls/${prNumber}/comments`]));
+  const checkRuns = flattenPaginatedCheckRuns(apiFn(['api', '--paginate', '--slurp', `repos/Z3PHYR-LABS/ZEPHYR-LABS/commits/${headSha}/check-runs`]));
+  const combinedStatus = apiFn(['api', `repos/Z3PHYR-LABS/ZEPHYR-LABS/commits/${headSha}/status`]);
+  const commitStatuses = Array.isArray(combinedStatus?.statuses)
+    ? combinedStatus.statuses.filter(s => s && s.context !== 'zephyr-review-gate')
+    : [];
 
-  // True live-head recheck AFTER collecting all comments, reviews, and check-runs
-  const livePr = runGhJson(['pr', 'view', String(prNumber), '--json', 'number,headRefOid,state,isDraft']);
+  // True live-head recheck AFTER collecting all comments, reviews, check-runs, and statuses
+  const livePr = apiFn(['pr', 'view', String(prNumber), '--json', 'number,headRefOid,baseRefName,state,isDraft']);
   const currentHeadSha = livePr.headRefOid;
+  const baseRefName = livePr.baseRefName || pr.baseRefName || null;
 
-  const nonSkippedChecks = checkRuns.filter(c => String(c.conclusion || '').toLowerCase() !== 'skipped');
-  const ciChecks = nonSkippedChecks.map(c => ({
+  // Never strip skipped required checks; non-required skipped checks are ignored.
+  const relevantChecks = checkRuns.filter(c => {
+    const isSkipped = String(c?.conclusion || '').toLowerCase() === 'skipped';
+    return !isSkipped || requiredSet.has(String(c?.name || '').trim());
+  });
+  const ciChecks = relevantChecks.map(c => ({
     name: c.name,
     head_sha: c.head_sha,
     status: c.status,
-    conclusion: c.conclusion
+    conclusion: c.conclusion,
+    app: c.app ? { id: c.app.id } : null
   }));
-  const ciPassed = ciChecks.length > 0 && ciChecks.every(c => c.status === 'completed' && c.conclusion === 'success');
+  const allChecksSuccess = ciChecks.length > 0 && ciChecks.every(
+    c => String(c.status || '').toLowerCase() === 'completed' && String(c.conclusion || '').toLowerCase() === 'success'
+  );
+  const allStatusesSuccess = commitStatuses.every(s => String(s.state || '').toLowerCase() === 'success');
+  const ciPassed = allChecksSuccess && allStatusesSuccess;
 
   const payload = {
     prNumber: Number(prNumber),
     headSha,
     prHeadSha: headSha,
     currentHeadSha,
+    baseRefName,
     ciPassed,
     ciHeadSha: headSha,
-    requiredCiChecks: Array.isArray(options.requiredCiChecks) ? options.requiredCiChecks : REQUIRED_CI_CHECKS,
+    trustedCiAppId,
+    requiredCiChecks,
     ciChecks,
+    commitStatuses,
     trustedBotId: 199175422,
     ownerId: 372746122,
     allowSameAccountAttestation: false,
@@ -778,11 +1002,13 @@ function checkGateForPr(prNumber, options = {}) {
   return {
     prNumber: Number(prNumber),
     prState: livePr.state || pr.state || 'UNKNOWN',
+    baseRefName,
     isDraft: Boolean(livePr.isDraft ?? pr.isDraft),
     headSha,
     currentHeadSha,
     ciPassed,
     checkCount: ciChecks.length,
+    statusCount: commitStatuses.length,
     requiredCiChecks: payload.requiredCiChecks,
     gatePassed: passed
   };
@@ -814,6 +1040,7 @@ function executeGatedMerge(prNumber, options = {}) {
   if (
     !gateResult ||
     (gateResult.prState !== undefined && gateResult.prState !== 'OPEN') ||
+    (gateResult.baseRefName !== undefined && gateResult.baseRefName !== 'main') ||
     gateResult.isDraft === true ||
     gateResult.gatePassed !== true ||
     gateResult.ciPassed !== true ||
@@ -850,7 +1077,11 @@ function executeGatedMerge(prNumber, options = {}) {
 function syncCoordinationState(state, snapshot, options = {}) {
   const next = JSON.parse(JSON.stringify(state));
   next.mainSha = snapshot.mainSha || null;
-  next.providers.codex.quotaExhausted = Boolean(snapshot.codexLimitDetected);
+  next.providers.codex.quotaExhausted = resolveCodexQuotaExhausted(
+    state.providers?.codex,
+    snapshot.codexLimitDetected,
+    options.nowMs
+  );
   next.openPrSummary = (Array.isArray(snapshot.openPrs) ? snapshot.openPrs : []).map(p => ({
     number: p.number,
     headSha: p.headSha,
@@ -859,14 +1090,15 @@ function syncCoordinationState(state, snapshot, options = {}) {
     arbiterVerdict: p.arbiterVerdict
   }));
   for (const pr of snapshot.openPrs || []) {
-    if (pr.auditorStatus === 'clean' && pr.arbiterVerdict === 'VERIFIED') {
+    if (pr.auditorStatus === 'clean' && pr.arbiterVerdict === 'VERIFIED' && pr.hasConflict !== true) {
       next.auditedShas[pr.number] = pr.headSha;
     }
   }
   // Only persist lastStateDigest when no actionable work remains (prevents NOOP deadlock per AUD-PR30-008 / ARB-PR32-P1-01)
+  // SYS-015: Fail-closed default allowTriadArbiterAttestation = false unless explicitly opted in.
   const previewState = { ...next, lastStateDigest: null };
   const previewPlan = planNextAction(snapshot, previewState, {
-    allowTriadArbiterAttestation: options.allowTriadArbiterAttestation !== false
+    allowTriadArbiterAttestation: options.allowTriadArbiterAttestation === true
   });
   next.lastStateDigest = previewPlan.action === 'NOOP' ? previewPlan.digest : null;
   return next;
@@ -916,19 +1148,25 @@ function main() {
   }
 
   if (cmd === 'sync-state') {
-    const state = loadState();
+    const state = loadState(DEFAULT_STATE_FILE);
     const snapshot = fetchLiveSnapshot();
-    const updated = saveState(syncCoordinationState(state, snapshot));
+    const updated = saveState(
+      syncCoordinationState(state, snapshot, { allowTriadArbiterAttestation: allowTriad }),
+      DEFAULT_STATE_FILE
+    );
     console.log(JSON.stringify({ cmd, synced: true, updatedAt: updated.updatedAt, mainSha: updated.mainSha, openPrCount: (updated.openPrSummary || []).length }, null, 2));
     return;
   }
 
   if (cmd === 'status') {
-    // Strictly read-only: never mutates ORCHESTRATION_STATE.json or lastStateDigest
-    const state = loadState();
+    // Strictly read-only: never mutates ORCHESTRATION_STATE.json or runtime-state.json
+    const state = loadRuntimeState();
     const snapshot = fetchLiveSnapshot();
     const previewState = JSON.parse(JSON.stringify(state));
-    previewState.providers.codex.quotaExhausted = snapshot.codexLimitDetected;
+    previewState.providers.codex.quotaExhausted = resolveCodexQuotaExhausted(
+      previewState.providers?.codex,
+      snapshot.codexLimitDetected
+    );
     const plan = planNextAction(snapshot, previewState, {
       allowTriadArbiterAttestation: allowTriad,
       force
@@ -940,13 +1178,26 @@ function main() {
   if (cmd === 'plan') {
     const lock = acquireRunLock();
     if (!lock.acquired) {
-      console.log(JSON.stringify({ action: 'DUPLICATE_BLOCKED', invokeAi: false, lock }, null, 2));
+      console.log(JSON.stringify({
+        cmd,
+        plan: {
+          action: 'DUPLICATE_BLOCKED',
+          invokeAi: false,
+          recommendedTier: null,
+          reason: 'Run lock held by another active orchestration invocation.'
+        },
+        lock
+      }, null, 2));
       return;
     }
     try {
-      const state = loadState();
+      // SYS-014: Runtime state lives in gitignored .zephyr-cache/runtime-state.json so `plan` never dirties main.
+      const state = loadRuntimeState();
       const snapshot = fetchLiveSnapshot();
-      state.providers.codex.quotaExhausted = snapshot.codexLimitDetected;
+      state.providers.codex.quotaExhausted = resolveCodexQuotaExhausted(
+        state.providers?.codex,
+        snapshot.codexLimitDetected
+      );
       state.metrics.totalPolls += 1;
 
       const plan = planNextAction(snapshot, state, {
@@ -955,7 +1206,7 @@ function main() {
       });
 
       applyPlanStateUpdate(state, plan);
-      saveState(state);
+      saveState(state, DEFAULT_RUNTIME_STATE_FILE);
 
       console.log(JSON.stringify({ cmd, snapshot, plan, metrics: state.metrics }, null, 2));
     } finally {
@@ -971,10 +1222,14 @@ function main() {
 module.exports = {
   ENGINEERING_CYCLE_STEPS,
   DEFAULT_PROVIDER_REGISTRY,
+  DEFAULT_RUNTIME_STATE_FILE,
   REQUIRED_CI_CHECKS,
+  TRUSTED_CI_APP_ID,
   createInitialState,
   loadState,
+  loadRuntimeState,
   saveState,
+  resolveCodexQuotaExhausted,
   acquireRunLock,
   releaseRunLock,
   computeStateDigest,
@@ -986,6 +1241,7 @@ module.exports = {
   flattenPaginatedArray,
   flattenPaginatedCheckRuns,
   parsePrCommentsSnapshot,
+  extractCiState,
   applyPlanStateUpdate,
   checkGateForPr,
   executeGatedMerge,

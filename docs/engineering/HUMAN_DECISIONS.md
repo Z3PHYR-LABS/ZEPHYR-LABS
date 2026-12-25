@@ -48,7 +48,7 @@ Durable owner directive inherited by every scheduled builder and auditor session
   1. Relevant `AGENTS.md` and `docs/engineering/HUMAN_DECISIONS.md` references (including `HD-2026-12-24-01` and `HD-2026-12-24-02`).
   2. The target `docs/engineering/ROADMAP_DAG.json` milestone requirements and acceptance criteria.
   3. That zero-cost cross-platform packaging (Phase 5) is deferred until all 28 original core feature milestones (Phases 0–4) are complete.
-- After every corrective commit pushed to an open PR, explicitly request Codex review (`@codex review` with the exact 40-char commit SHA) and verify via `scripts/verify-review-gate.cjs` against live GitHub REST API metadata that the completed review matches the exact latest `headSha`.
+- After every corrective commit pushed to an open PR, explicitly request Codex review (`@codex review` with the exact 40-char commit SHA) and verify via `scripts/verify-review-gate.cjs` against live GitHub REST API metadata that the completed review matches the exact latest `headSha`. *(Mandatory `@codex review` superseded during Codex quota exhaustion by `HD-2026-12-24-04`, `HD-2026-12-25-05`, and `HD-2026-12-25-06` dual-auditor exact-head reverification.)*
 - Preserve independent review and fail-closed merge requirements at all times.
 
 ## HD-2026-12-24-03 — Governance Hardening: Adaptive Remediation, Strict No-Fallback Merge Gate, Authority & Progress Accounting (Owner Decision, 2026-12-24)
@@ -61,7 +61,7 @@ Durable governance amendment strengthening orchestration, review gates, continui
    - Actively detect repeated findings, oscillating fixes, and ineffective patches.
    - Escalate genuine deadlocks, exhausted review quotas, or decisions requiring owner approval to `docs/engineering/HUMAN_DECISIONS.md`.
    - Never weaken acceptance criteria merely to obtain a successful review.
-   - Require fresh exact-head Codex review after every corrective commit.
+   - Require fresh exact-head Codex review after every corrective commit. *(Superseded during Codex quota exhaustion by `HD-2026-12-24-04`, `HD-2026-12-25-05`, and `HD-2026-12-25-06`: requires fresh exact-head dual-auditor reverification from BOTH Agent B and Agent C.)*
 
 2. **Strict fail-closed independent review gate (no 3-hour fallback to `main`)**
    - Remove the 3-hour preview fallback permitting externally unreviewed changes to merge into `main` (`scripts/verify-review-gate.cjs`).

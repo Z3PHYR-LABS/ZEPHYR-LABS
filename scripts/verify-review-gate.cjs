@@ -28,9 +28,21 @@ function extractUserType(item) {
 }
 
 function extractTimestamp(item) {
-  const raw = item?.updatedAt || item?.updated_at || item?.submittedAt || item?.submitted_at || item?.createdAt || item?.created_at;
+  // SYS-009: Use immutable creation/submission timestamps, never mutable updated_at.
+  const raw = item?.createdAt || item?.created_at || item?.submittedAt || item?.submitted_at;
   if (typeof raw !== 'string' || !raw.trim()) return NaN;
   return Date.parse(raw);
+}
+
+function isEditedComment(item) {
+  const created = item?.createdAt ?? item?.created_at;
+  const updated = item?.updatedAt ?? item?.updated_at;
+  if (updated === undefined || updated === null || updated === '') return false;
+  if (typeof created !== 'string' || !created.trim()) return true;
+  const createdMs = Date.parse(created);
+  const updatedMs = Date.parse(updated);
+  if (!Number.isFinite(createdMs) || !Number.isFinite(updatedMs)) return true;
+  return updatedMs !== createdMs;
 }
 
 function isTrustedBot(item, trustedBotId) {
@@ -74,7 +86,7 @@ function isBlockingFindingSeverity(sev) {
 
 function isBlockingInlineBody(body) {
   if (typeof body !== 'string') return false;
-  return /!\[P[01]\s+Badge\]/i.test(body) || /\b(P0|P1|BLOCKER|MAJOR)\b/.test(body);
+  return /!\[P[01]\s+Badge\]/i.test(body) || /\b(P0|P1|BLOCKER|MAJOR)\b/i.test(body);
 }
 
 function hasBlockingVerdict(v) {
@@ -95,11 +107,15 @@ function gate(x) {
     return false;
   }
 
-  // Recheck live PR head SHA if supplied (prevents merging on a stale snapshot)
-  if (x.prHeadSha !== undefined && x.prHeadSha !== x.headSha) {
+  // SYS-013: Unconditionally require exact 40-char prHeadSha and currentHeadSha matching headSha.
+  if (!/^[a-f0-9]{40}$/.test(x.prHeadSha || '') || x.prHeadSha !== x.headSha) {
     return false;
   }
-  if (x.currentHeadSha !== undefined && x.currentHeadSha !== x.headSha) {
+  if (!/^[a-f0-9]{40}$/.test(x.currentHeadSha || '') || x.currentHeadSha !== x.headSha) {
+    return false;
+  }
+  // SYS-013: Reject non-main target base branches whenever baseRefName is provided.
+  if (x.baseRefName !== undefined && x.baseRefName !== 'main') {
     return false;
   }
 
@@ -122,6 +138,10 @@ function gate(x) {
   if (!Array.isArray(x.ciChecks) || x.ciChecks.length === 0) {
     return false;
   }
+  const enforceTrustedApp = x.trustedCiAppId !== undefined;
+  if (enforceTrustedApp && (!Number.isInteger(x.trustedCiAppId) || x.trustedCiAppId <= 0)) {
+    return false;
+  }
   const passedCheckNames = new Set();
   for (const chk of x.ciChecks) {
     if (!chk || typeof chk !== 'object') return false;
@@ -130,10 +150,19 @@ function gate(x) {
     if (chkSha !== x.headSha) return false;
     if (typeof chk.status !== 'string' || chk.status.toLowerCase() !== 'completed') return false;
     if (typeof chk.conclusion !== 'string' || chk.conclusion.toLowerCase() !== 'success') return false;
+    if (enforceTrustedApp && chk.app?.id !== x.trustedCiAppId) return false;
     passedCheckNames.add(chk.name.trim());
   }
   for (const reqName of requiredNames) {
     if (!passedCheckNames.has(reqName)) return false;
+  }
+  if (x.commitStatuses !== undefined) {
+    if (!Array.isArray(x.commitStatuses)) return false;
+    for (const st of x.commitStatuses) {
+      if (!st || typeof st !== 'object') return false;
+      if (st.context === 'zephyr-review-gate') continue;
+      if (String(st.state || '').toLowerCase() !== 'success') return false;
+    }
   }
 
   const allComments = Array.isArray(x.comments) ? x.comments : [];
@@ -194,10 +223,8 @@ function gate(x) {
     }
   }
 
-  // Immediate fail-closed on unresolved/incomplete exact-head Codex metadata BEFORE any fallback
-  // Exception (opt-in HD-2026-12-24-04): when allowTriadArbiterAttestation === true AND Codex
-  // failed specifically due to usage-limit exhaustion (status === 'failed' with usage limit notice),
-  // defer resolution to the Triad Arbiter check below instead of deadlocking permanently.
+  // Immediate fail-closed on unresolved/incomplete exact-head Codex metadata BEFORE any fallback.
+  // SYS-012: Usage-limit notices are temporally bound so stale quota hits cannot override newer post-reset findings.
   let hasUsageLimitHit = false;
   let latestLimitTs = -Infinity;
   for (const c of allComments) {
@@ -206,9 +233,7 @@ function gate(x) {
     if (/You have reached your Codex usage limits/i.test(body) || /codex usage limits/i.test(body)) {
       hasUsageLimitHit = true;
       const ts = extractTimestamp(c);
-      if (!Number.isFinite(ts)) {
-        latestLimitTs = Infinity;
-      } else if (ts > latestLimitTs) {
+      if (Number.isFinite(ts) && ts > latestLimitTs) {
         latestLimitTs = ts;
       }
     }
@@ -217,7 +242,10 @@ function gate(x) {
   const codexFailedDueToQuota = (
     hasUsageLimitHit &&
     codexCodeReviewForHead !== null &&
-    codexCodeReviewForHead.status === 'failed'
+    codexCodeReviewForHead.status === 'failed' &&
+    Number.isFinite(latestLimitTs) &&
+    Number.isFinite(codexCodeReviewTs) &&
+    latestLimitTs >= codexCodeReviewTs
   );
 
   if (codexCodeReviewForHead !== null) {
@@ -228,10 +256,22 @@ function gate(x) {
     }
   }
 
+  // SYS-043: security_review failure during active quota exhaustion may only be cleared via explicit
+  // Triad enumeration (`security_review:<headSha>` in Agent C's clearedFindingIds) evaluated below.
+  const codexSecurityFailedDueToQuota = (
+    hasUsageLimitHit &&
+    codexSecurityReviewForHead !== null &&
+    codexSecurityReviewForHead.status === 'failed' &&
+    Number.isFinite(latestLimitTs) &&
+    Number.isFinite(codexSecurityReviewTs) &&
+    latestLimitTs >= codexSecurityReviewTs
+  );
   if (codexSecurityReviewForHead !== null) {
-    if (codexSecurityReviewForHead.has_unresolved_findings === true) return false;
-    if (codexSecurityReviewForHead.status !== 'completed') return false;
-    if (typeof codexSecurityReviewForHead.has_unresolved_findings !== 'boolean') return false;
+    if (!(x.allowTriadArbiterAttestation === true && codexSecurityFailedDueToQuota)) {
+      if (codexSecurityReviewForHead.has_unresolved_findings === true) return false;
+      if (codexSecurityReviewForHead.status !== 'completed') return false;
+      if (typeof codexSecurityReviewForHead.has_unresolved_findings !== 'boolean') return false;
+    }
   }
 
   // 4. Independent auditor reports (ZEPHYR_AUDIT_REPORT_V1), verdicts (ZEPHYR_AI_VERDICT_V3) & independentAuditFindings
@@ -276,6 +316,10 @@ function gate(x) {
 
   function isValidTriadArbiterVerdict(v, headSha, comment, x) {
     if (!v || typeof v !== 'object') return false;
+    // SYS-042: Strict protocolVersion, clearedFindingIds array, and optional auditorReviewedHeadSha alignment.
+    if (typeof v.protocolVersion !== 'string' || !/^3\.[0-9]+$/.test(v.protocolVersion.trim())) return false;
+    if (!Array.isArray(v.clearedFindingIds) || v.clearedFindingIds.some(id => typeof id !== 'string' && typeof id !== 'number')) return false;
+    if (v.auditorReviewedHeadSha !== undefined && v.auditorReviewedHeadSha !== headSha) return false;
     if (typeof v.verdictId !== 'string' || !v.verdictId.trim()) return false;
     if (v.reviewerIdentity !== 'zephyr-final-arbiter') return false;
     if (v.verdict !== 'VERIFIED') return false;
@@ -295,6 +339,8 @@ function gate(x) {
     if (!provider || !family) return false;
     if (level !== 'cross_provider_verified' && level !== 'same_provider_isolated_context') return false;
     if (level === 'cross_provider_verified') {
+      // SYS-010: cross_provider_verified strictly requires authenticated_external attestation.
+      if (v.attestationType !== 'authenticated_external') return false;
       const builderProvider = typeof v.builderModelProvider === 'string' ? v.builderModelProvider.trim() : '';
       if (!builderProvider || builderProvider === provider) return false;
     }
@@ -312,6 +358,10 @@ function gate(x) {
 
     // Anti-stuffing / separation rule: fail closed on multi-marker comments or mixed markers
     if (auditMarkerCount > 1 || verdictMarkerCount > 1 || (auditMarkerCount > 0 && verdictMarkerCount > 0)) {
+      return false;
+    }
+    // SYS-009: Edited audit/verdict comments fail closed immediately (immutable audit trail).
+    if (isEditedComment(c)) {
       return false;
     }
 
@@ -458,6 +508,20 @@ function gate(x) {
       )
     : -Infinity;
 
+  // SYS-043: Quota-period Codex security_review failure requires explicit enumeration in clearedFindingIds.
+  if (codexSecurityFailedDueToQuota) {
+    const secKey = `security_review:${x.headSha}`;
+    const secEnumerated = (
+      triadFailoverAuthorized &&
+      exactHeadTriadArbiterVerified.some(entry =>
+        entry.v.clearedFindingIds.map(String).includes(secKey)
+      )
+    );
+    if (!secEnumerated) {
+      return false;
+    }
+  }
+
   if (priorBlockingAuditorReports.length > 0 && !triadFailoverAuthorized) {
     // Unresolved prior Agent B blocking report cannot be cleared by older or untimestamped Codex review
     const cleanCodexReady = (
@@ -568,8 +632,15 @@ function gate(x) {
         Number.isFinite(codexCodeReviewTs) &&
         codexCodeReviewTs > pr.rTs
       );
-      const clearedByTriadAfterLimit = (
+      const quotaActiveForReview = (
         hasUsageLimitHit &&
+        (
+          (Number.isFinite(latestLimitTs) && latestLimitTs >= pr.rTs) ||
+          (codexFailedDueToQuota && Number.isFinite(codexCodeReviewTs) && codexCodeReviewTs >= pr.rTs)
+        )
+      );
+      const clearedByTriadAfterLimit = (
+        quotaActiveForReview &&
         triadFailoverAuthorized &&
         exactHeadAuditorClean.some(entry => Number.isFinite(entry.ts) && entry.ts > pr.rTs) &&
         exactHeadTriadArbiterVerified.some(entry => Number.isFinite(entry.ts) && entry.ts > pr.rTs)
@@ -604,8 +675,8 @@ function gate(x) {
 
     if (fromTrustedBot) {
       // Require strictly newer clean exact-head Codex metadata to clear prior-commit bot finding,
-      // OR when Codex is quota-exhausted and HD-2026-12-24-04 is authorized, require exact-head
-      // dual-artifact Triad verification where Agent C explicitly enumerates String(rc.id) in clearedFindingIds.
+      // OR when Codex is quota-exhausted (temporally bound per SYS-012) and HD-2026-12-24-04 is authorized,
+      // require exact-head dual-artifact Triad verification where Agent C explicitly enumerates String(rc.id) in clearedFindingIds.
       const clearedByNewerCodex = (
         codexCodeReviewForHead !== null &&
         codexCodeReviewForHead.status === 'completed' &&
@@ -614,9 +685,16 @@ function gate(x) {
         Number.isFinite(codexCodeReviewTs) &&
         codexCodeReviewTs > rcTs
       );
+      const quotaActiveForInline = (
+        hasUsageLimitHit &&
+        (
+          (Number.isFinite(latestLimitTs) && latestLimitTs >= rcTs) ||
+          (codexFailedDueToQuota && Number.isFinite(codexCodeReviewTs) && codexCodeReviewTs >= rcTs)
+        )
+      );
       const rcIdStr = rc.id !== undefined && rc.id !== null ? String(rc.id) : null;
       const clearedByTriadEnumerated = (
-        hasUsageLimitHit &&
+        quotaActiveForInline &&
         triadFailoverAuthorized &&
         rcIdStr !== null &&
         exactHeadAuditorClean.some(entry => Number.isFinite(entry.ts) && entry.ts > rcTs) &&
@@ -675,6 +753,7 @@ gate.isTrustedBot = isTrustedBot;
 gate.isTrustedOwner = isTrustedOwner;
 gate.isTrustedAuditorComment = isTrustedAuditorComment;
 gate.isPinnedAuditor = isPinnedAuditor;
+gate.isEditedComment = isEditedComment;
 
 module.exports = gate;
 

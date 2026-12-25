@@ -451,7 +451,7 @@ test('planNextAction NOOP cache and interrupted-round stale-SHA reset', () => {
     fromAgent: 'zephyr-principal-builder', toAgent: 'zephyr-adversarial-auditor',
     stage: '3_automated_ci', summary: 'CI passed'
   });
-  assert.equal(orch.resumeRoundState(state, 27, PRIOR_SHA).nextStep, '4_auditor_challenge');
+  assert.equal(orch.resumeRoundState(state, 27, PRIOR_SHA).nextStep, '4a_auditor_initial');
   assert.equal(orch.resumeRoundState(state, 27, HEAD_SHA).staleReset, true);
 });
 
@@ -669,13 +669,17 @@ test('Falsification: orchestrator snapshot parser authenticates authors, prNumbe
   };
 
   const resSpoof = orch.parsePrCommentsSnapshot(
-    [spoofedCodexLimit, spoofedAgentB, spoofedAgentC, wrongPrAgentB, multiMarkerAgentB],
+    [spoofedCodexLimit, spoofedAgentB, spoofedAgentC, wrongPrAgentB],
     27,
     HEAD_SHA
   );
   assert.equal(resSpoof.hasCodexLimit, false);
   assert.equal(resSpoof.auditorStatus, 'none');
   assert.equal(resSpoof.arbiterVerdict, 'none');
+
+  const resMulti = orch.parsePrCommentsSnapshot([multiMarkerAgentB], 27, HEAD_SHA);
+  assert.equal(resMulti.auditorStatus, 'conflict');
+  assert.equal(resMulti.hasConflict, true);
 
   const resValid = orch.parsePrCommentsSnapshot(
     [makeCodexLimitComment(), makeAgentBReportComment(), makeAgentCVerdictComment()],
@@ -835,7 +839,389 @@ test('Falsification: executeGatedMerge blocks CLOSED, MERGED, and draft PRs', ()
   assert.equal(draftRes.blocked, true);
 });
 
+// 40. Falsification (SYS-009): edited Agent B / Agent C comments (updated_at !== created_at) fail closed
+test('Falsification (SYS-009): edited audit/verdict comments fail closed and cannot override newer blocker via updated_at', () => {
+  const priorBlocker = makeAgentBReportComment(
+    { reportId: 'AUD-SYS009-BLK', reviewedHeadSha: PRIOR_SHA, status: 'findings_raised', findings: [{ id: 'F1', severity: 'P1' }] },
+    { id: 6001, created_at: '2026-12-24T19:50:00Z', updated_at: '2026-12-24T19:50:00Z' }
+  );
+  const editedCleanB = makeAgentBReportComment(
+    { reportId: 'AUD-SYS009-ED' },
+    { id: 6002, created_at: '2026-12-24T19:40:00Z', updated_at: '2026-12-24T19:59:00Z' }
+  );
+  const cleanC = makeAgentCVerdictComment(
+    { verdictId: 'ARB-SYS009-OK' },
+    { id: 6003, created_at: '2026-12-24T19:58:00Z', updated_at: '2026-12-24T19:58:00Z' }
+  );
+  assert.equal(gate(makeBasePayload({ allowTriadArbiterAttestation: true, comments: [priorBlocker, editedCleanB, cleanC] })), false);
+
+  const editedCleanC = makeAgentCVerdictComment(
+    { verdictId: 'ARB-SYS009-ED' },
+    { id: 6004, created_at: '2026-12-24T19:55:00Z', updated_at: '2026-12-24T19:56:00Z' }
+  );
+  assert.equal(gate(makeBasePayload({ allowTriadArbiterAttestation: true, comments: [makeAgentBReportComment(), editedCleanC] })), false);
+});
+
+// 41. Falsification (SYS-010): same_account_attestation cannot falsely claim cross_provider_verified
+test('Falsification (SYS-010): same_account_attestation claiming cross_provider_verified fails closed even with distinct providers', () => {
+  const spoofedLevel = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeAgentBReportComment(),
+      makeAgentCVerdictComment({
+        attestationType: 'same_account_attestation',
+        independenceLevel: 'cross_provider_verified',
+        modelProvider: 'anthropic-claude',
+        builderModelProvider: 'google-antigravity'
+      })
+    ]
+  });
+  assert.equal(gate(spoofedLevel), false);
+
+  const externalAuditorId = 777001;
+  const legitimateExternal = makeBasePayload({
+    trustedAuditorId: externalAuditorId,
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeAgentBReportComment(),
+      makeAgentCVerdictComment(
+        {
+          attestationType: 'authenticated_external',
+          independenceLevel: 'cross_provider_verified',
+          modelProvider: 'anthropic-claude',
+          builderModelProvider: 'google-antigravity'
+        },
+        {
+          user: { login: 'external-arbiter', id: externalAuditorId, type: 'User' },
+          author_association: 'COLLABORATOR'
+        }
+      )
+    ]
+  });
+  assert.equal(gate(legitimateExternal), true);
+});
+
+// 42. Falsification (SYS-011): case-insensitive P0/P1/BLOCKER/MAJOR inline comment detection
+test('Falsification (SYS-011): lowercase p1/p0/blocker/major inline comments block merge', () => {
+  for (const text of ['p1 regression: off-by-one', 'p0 security bypass', 'major data loss risk', 'blocker: crashes']) {
+    const inline = {
+      id: 6100,
+      user: { login: 'Z3PHYR-LABS', id: OWNER_ID, type: 'User' },
+      author_association: 'OWNER',
+      commit_id: HEAD_SHA,
+      created_at: '2026-12-24T19:56:00Z',
+      body: text
+    };
+    const payload = makeBasePayload({
+      allowTriadArbiterAttestation: true,
+      comments: [makeAgentBReportComment(), makeAgentCVerdictComment()],
+      reviewComments: [inline]
+    });
+    assert.equal(gate(payload), false, `Expected "${text}" to fail closed`);
+  }
+});
+
+// 43. Falsification (SYS-012): old usage-limit notice cannot clear post-reset Codex finding
+test('Falsification (SYS-012): stale Codex usage-limit notice cannot clear newer post-reset Codex P1 or failure', () => {
+  const oldLimit = makeCodexLimitComment('2026-12-24T19:40:09Z');
+  const postResetInline = {
+    id: 6200,
+    user: { login: 'chatgpt-codex-connector[bot]', id: BOT_ID, type: 'Bot' },
+    commit_id: PRIOR_SHA,
+    original_commit_id: PRIOR_SHA,
+    created_at: '2026-12-24T19:45:00Z',
+    body: '![P1 Badge] Post-reset real defect'
+  };
+  const payload = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [oldLimit, makeAgentBReportComment(), makeAgentCVerdictComment({ clearedFindingIds: ['6200'] })],
+    reviewComments: [postResetInline]
+  });
+  assert.equal(gate(payload), false);
+
+  const postResetFailed = makeCodexFailedStateComment('2026-12-24T19:46:00Z');
+  const payloadFailed = makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [oldLimit, postResetFailed, makeAgentBReportComment(), makeAgentCVerdictComment()]
+  });
+  assert.equal(gate(payloadFailed), false);
+});
+
+// 44. Falsification (SYS-013, SYS-003, SYS-004): required prHeadSha/currentHeadSha, baseRefName, trustedCiAppId, windows matrix, skipped check
+test('Falsification (SYS-003/SYS-004/SYS-013): strict SHA presence, baseRefName=main, app.id=15368, windows matrix, and no skipped required check', () => {
+  const baseComments = [makeAgentBReportComment(), makeAgentCVerdictComment()];
+  assert.equal(gate(makeBasePayload({ prHeadSha: undefined, allowTriadArbiterAttestation: true, comments: baseComments })), false);
+  assert.equal(gate(makeBasePayload({ currentHeadSha: undefined, allowTriadArbiterAttestation: true, comments: baseComments })), false);
+  assert.equal(gate(makeBasePayload({ baseRefName: 'develop', allowTriadArbiterAttestation: true, comments: baseComments })), false);
+  assert.equal(gate(makeBasePayload({ baseRefName: 'main', allowTriadArbiterAttestation: true, comments: baseComments })), true);
+
+  // Non-15368 app.id fails closed when trustedCiAppId is set
+  const spoofedApp = makeBasePayload({
+    trustedCiAppId: 15368,
+    ciChecks: [
+      { name: 'core', head_sha: HEAD_SHA, status: 'completed', conclusion: 'success', app: { id: 99999 } },
+      { name: 'accounting', head_sha: HEAD_SHA, status: 'completed', conclusion: 'success', app: { id: 15368 } },
+      { name: 'browser', head_sha: HEAD_SHA, status: 'completed', conclusion: 'success', app: { id: 15368 } }
+    ],
+    allowTriadArbiterAttestation: true,
+    comments: baseComments
+  });
+  assert.equal(gate(spoofedApp), false);
+
+  const trustedApp = makeBasePayload({
+    trustedCiAppId: 15368,
+    ciChecks: [
+      { name: 'core', head_sha: HEAD_SHA, status: 'completed', conclusion: 'success', app: { id: 15368 } },
+      { name: 'accounting', head_sha: HEAD_SHA, status: 'completed', conclusion: 'success', app: { id: 15368 } },
+      { name: 'browser', head_sha: HEAD_SHA, status: 'completed', conclusion: 'success', app: { id: 15368 } }
+    ],
+    allowTriadArbiterAttestation: true,
+    comments: baseComments
+  });
+  assert.equal(gate(trustedApp), true);
+
+  // Skipped required check fails closed
+  const skippedRequired = makeBasePayload({
+    ciChecks: [
+      { name: 'core', head_sha: HEAD_SHA, status: 'completed', conclusion: 'success' },
+      { name: 'accounting', head_sha: HEAD_SHA, status: 'completed', conclusion: 'success' },
+      { name: 'browser', head_sha: HEAD_SHA, status: 'completed', conclusion: 'skipped' }
+    ],
+    allowTriadArbiterAttestation: true,
+    comments: baseComments
+  });
+  assert.equal(gate(skippedRequired), false);
+
+  // REQUIRED_CI_CHECKS must contain all 3 Windows matrix checks
+  for (const w of ['windows (foundry)', 'windows (dimension)', 'windows (reality)']) {
+    assert.ok(orch.REQUIRED_CI_CHECKS.includes(w), `Missing ${w} in REQUIRED_CI_CHECKS`);
+  }
+  const missingWinReality = makeBasePayload({
+    requiredCiChecks: orch.REQUIRED_CI_CHECKS,
+    ciChecks: orch.REQUIRED_CI_CHECKS
+      .filter(name => name !== 'windows (reality)')
+      .map(name => ({ name, head_sha: HEAD_SHA, status: 'completed', conclusion: 'success', app: { id: 15368 } })),
+    trustedCiAppId: 15368,
+    allowTriadArbiterAttestation: true,
+    comments: baseComments
+  });
+  assert.equal(gate(missingWinReality), false);
+});
+
+// 45. Falsification (SYS-042): protocolVersion and clearedFindingIds validation in Arbiter verdict
+test('Falsification (SYS-042): invalid protocolVersion, non-array clearedFindingIds, or stale auditorReviewedHeadSha fail closed', () => {
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [makeAgentBReportComment(), makeAgentCVerdictComment({ protocolVersion: '2.1' })]
+  })), false);
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [makeAgentBReportComment(), makeAgentCVerdictComment({ clearedFindingIds: '5048955846' })]
+  })), false);
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [makeAgentBReportComment(), makeAgentCVerdictComment({ auditorReviewedHeadSha: PRIOR_SHA })]
+  })), false);
+});
+
+// 46. Falsification (SYS-043): security_review failure under quota exhaustion requires explicit enumeration
+test('Falsification (SYS-043): quota-period Codex security_review failure requires explicit clearedFindingIds enumeration', () => {
+  const secFail = {
+    id: 6300,
+    user: { login: 'chatgpt-codex-connector[bot]', id: BOT_ID, type: 'Bot' },
+    created_at: '2026-12-24T19:40:07Z',
+    body: `<!-- codex-review-state:v1 {"security_review":{"commit_sha":"${HEAD_SHA}","has_any_findings":true,"has_unresolved_findings":true,"status":"failed"}} -->`
+  };
+  const limit = makeCodexLimitComment('2026-12-24T19:40:09Z');
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [secFail, limit, makeAgentBReportComment(), makeAgentCVerdictComment({ clearedFindingIds: [] })]
+  })), false);
+  assert.equal(gate(makeBasePayload({
+    allowTriadArbiterAttestation: true,
+    comments: [secFail, limit, makeAgentBReportComment(), makeAgentCVerdictComment({ clearedFindingIds: [`security_review:${HEAD_SHA}`] })]
+  })), true);
+});
+
+// 47. Falsification (SYS-013): extractCiState requires explicit SUCCESS
+test('Falsification (SYS-013): extractCiState marks STARTUP_FAILURE, STALE, NEUTRAL as failed', () => {
+  assert.equal(typeof orch.extractCiState, 'function', 'extractCiState must be exported');
+  for (const bad of ['STARTUP_FAILURE', 'STALE', 'NEUTRAL', 'FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED']) {
+    assert.equal(orch.extractCiState([{ status: 'COMPLETED', conclusion: bad }]), 'failed', `Expected ${bad} -> failed`);
+  }
+  assert.equal(orch.extractCiState([{ status: 'IN_PROGRESS', conclusion: null }]), 'pending');
+  assert.equal(orch.extractCiState([{ status: 'COMPLETED', conclusion: 'SUCCESS' }]), 'passed');
+  assert.equal(orch.extractCiState([{ __typename: 'StatusContext', state: 'FAILURE' }]), 'failed');
+  assert.equal(orch.extractCiState([{ __typename: 'StatusContext', state: 'SUCCESS' }]), 'passed');
+});
+
+// 48. Falsification (SYS-015): codex quotaExhausted preserved until resetAt even with empty openPrs
+test('Falsification (SYS-015): syncCoordinationState preserves codex.quotaExhausted until resetAt and defaults Path C false', () => {
+  const state = orch.createInitialState();
+  state.providers.codex.quotaExhausted = true;
+  state.providers.codex.resetAt = '2026-12-26T22:04:00Z';
+
+  const beforeReset = orch.syncCoordinationState(
+    state,
+    { mainSha: HEAD_SHA, codexLimitDetected: false, openPrs: [] },
+    { nowMs: Date.parse('2026-12-25T10:00:00Z') }
+  );
+  assert.equal(beforeReset.providers.codex.quotaExhausted, true);
+
+  const afterReset = orch.syncCoordinationState(
+    state,
+    { mainSha: HEAD_SHA, codexLimitDetected: false, openPrs: [] },
+    { nowMs: Date.parse('2026-12-27T00:00:00Z') }
+  );
+  assert.equal(afterReset.providers.codex.quotaExhausted, false);
+
+  // Default allowTriadArbiterAttestation MUST be false (fail-closed)
+  const snapVerified = {
+    mainSha: HEAD_SHA,
+    codexLimitDetected: true,
+    openPrs: [{ number: 34, headSha: HEAD_SHA, ciState: 'passed', auditorStatus: 'clean', arbiterVerdict: 'VERIFIED', isDraft: false }],
+    nextEligibleTask: null
+  };
+  const synced = orch.syncCoordinationState(state, snapVerified, { nowMs: Date.parse('2026-12-25T10:00:00Z') });
+  assert.equal(synced.lastStateDigest, orch.computeStateDigest(snapVerified), 'Without Path C opt-in, verified PR cannot merge so previewPlan is NOOP');
+});
+
+// 49. Falsification (SYS-015): parsePrCommentsSnapshot detects conflicts and rejects edited/invalid comments
+test('Falsification (SYS-015): parsePrCommentsSnapshot detects conflicting exact-head reports and rejects edited comments', () => {
+  const cleanB = makeAgentBReportComment({ reportId: 'AUD-C1', status: 'clean' }, { id: 7001 });
+  const blkB = makeAgentBReportComment({ reportId: 'AUD-C2', status: 'findings_raised', findings: [{ id: 'X', severity: 'P1' }] }, { id: 7002 });
+  const resConflict = orch.parsePrCommentsSnapshot([cleanB, blkB, makeAgentCVerdictComment()], 27, HEAD_SHA);
+  assert.equal(resConflict.auditorStatus, 'conflict');
+  assert.equal(resConflict.hasConflict, true);
+
+  const editedB = makeAgentBReportComment({ reportId: 'AUD-ED' }, { id: 7003, created_at: '2026-12-24T19:50:00Z', updated_at: '2026-12-24T19:51:00Z' });
+  const resEdited = orch.parsePrCommentsSnapshot([editedB, makeAgentCVerdictComment()], 27, HEAD_SHA);
+  assert.equal(resEdited.auditorStatus, 'conflict');
+  assert.equal(resEdited.hasConflict, true);
+});
+
+// 50. Falsification (SYS-038, SYS-039, SYS-044): MERGE_PR, PROMOTE_DRAFT, FIX_MAIN_CI, parallel initial audit, synthetic disclaimer
+test('Falsification (SYS-038/SYS-039/SYS-044): MERGE_PR, PROMOTE_DRAFT, FIX_MAIN_CI, parallel audit resume, and synthetic quota disclaimer', () => {
+  assert.ok(orch.ENGINEERING_CYCLE_STEPS.includes('4a_auditor_initial'));
+  assert.ok(orch.ENGINEERING_CYCLE_STEPS.includes('4b_arbiter_initial'));
+
+  const state = orch.createInitialState();
+  state.providers.codex.quotaExhausted = true;
+  state.providers.codex.resetAt = '2026-12-26T22:04:00Z';
+
+  const mergeSnap = {
+    mainSha: HEAD_SHA,
+    openPrs: [{ number: 34, headSha: HEAD_SHA, isDraft: false, ciState: 'passed', auditorStatus: 'clean', arbiterVerdict: 'VERIFIED' }],
+    nextEligibleTask: null
+  };
+  assert.equal(orch.planNextAction(mergeSnap, state, { allowTriadArbiterAttestation: true }).action, 'MERGE_PR');
+
+  const draftSnap = {
+    mainSha: HEAD_SHA,
+    openPrs: [{ number: 34, headSha: HEAD_SHA, isDraft: true, ciState: 'pending', auditorStatus: 'none', arbiterVerdict: 'none' }],
+    nextEligibleTask: null
+  };
+  assert.equal(orch.planNextAction(draftSnap, state, { allowTriadArbiterAttestation: true }).action, 'PROMOTE_DRAFT');
+
+  const redMainSnap = {
+    mainSha: HEAD_SHA,
+    mainCiState: 'failed',
+    openPrs: [],
+    nextEligibleTask: null
+  };
+  assert.equal(orch.planNextAction(redMainSnap, state, { allowTriadArbiterAttestation: true }).action, 'FIX_MAIN_CI');
+
+  orch.recordHandoff(state, {
+    prNumber: 34,
+    headSha: HEAD_SHA,
+    fromAgent: 'zephyr-principal-builder',
+    toAgent: 'zephyr-adversarial-auditor+zephyr-final-arbiter',
+    stage: '3_automated_ci',
+    summary: 'CI green'
+  });
+  const parallelPlan = orch.planNextAction(
+    { mainSha: HEAD_SHA, openPrs: [{ number: 34, headSha: HEAD_SHA, isDraft: false, ciState: 'passed', auditorStatus: 'none', arbiterVerdict: 'none' }] },
+    state,
+    { allowTriadArbiterAttestation: true }
+  );
+  assert.equal(parallelPlan.action, 'RESUME_PARALLEL_AUDIT');
+  assert.equal(parallelPlan.agent, 'zephyr-adversarial-auditor+zephyr-final-arbiter');
+
+  const savings = orch.estimateQuotaSavings();
+  assert.equal(savings.syntheticModelOnly, true);
+});
+
+// 51. Falsification (SYS-040): real checkGateForPr integration test with injected apiFn
+test('Falsification (SYS-040): checkGateForPr enforces baseRefName, app.id 15368, commitStatuses (excluding self), and skipped checks', () => {
+  const allChecks = orch.REQUIRED_CI_CHECKS.map(name => ({
+    name,
+    head_sha: HEAD_SHA,
+    status: 'completed',
+    conclusion: 'success',
+    app: { id: 15368 }
+  }));
+  const makeApiFn = ({ baseRefName = 'main', checks = allChecks, statuses = [], liveHead = HEAD_SHA } = {}) => {
+    let viewCalls = 0;
+    return args => {
+      if (args[0] === 'pr' && args[1] === 'view') {
+        viewCalls += 1;
+        return { number: 34, headRefOid: viewCalls === 1 ? HEAD_SHA : liveHead, baseRefName, state: 'OPEN', isDraft: false };
+      }
+      const ep = args[args.length - 1];
+      if (ep.includes('/issues/34/comments')) {
+        return [[makeAgentBReportComment({ prNumber: 34 }), makeAgentCVerdictComment({ prNumber: 34 })]];
+      }
+      if (ep.includes('/pulls/34/reviews')) return [[]];
+      if (ep.includes('/pulls/34/comments')) return [[]];
+      if (ep.includes('/check-runs')) return [{ check_runs: checks }];
+      if (ep.includes('/status')) return { statuses };
+      throw new Error(`Unexpected endpoint: ${ep}`);
+    };
+  };
+
+  // Passing case (even if self zephyr-review-gate status was previously failure!)
+  const okRes = orch.checkGateForPr(34, {
+    allowTriadArbiterAttestation: true,
+    apiFn: makeApiFn({ statuses: [{ context: 'zephyr-review-gate', state: 'failure' }] })
+  });
+  assert.equal(okRes.gatePassed, true);
+  assert.equal(okRes.baseRefName, 'main');
+
+  // Non-main baseRefName blocked
+  const badBase = orch.checkGateForPr(34, {
+    allowTriadArbiterAttestation: true,
+    apiFn: makeApiFn({ baseRefName: 'feature' })
+  });
+  assert.equal(badBase.gatePassed, false);
+
+  // External failing commit status blocked
+  const badStatus = orch.checkGateForPr(34, {
+    allowTriadArbiterAttestation: true,
+    apiFn: makeApiFn({ statuses: [{ context: 'external-security', state: 'failure' }] })
+  });
+  assert.equal(badStatus.gatePassed, false);
+
+  // Skipped required check blocked
+  const skippedCheck = orch.checkGateForPr(34, {
+    allowTriadArbiterAttestation: true,
+    apiFn: makeApiFn({ checks: allChecks.map(c => c.name === 'windows (reality)' ? { ...c, conclusion: 'skipped' } : c) })
+  });
+  assert.equal(skippedCheck.gatePassed, false);
+
+  // Non-15368 app.id blocked
+  const badApp = orch.checkGateForPr(34, {
+    allowTriadArbiterAttestation: true,
+    apiFn: makeApiFn({ checks: allChecks.map(c => c.name === 'core' ? { ...c, app: { id: 42 } } : c) })
+  });
+  assert.equal(badApp.gatePassed, false);
+
+  // TOCTOU head drift blocked
+  const drifted = orch.checkGateForPr(34, {
+    allowTriadArbiterAttestation: true,
+    apiFn: makeApiFn({ liveHead: NEXT_SHA })
+  });
+  assert.equal(drifted.gatePassed, false);
+});
+
 console.log(`\nOrchestration validation summary: ${passed} passed, ${process.exitCode ? 'FAILURES DETECTED' : '0 failed'}.`);
-
-
 

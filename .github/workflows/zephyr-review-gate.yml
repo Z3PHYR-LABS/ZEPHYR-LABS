@@ -1,0 +1,160 @@
+name: Zephyr Review Gate
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+    branches: [main]
+  issue_comment:
+    types: [created, edited, deleted]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  workflow_run:
+    workflows: ["Zephyr CI and Smoke", "MotionScope tests", "Zephyr Orchestrator Monitor"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull request number to re-evaluate"
+        required: true
+        type: string
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  statuses: write
+concurrency:
+  group: zephyr-review-gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.head_sha || github.event.inputs.pr_number || github.run_id }}
+  cancel-in-progress: false
+jobs:
+  zephyr-review-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout trusted default branch only
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Evaluate exact-head dual-auditor gate and post commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node <<'EOF'
+          'use strict';
+          const fs = require('node:fs');
+          const { execFileSync } = require('node:child_process');
+
+          const eventName = process.env.GITHUB_EVENT_NAME || '';
+          const eventPath = process.env.GITHUB_EVENT_PATH || '';
+          const repo = process.env.GITHUB_REPOSITORY || '';
+          const serverUrl = process.env.GITHUB_SERVER_URL || 'https://github.com';
+          const runId = process.env.GITHUB_RUN_ID || '';
+          const targetUrl = runId ? `${serverUrl}/${repo}/actions/runs/${runId}` : '';
+
+          if (!repo || !eventPath || !fs.existsSync(eventPath)) {
+            console.error('Missing GITHUB_REPOSITORY or GITHUB_EVENT_PATH.');
+            process.exit(1);
+          }
+
+          const event = JSON.parse(fs.readFileSync(eventPath, 'utf8'));
+          const prNumbers = new Set();
+
+          if (eventName === 'pull_request_target' || eventName === 'pull_request_review') {
+            const num = Number(event.pull_request?.number);
+            if (Number.isInteger(num) && num > 0) prNumbers.add(num);
+          } else if (eventName === 'issue_comment') {
+            if (!event.issue?.pull_request) {
+              console.log('Skipping non-PR issue comment event.');
+              process.exit(0);
+            }
+            const num = Number(event.issue?.number);
+            if (Number.isInteger(num) && num > 0) prNumbers.add(num);
+          } else if (eventName === 'workflow_run') {
+            const linked = Array.isArray(event.workflow_run?.pull_requests) ? event.workflow_run.pull_requests : [];
+            for (const p of linked) {
+              const num = Number(p?.number);
+              if (Number.isInteger(num) && num > 0) prNumbers.add(num);
+            }
+            const headSha = event.workflow_run?.head_sha;
+            if (prNumbers.size === 0 && /^[a-f0-9]{40}$/.test(headSha || '')) {
+              const raw = execFileSync('gh', ['pr', 'list', '--state', 'open', '--json', 'number,headRefOid'], { encoding: 'utf8' });
+              const openPrs = JSON.parse(raw);
+              for (const p of openPrs) {
+                if (p.headRefOid === headSha && Number.isInteger(p.number) && p.number > 0) {
+                  prNumbers.add(p.number);
+                }
+              }
+            }
+          } else if (eventName === 'workflow_dispatch') {
+            const num = Number(event.inputs?.pr_number);
+            if (!Number.isInteger(num) || num <= 0) {
+              console.error('workflow_dispatch requires positive integer inputs.pr_number');
+              process.exit(1);
+            }
+            prNumbers.add(num);
+          }
+
+          if (prNumbers.size === 0) {
+            console.log(`No matching open PR resolved for event ${eventName}; skipping.`);
+            process.exit(0);
+          }
+
+          for (const prNumber of prNumbers) {
+            let result = null;
+            try {
+              const out = execFileSync(
+                'node',
+                ['scripts/orchestrator.cjs', 'check-gate', '--pr', String(prNumber), '--allow-triad'],
+                { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+              );
+              result = JSON.parse(out);
+            } catch (err) {
+              const stdout = typeof err.stdout === 'string' ? err.stdout.trim() : '';
+              if (stdout) {
+                result = JSON.parse(stdout);
+              } else {
+                console.error(`Gate evaluator crashed on PR #${prNumber}: ${err.stderr || err.message}`);
+                process.exit(1);
+              }
+            }
+
+            if (result.prState === 'CLOSED' || result.prState === 'MERGED') {
+              console.log(`PR #${prNumber} is ${result.prState}; skipping commit status.`);
+              continue;
+            }
+
+            const sha = result.currentHeadSha || result.headSha;
+            if (!/^[a-f0-9]{40}$/.test(sha || '')) {
+              console.error(`Invalid SHA returned for PR #${prNumber}: ${sha}`);
+              process.exit(1);
+            }
+
+            let state = 'failure';
+            let description = 'Blocked: dual-auditor exact-head gate failed';
+
+            if (result.baseRefName !== 'main') {
+              description = `Blocked: baseRefName must be main (got ${String(result.baseRefName || 'unknown')})`;
+            } else if (result.isDraft === true) {
+              description = 'Blocked: draft PR is not eligible for merge';
+            } else if (result.headSha !== result.currentHeadSha) {
+              description = 'Blocked: PR headSha changed during evaluation';
+            } else if (result.ciPassed !== true) {
+              description = 'Blocked: required exact-head CI checks not all passing';
+            } else if (result.gatePassed === true) {
+              state = 'success';
+              description = 'Verified: exact-head CI + independent dual-auditor gate passed';
+            }
+
+            description = description.slice(0, 140);
+            const args = [
+              'api', '-X', 'POST', `repos/${repo}/statuses/${sha}`,
+              '-f', `state=${state}`,
+              '-f', 'context=zephyr-review-gate',
+              '-f', `description=${description}`
+            ];
+            if (targetUrl) args.push('-f', `target_url=${targetUrl}`);
+            execFileSync('gh', args, { stdio: 'inherit' });
+            console.log(`Posted zephyr-review-gate=${state} on PR #${prNumber} (${sha}): ${description}`);
+          }
+          EOF
