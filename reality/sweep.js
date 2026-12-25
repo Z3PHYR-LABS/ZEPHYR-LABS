@@ -411,7 +411,8 @@
   function runParameterSweep(baseScene, config, options = {}) {
     const validated = validateSweepConfig(config);
     const jobId = options.jobId || `sweep_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const timeoutMs = Math.max(10, Math.min(30000, Number(options.timeoutMs) || 15000));
+    const rawTimeout = (options.timeoutMs === undefined || options.timeoutMs === null) ? 15000 : Number(options.timeoutMs);
+    const timeoutMs = Number.isFinite(rawTimeout) ? Math.max(10, Math.min(30000, rawTimeout)) : 15000;
 
     let isCancelled = false;
     let isTimedOut = false;
@@ -480,6 +481,7 @@
           if (msg.type === 'progress') {
             if (typeof options.onProgress === 'function') {
               options.onProgress(msg);
+              if (isCancelled || isTimedOut || isDone) return;
             }
           } else if (msg.type === 'done') {
             isDone = true;
@@ -551,8 +553,11 @@
             percent: Math.round((currentIdx / paramValues.length) * 100),
             currentResult: trialResult
           });
+          if (isCancelled || isTimedOut) return;
         }
       }
+
+      if (isCancelled || isTimedOut) return;
 
       if (currentIdx < paramValues.length) {
         // Yield to event loop to avoid locking the UI / test process

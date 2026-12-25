@@ -674,7 +674,8 @@
       localAxisA,
       localAxisB,
       accumLinearImpulse: [0, 0, 0],
-      accumAngularImpulse: [0, 0]
+      accumAngularImpulse: [0, 0],
+      accumAngularImpulseVec: [0, 0, 0]
     };
   }
 
@@ -1039,9 +1040,10 @@
         const angErrVec = angCrossLen > EPSILON
           ? Vec3.scale(angCross, angAngle / angCrossLen)
           : (angDot < 0 ? Vec3.scale(b1, Math.PI) : [0, 0, 0]);
+        const MAX_ANGULAR_BIAS = 100.0;
         j.angularBiases = [
-          (angularBaumgarte / dt) * Vec3.dot(angErrVec, b1),
-          (angularBaumgarte / dt) * Vec3.dot(angErrVec, b2)
+          clamp((angularBaumgarte / dt) * Vec3.dot(angErrVec, b1), -MAX_ANGULAR_BIAS, MAX_ANGULAR_BIAS),
+          clamp((angularBaumgarte / dt) * Vec3.dot(angErrVec, b2), -MAX_ANGULAR_BIAS, MAX_ANGULAR_BIAS)
         ];
 
         j.angularEffMasses = [b1, b2].map(b => {
@@ -1058,8 +1060,16 @@
           j.accumLinearImpulse = [0, 0, 0];
         }
 
-        if (!warmStarting || !Array.isArray(j.accumAngularImpulse) || !isFiniteNumber(j.accumAngularImpulse[0]) || !isFiniteNumber(j.accumAngularImpulse[1])) {
+        if (!warmStarting || !isFiniteVec3(j.accumAngularImpulseVec)) {
+          j.accumAngularImpulseVec = [0, 0, 0];
           j.accumAngularImpulse = [0, 0];
+        } else {
+          // Re-project world-space angular impulse onto current tangent basis [b1, b2]
+          // to eliminate basis-flip discontinuity at |axisWorld[0]| = 0.57735
+          j.accumAngularImpulse = [
+            Vec3.dot(j.accumAngularImpulseVec, b1),
+            Vec3.dot(j.accumAngularImpulseVec, b2)
+          ];
         }
       }
     }
@@ -1103,6 +1113,7 @@
               Vec3.scale(j.lockedAxes[0], j.accumAngularImpulse[0]),
               Vec3.scale(j.lockedAxes[1], j.accumAngularImpulse[1])
             );
+            j.accumAngularImpulseVec = tau_warm.slice();
             applyAngularImpulse(bB, tau_warm);
             applyAngularImpulse(bA, Vec3.scale(tau_warm, -1));
           }
@@ -1191,6 +1202,7 @@
               Vec3.scale(j.lockedAxes[0], deltaLambda0),
               Vec3.scale(j.lockedAxes[1], deltaLambda1)
             );
+            j.accumAngularImpulseVec = Vec3.add(j.accumAngularImpulseVec, tau);
             applyAngularImpulse(bB, tau);
             applyAngularImpulse(bA, Vec3.scale(tau, -1));
           } else {
@@ -1202,6 +1214,7 @@
               j.accumAngularImpulse[k] += deltaLambdaAng;
 
               const tau = Vec3.scale(axis, deltaLambdaAng);
+              j.accumAngularImpulseVec = Vec3.add(j.accumAngularImpulseVec, tau);
               applyAngularImpulse(bB, tau);
               applyAngularImpulse(bA, Vec3.scale(tau, -1));
             }

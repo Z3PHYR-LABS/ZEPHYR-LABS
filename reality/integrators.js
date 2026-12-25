@@ -964,18 +964,21 @@ const RealityIntegrators = (function makeIntegrators() {
    */
   function step(state, dt = 1 / 240, options = {}) {
     validateDt(dt);
-    const method = options.method || 'verlet';
     if (options.outMetrics && typeof options.outMetrics === 'object') {
       options.outMetrics.stepDampingWork = 0;
     }
 
-    if (method === 'adaptive') {
-      return adaptiveStep(state, dt, options);
+    if (options.method === 'adaptive') {
+      const { method: _outer, subMethod, ...innerOpts } = options;
+      return adaptiveStep(state, dt, subMethod !== undefined ? { ...innerOpts, method: subMethod } : innerOpts);
     }
-    if (method === 'step-halving') {
-      const res = stepHalving(state, dt, options);
+    if (options.method === 'step-halving') {
+      const { method: _outer, subMethod, ...innerOpts } = options;
+      const res = stepHalving(state, dt, subMethod !== undefined ? { ...innerOpts, method: subMethod } : innerOpts);
       return options.extrapolate ? res.extrapolated : res.state;
     }
+
+    const { method } = resolveMethodAndOrder(state, options);
 
     const rate = computeCourantRate(state, dt);
     const target = method === 'rk4' && options.damping !== false && hasViscousDamping(state)

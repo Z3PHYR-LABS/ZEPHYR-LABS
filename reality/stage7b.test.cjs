@@ -487,3 +487,266 @@ test('SYS-062: µA alias, MAX_TOKENS on UNIT tokens, and aligned reality/index.h
   const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
   assert.ok(!html.includes('240 Hz substepped'), 'reality/index.html must not contain stale "240 Hz substepped" copy');
 });
+
+// ---------------------------------------------------------------------------
+// PR #41 Round 2 Remediation Falsification Tests (AUD-PR41-001..007)
+// ---------------------------------------------------------------------------
+
+test('AUD-PR41-001: RealityIntegrators.step routes damped systems to RK4 via resolveMethodAndOrder across all modes', () => {
+  const makeDamped = () => ({
+    gravity: 0,
+    G: 0,
+    bodies: [
+      { id: 'a', p: [0, 0, 0], v: [0, 0, 0], m: 1.0, fixed: true },
+      { id: 'b', p: [1, 0, 0], v: [1, 0, 0], m: 1.0, fixed: false }
+    ],
+    springs: [{ a: 0, b: 1, length: 1.0, k: 0, damping: 2.0 }]
+  });
+  const dt = 0.05;
+  const exactV = Math.exp(-2 * dt);
+
+  // Reference RK4 step (order 4 accuracy < 1e-8)
+  const sRef = makeDamped();
+  RealityIntegrators.rk4(sRef, dt);
+  const rk4V = sRef.bodies[1].v[0];
+
+  // 1. Omitted options.method on damped state auto-routes to RK4
+  const sAuto = makeDamped();
+  RealityIntegrators.step(sAuto, dt);
+  assert.ok(Math.abs(sAuto.bodies[1].v[0] - rk4V) < 1e-12, `step(damped) with omitted method must match RK4 (got ${sAuto.bodies[1].v[0]}, expected ${rk4V})`);
+
+  // 2. Explicit { method: 'yoshida4', routeDampedToRK4: true } routes to RK4
+  const sOptIn = makeDamped();
+  RealityIntegrators.step(sOptIn, dt, { method: 'yoshida4', routeDampedToRK4: true });
+  assert.ok(Math.abs(sOptIn.bodies[1].v[0] - rk4V) < 1e-12, `step(damped, yoshida4, routeDampedToRK4:true) must match RK4`);
+
+  // 3. { method: 'step-halving' } strips outer 'step-halving' and auto-routes inner solve to RK4
+  const sHalve = makeDamped();
+  const sHalveOut = RealityIntegrators.step(sHalve, dt, { method: 'step-halving' });
+  const shDirect = RealityIntegrators.stepHalving(makeDamped(), dt);
+  assert.equal(shDirect.method, 'rk4');
+  assert.ok(Math.abs(sHalveOut.bodies[1].v[0] - shDirect.state.bodies[1].v[0]) < 1e-12, `step(step-halving) must route damped system to RK4`);
+  assert.ok(Math.abs(sHalveOut.bodies[1].v[0] - exactV) < 1e-8, `step(step-halving) error ${Math.abs(sHalveOut.bodies[1].v[0] - exactV)} must achieve RK4 accuracy < 1e-8`);
+
+  // 4. { method: 'adaptive', tolerance: 1e-8 } strips outer 'adaptive' and auto-routes inner solve to RK4
+  const sAdapt = makeDamped();
+  const mAdapt = {};
+  RealityIntegrators.step(sAdapt, dt, { method: 'adaptive', tolerance: 1e-8, outMetrics: mAdapt });
+  const sAdaptRef = makeDamped();
+  RealityIntegrators.adaptiveStep(sAdaptRef, dt, { tolerance: 1e-8 });
+  assert.ok(Math.abs(sAdapt.bodies[1].v[0] - sAdaptRef.bodies[1].v[0]) < 1e-12, `step(adaptive) must match adaptiveStep() auto-routed to RK4`);
+  assert.ok(Math.abs(sAdapt.bodies[1].v[0] - exactV) < 1e-8, `step(adaptive) must achieve RK4 accuracy < 1e-8`);
+
+  // 5. Explicit { method: 'verlet' } without routeDampedToRK4 still honors explicit 'verlet'
+  const sVerlet = makeDamped();
+  const sVerletDirect = makeDamped();
+  RealityIntegrators.step(sVerlet, dt, { method: 'verlet' });
+  RealityIntegrators.verlet(sVerletDirect, dt);
+  assert.ok(Math.abs(sVerlet.bodies[1].v[0] - sVerletDirect.bodies[1].v[0]) < 1e-12, 'Explicit verlet without routeDampedToRK4 must remain verlet');
+});
+
+test('AUD-PR41-002: runParameterSweep preserves cancelled status when onProgress cancels on final sample', async () => {
+  const scene = {
+    gravity: 0,
+    G: 0,
+    bounce: 1,
+    wall: false,
+    bodies: [
+      { id: 'a', x: 6, y: 4, vx: 0, vy: 0, m: 10, r: 0.2, fixed: true },
+      { id: 'b', x: 8, y: 4, vx: 0, vy: 1, m: 1, r: 0.2, fixed: false }
+    ],
+    springs: [{ a: 'a', b: 'b', length: 2, k: 25, damping: 0 }]
+  };
+  let handle = null;
+  let cancelResult = false;
+  handle = RealitySweeps.runParameterSweep(scene, {
+    parameter: 'spring.k',
+    min: 10,
+    max: 50,
+    samples: 3,
+    duration: 0.5
+  }, {
+    onProgress: ev => {
+      if (ev.completed === ev.total) {
+        cancelResult = handle.cancel();
+      }
+    }
+  });
+
+  let caught = null;
+  try {
+    await handle.promise;
+  } catch (err) {
+    caught = err;
+  }
+  assert.equal(cancelResult, true, 'handle.cancel() inside final onProgress must return true');
+  assert.ok(caught, 'Promise must reject when cancelled inside final onProgress');
+  assert.equal(caught.status, 'cancelled', `Expected status='cancelled', got ${caught.status}`);
+  assert.equal(handle.getStatus(), 'cancelled', `Expected handle.getStatus()='cancelled', got ${handle.getStatus()}`);
+});
+
+test('AUD-PR41-003: ghost.js stepWithWorkEnergy keeps overdamped spring work-energy error < 1e-3 or rejects unstable cap', () => {
+  const makeOverdamped = damping => ({
+    gravity: 0,
+    G: 0,
+    bounce: 1,
+    wall: false,
+    bodies: [
+      { id: 'a', x: 4, y: 4, vx: 0, vy: 0, m: 1, r: 0.2, fixed: true },
+      { id: 'b', x: 6, y: 4, vx: 2, vy: 0, m: 0.01, r: 0.2, fixed: false }
+    ],
+    springs: [{ a: 'a', b: 'b', length: 2, k: 0, damping }]
+  });
+
+  const s20 = makeOverdamped(20);
+  const e0 = RealityGhost.computeSceneEnergy(s20).total;
+  let w20 = 0;
+  for (let i = 0; i < 10; i++) {
+    w20 += RealityGhost.stepWithWorkEnergy(s20, 0.1).stepDissipatedWork;
+  }
+  const e1 = RealityGhost.computeSceneEnergy(s20).total;
+  const relErr20 = Math.abs((e1 - w20) - e0) / e0;
+  assert.ok(relErr20 < 1e-3, `Overdamped damping=20 balance error must be < 1e-3, got ${relErr20}`);
+
+  const s40 = makeOverdamped(40);
+  const e40_0 = RealityGhost.computeSceneEnergy(s40).total;
+  let w40 = 0;
+  let threw40 = false;
+  try {
+    for (let i = 0; i < 10; i++) {
+      w40 += RealityGhost.stepWithWorkEnergy(s40, 0.1).stepDissipatedWork;
+    }
+  } catch (err) {
+    threw40 = /unstable|maxSubsteps/i.test(err.message);
+  }
+  if (!threw40) {
+    const e40_1 = RealityGhost.computeSceneEnergy(s40).total;
+    const relErr40 = Math.abs((e40_1 - w40) - e40_0) / e40_0;
+    assert.ok(relErr40 < 0.05, `Overdamped damping=40 must either throw or keep balance error < 0.05, got ${relErr40}`);
+  }
+
+  // Explicit small maxSubsteps cap that violates stability must throw rather than return huge balance error
+  assert.throws(
+    () => RealityGhost.stepWithWorkEnergy(makeOverdamped(20), 0.1, { maxSubsteps: 256 }),
+    /unstable|maxSubsteps/i
+  );
+});
+
+test('AUD-PR41-004: revolute joint clamps angular bias for PI misalignment and maintains continuous world-space warm-start across basis flip', () => {
+  const anchor = RealityContacts.createColliderBody({ id: 'a_pi', fixed: true, p: [0, 0, 0] });
+  const arm = RealityContacts.createColliderBody({
+    id: 'b_pi',
+    m: 1.0,
+    p: [0, 0, 0],
+    q: RealityContacts.Quaternion.fromAxisAngle([1, 0, 0], Math.PI),
+    omega: [0, 0, 0],
+    shape: { type: 'box', halfExtents: [0.2, 0.5, 0.2] }
+  });
+  const jPi = RealityContacts.createRevoluteJoint(anchor, arm, {
+    localAnchorA: [0, 0, 0],
+    localAnchorB: [0, 0, 0],
+    localAxisA: [0, 0, 1],
+    localAxisB: [0, 0, 1]
+  });
+  assert.doesNotThrow(() => {
+    RealityContacts.stepRigidScene({ gravity: [0, 0, 0], bodies: [anchor, arm], planes: [], joints: [jPi] }, 0.001, { iterations: 15, baumgarte: 0.2 });
+  }, 'PI-misaligned revolute joint at dt=0.001 must clamp angular bias and not throw Rotational instability');
+
+  // Basis discontinuity test: axisWorld crosses |axisWorld[0]| = 0.57735
+  const bodyA = RealityContacts.createColliderBody({ id: 'ba_flip', fixed: true, p: [0, 0, 0], q: RealityContacts.Quaternion.fromAxisAngle([0, 1, 0], Math.asin(0.577)) });
+  const bodyB = RealityContacts.createColliderBody({ id: 'bb_flip', m: 1.0, p: [0, 0, 0], q: bodyA.q.slice(), shape: { type: 'sphere', radius: 0.5 } });
+  const jFlip = RealityContacts.createRevoluteJoint(bodyA, bodyB, {
+    localAnchorA: [0, 0, 0],
+    localAnchorB: [0, 0, 0],
+    localAxisA: [0, 0, 1]
+  });
+  const sceneFlip = { gravity: [0, 0, 0], bodies: [bodyA, bodyB], planes: [], joints: [jFlip] };
+  // Seed a world-space angular impulse perpendicular to axisWorld
+  const seedAxis = RealityContacts.Quaternion.rotateVector(bodyA.q, jFlip.localAxisA);
+  const seedTorque = RealityContacts.Vec3.normalize(RealityContacts.Vec3.cross(seedAxis, [0, 1, 0]));
+  jFlip.accumAngularImpulseVec = seedTorque.slice();
+
+  // Cross |axisWorld[0]| threshold to 0.578 (keep bodyB aligned and set equilibrium omega = -invI * seedTorque)
+  bodyA.q = RealityContacts.Quaternion.fromAxisAngle([0, 1, 0], Math.asin(0.578));
+  bodyB.q = bodyA.q.slice();
+  const invIw = RealityContacts.Inertia.transformTensor(bodyB.invI_body, bodyB.q);
+  bodyB.omega = RealityContacts.Vec3.scale(RealityContacts.Inertia.transformVector(invIw, seedTorque), -1);
+  const Iw = RealityContacts.Inertia.transformTensor(bodyB.I_body, bodyB.q);
+  bodyB.L = RealityContacts.Inertia.transformVector(Iw, bodyB.omega);
+  RealityContacts.stepRigidScene(sceneFlip, 1 / 120, { iterations: 1, warmStarting: true });
+  assert.ok(Array.isArray(jFlip.accumAngularImpulseVec) && jFlip.accumAngularImpulseVec.length === 3, 'Must persist world-space accumAngularImpulseVec');
+  // Re-projected warm-start torque preserves direction with dot > 0.99 (never flipped 90 deg)
+  const expectedTau = RealityContacts.Vec3.add(
+    RealityContacts.Vec3.scale(jFlip.lockedAxes[0], jFlip.accumAngularImpulse[0]),
+    RealityContacts.Vec3.scale(jFlip.lockedAxes[1], jFlip.accumAngularImpulse[1])
+  );
+  const alignDot = RealityContacts.Vec3.dot(RealityContacts.Vec3.normalize(expectedTau), seedTorque);
+  assert.ok(alignDot > 0.99, `Warm-start torque must remain continuous across basis flip (dot=${alignDot})`);
+});
+
+test('AUD-PR41-005: RealityRotation.step honors options.damping === false and conserves angular momentum', () => {
+  const b = RealityRotation.createRigidBody({
+    principalMoments: [1, 2, 3],
+    omega: [1, 2, 3],
+    damping: 5.0
+  });
+  const L0 = b.L.slice();
+  const L0Mag = RealityRotation.Vec3.mag(L0);
+  RealityRotation.step({ bodies: [b] }, 0.1, { damping: false });
+  const drift = RealityRotation.Vec3.mag(RealityRotation.Vec3.sub(b.L, L0)) / L0Mag;
+  assert.ok(drift < 1e-12, `RealityRotation.step with damping:false must conserve L (< 1e-12), got ${drift}`);
+
+  // Also verify stepRK4 honors options.damping === false
+  const bRK = RealityRotation.createRigidBody({
+    principalMoments: [1, 2, 3],
+    omega: [1, 2, 3],
+    damping: 5.0
+  });
+  const L0RK = bRK.L.slice();
+  RealityRotation.step({ bodies: [bRK] }, 0.1, { method: 'rk4', damping: false });
+  const driftRK = RealityRotation.Vec3.mag(RealityRotation.Vec3.sub(bRK.L, L0RK)) / RealityRotation.Vec3.mag(L0RK);
+  assert.ok(driftRK < 1e-12, `RealityRotation.step(rk4, damping:false) must conserve L (< 1e-12), got ${driftRK}`);
+});
+
+test('AUD-PR41-006: parseCompoundUnit rejects malformed empty numerator, denominator, and multiplication segments', () => {
+  for (const bad of ['/s', 'm/', 'm**s', '*m', 'm*']) {
+    assert.throws(
+      () => RealityExpressions.parseCompoundUnit(bad),
+      /Invalid unit/i,
+      `parseCompoundUnit("${bad}") must throw Invalid unit error`
+    );
+  }
+});
+
+test('AUD-PR41-007: runParameterSweep treats timeoutMs:0 as 10ms minimum instead of coercing to 15000ms', async () => {
+  const scene = {
+    gravity: 0,
+    G: 0,
+    bounce: 1,
+    wall: false,
+    bodies: [
+      { id: 'a', x: 6, y: 4, vx: 0, vy: 0, m: 10, r: 0.2, fixed: true },
+      { id: 'b', x: 8, y: 4, vx: 0, vy: 1, m: 1, r: 0.2, fixed: false }
+    ],
+    springs: [{ a: 'a', b: 'b', length: 2, k: 20, damping: 0.1 }]
+  };
+  const t0 = Date.now();
+  const handle = RealitySweeps.runParameterSweep(scene, {
+    parameter: 'spring.k',
+    min: 10,
+    max: 100,
+    samples: 30,
+    duration: 20
+  }, { timeoutMs: 0 });
+  let err = null;
+  try {
+    await handle.promise;
+  } catch (e) {
+    err = e;
+  }
+  const elapsed = Date.now() - t0;
+  assert.ok(err, 'timeoutMs:0 sweep must time out promptly');
+  assert.equal(err.status, 'timeout');
+  assert.match(err.message, /10ms/);
+  assert.ok(elapsed < 2000, `Expected prompt timeout (~10ms), took ${elapsed}ms`);
+});

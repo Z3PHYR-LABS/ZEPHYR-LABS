@@ -389,14 +389,14 @@
     const g = isFiniteNumber(scene.gravity) ? scene.gravity : 0;
     const bounce = clamp(isFiniteNumber(scene.bounce) ? scene.bounce : 1, 0, 1);
 
-    const maxSubsteps = Number.isInteger(options.maxSubsteps) && options.maxSubsteps > 0 ? options.maxSubsteps : 256;
+    const maxSubsteps = Number.isInteger(options.maxSubsteps) && options.maxSubsteps > 0 ? options.maxSubsteps : 4096;
     const courantRate = computeGhostCourantRate(scene, dt);
     let substeps = 1;
     if (options.substepping !== false && courantRate > 0.1) {
       substeps = Math.ceil(courantRate / 0.1);
       if (substeps > maxSubsteps) {
-        if ((courantRate / maxSubsteps) > 1.8) {
-          throw new Error(`Simulation became unstable; Courant rate ${courantRate.toFixed(2)} exceeds limit for maxSubsteps=${maxSubsteps}.`);
+        if ((courantRate / maxSubsteps) > 0.5) {
+          throw new Error(`Simulation became unstable; Courant rate ${courantRate.toFixed(2)} exceeds stability limit for maxSubsteps=${maxSubsteps}.`);
         }
         substeps = maxSubsteps;
       }
@@ -410,6 +410,7 @@
 
     for (let stepIdx = 0; stepIdx < substeps; stepIdx++) {
       const f = bs.map(b => ({ x: 0, y: b.m * g }));
+      const dampedSprings = [];
 
       // 1. Gravitational N-body attraction
       if (scene.G) {
@@ -429,7 +430,7 @@
         }
       }
 
-      // 2. Springs & Viscous Damping Dissipation
+      // 2. Conservative Spring Forces (collect viscous dampers for exact operator-split step 3b)
       for (const l of (scene.springs || [])) {
         const i = ix.get(l.a);
         const j = ix.get(l.b);
@@ -444,28 +445,48 @@
 
         const nx = dx / d;
         const ny = dy / d;
-        const relV = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
-        const dampingCoeff = isFiniteNumber(l.damping) ? l.damping : 0;
-        const dampingForce = dampingCoeff * relV;
         const springForce = (isFiniteNumber(l.k) ? l.k : 0) * (d - l.length);
-        const q = springForce + dampingForce;
+        f[i].x += springForce * nx;
+        f[i].y += springForce * ny;
+        f[j].x -= springForce * nx;
+        f[j].y -= springForce * ny;
 
-        f[i].x += q * nx;
-        f[i].y += q * ny;
-        f[j].x -= q * nx;
-        f[j].y -= q * ny;
-
-        // Work dissipated by viscous spring damping: P = F_damp * v_rel = -damping * (v_rel . n)^2 <= 0
-        if (dampingCoeff > 0 && Math.abs(relV) > 1e-12) {
-          workDamping -= dampingCoeff * relV * relV * subDt;
+        const dampingCoeff = isFiniteNumber(l.damping) ? l.damping : 0;
+        if (dampingCoeff > 0) {
+          dampedSprings.push({ a, b, nx, ny, dampingCoeff });
         }
       }
 
-      // 3. Integration update (Semi-implicit Euler)
+      // 3a. Conservative velocity update (Semi-implicit Euler)
       bs.forEach((b, i) => {
         if (b.fixed) return;
         b.vx += (f[i].x / b.m) * subDt;
         b.vy += (f[i].y / b.m) * subDt;
+      });
+
+      // 3b. Viscous damping velocity update with exact midpoint work accounting (strictly <= 0)
+      for (const ds of dampedSprings) {
+        const relVPre = (ds.b.vx - ds.a.vx) * ds.nx + (ds.b.vy - ds.a.vy) * ds.ny;
+        if (Math.abs(relVPre) <= 1e-12) continue;
+        const dampingForce = ds.dampingCoeff * relVPre;
+        const jx = dampingForce * ds.nx * subDt;
+        const jy = dampingForce * ds.ny * subDt;
+        if (!ds.a.fixed) {
+          ds.a.vx += jx / ds.a.m;
+          ds.a.vy += jy / ds.a.m;
+        }
+        if (!ds.b.fixed) {
+          ds.b.vx -= jx / ds.b.m;
+          ds.b.vy -= jy / ds.b.m;
+        }
+        const relVPost = (ds.b.vx - ds.a.vx) * ds.nx + (ds.b.vy - ds.a.vy) * ds.ny;
+        const relVMid = 0.5 * (relVPre + relVPost);
+        workDamping -= dampingForce * relVMid * subDt;
+      }
+
+      // 3c. Position drift
+      bs.forEach(b => {
+        if (b.fixed) return;
         b.x += b.vx * subDt;
         b.y += b.vy * subDt;
       });

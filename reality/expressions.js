@@ -236,12 +236,18 @@
     }
 
     function parseFactors(factorStr) {
-      if (!factorStr || !factorStr.trim()) return { scale: 1.0, dimensions: DIM_NONE };
-      const terms = factorStr.split('*').map(t => t.trim()).filter(Boolean);
+      if (typeof factorStr !== 'string' || !factorStr.trim()) {
+        throw new Error(`Invalid unit expression: empty factor in unit "${str}"`);
+      }
+      const rawTerms = factorStr.split('*');
       let totalScale = 1.0;
       let totalDims = DIM_NONE;
 
-      for (const term of terms) {
+      for (const rawTerm of rawTerms) {
+        const term = rawTerm.trim();
+        if (!term) {
+          throw new Error(`Invalid unit expression: empty multiplication term in unit "${str}"`);
+        }
         if (term === '1') continue;
         // Match unit and optional exponent: e.g. "m^2" or "s^3" or "s"
         const m = term.match(/^([a-zA-Zµ_][a-zA-Z0-9µ_]*)(?:\^([+-]?[0-9]+(?:\.[0-9]+)?))?$/);

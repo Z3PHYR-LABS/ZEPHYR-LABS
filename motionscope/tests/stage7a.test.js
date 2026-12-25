@@ -181,8 +181,10 @@ import { loadReport, pruneOldSessions, MANIFEST_PREFIX } from '../extension/stor
 
 test('ARB-PR40-002 / AUD-PR40-004: demo-server blocks null bytes, POST, directories, symlinks, and emits CSP header', async () => {
   const linkPath = path.join(EXT_DIR, '__tmp_r2_escape_link');
+  const dirPath = path.join(EXT_DIR, '__tmp_r3_dir');
   try {
     fs.symlinkSync(path.join(MS_ROOT, 'package.json'), linkPath);
+    fs.mkdirSync(dirPath, { recursive: true });
     const child = spawn(process.execPath, [path.join(MS_ROOT, 'demo-server.mjs')], {
       env: { ...process.env, PORT: '0' },
       stdio: ['ignore', 'pipe', 'pipe']
@@ -211,6 +213,9 @@ test('ARB-PR40-002 / AUD-PR40-004: demo-server blocks null bytes, POST, director
       });
       assert.equal(nullStatus, 400);
 
+      const dirRes = await fetch(`http://127.0.0.1:${port}/__tmp_r3_dir/`);
+      assert.equal(dirRes.status, 403);
+
       const symRes = await fetch(`http://127.0.0.1:${port}/__tmp_r2_escape_link`);
       assert.equal(symRes.status, 403);
     } finally {
@@ -218,6 +223,7 @@ test('ARB-PR40-002 / AUD-PR40-004: demo-server blocks null bytes, POST, director
     }
   } finally {
     if (fs.existsSync(linkPath)) fs.unlinkSync(linkPath);
+    if (fs.existsSync(dirPath)) fs.rmdirSync(dirPath);
   }
 });
 
