@@ -12,6 +12,14 @@ const { execFileSync } = require('node:child_process');
 const SHA40_RE = /^[a-f0-9]{40}$/;
 const PRODUCTS = ['foundry', 'dimension', 'reality', 'motionscope'];
 const NON_PRODUCT_CATEGORIES = new Set(['governance', 'all', 'infra', 'remediation']);
+const METADATA_ONLY_ALLOWLIST = new Set([
+  'docs/engineering/LEDGER.json',
+  'docs/engineering/ROADMAP_DAG.json',
+  'docs/engineering/METRICS.json',
+  'docs/engineering/REMEDIATION_REGISTER_HD06.json',
+  'docs/engineering/ORCHESTRATION_STATE.json'
+]);
+const DEFERRED_GOVERNANCE_RESOLUTION = 'git_history_by_pr_number';
 
 function commitExistsInGit(sha, cwd) {
   try {
@@ -46,7 +54,34 @@ function isShallowRepo(cwd) {
   }
 }
 
-function listMergedPrCommits(baselineSha, cwd) {
+function listCommitFiles(sha, cwd) {
+  if (!SHA40_RE.test(sha || '')) {
+    throw new Error(`Invalid commit SHA for diff-tree file inspection: ${sha}`);
+  }
+  const out = execFileSync(
+    'git',
+    ['diff-tree', '--no-commit-id', '--name-only', '-r', sha],
+    { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  return out
+    .split('\n')
+    .map(s => s.trim())
+    .filter(Boolean);
+}
+
+function isMetadataOnlyCommit(files) {
+  return Array.isArray(files) && files.length > 0 && files.every(f => typeof f === 'string' && METADATA_ONLY_ALLOWLIST.has(f));
+}
+
+function parsePrNumberFromSubject(subject) {
+  const squashMatch = subject.match(/\(#(\d+)\)\s*$/);
+  if (squashMatch) return Number(squashMatch[1]);
+  const mergeMatch = subject.match(/^Merge pull request #(\d+)\b/i);
+  if (mergeMatch) return Number(mergeMatch[1]);
+  return null;
+}
+
+function listMergedPrCommits(baselineSha, cwd, commitFilesFn = listCommitFiles) {
   if (!SHA40_RE.test(baselineSha || '')) {
     throw new Error(`Invalid baseline SHA for post-merge reconciliation: ${baselineSha}`);
   }
@@ -62,11 +97,15 @@ function listMergedPrCommits(baselineSha, cwd) {
     if (tabIdx <= 0) continue;
     const sha = line.slice(0, tabIdx).trim();
     const subject = line.slice(tabIdx + 1).trim();
-    if (/^chore\((metadata|ledger)\):/i.test(subject)) continue;
-    const m = subject.match(/\(#(\d+)\)\s*$/);
-    if (m && SHA40_RE.test(sha)) {
-      merged.push({ sha, prNumber: Number(m[1]), subject });
+    if (!SHA40_RE.test(sha)) continue;
+    const prNumber = parsePrNumberFromSubject(subject);
+    if (prNumber === null || !Number.isInteger(prNumber) || prNumber <= 0) {
+      // Non-PR commits (no `(#N)` or `Merge pull request #N`) are not PR merge commits.
+      continue;
     }
+    const files = commitFilesFn(sha, cwd);
+    if (isMetadataOnlyCommit(files)) continue;
+    merged.push({ sha, prNumber, subject });
   }
   return merged;
 }
@@ -81,6 +120,7 @@ function validateAccounting({
   gitCheckFn = commitExistsInGit,
   headCheckFn = prHeadMatchesInGit,
   shallowCheckFn = isShallowRepo,
+  commitFilesFn = listCommitFiles,
   mergedPrsFn = listMergedPrCommits
 }) {
   const errors = [];
@@ -145,13 +185,23 @@ function validateAccounting({
     }
   }
 
-  // Validate recorded rounds: full 40-char SHAs, unique core milestones, governance-only isolation
+  // Validate recorded rounds: full 40-char SHAs, unique core milestones, unique prNumbers, governance-only isolation
   const rounds = Array.isArray(ledger.rounds) ? ledger.rounds : [];
   const seenCoreMilestoneInRounds = new Set();
+  const seenRoundPrNumbers = new Set();
   const seenGovernanceRounds = [];
   const productCountsFromRounds = { foundry: 0, dimension: 0, reality: 0, motionscope: 0 };
 
   for (const r of rounds) {
+    if (r.mergeCommitResolution !== undefined) {
+      errors.push(`Round ${r.round} (${r.taskId}) cannot use mergeCommitResolution; product milestones require full 40-char headSha and mergeCommit`);
+    }
+    if (Number.isInteger(r.prNumber) && r.prNumber > 0) {
+      if (seenRoundPrNumbers.has(r.prNumber)) {
+        errors.push(`Duplicate PR number in LEDGER.json rounds: PR #${r.prNumber} (round ${r.round})`);
+      }
+      seenRoundPrNumbers.add(r.prNumber);
+    }
     if (!SHA40_RE.test(r.headSha || '')) {
       errors.push(`Round ${r.round} (${r.taskId}) has invalid 40-char headSha: ${r.headSha}`);
     } else if (canCheckGit && !headCheckFn(r.headSha, r.prNumber, repoDir)) {
@@ -269,6 +319,9 @@ function validateAccounting({
   }
 
   // Validate METRICS.json stays synchronized with LEDGER.json rounds and unique core milestones
+  if (metrics.window !== rounds.length) {
+    errors.push(`METRICS.json window (${metrics.window}) != LEDGER.json rounds.length (${rounds.length})`);
+  }
   if (metrics.summary?.totalRoundsCompleted !== rounds.length) {
     errors.push(`METRICS.json summary.totalRoundsCompleted (${metrics.summary?.totalRoundsCompleted}) != LEDGER.json rounds.length (${rounds.length})`);
   }
@@ -284,37 +337,84 @@ function validateAccounting({
   // Validate governanceMerges[] (excluded from product milestone counts and product rotation)
   const governanceMerges = Array.isArray(ledger.governanceMerges) ? ledger.governanceMerges : [];
   const governanceByPr = new Map();
+  const deferredGovernanceEntries = [];
+  let maxGovernancePrNumber = 0;
   for (const g of governanceMerges) {
     if (!Number.isInteger(g?.prNumber) || g.prNumber <= 0) {
       errors.push('LEDGER.json governanceMerges entry missing positive integer prNumber');
       continue;
     }
-    if (g.kind !== 'governance' || g.excludedFromProductMilestones !== true) {
+    if (g.prNumber > maxGovernancePrNumber) {
+      maxGovernancePrNumber = g.prNumber;
+    }
+    if (seenRoundPrNumbers.has(g.prNumber)) {
+      errors.push(`LEDGER.json PR #${g.prNumber} cannot appear in both rounds and governanceMerges`);
+    }
+    const validGovKind = g.kind === 'governance' && g.excludedFromProductMilestones === true;
+    if (!validGovKind) {
       errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} must set kind="governance" and excludedFromProductMilestones=true`);
     }
     if (g.taskId && (coreIds.has(g.taskId) || phase5Ids.has(g.taskId))) {
       errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} cannot reference roadmap milestone ID ${g.taskId}`);
     }
-    if (!SHA40_RE.test(g.headSha || '')) {
-      errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} has invalid 40-char headSha: ${g.headSha}`);
-    } else if (canCheckGit && !headCheckFn(g.headSha, g.prNumber, repoDir)) {
-      gitHistoryVerification = 'FAILED';
-      errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} headSha ${g.headSha} not verified against PR head ref`);
+    if (g.mergeCommitResolution !== undefined && g.mergeCommitResolution !== DEFERRED_GOVERNANCE_RESOLUTION) {
+      errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} has invalid mergeCommitResolution: ${g.mergeCommitResolution}`);
     }
-    if (!SHA40_RE.test(g.mergeCommit || '')) {
-      errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} has invalid 40-char mergeCommit: ${g.mergeCommit}`);
-    } else if (canCheckGit && !gitCheckFn(g.mergeCommit, repoDir)) {
-      gitHistoryVerification = 'FAILED';
-      errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} mergeCommit ${g.mergeCommit} not found in git history`);
+    const isDeferred = g.mergeCommitResolution === DEFERRED_GOVERNANCE_RESOLUTION;
+    if (isDeferred) {
+      if (!validGovKind || typeof g.decisionRef !== 'string' || g.decisionRef.trim().length === 0) {
+        errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} using mergeCommitResolution="${DEFERRED_GOVERNANCE_RESOLUTION}" requires kind="governance", excludedFromProductMilestones=true, positive integer prNumber, and non-empty decisionRef`);
+      }
+      deferredGovernanceEntries.push(g);
+      if (g.headSha !== undefined && g.headSha !== null) {
+        if (!SHA40_RE.test(g.headSha)) {
+          errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} has invalid 40-char headSha: ${g.headSha}`);
+        } else if (canCheckGit && !headCheckFn(g.headSha, g.prNumber, repoDir)) {
+          gitHistoryVerification = 'FAILED';
+          errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} headSha ${g.headSha} not verified against PR head ref`);
+        }
+      }
+      if (g.mergeCommit !== undefined && g.mergeCommit !== null) {
+        if (!SHA40_RE.test(g.mergeCommit)) {
+          errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} has invalid 40-char mergeCommit: ${g.mergeCommit}`);
+        } else if (canCheckGit && !gitCheckFn(g.mergeCommit, repoDir)) {
+          gitHistoryVerification = 'FAILED';
+          errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} mergeCommit ${g.mergeCommit} not found in git history`);
+        }
+      }
+    } else {
+      if (!SHA40_RE.test(g.headSha || '')) {
+        errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} has invalid 40-char headSha: ${g.headSha}`);
+      } else if (canCheckGit && !headCheckFn(g.headSha, g.prNumber, repoDir)) {
+        gitHistoryVerification = 'FAILED';
+        errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} headSha ${g.headSha} not verified against PR head ref`);
+      }
+      if (!SHA40_RE.test(g.mergeCommit || '')) {
+        errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} has invalid 40-char mergeCommit: ${g.mergeCommit}`);
+      } else if (canCheckGit && !gitCheckFn(g.mergeCommit, repoDir)) {
+        gitHistoryVerification = 'FAILED';
+        errors.push(`LEDGER.json governanceMerges PR #${g.prNumber} mergeCommit ${g.mergeCommit} not found in git history`);
+      }
     }
     if (governanceByPr.has(g.prNumber)) {
       errors.push(`Duplicate governanceMerges entry for PR #${g.prNumber}`);
     }
-    governanceByPr.set(g.prNumber, g.mergeCommit);
+    governanceByPr.set(g.prNumber, {
+      prNumber: g.prNumber,
+      mergeCommit: g.mergeCommit ?? null,
+      mergeCommitResolution: g.mergeCommitResolution || null
+    });
+  }
+  if (deferredGovernanceEntries.length > 1) {
+    const nums = deferredGovernanceEntries.map(g => `#${g.prNumber}`).join(', ');
+    errors.push(`LEDGER.json governanceMerges allows at most 1 entry with mergeCommitResolution="${DEFERRED_GOVERNANCE_RESOLUTION}" (found ${deferredGovernanceEntries.length}: ${nums})`);
+  } else if (deferredGovernanceEntries.length === 1 && deferredGovernanceEntries[0].prNumber < maxGovernancePrNumber) {
+    errors.push(`LEDGER.json governanceMerges PR #${deferredGovernanceEntries[0].prNumber} uses mergeCommitResolution="${DEFERRED_GOVERNANCE_RESOLUTION}" but newer governance PR #${maxGovernancePrNumber} exists; older governance entries must record exact 40-char headSha and mergeCommit`);
   }
 
-  // Post-merge reconciliation check: every squash-merged PR commit in git history since baseline
-  // must be accounted for in either LEDGER.json rounds or governanceMerges with matching mergeCommit.
+  // Post-merge reconciliation check: every merged PR commit in git history since baseline
+  // (excluding strictly allowlisted metadata-only reconciliation commits) must be accounted
+  // for in either LEDGER.json rounds or governanceMerges with matching mergeCommit.
   let mergedPrsReconciled = 0;
   if (canCheckGit && typeof mergedPrsFn === 'function') {
     if (!SHA40_RE.test(ledger.baseline || '') || !gitCheckFn(ledger.baseline, repoDir)) {
@@ -329,13 +429,19 @@ function validateAccounting({
       }
       let mergedPrs = null;
       try {
-        mergedPrs = mergedPrsFn(ledger.baseline, repoDir);
+        mergedPrs = mergedPrsFn(ledger.baseline, repoDir, commitFilesFn);
       } catch (err) {
         gitHistoryVerification = 'FAILED';
         errors.push(`Post-merge reconciliation failed while listing merged PR commits: ${err.message}`);
       }
       if (Array.isArray(mergedPrs)) {
+        const seenMergedPr = new Map();
         for (const mp of mergedPrs) {
+          if (seenMergedPr.has(mp.prNumber) && seenMergedPr.get(mp.prNumber) !== mp.sha) {
+            errors.push(`Post-merge reconciliation duplicate PR commit: PR #${mp.prNumber} appears at both ${seenMergedPr.get(mp.prNumber)} and ${mp.sha}`);
+            continue;
+          }
+          seenMergedPr.set(mp.prNumber, mp.sha);
           if (roundByPr.has(mp.prNumber)) {
             if (roundByPr.get(mp.prNumber) !== mp.sha) {
               errors.push(`Post-merge reconciliation mismatch: PR #${mp.prNumber} git mergeCommit ${mp.sha} != LEDGER.json rounds mergeCommit ${roundByPr.get(mp.prNumber)}`);
@@ -343,8 +449,17 @@ function validateAccounting({
               mergedPrsReconciled += 1;
             }
           } else if (governanceByPr.has(mp.prNumber)) {
-            if (governanceByPr.get(mp.prNumber) !== mp.sha) {
-              errors.push(`Post-merge reconciliation mismatch: governance PR #${mp.prNumber} git mergeCommit ${mp.sha} != LEDGER.json governanceMerges mergeCommit ${governanceByPr.get(mp.prNumber)}`);
+            const gov = governanceByPr.get(mp.prNumber);
+            if (gov.mergeCommitResolution === DEFERRED_GOVERNANCE_RESOLUTION) {
+              if (mp.prNumber !== gov.prNumber) {
+                errors.push(`Post-merge reconciliation mismatch: deferred governance PR #${gov.prNumber} != git PR #${mp.prNumber}`);
+              } else if (gov.mergeCommit !== null && gov.mergeCommit !== mp.sha) {
+                errors.push(`Post-merge reconciliation mismatch: governance PR #${mp.prNumber} git mergeCommit ${mp.sha} != LEDGER.json governanceMerges mergeCommit ${gov.mergeCommit}`);
+              } else {
+                mergedPrsReconciled += 1;
+              }
+            } else if (gov.mergeCommit !== mp.sha) {
+              errors.push(`Post-merge reconciliation mismatch: governance PR #${mp.prNumber} git mergeCommit ${mp.sha} != LEDGER.json governanceMerges mergeCommit ${gov.mergeCommit}`);
             } else {
               mergedPrsReconciled += 1;
             }
@@ -356,12 +471,79 @@ function validateAccounting({
     }
   }
 
-  // Separate Codex vs independent ChatGPT audit tracking and original failures vs remediation
+  // Honest milestone & review-provenance counts
+  const mergedCoreMilestones = uniqueCompletedCoreIds.size;
+  const openDefectCoreIds = new Set();
+  for (const r of rounds) {
+    if (!coreIds.has(r.taskId)) continue;
+    const effectiveVerdict = r.auditedVerdict || r.verdict;
+    const hasOpenRetro = r.retrospectiveAudit?.status === 'OPEN_REMEDIATION_REQUIRED';
+    const isUnremediatedFailure =
+      (effectiveVerdict === 'MERGED_WITH_UNRESOLVED_P1_DEFECTS' ||
+        effectiveVerdict === 'MERGED_WITH_FAILED_CI' ||
+        effectiveVerdict === 'MERGED_WITH_STALE_AUDIT_AND_FAILED_CI') &&
+      !r.remediationPrNumber;
+    if (hasOpenRetro || isUnremediatedFailure) {
+      openDefectCoreIds.add(r.taskId);
+    }
+  }
+  const mergedWithOpenDefects = openDefectCoreIds.size;
+  const historicallyAcceptedMilestones = mergedCoreMilestones - mergedWithOpenDefects;
+
+  if (
+    uniqueCompletedPhase5Ids.size > 0 &&
+    (mergedWithOpenDefects > 0 ||
+      String(ledger.currentState?.deferredReleasePhaseStatus || '').startsWith('BLOCKED'))
+  ) {
+    errors.push('Phase 5 cross-platform release milestones cannot be completed while core defects or HD-06 remediation blockers remain open');
+  }
+
+  // Validate optional honestProgressBreakdown blocks stay synchronized when present
+  for (const [label, breakdown] of [
+    ['LEDGER.json progressAccounting.honestProgressBreakdown', ledger.progressAccounting?.honestProgressBreakdown],
+    ['ROADMAP_DAG.json progressAccounting.honestProgressBreakdown', dag.progressAccounting?.honestProgressBreakdown],
+    ['METRICS.json honestProgressBreakdown', metrics.honestProgressBreakdown]
+  ]) {
+    if (!breakdown || typeof breakdown !== 'object') continue;
+    if (breakdown.mergedCoreMilestones !== mergedCoreMilestones) {
+      errors.push(`${label}.mergedCoreMilestones (${breakdown.mergedCoreMilestones}) != actual (${mergedCoreMilestones})`);
+    }
+    if (breakdown.historicallyAcceptedMilestones !== historicallyAcceptedMilestones) {
+      errors.push(`${label}.historicallyAcceptedMilestones (${breakdown.historicallyAcceptedMilestones}) != actual (${historicallyAcceptedMilestones})`);
+    }
+    if (breakdown.mergedWithOpenDefects !== mergedWithOpenDefects) {
+      errors.push(`${label}.mergedWithOpenDefects (${breakdown.mergedWithOpenDefects}) != actual (${mergedWithOpenDefects})`);
+    }
+    if (
+      breakdown.currentlyReverifiedMilestones !== undefined &&
+      (!Number.isInteger(breakdown.currentlyReverifiedMilestones) ||
+        breakdown.currentlyReverifiedMilestones < 0 ||
+        breakdown.currentlyReverifiedMilestones > historicallyAcceptedMilestones)
+    ) {
+      errors.push(`${label}.currentlyReverifiedMilestones (${breakdown.currentlyReverifiedMilestones}) must be an integer between 0 and ${historicallyAcceptedMilestones}`);
+    }
+    if (breakdown.releaseMilestonesCompleted !== uniqueCompletedPhase5Ids.size) {
+      errors.push(`${label}.releaseMilestonesCompleted (${breakdown.releaseMilestonesCompleted}) != actual (${uniqueCompletedPhase5Ids.size})`);
+    }
+    if (breakdown.governanceMergesExcluded !== governanceMerges.length) {
+      errors.push(`${label}.governanceMergesExcluded (${breakdown.governanceMergesExcluded}) != actual (${governanceMerges.length})`);
+    }
+  }
+
+  // Separate Codex vs independent ChatGPT vs triad verification tracking and original failures vs remediation
   const codexVerifiedRounds = rounds.filter(
     r => r.reviewer === 'chatgpt-codex-connector[bot]' && r.verdict === 'VERIFIED'
   ).length;
   const chatgptAuditedRounds = rounds.filter(
     r => r.independentChatGptAudit?.verdict === 'VERIFIED' || r.reviewer === 'chatgpt-principal-auditor'
+  ).length;
+  const triadVerifiedRounds = rounds.filter(
+    r =>
+      r.reviewer === 'zephyr-adversarial-auditor+zephyr-final-arbiter' &&
+      r.verdict === 'VERIFIED' &&
+      r.auditedVerdict !== 'MERGED_WITH_FAILED_CI' &&
+      r.auditedVerdict !== 'MERGED_WITH_STALE_AUDIT_AND_FAILED_CI' &&
+      r.ciVerifiedAtMerge !== false
   ).length;
   const originalFailureRounds = rounds.filter(
     r =>
@@ -373,6 +555,18 @@ function validateAccounting({
       r.verdict === 'MERGED_WITH_STALE_AUDIT_AND_FAILED_CI'
   ).length;
 
+  // Validate additional derived METRICS.json summary fields when present (SYS-041)
+  const verifiedRoundsCount = rounds.filter(r => r.verdict === 'VERIFIED').length;
+  if (metrics.summary?.triadVerifiedRounds !== undefined && metrics.summary.triadVerifiedRounds !== triadVerifiedRounds) {
+    errors.push(`METRICS.json summary.triadVerifiedRounds (${metrics.summary.triadVerifiedRounds}) != actual (${triadVerifiedRounds})`);
+  }
+  if (metrics.summary?.epistemicGatedMerges !== undefined && metrics.summary.epistemicGatedMerges !== verifiedRoundsCount) {
+    errors.push(`METRICS.json summary.epistemicGatedMerges (${metrics.summary.epistemicGatedMerges}) != actual (${verifiedRoundsCount})`);
+  }
+  if (metrics.summary?.remediationRounds !== undefined && metrics.summary.remediationRounds !== seenGovernanceRounds.length) {
+    errors.push(`METRICS.json summary.remediationRounds (${metrics.summary.remediationRounds}) != actual (${seenGovernanceRounds.length})`);
+  }
+
   return {
     ok: errors.length === 0,
     errors,
@@ -382,6 +576,9 @@ function validateAccounting({
       coreCompleted: uniqueCompletedCoreIds.size,
       coreTotal: coreTasks.length,
       corePercent: expectedCorePct,
+      mergedCoreMilestones,
+      historicallyAcceptedMilestones,
+      mergedWithOpenDefects,
       phase5Completed: uniqueCompletedPhase5Ids.size,
       phase5Total: phase5Tasks.length,
       phase5Percent: expectedPhase5Pct,
@@ -391,13 +588,24 @@ function validateAccounting({
       mergedPrsReconciled,
       codexVerifiedRounds,
       chatgptAuditedRounds,
+      triadVerifiedRounds,
       originalFailureRounds,
       gitHistoryChecked: canCheckGit
     }
   };
 }
 
-module.exports = { validateAccounting, commitExistsInGit, isShallowRepo, listMergedPrCommits };
+module.exports = {
+  METADATA_ONLY_ALLOWLIST,
+  DEFERRED_GOVERNANCE_RESOLUTION,
+  validateAccounting,
+  commitExistsInGit,
+  isShallowRepo,
+  listCommitFiles,
+  isMetadataOnlyCommit,
+  parsePrNumberFromSubject,
+  listMergedPrCommits
+};
 
 if (require.main === module) {
   const repoDir = path.resolve(__dirname, '..');
