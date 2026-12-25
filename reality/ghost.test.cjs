@@ -862,4 +862,123 @@ test('RealityApp integration: HUD audit includes pending interval work mid-inter
   assert.equal(driftEl.textContent, '0.00%', `Drift readout at sampling boundary must remain 0.00%, got ${driftEl.textContent}`);
 });
 
+function createMockRealityAppDoc() {
+  const elements = new Map();
+  function getOrCreate(id, initialProps = {}) {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        value: '',
+        textContent: '',
+        checked: true,
+        disabled: false,
+        ...initialProps,
+        classList: { add() {}, remove() {}, toggle() {} },
+        replaceChildren(...nodes) { this.children = nodes; this.textContent = nodes.map(n => n.textContent || '').join('\n'); },
+        onclick: null,
+        onchange: null,
+        oninput: null
+      });
+    }
+    return elements.get(id);
+  }
+  const mockDoc = {
+    getElementById: id => getOrCreate(id),
+    createElement: tag => ({ tag, textContent: '' })
+  };
+  getOrCreate('preset', { value: 'pendulum' });
+  getOrCreate('integrator', { value: 'semi-implicit' });
+  getOrCreate('integrator-status');
+  getOrCreate('bounce', { value: '1.0' });
+  getOrCreate('gravity', { value: '9.8' });
+  getOrCreate('attraction', { value: '0' });
+  getOrCreate('sweep-param', { value: 'gravity' });
+  getOrCreate('sweep-min', { value: '0' });
+  getOrCreate('sweep-max', { value: '20' });
+  getOrCreate('sweep-samples', { value: '10' });
+  getOrCreate('we-diss');
+  getOrCreate('we-bal');
+  getOrCreate('we-drift');
+  getOrCreate('step');
+  getOrCreate('play');
+  getOrCreate('run-contacts-diag');
+  getOrCreate('contacts-diag-status');
+  return { mockDoc, getOrCreate };
+}
 
+test('AUD-PR37-001 / ARB-PR37-006 falsification: #run-contacts-diag uses anisotropic I_body, q, omega, m, and plane offset', () => {
+  const { mockDoc, getOrCreate } = createMockRealityAppDoc();
+  const app = RealityApp.initApp(mockDoc);
+  assert(app !== null);
+  getOrCreate('run-contacts-diag').onclick();
+  const status = getOrCreate('contacts-diag-status').textContent;
+  assert(status.includes('OK'), `Contacts/rotation diagnostic must report OK, got: ${status}`);
+  assert(status.includes('aniso=true'), `Diagnostic must explicitly confirm anisotropic |omega x L| > 0.5 precession (got: ${status})`);
+  assert(status.includes('contacts=4'), `Box resting at y=0.49 on offset:0 plane must detect 4 corner contacts (got: ${status})`);
+});
+
+test('ARB-PR37-001 falsification: stepWithSelectedIntegrator must NOT reverse outward-moving bodies at walls or fabricate dissWork', () => {
+  const { mockDoc, getOrCreate } = createMockRealityAppDoc();
+  const app = RealityApp.initApp(mockDoc);
+  const integratorSelect = getOrCreate('integrator');
+  integratorSelect.value = 'yoshida4';
+  integratorSelect.onchange();
+
+  const cases = [
+    { name: 'left wall moving right', body: { id: 'b', x: 0.05, y: 4, vx: 1.0, vy: 0, m: 1, r: 0.2, fixed: false }, check: b => b.vx > 0 && b.x >= 0.2 },
+    { name: 'right wall moving left', body: { id: 'b', x: 11.95, y: 4, vx: -1.0, vy: 0, m: 1, r: 0.2, fixed: false }, check: b => b.vx < 0 && b.x <= 11.8 },
+    { name: 'top wall moving down', body: { id: 'b', x: 6, y: 0.05, vx: 0, vy: 1.0, m: 1, r: 0.2, fixed: false }, check: b => b.vy > 0 && b.y >= 0.2 },
+    { name: 'bottom wall moving up', body: { id: 'b', x: 6, y: 7.95, vx: 0, vy: -1.0, m: 1, r: 0.2, fixed: false }, check: b => b.vy < 0 && b.y <= 7.8 }
+  ];
+
+  for (const tc of cases) {
+    app.resetScene({ gravity: 0, G: 0, bounce: 0.5, wall: true, bodies: [tc.body], springs: [] });
+    app.advance();
+    const b = app.getScene().bodies[0];
+    assert(tc.check(b), `${tc.name}: outward-moving body must be clamped without reversing velocity (got x=${b.x}, y=${b.y}, vx=${b.vx}, vy=${b.vy})`);
+    assert.equal(app.getAccumulatedStepWork(), 0, `${tc.name}: outward-moving body must NOT fabricate wall dissWork (got ${app.getAccumulatedStepWork()})`);
+  }
+});
+
+test('ARB-PR37-002 / AUD-PR37-005 falsification: orbit preset conserves Plummer-softened energy under verlet, yoshida4, and rk4', () => {
+  const RealityCore = require('./core.js');
+  for (const method of ['verlet', 'yoshida4', 'rk4']) {
+    const { mockDoc, getOrCreate } = createMockRealityAppDoc();
+    const app = RealityApp.initApp(mockDoc);
+    getOrCreate('preset').value = 'orbit';
+    getOrCreate('preset').onchange();
+    getOrCreate('integrator').value = method;
+    getOrCreate('integrator').onchange();
+    const e0 = RealityCore.energy(app.getScene()).total;
+    for (let i = 0; i < 240; i++) app.advance();
+    const e1 = RealityCore.energy(app.getScene()).total;
+    const relDrift = Math.abs(e1 - e0) / Math.abs(e0);
+    assert(relDrift < 1e-4, `orbit preset under ${method} must conserve Plummer-softened energy (< 1e-4 drift), got ${relDrift.toExponential(3)} (e0=${e0}, e1=${e1})`);
+  }
+});
+
+test('ARB-PR37-003 falsification: damped spring preset under verlet and yoshida4 matches quasi-implicit dissWork', () => {
+  for (const method of ['verlet', 'yoshida4']) {
+    const { mockDoc, getOrCreate } = createMockRealityAppDoc();
+    const app = RealityApp.initApp(mockDoc);
+    app.resetScene({
+      gravity: 3,
+      G: 0,
+      bounce: 0.75,
+      wall: true,
+      bodies: [
+        { id: 'anchor', x: 6, y: 1, vx: 0, vy: 0, m: 1, r: 0.16, fixed: true },
+        { id: 'mass', x: 7, y: 5, vx: 0, vy: -3, m: 1, r: 0.23, fixed: false }
+      ],
+      springs: [{ a: 'anchor', b: 'mass', length: 2.5, k: 25, damping: 12 }]
+    });
+    getOrCreate('integrator').value = method;
+    getOrCreate('integrator').onchange();
+    for (let i = 0; i < 240; i++) app.advance();
+    const audit = app.getTracker().audit(app.getScene(), app.getAccumulatedStepWork());
+    assert(
+      audit.relativeDrift < 1e-2,
+      `high-damping spring under ${method} must track quasi-implicit dissWork (< 1%), got ${(audit.relativeDrift * 100).toFixed(4)}%`
+    );
+  }
+});

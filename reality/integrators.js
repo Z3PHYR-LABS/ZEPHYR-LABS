@@ -83,6 +83,7 @@ const RealityIntegrators = (function makeIntegrators() {
     }
 
     const gravG = isFiniteNumber(state.G) && state.G > 0 ? state.G : 0;
+    const softeningSq = isFiniteNumber(options.softeningSq) && options.softeningSq >= 0 ? options.softeningSq : 0;
     if (gravG > 0) {
       for (let i = 0; i < n; i++) {
         for (let j = i + 1; j < n; j++) {
@@ -92,9 +93,10 @@ const RealityIntegrators = (function makeIntegrators() {
           const dy = b.p[1] - a.p[1];
           const dz = b.p[2] - a.p[2];
           const distSq = dx * dx + dy * dy + dz * dz;
-          const dist = Math.sqrt(distSq);
-          if (dist < 1e-9) continue;
-          const fMag = (gravG * a.m * b.m) / (distSq * dist);
+          const denomSq = distSq + softeningSq;
+          const denom = Math.sqrt(denomSq);
+          if (denom <= 0 || (!softeningSq && denom < 1e-9)) continue;
+          const fMag = (gravG * a.m * b.m) / (denomSq * denom);
           if (!Number.isFinite(fMag)) {
             throw Error('Numerical instability: non-finite gravitational force');
           }
@@ -797,14 +799,18 @@ const RealityIntegrators = (function makeIntegrators() {
       }
 
       const gravG = isFiniteNumber(s.G) && s.G > 0 ? s.G : 0;
+      const softeningSq = isFiniteNumber(options.softeningSq) && options.softeningSq >= 0 ? options.softeningSq : 0;
       if (gravG > 0) {
         for (let i = 0; i < s.bodies.length; i++) {
           for (let j = i + 1; j < s.bodies.length; j++) {
             const a = s.bodies[i];
             const b = s.bodies[j];
-            const d = Math.hypot(b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]);
-            if (d < 1e-9) continue;
-            gravity -= (gravG * a.m * b.m) / d;
+            const dx = b.p[0] - a.p[0];
+            const dy = b.p[1] - a.p[1];
+            const dz = b.p[2] - a.p[2];
+            const denom = Math.sqrt(dx * dx + dy * dy + dz * dz + softeningSq);
+            if (denom <= 0 || (!softeningSq && denom < 1e-9)) continue;
+            gravity -= (gravG * a.m * b.m) / denom;
           }
         }
       }

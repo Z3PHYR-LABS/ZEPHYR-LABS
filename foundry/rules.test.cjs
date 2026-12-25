@@ -235,4 +235,24 @@ console.log('--- Foundry Board Rules & Electrical Falsification Tests ---');
   console.log('PASS: Falsification 11: SYS-031 FoundryCore/EnclosureMesh/BoardRules parity verified');
 }
 
-console.log('All 11/11 Foundry board rules tests passed successfully.');
+// 12. Falsification (AUD-PR37-003): ESM foundry/core/board-rules.js must match strict boolean externalPull validation
+(async () => {
+  const path = require('node:path');
+  const { pathToFileURL } = require('node:url');
+  const esmRules = await import(pathToFileURL(path.resolve(__dirname, 'core/board-rules.js')).href);
+  const pExtStr = FoundryCore.defaults();
+  pExtStr.parts = [{ id: 'btn_esm_str', type: 'button', pin: 35, externalPull: 'false' }];
+  const resStr = esmRules.checkRules(pExtStr);
+  assert.ok(
+    resStr.errors.some(e => e.code === 'INVALID_EXTERNAL_PULL'),
+    `ESM foundry/core/board-rules.js must reject externalPull:"false" with INVALID_EXTERNAL_PULL (got ${JSON.stringify(resStr.errors)})`
+  );
+  const pExtOk = FoundryCore.defaults();
+  pExtOk.parts = [{ id: 'btn_esm_ok', type: 'button', pin: 35, externalPull: true }];
+  assert.equal(esmRules.checkRules(pExtOk).errors.length, 0, 'ESM board-rules.js must allow externalPull:true');
+  console.log('PASS: Falsification 12: AUD-PR37-003 ESM foundry/core/board-rules.js parity verified');
+  console.log('All 12/12 Foundry board rules tests passed successfully.');
+})().catch(err => {
+  console.error(err);
+  process.exit(1);
+});

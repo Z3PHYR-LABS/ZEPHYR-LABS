@@ -539,18 +539,16 @@
         .map(s => ({ a: idToIdx.get(s.a), b: idToIdx.get(s.b), length: s.length, k: s.k, damping: s.damping }))
         .filter(s => Number.isInteger(s.a) && Number.isInteger(s.b) && s.a !== s.b)
     };
-    let dissWork = 0;
-    for (const s of (sc.springs || [])) {
-      if (!(s.damping > 0)) continue;
+    const preSpringRelVel = (sc.springs || []).map(s => {
       const a = sc.bodies[idToIdx.get(s.a)];
       const b = sc.bodies[idToIdx.get(s.b)];
-      if (!a || !b) continue;
+      if (!a || !b || !(s.damping > 0)) return 0;
       const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy);
-      if (dist < 1e-8) continue;
-      const vRel = ((b.vx - a.vx) * dx + (b.vy - a.vy) * dy) / dist;
-      dissWork -= s.damping * vRel * vRel * h;
-    }
-    const next3d = INT.step(state3d, h, { method: integratorMethod });
+      if (dist < 1e-8) return 0;
+      return ((b.vx - a.vx) * dx + (b.vy - a.vy) * dy) / dist;
+    });
+    let dissWork = 0;
+    const next3d = INT.step(state3d, h, { method: integratorMethod, softeningSq: 0.01 });
     for (let i = 0; i < sc.bodies.length; i++) {
       const b = sc.bodies[i];
       if (b.fixed) continue;
@@ -560,7 +558,33 @@
       b.vx = nb.v[0];
       b.vy = -nb.v[1];
     }
-    // Resolve 2D pair collisions and wall reflections consistent with RealityCore
+    const yoshW1 = 1 / (2 - Math.cbrt(2));
+    const yoshW0 = 1 - 2 * yoshW1;
+    const rate = INT.computeCourantRate ? INT.computeCourantRate(state3d, h) : 0;
+    const target = integratorMethod === 'yoshida4' ? 0.75 : (integratorMethod === 'rk4' ? 1.0 : 0.9);
+    const substeps = rate > target ? Math.min(256, Math.max(1, Math.ceil(rate / target))) : 1;
+    const subH = h / substeps;
+    for (let idx = 0; idx < (sc.springs || []).length; idx++) {
+      const s = sc.springs[idx];
+      if (!(s.damping > 0)) continue;
+      const a = sc.bodies[idToIdx.get(s.a)];
+      const b = sc.bodies[idToIdx.get(s.b)];
+      if (!a || !b) continue;
+      const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy);
+      if (dist < 1e-8) continue;
+      const vRelAfter = ((b.vx - a.vx) * dx + (b.vy - a.vy) * dy) / dist;
+      const vRelMid = 0.5 * (preSpringRelVel[idx] + vRelAfter);
+      const invM = (a.fixed ? 0 : 1 / a.m) + (b.fixed ? 0 : 1 / b.m);
+      let factor = 1.0;
+      if (invM > 0 && integratorMethod === 'verlet') {
+        factor = 1 / (1 + s.damping * invM * subH);
+      } else if (invM > 0 && integratorMethod === 'yoshida4') {
+        factor = (2 * yoshW1) / (1 + s.damping * invM * Math.abs(yoshW1 * subH)) +
+          yoshW0 / (1 + s.damping * invM * Math.abs(yoshW0 * subH));
+      }
+      dissWork -= s.damping * factor * vRelMid * vRelMid * h;
+    }
+    // Resolve 2D pair collisions and wall reflections consistent with RealityCore / RealityGhost
     const bs = sc.bodies;
     for (let i = 0; i < bs.length; i++) {
       for (let j = i + 1; j < bs.length; j++) {
@@ -589,17 +613,35 @@
     if (sc.wall) {
       for (const b of bs) {
         if (b.fixed) continue;
-        if (b.x < b.r || b.x > 12 - b.r) {
-          const vn = b.vx;
-          b.x = Math.max(b.r, Math.min(12 - b.r, b.x));
-          b.vx = -b.vx * sc.bounce;
-          dissWork -= 0.5 * b.m * vn * vn * (1 - sc.bounce * sc.bounce);
+        if (b.x < b.r) {
+          b.x = b.r;
+          if (b.vx < 0) {
+            const vn = b.vx;
+            b.vx = -b.vx * sc.bounce;
+            if (sc.bounce < 1) dissWork -= 0.5 * b.m * vn * vn * (1 - sc.bounce * sc.bounce);
+          }
+        } else if (b.x > 12 - b.r) {
+          b.x = 12 - b.r;
+          if (b.vx > 0) {
+            const vn = b.vx;
+            b.vx = -b.vx * sc.bounce;
+            if (sc.bounce < 1) dissWork -= 0.5 * b.m * vn * vn * (1 - sc.bounce * sc.bounce);
+          }
         }
-        if (b.y < b.r || b.y > 8 - b.r) {
-          const vn = b.vy;
-          b.y = Math.max(b.r, Math.min(8 - b.r, b.y));
-          b.vy = -b.vy * sc.bounce;
-          dissWork -= 0.5 * b.m * vn * vn * (1 - sc.bounce * sc.bounce);
+        if (b.y < b.r) {
+          b.y = b.r;
+          if (b.vy < 0) {
+            const vn = b.vy;
+            b.vy = -b.vy * sc.bounce;
+            if (sc.bounce < 1) dissWork -= 0.5 * b.m * vn * vn * (1 - sc.bounce * sc.bounce);
+          }
+        } else if (b.y > 8 - b.r) {
+          b.y = 8 - b.r;
+          if (b.vy > 0) {
+            const vn = b.vy;
+            b.vy = -b.vy * sc.bounce;
+            if (sc.bounce < 1) dissWork -= 0.5 * b.m * vn * vn * (1 - sc.bounce * sc.bounce);
+          }
         }
       }
     }
@@ -856,10 +898,17 @@
       }
       try {
         const rb0 = ROT.createRigidBody({
-          inertia: ROT.Inertia.fromBox(2, 1, 2, 3),
-          orientation: [1, 0, 0, 0],
+          m: 3,
+          I_body: ROT.Inertia.fromBox(2, 1, 2, 3),
+          q: [0, 0, 0, 1],
           omega: [1, 2, 0.5]
         });
+        const oxL = Math.hypot(
+          rb0.omega[1] * rb0.L[2] - rb0.omega[2] * rb0.L[1],
+          rb0.omega[2] * rb0.L[0] - rb0.omega[0] * rb0.L[2],
+          rb0.omega[0] * rb0.L[1] - rb0.omega[1] * rb0.L[0]
+        );
+        const isAniso = rb0.I_body[0] !== rb0.I_body[4] && oxL > 0.5;
         let rb = ROT.safeClone(rb0);
         for (let i = 0; i < 100; i++) rb = ROT.stepYoshida4(rb, 1 / 120);
         const rotAudit = ROT.auditRotationalInvariants(rb0, rb);
@@ -871,11 +920,11 @@
           m: 1,
           restitution: 0
         });
-        const sc3d = { gravity: [0, -9.81, 0], bodies: [boxBody], planes: [{ normal: [0, 1, 0], distance: 0 }], joints: [] };
+        const sc3d = { gravity: [0, -9.81, 0], bodies: [boxBody], planes: [{ normal: [0, 1, 0], offset: 0 }], joints: [] };
         const stepped = CON.stepRigidScene(sc3d, 1 / 120);
         const contactCount = Array.isArray(stepped._lastContacts) ? stepped._lastContacts.length : 0;
-        const ok = rotAudit.L_drift < 1e-12 && rotAudit.q_norm_err < 1e-12 && contactCount > 0;
-        contactsDiagStatusEl.textContent = `${ok ? 'OK' : 'CHECK'} · |dL|/|L0|=${rotAudit.L_drift.toExponential(2)} · |dq|=${rotAudit.q_norm_err.toExponential(2)} · contacts=${contactCount}`;
+        const ok = isAniso && rotAudit.L_drift < 1e-12 && rotAudit.q_norm_err < 1e-12 && contactCount > 0;
+        contactsDiagStatusEl.textContent = `${ok ? 'OK' : 'CHECK'} · aniso=${isAniso} · |dL|/|L0|=${rotAudit.L_drift.toExponential(2)} · |dq|=${rotAudit.q_norm_err.toExponential(2)} · contacts=${contactCount}`;
       } catch (err) {
         contactsDiagStatusEl.textContent = '3D diagnostic error: ' + err.message;
       }

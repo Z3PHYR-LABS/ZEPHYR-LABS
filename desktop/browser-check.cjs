@@ -341,7 +341,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     // Stage 6A (SYS-031): verify ERC summary, CSG volume check, keepout toggle, and Rotate 90° checkbox
     assert((await page.locator('#erc-summary').textContent()).includes('ERC PASS'), 'Foundry ERC summary must report ERC PASS');
     await page.click('#csg-check');
-    assert((await page.locator('#csg-status').textContent()).includes('CSG volume verified'), 'Foundry CSG check must verify analytic solid volume');
+    assert((await page.locator('#csg-status').textContent()).includes('EnclosureMesh solid-volume parity verified'), 'Foundry solid-volume parity check must verify analytic EnclosureMesh volume');
     await page.locator('#mech-portBottom').fill('0');
     await page.locator('#mech-portBottom').press('Tab');
     assert(await page.locator('#stl-base').isDisabled());

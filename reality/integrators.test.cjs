@@ -582,3 +582,33 @@ console.log('Passed all 17 Reality numerical integrators & error curves falsific
 
 console.log('Passed test 18 (AUD-PR35-002 G/drag parity checks).');
 
+// Test 19: ARB-PR37-002 Plummer softeningSq parity between computeAccelerations, step integrators, and workEnergyAudit
+{
+  const mkSoftOrbit = () => ({
+    gravity: 0,
+    G: 4,
+    bodies: [
+      { id: 'star', p: [0, 0, 0], v: [0, 0, 0], m: 15, fixed: true },
+      { id: 'probe', p: [0.3, 0, 0], v: [0, 10, 0], m: 1, fixed: false }
+    ],
+    springs: []
+  });
+  const s0 = mkSoftOrbit();
+  const s1 = JSON.parse(JSON.stringify(s0));
+  const softSq = 0.01;
+  const aSoft = RealityIntegrators.computeAccelerations(s0, { softeningSq: softSq });
+  const aUnsoft = RealityIntegrators.computeAccelerations(s0);
+  const expectedAx = 4 * 15 * 0.3 / Math.pow(0.09 + softSq, 1.5);
+  assert.ok(Math.abs(aSoft[1][0] - (-expectedAx)) < 1e-10, `softeningSq=0.01 must match Plummer force ${-expectedAx}, got ${aSoft[1][0]}`);
+  assert.ok(Math.abs(aSoft[1][0]) < Math.abs(aUnsoft[1][0]), 'Softened force must be strictly smaller in magnitude than unsoftened');
+  for (let i = 0; i < 200; i++) {
+    RealityIntegrators.yoshida4(s1, 1 / 480, { softeningSq: softSq });
+  }
+  const auditSoft = RealityIntegrators.workEnergyAudit(s0, s1, { softeningSq: softSq });
+  assert.ok(
+    auditSoft.relativeEnergyDrift < 1e-5,
+    `Softened Yoshida-4 orbit must conserve Plummer Hamiltonian (< 1e-5), got ${auditSoft.relativeEnergyDrift.toExponential(3)}`
+  );
+  console.log('Passed test 19 (ARB-PR37-002 softeningSq force/energy parity).');
+}
+

@@ -719,7 +719,7 @@
       "status": "BROWSER_LOAD_FIXED_IN_PR_32_LAB_REMEDIATION_OPEN",
       "remediationHeadSha": "f87dec22dee678eb03255149b42ece46cf1bf6bf",
       "remediationMergeCommit": "8edc7abbbf2713db358746114041e29c64bd2d91",
-      "notes": "PR #29 merged before browser CI completed; desktop/browser-check.cjs failed because reality/index.html omitted integrators.js, rotation.js, and contacts.js before verification.js. Browser load order was fixed in PR #32 (f87dec22dee678eb03255149b42ece46cf1bf6bf / 8edc7abbbf2713db358746114041e29c64bd2d91); SYS-005 and SYS-006 were verified closed in PR #35 (79ce53923b7eae889b3db54f293f494fadda9791 / 2b92ea5b97fa7575563e463c56540e3765671502); SYS-007 remains tracked in Stage 5 (PR #36) in docs/engineering/REMEDIATION_REGISTER_HD06.json."
+      "notes": "PR #29 merged before browser CI completed; desktop/browser-check.cjs failed because reality/index.html omitted integrators.js, rotation.js, and contacts.js before verification.js. Browser load order was fixed in PR #32 (f87dec22dee678eb03255149b42ece46cf1bf6bf / 8edc7abbbf2713db358746114041e29c64bd2d91); SYS-005 and SYS-006 were verified closed in PR #35 (79ce53923b7eae889b3db54f293f494fadda9791 / 2b92ea5b97fa7575563e463c56540e3765671502); SYS-007 was verified closed in PR #36 (01b3f24a6794a05de373817b580c7a109fa19c30 / 899c53d351367be98035be9f6aef2623437b979e) in docs/engineering/REMEDIATION_REGISTER_HD06.json."
     },
     {
       "id": "dimension-launch-site-stale-audit-p1-defects",

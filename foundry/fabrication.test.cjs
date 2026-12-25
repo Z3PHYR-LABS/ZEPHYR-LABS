@@ -1275,12 +1275,35 @@ test('SYS-029 falsification: exportGLB splits sharp-edge normals, adds min/max t
 test('SYS-030 falsification: exportKiCad places ZERO plated copper pads in RF or Connector keepout zones and DRC rejects intrusions', () => {
   function assertNoKeepoutOverlap(kicad, label) {
     const zones = [];
-    const zoneRe = /\(zone\s+[^]*?\(net_name\s+"([^"]+)"\)[^]*?\(keepout\s+\([^)]*\)\s+\([^)]*\)\s+\(pads\s+not_allowed\)[^]*?\(polygon\s+\(pts\s+([\s\S]*?)\)\)/g;
-    let zm;
-    while ((zm = zoneRe.exec(kicad)) !== null) {
-      const pts = [...zm[2].matchAll(/\(xy\s+([-\d.]+)\s+([-\d.]+)\)/g)].map(m => [parseFloat(m[1]), parseFloat(m[2])]);
+    let searchIdx = 0;
+    while ((searchIdx = kicad.indexOf('(zone ', searchIdx)) !== -1) {
+      let depth = 0, end = searchIdx;
+      for (; end < kicad.length; end++) {
+        if (kicad[end] === '(') depth++;
+        else if (kicad[end] === ')') {
+          depth--;
+          if (depth === 0) break;
+        }
+      }
+      const zoneText = kicad.slice(searchIdx, end + 1);
+      searchIdx = end + 1;
+      if (!/\(pads\s+not_allowed\)/.test(zoneText)) continue;
+      const nameM = zoneText.match(/\(net_name\s+"([^"]+)"\)/);
+      const ptsIdx = zoneText.indexOf('(pts ');
+      if (ptsIdx < 0) continue;
+      let pDepth = 0, pEnd = ptsIdx;
+      for (; pEnd < zoneText.length; pEnd++) {
+        if (zoneText[pEnd] === '(') pDepth++;
+        else if (zoneText[pEnd] === ')') {
+          pDepth--;
+          if (pDepth === 0) break;
+        }
+      }
+      const ptsText = zoneText.slice(ptsIdx, pEnd + 1);
+      const pts = [...ptsText.matchAll(/\(xy\s+([-\d.]+)\s+([-\d.]+)\)/g)].map(m => [parseFloat(m[1]), parseFloat(m[2])]);
+      assert.equal(pts.length, 4, `${label}: expected all 4 polygon vertices preserved (got ${pts.length})`);
       const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-      zones.push({ name: zm[1], minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) });
+      zones.push({ name: nameM ? nameM[1] : 'keepout', minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) });
     }
     assert(zones.length >= 3, `${label}: expected RF/Connector keepout zones`);
     for (const block of kicad.split(/\(footprint\s+/).slice(1)) {
@@ -1317,4 +1340,95 @@ test('SYS-030 falsification: exportKiCad places ZERO plated copper pads in RF or
   assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(injectedRf), /keepout/i, 'DRC must reject pad inside RF_Antenna_Keepout');
   const injectedConn = clean.replace('(at 14 26)', '(at 14 26)\n    (pad "98" thru_hole circle (at 0 22) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 0 ""))');
   assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(injectedConn), /keepout/i, 'DRC must reject pad inside Connector_Keepout');
+});
+
+test('AUD-PR37-002 / ARB-PR37-004 falsification: balanced S-expression checkKiCadKeepoutDrc handles triangles, preceding pour zones, reordered keepout, smd pads, and rotated footprints', () => {
+  const base = FoundryFabrication.exportKiCad(FoundryCore.defaults());
+
+  // (a) Triangular keepout polygon whose closing vertex (14, 9) encloses pad (14, 7)
+  const triZone = `(kicad_pcb (version 20211014)
+  (zone (net 0) (net_name "Tri_Keepout") (layer "F.Cu")
+    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))
+    (polygon (pts (xy 10 2) (xy 18 2) (xy 14 9)))
+  )
+  (footprint "Test:Pad" (layer "F.Cu") (at 14 7)
+    (fp_text reference "TP1" (at 0 0))
+    (pad "1" thru_hole circle (at 0 0) (size 1.0 1.0) (drill 0.5) (layers "*.Cu" "*.Mask") (net 0 ""))
+  )
+)`;
+  assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(triZone), /Tri_Keepout/, '(a) Must catch pad inside triangle closing vertex (14,9)');
+
+  // (b) Non-keepout copper pour zone immediately preceding RF_Antenna_Keepout must NOT bleed into RF zone
+  const pourPlusRf = `(kicad_pcb (version 20211014)
+  (zone (net 1) (net_name "GND_Pour") (layer "B.Cu")
+    (fill yes (thermal_gap 0.5))
+    (polygon (pts (xy 0 0) (xy 28 0) (xy 28 52) (xy 0 52)))
+  )
+  (zone (net 0) (net_name "RF_Antenna_Keepout") (layer "F.Cu")
+    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))
+    (polygon (pts (xy 5 1) (xy 23 1) (xy 23 6.8) (xy 5 6.8)))
+  )
+  (footprint "Test:OutsideRf" (layer "F.Cu") (at 14 20)
+    (fp_text reference "U2" (at 0 0))
+    (pad "1" thru_hole circle (at 0 0) (size 1.0 1.0) (drill 0.5) (layers "*.Cu" "*.Mask") (net 1 "GND"))
+  )
+)`;
+  assert.doesNotThrow(() => FoundryFabrication.checkKiCadKeepoutDrc(pourPlusRf), '(b) Non-keepout GND_Pour must NOT trigger keepout violation on pad at (14,20)');
+
+  // (c) Reordered (keepout (pads not_allowed) ...)
+  const reordered = `(kicad_pcb (version 20211014)
+  (zone (net 0) (net_name "Reordered_KO") (layer "F.Cu")
+    (keepout (pads not_allowed) (tracks allowed) (vias allowed) (copperpour allowed))
+    (polygon (pts (xy 5 1) (xy 23 1) (xy 23 6.8) (xy 5 6.8)))
+  )
+  (footprint "Test:Smd" (layer "F.Cu") (at 14 4)
+    (fp_text reference "R9" (at 0 0))
+    (pad "1" thru_hole rect (at 0 0) (size 1.2 1.2) (drill 0.6) (layers "*.Cu" "*.Mask") (net 0 ""))
+  )
+)`;
+  assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(reordered), /Reordered_KO/, '(c) Must reject pad even when (pads not_allowed) appears first');
+
+  // (d) Plated smd pad at (14, 4) inside RF_Antenna_Keepout (also roundrect/oval shapes)
+  const smdIntrusion = base.replace('(at 14 26)', '(at 14 26)\n    (pad "97" smd roundrect (at 0 -22) (size 1.5 1.0) (layers "F.Cu" "F.Mask") (roundrect_rratio 0.25) (net 0 ""))');
+  assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(smdIntrusion), /RF_Antenna_Keepout/, '(d) Must reject plated smd roundrect pad inside RF_Antenna_Keepout');
+
+  // (e) Rotated footprint (at 14 14 90) with pad at local (10, 0) -> KiCad Y-down CCW rotates to (14, 4) inside RF_Antenna_Keepout
+  const rotatedFp = `(kicad_pcb (version 20211014)
+  (zone (net 0) (net_name "RF_Antenna_Keepout") (layer "F.Cu")
+    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))
+    (polygon (pts (xy 5 1) (xy 23 1) (xy 23 6.8) (xy 5 6.8)))
+  )
+  (footprint "Test:Rot" (layer "F.Cu") (at 14 14 90)
+    (fp_text reference "J9" (at 0 0))
+    (pad "1" smd rect (at 10 0) (size 1.5 1.5) (layers "F.Cu" "F.Mask") (net 0 ""))
+  )
+)`;
+  assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(rotatedFp), /RF_Antenna_Keepout/, '(e) Must rotate pad (10,0) by 90 deg around (14,14) to (14,4) and reject RF keepout violation');
+});
+
+test('AUD-PR37-004 falsification: exportGLB accessor min/max strictly equals packed Float32Array extrema under non-dyadic caliperScale', () => {
+  const project = FoundryCore.defaults();
+  const model = EnclosureMesh.build(project);
+  const scale = { x: 1.07, y: 1.03, z: 1.13 };
+  const glbBuf = FoundryFabrication.exportGLB(project, model, { caliperScale: scale });
+  const view = new DataView(glbBuf);
+  const jsonLen = view.getUint32(12, true);
+  const doc = JSON.parse(new TextDecoder('utf-8').decode(new Uint8Array(glbBuf, 20, jsonLen)));
+  const binStart = 20 + jsonLen + 8;
+
+  for (const accIdx of [0, 3]) {
+    const acc = doc.accessors[accIdx];
+    const bv = doc.bufferViews[acc.bufferView];
+    const fMin = [Infinity, Infinity, Infinity];
+    const fMax = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < acc.count; i++) {
+      for (let k = 0; k < 3; k++) {
+        const val = view.getFloat32(binStart + (bv.byteOffset || 0) + (i * 3 + k) * 4, true);
+        if (val < fMin[k]) fMin[k] = val;
+        if (val > fMax[k]) fMax[k] = val;
+      }
+    }
+    assert.deepEqual(acc.min, fMin, `Accessor ${accIdx} min must equal exact Float32Array min`);
+    assert.deepEqual(acc.max, fMax, `Accessor ${accIdx} max must equal exact Float32Array max`);
+  }
 });

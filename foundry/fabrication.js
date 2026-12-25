@@ -1521,44 +1521,203 @@ ${mcuPads.join('\n')}
     return pcbText;
   }
 
+  function parseSExpr(text) {
+    const tokens = [];
+    let i = 0;
+    const len = text.length;
+    while (i < len) {
+      const ch = text[i];
+      if (ch === '(' || ch === ')') {
+        tokens.push(ch);
+        i++;
+      } else if (ch === '"') {
+        let s = '';
+        i++;
+        while (i < len && text[i] !== '"') {
+          if (text[i] === '\\' && i + 1 < len) {
+            i++;
+          }
+          s += text[i++];
+        }
+        if (i < len) i++;
+        tokens.push(s);
+      } else if (/\s/.test(ch)) {
+        i++;
+      } else {
+        let s = '';
+        while (i < len && !/\s/.test(text[i]) && text[i] !== '(' && text[i] !== ')') {
+          s += text[i++];
+        }
+        tokens.push(s);
+      }
+    }
+    let pos = 0;
+    function readList() {
+      const list = [];
+      pos++; // skip '('
+      while (pos < tokens.length && tokens[pos] !== ')') {
+        if (tokens[pos] === '(') list.push(readList());
+        else list.push(tokens[pos++]);
+      }
+      if (tokens[pos] !== ')') throw new Error('Unbalanced KiCad S-expression: missing closing parenthesis');
+      pos++; // skip ')'
+      return list;
+    }
+    const roots = [];
+    while (pos < tokens.length) {
+      if (tokens[pos] === '(') roots.push(readList());
+      else pos++;
+    }
+    return roots;
+  }
+
+  function pointInPolygon(px, py, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0], yi = poly[i][1];
+      const xj = poly[j][0], yj = poly[j][1];
+      const intersect = ((yi > py) !== (yj > py)) &&
+        (px < ((xj - xi) * (py - yi)) / (yj - yi) + xi);
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
+  function pointToSegmentDist(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq <= 1e-12) return Math.hypot(px - ax, py - ay);
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  }
+
+  function segmentsIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
+    const cross2 = (ux, uy, vx, vy) => ux * vy - uy * vx;
+    const d1 = cross2(dx - cx, dy - cy, ax - cx, ay - cy);
+    const d2 = cross2(dx - cx, dy - cy, bx - cx, by - cy);
+    const d3 = cross2(bx - ax, by - ay, cx - ax, cy - ay);
+    const d4 = cross2(bx - ax, by - ay, dx - ax, dy - ay);
+    if (((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) &&
+        ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9))) {
+      return true;
+    }
+    return false;
+  }
+
   function checkKiCadKeepoutDrc(kicadText) {
     if (typeof kicadText !== 'string') {
       throw new Error('KiCad DRC check requires S-expression string');
     }
+    const roots = parseSExpr(kicadText);
+    const pcb = roots.find(n => Array.isArray(n) && n[0] === 'kicad_pcb');
+    if (!pcb) {
+      throw new Error('KiCad DRC check requires a (kicad_pcb ...) root node');
+    }
+    const findChild = (node, tag) => node.find(c => Array.isArray(c) && c[0] === tag);
+    const findChildren = (node, tag) => node.filter(c => Array.isArray(c) && c[0] === tag);
+
     const zones = [];
-    const zoneRe = /\(zone\s+[^]*?\(net_name\s+"([^"]+)"\)[^]*?\(keepout\s+\([^)]*\)\s+\([^)]*\)\s+\(pads\s+not_allowed\)[^]*?\(polygon\s+\(pts\s+([\s\S]*?)\)\)/g;
-    let zm;
-    while ((zm = zoneRe.exec(kicadText)) !== null) {
-      const pts = [...zm[2].matchAll(/\(xy\s+([-\d.]+)\s+([-\d.]+)\)/g)].map(m => [parseFloat(m[1]), parseFloat(m[2])]);
-      if (pts.length === 0) continue;
-      const xs = pts.map(p => p[0]);
-      const ys = pts.map(p => p[1]);
+    for (const zNode of findChildren(pcb, 'zone')) {
+      const keepoutNode = findChild(zNode, 'keepout');
+      if (!keepoutNode) continue;
+      const padsNotAllowed = findChildren(keepoutNode, 'pads').some(p => p[1] === 'not_allowed');
+      if (!padsNotAllowed) continue;
+      const polyNode = findChild(zNode, 'polygon');
+      const ptsNode = polyNode ? findChild(polyNode, 'pts') : null;
+      if (!ptsNode) continue;
+      const pts = findChildren(ptsNode, 'xy')
+        .map(p => [Number(p[1]), Number(p[2])])
+        .filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
+      if (pts.length < 3) continue;
+      const netNameNode = findChild(zNode, 'net_name');
+      const nameNode = findChild(zNode, 'name');
       zones.push({
-        name: zm[1],
-        minX: Math.min(...xs),
-        maxX: Math.max(...xs),
-        minY: Math.min(...ys),
-        maxY: Math.max(...ys)
+        name: (netNameNode && netNameNode[1]) || (nameNode && nameNode[1]) || 'keepout',
+        pts
       });
     }
+
+    const PLATED_PAD_TYPES = new Set(['thru_hole', 'smd', 'connect']);
     const violations = [];
-    for (const block of kicadText.split(/\(footprint\s+/).slice(1)) {
-      const atM = block.match(/\(at\s+([-\d.]+)\s+([-\d.]+)\)/);
-      if (!atM) continue;
-      const fx = parseFloat(atM[1]);
-      const fy = parseFloat(atM[2]);
-      const refM = block.match(/reference\s+"([^"]+)"/);
-      const ref = refM ? refM[1] : 'FP';
-      for (const line of block.split('\n')) {
-        if (!line.includes('(pad ')) continue;
-        const pm = line.match(/\(pad\s+"([^"]*)"\s+(thru_hole|np_thru_hole)\s+(?:rect|circle)\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)/);
-        if (!pm || pm[2] !== 'thru_hole') continue;
-        const ax = fx + parseFloat(pm[3]);
-        const ay = fy + parseFloat(pm[4]);
-        const r = Math.max(parseFloat(pm[5]), parseFloat(pm[6])) / 2;
+    for (const fp of findChildren(pcb, 'footprint')) {
+      const fpAt = findChild(fp, 'at');
+      if (!fpAt) continue;
+      const fx = Number(fpAt[1]), fy = Number(fpAt[2]);
+      const fAngleDeg = fpAt[3] !== undefined ? Number(fpAt[3]) : 0;
+      if (!Number.isFinite(fx) || !Number.isFinite(fy) || !Number.isFinite(fAngleDeg)) continue;
+      const fRad = (fAngleDeg * Math.PI) / 180;
+      const cosF = Math.cos(fRad), sinF = Math.sin(fRad);
+
+      let ref = 'FP';
+      const fpRefText = findChildren(fp, 'fp_text').find(n => n[1] === 'reference');
+      const fpRefProp = findChildren(fp, 'property').find(n => n[1] === 'Reference');
+      if (fpRefText && fpRefText[2]) ref = fpRefText[2];
+      else if (fpRefProp && fpRefProp[2]) ref = fpRefProp[2];
+
+      for (const pad of findChildren(fp, 'pad')) {
+        const padNum = pad[1] || '';
+        const padType = pad[2] || '';
+        const padShape = pad[3] || 'rect';
+        if (!PLATED_PAD_TYPES.has(padType)) continue;
+        const pAt = findChild(pad, 'at');
+        const pSize = findChild(pad, 'size');
+        if (!pAt || !pSize) continue;
+        const px = Number(pAt[1]), py = Number(pAt[2]);
+        const pAngleDeg = pAt[3] !== undefined ? Number(pAt[3]) : fAngleDeg;
+        const sx = Number(pSize[1]), sy = Number(pSize[2]);
+        if (![px, py, pAngleDeg, sx, sy].every(Number.isFinite)) continue;
+
+        // KiCad Y-down CCW footprint transform
+        const ax = fx + px * cosF + py * sinF;
+        const ay = fy - px * sinF + py * cosF;
+        const hw = sx / 2, hh = sy / 2;
+
         for (const z of zones) {
-          if (ax + r > z.minX + 1e-4 && ax - r < z.maxX - 1e-4 && ay + r > z.minY + 1e-4 && ay - r < z.maxY - 1e-4) {
-            violations.push(`Keepout DRC violation: pad ${ref}.${pm[1]} at (${ax.toFixed(2)}, ${ay.toFixed(2)}) overlaps ${z.name} [${z.minX}..${z.maxX}, ${z.minY}..${z.maxY}]`);
+          let overlaps = false;
+          if (padShape === 'circle') {
+            const r = Math.max(hw, hh);
+            if (pointInPolygon(ax, ay, z.pts)) {
+              overlaps = true;
+            } else {
+              for (let i = 0, j = z.pts.length - 1; i < z.pts.length; j = i++) {
+                if (pointToSegmentDist(ax, ay, z.pts[j][0], z.pts[j][1], z.pts[i][0], z.pts[i][1]) < r - 1e-4) {
+                  overlaps = true;
+                  break;
+                }
+              }
+            }
+          } else {
+            const pRad = (pAngleDeg * Math.PI) / 180;
+            const u0x = Math.cos(pRad), u0y = -Math.sin(pRad);
+            const u1x = Math.sin(pRad), u1y = Math.cos(pRad);
+            const corners = [
+              [ax - hw * u0x - hh * u1x, ay - hw * u0y - hh * u1y],
+              [ax + hw * u0x - hh * u1x, ay + hw * u0y - hh * u1y],
+              [ax + hw * u0x + hh * u1x, ay + hw * u0y + hh * u1y],
+              [ax - hw * u0x + hh * u1x, ay - hw * u0y + hh * u1y]
+            ];
+            if (corners.some(([cx, cy]) => pointInPolygon(cx, cy, z.pts))) {
+              overlaps = true;
+            } else if (z.pts.some(([zx, zy]) => {
+              const dx = zx - ax, dy = zy - ay;
+              return Math.abs(dx * u0x + dy * u0y) < hw - 1e-4 && Math.abs(dx * u1x + dy * u1y) < hh - 1e-4;
+            })) {
+              overlaps = true;
+            } else {
+              for (let i = 0; i < 4 && !overlaps; i++) {
+                const c1 = corners[i], c2 = corners[(i + 1) % 4];
+                for (let j = 0; j < z.pts.length; j++) {
+                  const p1 = z.pts[j], p2 = z.pts[(j + 1) % z.pts.length];
+                  if (segmentsIntersect(c1[0], c1[1], c2[0], c2[1], p1[0], p1[1], p2[0], p2[1])) {
+                    overlaps = true;
+                    break;
+                  }
+                }
+              }
+            }
+          }
+          if (overlaps) {
+            violations.push(`Keepout DRC violation: pad ${ref}.${padNum} (${padType}/${padShape}) at (${ax.toFixed(2)}, ${ay.toFixed(2)}) overlaps ${z.name}`);
           }
         }
       }
@@ -1586,7 +1745,12 @@ ${mcuPads.join('\n')}
     const sz = isFiniteNumber(rawScale.z) && rawScale.z > 0 ? rawScale.z : 1;
 
     // Proper right-handed rotation from Foundry Z-up (x, y, z) to glTF 2.0 Y-up (x, z, -y) (det = +1)
-    const toScaledYUp = p => [p[0] * sx, p[2] * sz, -(p[1] * sy)];
+    // Round via Math.fround() and normalize -0 -> 0 before min/max computation so accessor extrema match packed Float32Array bit-for-bit.
+    const toScaledYUp = p => [
+      Math.fround(p[0] * sx) || 0,
+      Math.fround(p[2] * sz) || 0,
+      Math.fround(-(p[1] * sy)) || 0
+    ];
 
     function processMesh(tris) {
       const vertices = [];
