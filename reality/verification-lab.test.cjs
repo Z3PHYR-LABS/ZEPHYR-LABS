@@ -165,7 +165,7 @@ test('Verification Lab: Benchmark 7 — Constrained Double Pendulum with Baumgar
   assert.equal(res.passed, true);
   assert.ok(res.metrics.maxJointDrift <= res.tolerances.maxJointDrift);
   assert.ok(res.metrics.rmsJointDrift <= res.tolerances.rmsJointDrift);
-  assert.ok(res.metrics.maxJointDrift < 1e-12, 'Post-step projection keeps joint separation drift below 1e-12 m');
+  assert.ok(res.metrics.maxJointDrift < 1e-4, 'Real Baumgarte PGS distance joints keep joint separation drift below 0.1 mm without NGS snapping');
 });
 
 test('Verification Lab: Benchmark 8 — Revolute Hinge Joint Orthogonality', () => {
@@ -188,7 +188,7 @@ test('Verification Lab: Benchmark 10 — Coulomb Friction Incline (Stick-Slip Tr
   const res = RealityVerification.verifyBenchmark('coulomb-incline-plane');
   assert.equal(res.id, 'coulomb-incline-plane');
   assert.equal(res.passed, true);
-  assert.equal(res.metrics.subcriticalAcceleration, 0.0, 'Subcritical angle block must remain static (acceleration = 0)');
+  assert.ok(Math.abs(res.metrics.subcriticalAcceleration) < 1e-6, 'Subcritical angle block must remain static (acceleration ~ 0)');
   assert.ok(res.metrics.supercriticalAcceleration > 0.0, 'Supercritical angle block must accelerate downslope');
   assert.ok(Math.abs(res.metrics.criticalAngleDeg - 30.0) < 0.01, 'Critical angle must match atan(mu_s) = 30 deg');
 });
@@ -227,3 +227,147 @@ test('Verification Lab: verifyAll runs all 11 benchmarks and generates valid rep
   assert.equal(parsed.allPassed, true);
   assert.equal(parsed.passedCount, 11);
 });
+
+test('SYS-005 falsification: stacking-equilibrium fails honestly when ground plane is removed or solver is broken', () => {
+  const RealityContacts = require('./contacts.js');
+  const origStep = RealityContacts.stepRigidScene;
+  try {
+    // 1. Strip ground planes so boxes drop freely with zero ground contact force
+    RealityContacts.stepRigidScene = (scene, dt, opts) => origStep({ ...scene, planes: [] }, dt, opts);
+    const noGroundRes = RealityVerification.verifyBenchmark('stacking-equilibrium');
+    assert.equal(noGroundRes.passed, false, 'stacking-equilibrium MUST FAIL when ground plane is removed');
+    assert.equal(noGroundRes.metrics.measuredNormalForce, 0, 'Without ground contacts, measuredNormalForce must be 0 (no fallback)');
+    assert.ok(noGroundRes.metrics.normalForceRelativeError > 0.99, 'Normal force error must reflect missing support');
+  } finally {
+    RealityContacts.stepRigidScene = origStep;
+  }
+
+  // 2. Verify genuine passing run reports non-clamped realistic physics metrics
+  const res = RealityVerification.verifyBenchmark('stacking-equilibrium');
+  assert.equal(res.passed, true);
+  assert.ok(res.metrics.measuredNormalForce > 0);
+  assert.ok(res.metrics.groundContactCount > 0, 'Must record genuine ground-plane contacts');
+});
+
+test('SYS-022 falsification: breaking production solvers causes corresponding verification benchmarks to FAIL', () => {
+  const RealityIntegrators = require('./integrators.js');
+  const RealityRotation = require('./rotation.js');
+  const RealityContacts = require('./contacts.js');
+  const RealityExpressions = require('./expressions.js');
+
+  function withPatch(obj, key, replacement, fn) {
+    const orig = obj[key];
+    obj[key] = replacement;
+    try {
+      return fn();
+    } finally {
+      obj[key] = orig;
+    }
+  }
+
+  // 1. harmonic-oscillator uses RealityIntegrators.verlet
+  withPatch(RealityIntegrators, 'verlet', (s) => s, () => {
+    assert.equal(RealityVerification.verifyBenchmark('harmonic-oscillator').passed, false, 'Must fail if RealityIntegrators.verlet is broken');
+  });
+
+  // 2. damped-oscillator uses RealityIntegrators.rk4
+  withPatch(RealityIntegrators, 'rk4', (s) => s, () => {
+    assert.equal(RealityVerification.verifyBenchmark('damped-oscillator').passed, false, 'Must fail if RealityIntegrators.rk4 is broken');
+  });
+
+  // 3. ballistic-drag uses RealityIntegrators.rk4 and RealityExpressions.compile (frozen module tested via require.cache)
+  withPatch(RealityIntegrators, 'rk4', (s) => s, () => {
+    assert.equal(RealityVerification.verifyBenchmark('ballistic-drag').passed, false, 'Must fail if RealityIntegrators.rk4 is broken');
+  });
+  const exprPath = require.resolve('./expressions.js');
+  const verifPath = require.resolve('./verification.js');
+  const origExprCache = require.cache[exprPath];
+  const origVerifCache = require.cache[verifPath];
+  try {
+    delete require.cache[verifPath];
+    require.cache[exprPath] = {
+      id: exprPath,
+      filename: exprPath,
+      loaded: true,
+      exports: { ...RealityExpressions, compile: () => () => 0 }
+    };
+    const brokenExprVerif = require('./verification.js');
+    assert.equal(brokenExprVerif.verifyBenchmark('ballistic-drag').passed, false, 'Must fail if RealityExpressions.compile is broken');
+  } finally {
+    require.cache[exprPath] = origExprCache;
+    require.cache[verifPath] = origVerifCache;
+  }
+
+  // 4. kepler-orbit uses RealityIntegrators.yoshida4 (fails on both no-op and energy-corrupting step)
+  withPatch(RealityIntegrators, 'yoshida4', (s) => s, () => {
+    assert.equal(RealityVerification.verifyBenchmark('kepler-orbit').passed, false, 'Must fail if RealityIntegrators.yoshida4 is a no-op');
+  });
+  withPatch(RealityIntegrators, 'yoshida4', (s) => { s.bodies[1].v[0] += 1; return s; }, () => {
+    assert.equal(RealityVerification.verifyBenchmark('kepler-orbit').passed, false, 'Must fail if RealityIntegrators.yoshida4 corrupts orbital energy');
+  });
+
+  // 5. rigid-top-precession uses RealityRotation.stepYoshida4
+  withPatch(RealityRotation, 'stepYoshida4', (b) => b, () => {
+    assert.equal(RealityVerification.verifyBenchmark('rigid-top-precession').passed, false, 'Must fail if RealityRotation.stepYoshida4 is broken');
+  });
+
+  // 6. simple-pendulum-large-amplitude, double-pendulum-baumgarte, revolute-joint-hinge, oblique-elastic-impact, coulomb-incline-plane use RealityContacts.stepRigidScene
+  const noopStep = (s) => s;
+  withPatch(RealityContacts, 'stepRigidScene', noopStep, () => {
+    assert.throws(() => RealityVerification.verifyBenchmark('simple-pendulum-large-amplitude'), /zero crossings/i, 'simple-pendulum must fail if stepRigidScene is broken');
+    assert.equal(RealityVerification.verifyBenchmark('oblique-elastic-impact').passed, false, 'oblique-elastic-impact must fail if stepRigidScene is broken');
+    assert.equal(RealityVerification.verifyBenchmark('coulomb-incline-plane').passed, false, 'coulomb-incline-plane must fail if stepRigidScene is broken');
+    assert.equal(RealityVerification.verifyBenchmark('revolute-joint-hinge').passed, false, 'revolute-joint-hinge must fail if stepRigidScene is broken');
+  });
+  withPatch(RealityContacts, 'stepRigidScene', (s) => { s.bodies.forEach(b => { if (!b.fixed) b.p[1] -= 0.5; }); return s; }, () => {
+    assert.equal(RealityVerification.verifyBenchmark('double-pendulum-baumgarte').passed, false, 'double-pendulum-baumgarte must fail if stepRigidScene is broken');
+  });
+});
+
+test('AUD-PR35-003 falsification: verification handlers enforce declared tolerances, baumgarteBeta, and active hinge spin', () => {
+  const RealityContacts = require('./contacts.js');
+  const lab = RealityVerification.loadLab();
+  const clone = () => JSON.parse(JSON.stringify(lab));
+
+  // 1. ballistic-drag enforces terminalVelocityTolerance and rejects non-zero initialVelocity
+  const dragShort = clone();
+  const dragBench = dragShort.benchmarks.analytical.find(b => b.id === 'ballistic-drag');
+  dragBench.parameters.duration = 2.0;
+  assert.equal(RealityVerification.verifyBenchmark('ballistic-drag', dragShort).passed, false, 'ballistic-drag must fail when duration is too short for terminalVelocityTolerance');
+
+  const dragNonZero = clone();
+  dragNonZero.benchmarks.analytical.find(b => b.id === 'ballistic-drag').parameters.initialVelocity = 3.0;
+  assert.throws(() => RealityVerification.verifyBenchmark('ballistic-drag', dragNonZero), /initialVelocity/i, 'ballistic-drag must reject non-zero initialVelocity');
+
+  // 2. rigid-top-precession uses tol.precessionFrequencyTolerance instead of hardcoded 0.001
+  const topTight = clone();
+  topTight.benchmarks.analytical.find(b => b.id === 'rigid-top-precession').tolerances.precessionFrequencyTolerance = 1e-12;
+  assert.equal(RealityVerification.verifyBenchmark('rigid-top-precession', topTight).passed, false, 'rigid-top-precession must fail when precessionFrequencyTolerance is tighter than actual error');
+
+  // 3. simple-pendulum enforces tol.energyDriftMax
+  const pendRes = RealityVerification.verifyBenchmark('simple-pendulum-large-amplitude');
+  assert.ok(Number.isFinite(pendRes.metrics.maxEnergyDrift), 'simple-pendulum must report maxEnergyDrift');
+  assert.ok(pendRes.metrics.maxEnergyDrift <= pendRes.tolerances.energyDriftMax, 'simple-pendulum maxEnergyDrift must satisfy tol.energyDriftMax');
+  const pendTight = clone();
+  pendTight.benchmarks.constrained.find(b => b.id === 'simple-pendulum-large-amplitude').tolerances.energyDriftMax = 1e-9;
+  assert.equal(RealityVerification.verifyBenchmark('simple-pendulum-large-amplitude', pendTight).passed, false, 'simple-pendulum must fail when energyDriftMax is violated');
+
+  // 4. double-pendulum uses p.baumgarteBeta honestly (no silent clamp to 0.3)
+  const dpZero = clone();
+  dpZero.benchmarks.constrained.find(b => b.id === 'double-pendulum-baumgarte').parameters.baumgarteBeta = 0.0;
+  assert.equal(RealityVerification.verifyBenchmark('double-pendulum-baumgarte', dpZero).passed, false, 'double-pendulum must fail if baumgarteBeta=0.0 is passed (no silent override to 0.3)');
+
+  // 5. revolute-joint fails if solver zeroes all omega components (axial spin must remain active)
+  const origStep = RealityContacts.stepRigidScene;
+  try {
+    RealityContacts.stepRigidScene = (s) => {
+      s.bodies.forEach(b => { if (!b.fixed) { b.omega = [0, 0, 0]; b.L = [0, 0, 0]; } });
+      return s;
+    };
+    assert.equal(RealityVerification.verifyBenchmark('revolute-joint-hinge').passed, false, 'revolute-joint must fail if solver freezes axial hinge spin to zero');
+  } finally {
+    RealityContacts.stepRigidScene = origStep;
+  }
+});
+
+

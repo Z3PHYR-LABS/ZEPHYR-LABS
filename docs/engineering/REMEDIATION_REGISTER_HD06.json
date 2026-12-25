@@ -26,13 +26,13 @@
         "SYS-002"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Server-side zephyr-review-gate required check blocks raw gh pr merge without valid Agent B + Agent C reports.",
       "negativeFalsificationTest": "Green CI PR with 0 auditor comments is blocked by GitHub merge API.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-002",
@@ -68,13 +68,13 @@
         "SYS-002"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Unique check names across all workflows, npm ci everywhere, app.id === 15368 enforced.",
       "negativeFalsificationTest": "Non-15368 check-run named core fails verify-review-gate.cjs.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-004",
@@ -91,13 +91,13 @@
         "SYS-003"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "All 3 windows (*) checks required in branch protection, REQUIRED_CI_CHECKS, and docs.",
       "negativeFalsificationTest": "OPEN PR missing any single windows (*) check fails review gate.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-005",
@@ -113,14 +113,14 @@
         "SYS-023",
         "SYS-024"
       ],
-      "correctivePr": null,
+      "correctivePr": 35,
       "correctiveCommit": null,
       "acceptanceTest": "Real ground plane in scene.planes, real contact force/penetration readout, zero clamps/hardcoded passes.",
       "negativeFalsificationTest": "Removing ground plane causes verifyBenchmark('stacking-equilibrium') to fail.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 4 remediation."
+      "status": "IN_PROGRESS_PR_35",
+      "remainingLimitations": "Implemented in PR #35; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-006",
@@ -133,14 +133,14 @@
       "baselineEvidence": "initApp binds const document = docOverride || ... at L224; L711 calls doc.createElement('a').",
       "rootCause": "Typo referencing doc instead of document inside initApp.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 35,
       "correctiveCommit": null,
       "acceptanceTest": "Playwright click on #export-verif-report triggers download with 0 pageerrors.",
       "negativeFalsificationTest": "Browser test clicking #export-verif-report fails if doc typo is reintroduced.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 4 remediation."
+      "status": "IN_PROGRESS_PR_35",
+      "remainingLimitations": "Implemented in PR #35; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-007",
@@ -176,13 +176,13 @@
         "SYS-002"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "SKILL.md synchronized with AGENTS.md/GEMINI.md/HUMAN_DECISIONS.md and checked by automated governance consistency test.",
       "negativeFalsificationTest": "Reintroducing mandatory @codex review fails governance consistency check.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-009",
@@ -198,13 +198,13 @@
         "SYS-002"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Use created_at and reject edited ZEPHYR_AUDIT_REPORT_V1 / ZEPHYR_AI_VERDICT_V3 comments.",
       "negativeFalsificationTest": "Comment with updated_at !== created_at fails closed.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-010",
@@ -220,13 +220,13 @@
         "SYS-002"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Reject cross_provider_verified unless attestationType === authenticated_external.",
       "negativeFalsificationTest": "same_account_attestation claiming cross_provider_verified returns false.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-011",
@@ -242,13 +242,13 @@
         "SYS-002"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Case-insensitive P0/P1/BLOCKER/MAJOR detection blocks merge.",
       "negativeFalsificationTest": "Exact-head inline comment 'p1 regression' returns false.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-012",
@@ -264,13 +264,13 @@
         "SYS-002"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Path C override of Codex finding requires latestLimitTs >= rcTs or active quota failure on head.",
       "negativeFalsificationTest": "Post-reset Codex P1 newer than old usage limit comment fails closed.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-013",
@@ -287,13 +287,13 @@
         "SYS-002"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Require prHeadSha & currentHeadSha, assert baseRefName === main, require explicit SUCCESS in ciState, include Commit Statuses.",
       "negativeFalsificationTest": "Omitted currentHeadSha, non-main baseRefName, or STARTUP_FAILURE check fails closed.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-014",
@@ -309,13 +309,13 @@
         "SYS-002"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Authoritative GitHub-state reconstruction + zero-cost durable state/concurrency mechanism without dirtying main.",
       "negativeFalsificationTest": "Two fresh clones running plan neither dirty main nor lose handoff/NOOP/lock state.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-015",
@@ -331,13 +331,13 @@
         "SYS-014"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Preserve quotaExhausted until resetAt; reuse strict gate parser in parsePrCommentsSnapshot; fail-closed default false.",
       "negativeFalsificationTest": "Empty openPrs before resetAt preserves quotaExhausted=true; conflicting exact-head comments return conflict.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-016",
@@ -452,14 +452,14 @@
       "baselineEvidence": "desktop/main.cjs:8 filters http/https only; reality/spatial.html:1 has no Content-Security-Policy meta tag.",
       "rootCause": "Incomplete protocol filter and omitted CSP on sibling HTML page.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 35,
       "correctiveCommit": null,
       "acceptanceTest": "Block ws/wss/ftp/http/https and out-of-bundle file:// in main.cjs; add strict CSP to reality/spatial.html.",
       "negativeFalsificationTest": "Static security audit fails if spatial.html lacks CSP or main.cjs allows ws://.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 4 remediation."
+      "status": "IN_PROGRESS_PR_35",
+      "remainingLimitations": "Implemented in PR #35; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-022",
@@ -475,14 +475,14 @@
         "SYS-023",
         "SYS-024"
       ],
-      "correctivePr": null,
+      "correctivePr": 35,
       "correctiveCommit": null,
       "acceptanceTest": "All 11 benchmarks exercise actual RealityIntegrators, RealityRotation, RealityContacts, RealityExpressions.",
       "negativeFalsificationTest": "Breaking RealityIntegrators.verlet or RealityRotation.stepYoshida4 fails verification-lab.test.cjs.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 4 remediation."
+      "status": "IN_PROGRESS_PR_35",
+      "remainingLimitations": "Implemented in PR #35; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-023",
@@ -495,14 +495,14 @@
       "baselineEvidence": "Reproduced: rotated box A at y=0, box B at y=2.2 yields {bodyA:'B', bodyB:'A', normal:[0,1,0]} (inverted).",
       "rootCause": "Double-flip of body order and normal direction.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 35,
       "correctiveCommit": null,
       "acceptanceTest": "Normal consistently points from bodyA to bodyB for both isFlipped=false and isFlipped=true.",
       "negativeFalsificationTest": "Rotated box A vs axis-aligned box B separates cleanly under stepRigidScene.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 4 remediation."
+      "status": "IN_PROGRESS_PR_35",
+      "remainingLimitations": "Implemented in PR #35; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-024",
@@ -515,14 +515,14 @@
       "baselineEvidence": "Reproduced: torque-free anisotropic box dt=1/120 yields 8.168e-3 relative angular momentum drift in 1 step vs <1e-12 claim.",
       "rootCause": "Kinematic q update ignores gyroscopic omega x L term and overwrites L.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 35,
       "correctiveCommit": null,
       "acceptanceTest": "Use RealityRotation.stepVerlet/stepYoshida4 for rotational drift and update L consistently on joint impulses.",
       "negativeFalsificationTest": "Torque-free anisotropic box |dL|/|L0| < 1e-12 over 100 steps.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 4 remediation."
+      "status": "IN_PROGRESS_PR_35",
+      "remainingLimitations": "Implemented in PR #35; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-025",
@@ -575,14 +575,14 @@
       "baselineEvidence": "L914 raw Python docstring interpolation, L756 raw OpenSCAD comment, L352/379 raw 3MF XML interpolation.",
       "rootCause": "Missing allowlist validation and context-specific escaping.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 35,
       "correctiveCommit": null,
       "acceptanceTest": "Strict identifier sanitization + XML escaping across CadQuery, OpenSCAD, and 3MF exporters.",
       "negativeFalsificationTest": "Payload with triple-quotes/newlines/XML quotes is safely escaped or rejected.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 4 remediation."
+      "status": "IN_PROGRESS_PR_35",
+      "remainingLimitations": "Implemented in PR #35; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-028",
@@ -803,13 +803,13 @@
         "SYS-014"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Add MERGE_PR, PROMOTE_DRAFT, FIX_MAIN_CI, uniform plan.action schema, and file/label product detection.",
       "negativeFalsificationTest": "Green dual-verified PR returns plan.action === 'MERGE_PR'.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-039",
@@ -825,13 +825,13 @@
         "SYS-014"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Model parallel initial audit states 4a_auditor_initial and 4b_arbiter_initial.",
       "negativeFalsificationTest": "Resume state dispatches both auditors independently before sharing.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-040",
@@ -848,13 +848,13 @@
         "SYS-003"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Run test-orchestration.cjs in package.json test:core & CI; add checkGateForPr integration tests.",
       "negativeFalsificationTest": "Breaking checkGateForPr fails npm run test:core.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-041",
@@ -892,13 +892,13 @@
         "SYS-001"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Validate Arbiter schema fields strictly, bind IDs to PR/SHA format, document/handle GraphQL reviewThreads.",
       "negativeFalsificationTest": "Malformed protocolVersion or reused ID format fails closed.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-043",
@@ -914,13 +914,13 @@
         "SYS-012"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Document and test deterministic clearance rule with explicit clearedFindingIds when quota exhausted.",
       "negativeFalsificationTest": "Unenumerated prior finding still fails closed.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-044",
@@ -936,13 +936,13 @@
         "SYS-003"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Consolidate redundant workflows, pin third-party Actions to 40-char SHAs, label estimateQuotaSavings as synthetic estimate (never invent measured savings).",
       "negativeFalsificationTest": "Workflow lint checks pinned action SHAs and zero duplicate job runs.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-045",
@@ -958,13 +958,13 @@
         "SYS-008"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Backfill dimension-7 KB card, 3rd source for KB-0002, and PR #25/#28/#29/#30/#32 lessons.",
       "negativeFalsificationTest": "Intelligence check verifies >=3 sources per KB card.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-046",
@@ -1241,13 +1241,13 @@
         "SYS-008"
       ],
       "correctivePr": 34,
-      "correctiveCommit": null,
+      "correctiveCommit": "b42ad234e6746bf36ad6d49ec96c6dfd97113b07",
       "acceptanceTest": "Align versions, annotate superseded clauses, enable required_conversation_resolution:true.",
       "negativeFalsificationTest": "Governance consistency check passes.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_34",
-      "remainingLimitations": "Implemented in PR #34; awaiting exact-head CI, independent dual audit (Agent B + Agent C), merge, and post-merge branch-protection update where applicable."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #34 (#issuecomment-8053205160, #issuecomment-8053205594); live main branch protection hardened with all 9 required checks including zephyr-review-gate and windows (*)."
     },
     {
       "id": "SYS-059",

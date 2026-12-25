@@ -53,6 +53,27 @@
     return `${Math.round(p[0] / eps)},${Math.round(p[1] / eps)},${Math.round(p[2] / eps)}`;
   }
 
+  const SAFE_IDENTIFIER_RE = /^[a-zA-Z0-9 _.-]{1,64}$/;
+
+  function sanitizeIdentifier(value, fallback = 'Classic ESP32 DevKit', invalidFallback = 'CustomBoard') {
+    if (typeof value !== 'string') return fallback;
+    const trimmed = value.trim();
+    if (!trimmed) return fallback;
+    if (!SAFE_IDENTIFIER_RE.test(trimmed)) return invalidFallback;
+    return trimmed;
+  }
+
+  function escapeXml(value, fallback = '') {
+    const s = (typeof value === 'string' && value.length > 0) ? value : fallback;
+    return s
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  }
+
   // -------------------------------------------------------------
   // 2. Pure JavaScript CRC32 & ZIP Packaging
   // -------------------------------------------------------------
@@ -306,7 +327,7 @@
    * Helper to build 3MF XML for an array of meshes: [{ id, name, tris }]
    */
   function build3MFPackage(objects, options = {}) {
-    const packageName = options.name || 'ZephyrFoundry';
+    const packageName = escapeXml(options.name, 'ZephyrFoundry');
     const scale = options.caliperScale || { x: 1, y: 1, z: 1 };
     const sx = isFiniteNumber(scale.x) ? scale.x : 1;
     const sy = isFiniteNumber(scale.y) ? scale.y : 1;
@@ -317,8 +338,8 @@
 
     for (let objIdx = 0; objIdx < objects.length; objIdx++) {
       const obj = objects[objIdx];
-      const objId = obj.id || (objIdx + 1);
-      const objName = obj.name || `Object_${objId}`;
+      const objId = Number.isInteger(obj.id) && obj.id > 0 ? obj.id : (objIdx + 1);
+      const objName = escapeXml(obj.name, `Object_${objId}`);
       const tris = obj.tris || [];
 
       const vertices = [];
@@ -753,7 +774,7 @@ ${buildXml}  </build>
 
     return `// =====================================================================
 // Zephyr Foundry — Parametric Enclosure Specification (OpenSCAD)
-// Device: ${project.board || 'Classic ESP32 DevKit'}
+// Device: ${sanitizeIdentifier(project.board, 'Classic ESP32 DevKit')}
 // Exported with independent Caliper Shrinkage Compensation
 // Units: millimeters (mm)
 // =====================================================================
@@ -889,11 +910,16 @@ scale([caliper_scale_x, caliper_scale_y, caliper_scale_z]) {
     if (!project || typeof project !== 'object') {
       throw new Error('Invalid project: expected valid project object');
     }
-    const bw = project.boardWidth || 28;
-    const bl = project.boardLength || 52;
-    const cl = project.clearance || 6;
-    const wt = project.wall || 2;
-    const h = project.height || 22;
+    const bw = project.boardWidth;
+    const bl = project.boardLength;
+    const cl = project.clearance;
+    const wt = project.wall;
+    const h = project.height;
+
+    if (!isFiniteNumber(bw) || bw <= 0 || !isFiniteNumber(bl) || bl <= 0 ||
+        !isFiniteNumber(cl) || cl < 0 || !isFiniteNumber(wt) || wt <= 0 || !isFiniteNumber(h) || h <= 0) {
+      throw new Error('Invalid enclosure dimensions for CadQuery export');
+    }
 
     const mech = project.mechanical || {};
     const portEnable = mech.port !== false;
@@ -911,7 +937,7 @@ scale([caliper_scale_x, caliper_scale_y, caliper_scale_z]) {
     return `#!/usr/bin/env python3
 """
 Zephyr Foundry — Parametric Enclosure Modeling Script (CadQuery)
-Device: ${project.board || 'Classic ESP32 DevKit'}
+Device: ${sanitizeIdentifier(project.board, 'Classic ESP32 DevKit')}
 License: MIT
 """
 
@@ -1059,10 +1085,19 @@ if __name__ == "__main__":
         throw new Error('Electrical validation failed: ' + inspectResult.errors.join(' '));
       }
     } else if (Array.isArray(project.parts)) {
+      const SAFE_PART_ID_RE = /^[a-z][a-z0-9_]{0,23}$/i;
       for (const p of project.parts) {
-        if (p && p.type === 'led') {
+        if (!p || typeof p.id !== 'string' || !SAFE_PART_ID_RE.test(p.id)) {
+          throw new Error('Electrical validation failed: invalid part identifier.');
+        }
+        if (p.type === 'led' || p.type === 'button') {
+          if (!Number.isInteger(p.pin) || p.pin < 0 || p.pin > 39) {
+            throw new Error(`Electrical validation failed: ${p.id}: invalid GPIO pin.`);
+          }
+        }
+        if (p.type === 'led') {
           if (!Number.isInteger(p.resistance) || p.resistance < 220 || p.resistance > 10000) {
-            throw new Error(`Electrical validation failed: ${p.id || 'LED'}: choose a 220–10000 Ω series resistor.`);
+            throw new Error(`Electrical validation failed: ${p.id}: choose a 220–10000 Ω series resistor.`);
           }
         }
       }
@@ -1100,7 +1135,14 @@ if __name__ == "__main__":
     const buttonInfoList = [];
     const i2cInfoList = [];
 
+    const SAFE_PART_ID_RE = /^[a-z][a-z0-9_]{0,23}$/i;
     for (const p of parts) {
+      if (!p || typeof p.id !== 'string' || !SAFE_PART_ID_RE.test(p.id)) {
+        throw new Error('Electrical validation failed: invalid part identifier.');
+      }
+      if ((p.type === 'led' || p.type === 'button') && (!Number.isInteger(p.pin) || p.pin < 0 || p.pin > 39)) {
+        throw new Error(`Electrical validation failed: ${p.id}: invalid GPIO pin.`);
+      }
       if (p.type === 'led') {
         const pin = p.pin;
         const mcuNetName = `GPIO${pin}_${p.id.toUpperCase()}`;
