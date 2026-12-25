@@ -1622,6 +1622,73 @@ ${mcuPads.join('\n')}
     return false;
   }
 
+  function clipPolygonHalfPlane(poly, isInside, intersect) {
+    const out = [];
+    if (poly.length === 0) return out;
+    let prev = poly[poly.length - 1];
+    let prevIn = isInside(prev);
+    for (let i = 0; i < poly.length; i++) {
+      const curr = poly[i];
+      const currIn = isInside(curr);
+      if (currIn) {
+        if (!prevIn) out.push(intersect(prev, curr));
+        out.push(curr);
+      } else if (prevIn) {
+        out.push(intersect(prev, curr));
+      }
+      prev = curr;
+      prevIn = currIn;
+    }
+    return out;
+  }
+
+  function polygonSignedArea(poly) {
+    let area2 = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const p1 = poly[i];
+      const p2 = poly[(i + 1) % poly.length];
+      area2 += p1[0] * p2[1] - p2[0] * p1[1];
+    }
+    return 0.5 * area2;
+  }
+
+  function clipPolygonToRect(poly, minX, maxX, minY, maxY) {
+    let res = poly;
+    res = clipPolygonHalfPlane(
+      res,
+      p => p[0] >= minX,
+      (a, b) => {
+        const t = (minX - a[0]) / (b[0] - a[0]);
+        return [minX, a[1] + t * (b[1] - a[1])];
+      }
+    );
+    res = clipPolygonHalfPlane(
+      res,
+      p => p[0] <= maxX,
+      (a, b) => {
+        const t = (maxX - a[0]) / (b[0] - a[0]);
+        return [maxX, a[1] + t * (b[1] - a[1])];
+      }
+    );
+    res = clipPolygonHalfPlane(
+      res,
+      p => p[1] >= minY,
+      (a, b) => {
+        const t = (minY - a[1]) / (b[1] - a[1]);
+        return [a[0] + t * (b[0] - a[0]), minY];
+      }
+    );
+    res = clipPolygonHalfPlane(
+      res,
+      p => p[1] <= maxY,
+      (a, b) => {
+        const t = (maxY - a[1]) / (b[1] - a[1]);
+        return [a[0] + t * (b[0] - a[0]), maxY];
+      }
+    );
+    return res;
+  }
+
   function checkKiCadKeepoutDrc(kicadText) {
     if (typeof kicadText !== 'string') {
       throw new Error('KiCad DRC check requires S-expression string');
@@ -1705,50 +1772,19 @@ ${mcuPads.join('\n')}
               }
             }
           } else {
+            // Exact Sutherland-Hodgman polygon clipping in pad-local frame against shrunk pad interior
             const pRad = (pAngleDeg * Math.PI) / 180;
             const u0x = Math.cos(pRad), u0y = -Math.sin(pRad);
             const u1x = Math.sin(pRad), u1y = Math.cos(pRad);
-            const inPadInterior = (qx, qy) => {
-              const dx = qx - ax, dy = qy - ay;
-              return Math.abs(dx * u0x + dy * u0y) < hw - 1e-4 && Math.abs(dx * u1x + dy * u1y) < hh - 1e-4;
-            };
-            const corners = [
-              [ax - hw * u0x - hh * u1x, ay - hw * u0y - hh * u1y],
-              [ax + hw * u0x - hh * u1x, ay + hw * u0y - hh * u1y],
-              [ax + hw * u0x + hh * u1x, ay + hw * u0y + hh * u1y],
-              [ax - hw * u0x + hh * u1x, ay - hw * u0y + hh * u1y]
-            ];
-            let cxSum = 0, cySum = 0;
-            for (let j = 0; j < z.pts.length; j++) {
-              cxSum += z.pts[j][0];
-              cySum += z.pts[j][1];
-            }
-            const centroidX = cxSum / z.pts.length;
-            const centroidY = cySum / z.pts.length;
-            if (pointInPolygon(ax, ay, z.pts)) {
-              overlaps = true;
-            } else if (corners.some(([cx, cy]) => pointInPolygon(cx, cy, z.pts))) {
-              overlaps = true;
-            } else if (z.pts.some(([zx, zy]) => inPadInterior(zx, zy))) {
-              overlaps = true;
-            } else if (inPadInterior(centroidX, centroidY)) {
-              overlaps = true;
-            } else {
-              for (let j = 0; j < z.pts.length && !overlaps; j++) {
-                const p1 = z.pts[j], p2 = z.pts[(j + 1) % z.pts.length];
-                if (inPadInterior((p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2)) {
-                  overlaps = true;
-                }
-              }
-              for (let i = 0; i < 4 && !overlaps; i++) {
-                const c1 = corners[i], c2 = corners[(i + 1) % 4];
-                for (let j = 0; j < z.pts.length; j++) {
-                  const p1 = z.pts[j], p2 = z.pts[(j + 1) % z.pts.length];
-                  if (segmentsIntersect(c1[0], c1[1], c2[0], c2[1], p1[0], p1[1], p2[0], p2[1])) {
-                    overlaps = true;
-                    break;
-                  }
-                }
+            const localPoly = z.pts.map(([zx, zy]) => {
+              const dx = zx - ax, dy = zy - ay;
+              return [dx * u0x + dy * u0y, dx * u1x + dy * u1y];
+            });
+            const eps = 1e-4;
+            if (hw > eps && hh > eps) {
+              const clipped = clipPolygonToRect(localPoly, -hw + eps, hw - eps, -hh + eps, hh - eps);
+              if (clipped.length >= 3 && Math.abs(polygonSignedArea(clipped)) > 1e-8) {
+                overlaps = true;
               }
             }
           }

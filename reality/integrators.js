@@ -513,13 +513,11 @@ const RealityIntegrators = (function makeIntegrators() {
       const dv1 = (dt / 6) * (k1_v[i][1] + 2 * k2_v[i][1] + 2 * k3_v[i][1] + k4_v[i][1]);
       const dv2 = (dt / 6) * (k1_v[i][2] + 2 * k2_v[i][2] + 2 * k3_v[i][2] + k4_v[i][2]);
       if (trackDamping) {
-        const dvDamp0 = (dt / 6) * (s1.aDamp[i][0] + 2 * s2.aDamp[i][0] + 2 * s3.aDamp[i][0] + s4.aDamp[i][0]);
-        const dvDamp1 = (dt / 6) * (s1.aDamp[i][1] + 2 * s2.aDamp[i][1] + 2 * s3.aDamp[i][1] + s4.aDamp[i][1]);
-        const dvDamp2 = (dt / 6) * (s1.aDamp[i][2] + 2 * s2.aDamp[i][2] + 2 * s3.aDamp[i][2] + s4.aDamp[i][2]);
-        stepDampWork += b.m * (
-          (b.v[0] + 0.5 * dv0) * dvDamp0 +
-          (b.v[1] + 0.5 * dv1) * dvDamp1 +
-          (b.v[2] + 0.5 * dv2) * dvDamp2
+        stepDampWork += (dt / 6) * b.m * (
+          dot(v0[i], s1.aDamp[i]) +
+          2 * dot(v1[i], s2.aDamp[i]) +
+          2 * dot(v2[i], s3.aDamp[i]) +
+          dot(v3[i], s4.aDamp[i])
         );
       }
       for (let k = 0; k < 3; k++) {
@@ -574,15 +572,23 @@ const RealityIntegrators = (function makeIntegrators() {
 
     const divisor = Math.pow(2, order) - 1;
 
-    // 1. Coarse step (1 step with dt)
-    const coarseState = safeClone(state);
-    dispatchSingleStep(coarseState, dt, method, options);
+    const { outMetrics: callerMetrics, _suppressCallerMetrics, ...trialOpts } = options;
 
-    // 2. Fine steps (2 steps with dt/2)
+    // 1. Coarse step (1 step with dt) — never accumulates into callerMetrics
+    const coarseState = safeClone(state);
+    dispatchSingleStep(coarseState, dt, method, trialOpts);
+
+    // 2. Fine steps (2 steps with dt/2) — tracked in isolated fineMetrics
     const fineState = safeClone(state);
     const halfDt = dt / 2;
-    dispatchSingleStep(fineState, halfDt, method, options);
-    dispatchSingleStep(fineState, halfDt, method, options);
+    const fineMetrics = { stepDampingWork: 0 };
+    const fineOpts = { ...trialOpts, outMetrics: fineMetrics };
+    dispatchSingleStep(fineState, halfDt, method, fineOpts);
+    dispatchSingleStep(fineState, halfDt, method, fineOpts);
+
+    if (!_suppressCallerMetrics && callerMetrics && typeof callerMetrics === 'object') {
+      callerMetrics.stepDampingWork = (typeof callerMetrics.stepDampingWork === 'number' ? callerMetrics.stepDampingWork : 0) + fineMetrics.stepDampingWork;
+    }
 
     // 3. Compute local error norm and Richardson extrapolation
     let maxPosErr = 0;
@@ -626,7 +632,8 @@ const RealityIntegrators = (function makeIntegrators() {
       errorVel: maxVelErr,
       order,
       dt,
-      method
+      method,
+      stepDampingWork: fineMetrics.stepDampingWork
     };
   }
 
@@ -639,6 +646,10 @@ const RealityIntegrators = (function makeIntegrators() {
     const minDt = isFiniteNumber(options.minDt) && options.minDt > 0 ? options.minDt : 1e-5;
     const maxIterations = Number.isInteger(options.maxIterations) && options.maxIterations > 0 ? options.maxIterations : 10000;
     const { method, order } = resolveMethodAndOrder(state, options);
+    const { outMetrics: callerMetrics, ...trialOpts } = options;
+    if (callerMetrics && typeof callerMetrics === 'object' && typeof callerMetrics.stepDampingWork !== 'number') {
+      callerMetrics.stepDampingWork = 0;
+    }
 
     const ratePerSec = computeCourantRate(state, 1.0);
     const maxStableH = ratePerSec > 0 ? getSubstepTarget(method) / ratePerSec : dt;
@@ -658,7 +669,7 @@ const RealityIntegrators = (function makeIntegrators() {
       let h = Math.min(curH, remaining, maxStableH);
       if (h < minDt) h = Math.min(remaining, minDt);
 
-      const halving = stepHalving(state, h, { ...options, method, order });
+      const halving = stepHalving(state, h, { ...trialOpts, method, order, _suppressCallerMetrics: true });
       const err = halving.error;
 
       if (err <= tol || h <= minDt) {
@@ -668,12 +679,15 @@ const RealityIntegrators = (function makeIntegrators() {
           state.bodies[i].p = [...chosen.bodies[i].p];
           state.bodies[i].v = [...chosen.bodies[i].v];
         }
+        if (callerMetrics && typeof callerMetrics === 'object') {
+          callerMetrics.stepDampingWork += halving.stepDampingWork;
+        }
         t += h;
         // Adjust step size up for next step: h_new = h * safety * (tol / err)^(1/(order+1))
         const factor = err > 1e-15 ? Math.max(0.2, Math.min(2.0, 0.9 * Math.pow(tol / err, 1 / (order + 1)))) : 2.0;
         curH = Math.min(maxStableH, Math.max(minDt, h * factor));
       } else {
-        // Reject and shrink step size
+        // Reject and shrink step size (do not accumulate rejected work into callerMetrics)
         const factor = Math.max(0.1, Math.min(0.5, 0.9 * Math.pow(tol / err, 1 / (order + 1))));
         curH = Math.min(maxStableH, Math.max(minDt, h * factor));
       }
@@ -931,7 +945,9 @@ const RealityIntegrators = (function makeIntegrators() {
     }
 
     const rate = computeCourantRate(state, dt);
-    const target = getSubstepTarget(method);
+    const target = method === 'rk4' && options.damping !== false && hasViscousDamping(state)
+      ? 0.2
+      : getSubstepTarget(method);
     const limit = getStabilityLimit(method);
     if (rate > target) {
       if (options.substepping === false) {

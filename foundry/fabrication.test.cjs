@@ -1474,3 +1474,21 @@ test('AUD-PR37-R2-002 / ARB-PR37-R2-002 falsification: parseSExpr tags tokens so
   const unclosedQuote = `(kicad_pcb (version 20211014) (property "Note" "unterminated))`;
   assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(unclosedQuote), /unclosed|quoted string/i, 'Unclosed quoted string must throw');
 });
+
+test('AUD-PR37-R3-001 falsification: Sutherland-Hodgman polygon clipping catches Diag_Keepout slicing across corner of 10x10 smd rect pad', () => {
+  const diagTri = `(kicad_pcb (version 20211014)
+  (zone (net 0) (net_name "Diag_Keepout") (layer "F.Cu")
+    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))
+    (polygon (pts (xy 2 2) (xy 24 24) (xy 14 24)))
+  )
+  (footprint "Test:CornerPad" (layer "F.Cu") (at 19 19)
+    (fp_text reference "TP3" (at 0 0))
+    (pad "1" smd rect (at 0 0) (size 10 10) (layers "F.Cu" "F.Mask") (net 0 ""))
+  )
+)`;
+  assert.throws(
+    () => FoundryFabrication.checkKiCadKeepoutDrc(diagTri),
+    /Diag_Keepout/,
+    'Must detect Diag_Keepout [[2,2],[24,24],[14,24]] clipping across 10x10 smd rect pad at (19,19)'
+  );
+});
