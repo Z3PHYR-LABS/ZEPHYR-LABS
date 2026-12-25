@@ -982,3 +982,55 @@ test('ARB-PR37-003 falsification: damped spring preset under verlet and yoshida4
     );
   }
 });
+
+test('ARB-PR37-R2-001 falsification: damped-spring work-energy balance holds for substeps=1 (Case A) and substeps>1 (Case B) across verlet, yoshida4, and rk4', () => {
+  const RealityCore = require('./core.js');
+
+  // Case A (substeps=1): fixed anchor + m=1, k=0, damping=20, v0=1, h=1/240 (1 step and 240 steps)
+  for (const method of ['verlet', 'yoshida4', 'rk4']) {
+    const tol = method === 'verlet' ? 1e-3 : 1e-2;
+    for (const steps of [1, 240]) {
+      const { mockDoc, getOrCreate } = createMockRealityAppDoc();
+      const app = RealityApp.initApp(mockDoc);
+      app.resetScene({
+        gravity: 0, G: 0, bounce: 1, wall: false,
+        bodies: [
+          { id: 'anchor', x: 5, y: 4, vx: 0, vy: 0, m: 1, r: 0.1, fixed: true },
+          { id: 'mass', x: 7, y: 4, vx: 1, vy: 0, m: 1, r: 0.1, fixed: false }
+        ],
+        springs: [{ a: 'anchor', b: 'mass', length: 2, k: 0, damping: 20 }]
+      });
+      getOrCreate('integrator').value = method;
+      getOrCreate('integrator').onchange();
+      const e0 = RealityCore.energy(app.getScene()).total;
+      for (let i = 0; i < steps; i++) app.advance();
+      const audit = app.getTracker().audit(app.getScene(), app.getAccumulatedStepWork());
+      assert(
+        audit.relativeDrift < tol,
+        `Case A (${method}, ${steps} steps): drift ${audit.relativeDrift.toExponential(3)} exceeds ${tol} (E0=${e0}, balance=${audit.balance}, diss=${audit.totalWorkDissipated})`
+      );
+    }
+  }
+
+  // Case B (substeps>1): two free bodies m=0.01 at x=5,7 with vx=+0.5,-0.5, k=0, damping=20, h=1/240
+  for (const method of ['verlet', 'yoshida4', 'rk4']) {
+    const { mockDoc, getOrCreate } = createMockRealityAppDoc();
+    const app = RealityApp.initApp(mockDoc);
+    app.resetScene({
+      gravity: 0, G: 0, bounce: 1, wall: false,
+      bodies: [
+        { id: 'a', x: 5, y: 4, vx: 0.5, vy: 0, m: 0.01, r: 0.1, fixed: false },
+        { id: 'b', x: 7, y: 4, vx: -0.5, vy: 0, m: 0.01, r: 0.1, fixed: false }
+      ],
+      springs: [{ a: 'a', b: 'b', length: 2, k: 0, damping: 20 }]
+    });
+    getOrCreate('integrator').value = method;
+    getOrCreate('integrator').onchange();
+    app.advance();
+    const audit = app.getTracker().audit(app.getScene(), app.getAccumulatedStepWork());
+    assert(
+      audit.relativeDrift < 1e-2,
+      `Case B (${method}, substeps>1): drift ${audit.relativeDrift.toExponential(3)} exceeds 1e-2 (balance=${audit.balance}, diss=${audit.totalWorkDissipated})`
+    );
+  }
+});

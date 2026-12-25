@@ -250,7 +250,20 @@ console.log('--- Foundry Board Rules & Electrical Falsification Tests ---');
   const pExtOk = FoundryCore.defaults();
   pExtOk.parts = [{ id: 'btn_esm_ok', type: 'button', pin: 35, externalPull: true }];
   assert.equal(esmRules.checkRules(pExtOk).errors.length, 0, 'ESM board-rules.js must allow externalPull:true');
-  console.log('PASS: Falsification 12: AUD-PR37-003 ESM foundry/core/board-rules.js parity verified');
+
+  // AUD-PR37-R2-003: non-input-only pin (GPIO 18) with non-boolean externalPull:'yes' must fail in ALL 3 modules
+  const pNonInputBad = FoundryCore.defaults();
+  pNonInputBad.parts = [{ id: 'btn_18', type: 'button', pin: 18, externalPull: 'yes' }];
+  assert.ok(BoardRules.checkRules(pNonInputBad).errors.some(e => e.code === 'INVALID_EXTERNAL_PULL'), 'board-rules.cjs must reject non-boolean externalPull on GPIO 18');
+  assert.ok(esmRules.checkRules(pNonInputBad).errors.some(e => e.code === 'INVALID_EXTERNAL_PULL'), 'ESM core/board-rules.js must reject non-boolean externalPull on GPIO 18');
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const ctx = { globalThis: {} };
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, 'board-rules.js'), 'utf8'), ctx);
+  const browserRules = ctx.globalThis.FoundryBoardRules;
+  assert.ok(browserRules.checkRules(pNonInputBad).errors.some(e => e.code === 'INVALID_EXTERNAL_PULL'), 'browser board-rules.js must reject non-boolean externalPull on GPIO 18');
+
+  console.log('PASS: Falsification 12: AUD-PR37-003 & AUD-PR37-R2-003 all 3 board-rules modules parity verified');
   console.log('All 12/12 Foundry board rules tests passed successfully.');
 })().catch(err => {
   console.error(err);

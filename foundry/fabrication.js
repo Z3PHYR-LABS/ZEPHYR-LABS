@@ -1527,20 +1527,31 @@ ${mcuPads.join('\n')}
     const len = text.length;
     while (i < len) {
       const ch = text[i];
-      if (ch === '(' || ch === ')') {
-        tokens.push(ch);
+      if (ch === '(') {
+        tokens.push({ type: 'lparen', value: '(' });
+        i++;
+      } else if (ch === ')') {
+        tokens.push({ type: 'rparen', value: ')' });
         i++;
       } else if (ch === '"') {
         let s = '';
         i++;
-        while (i < len && text[i] !== '"') {
+        let closed = false;
+        while (i < len) {
+          if (text[i] === '"') {
+            closed = true;
+            i++;
+            break;
+          }
           if (text[i] === '\\' && i + 1 < len) {
             i++;
           }
           s += text[i++];
         }
-        if (i < len) i++;
-        tokens.push(s);
+        if (!closed) {
+          throw new Error('Unbalanced KiCad S-expression: unclosed quoted string');
+        }
+        tokens.push({ type: 'atom', value: s });
       } else if (/\s/.test(ch)) {
         i++;
       } else {
@@ -1548,25 +1559,32 @@ ${mcuPads.join('\n')}
         while (i < len && !/\s/.test(text[i]) && text[i] !== '(' && text[i] !== ')') {
           s += text[i++];
         }
-        tokens.push(s);
+        tokens.push({ type: 'atom', value: s });
       }
     }
     let pos = 0;
     function readList() {
       const list = [];
-      pos++; // skip '('
-      while (pos < tokens.length && tokens[pos] !== ')') {
-        if (tokens[pos] === '(') list.push(readList());
-        else list.push(tokens[pos++]);
+      pos++; // skip lparen
+      while (pos < tokens.length && tokens[pos].type !== 'rparen') {
+        if (tokens[pos].type === 'lparen') list.push(readList());
+        else list.push(tokens[pos++].value);
       }
-      if (tokens[pos] !== ')') throw new Error('Unbalanced KiCad S-expression: missing closing parenthesis');
-      pos++; // skip ')'
+      if (pos >= tokens.length || tokens[pos].type !== 'rparen') {
+        throw new Error('Unbalanced KiCad S-expression: missing closing parenthesis');
+      }
+      pos++; // skip rparen
       return list;
     }
     const roots = [];
     while (pos < tokens.length) {
-      if (tokens[pos] === '(') roots.push(readList());
-      else pos++;
+      if (tokens[pos].type === 'lparen') {
+        roots.push(readList());
+      } else if (tokens[pos].type === 'rparen') {
+        throw new Error('Unbalanced KiCad S-expression: unexpected closing parenthesis');
+      } else {
+        pos++;
+      }
     }
     return roots;
   }
@@ -1690,20 +1708,38 @@ ${mcuPads.join('\n')}
             const pRad = (pAngleDeg * Math.PI) / 180;
             const u0x = Math.cos(pRad), u0y = -Math.sin(pRad);
             const u1x = Math.sin(pRad), u1y = Math.cos(pRad);
+            const inPadInterior = (qx, qy) => {
+              const dx = qx - ax, dy = qy - ay;
+              return Math.abs(dx * u0x + dy * u0y) < hw - 1e-4 && Math.abs(dx * u1x + dy * u1y) < hh - 1e-4;
+            };
             const corners = [
               [ax - hw * u0x - hh * u1x, ay - hw * u0y - hh * u1y],
               [ax + hw * u0x - hh * u1x, ay + hw * u0y - hh * u1y],
               [ax + hw * u0x + hh * u1x, ay + hw * u0y + hh * u1y],
               [ax - hw * u0x + hh * u1x, ay - hw * u0y + hh * u1y]
             ];
-            if (corners.some(([cx, cy]) => pointInPolygon(cx, cy, z.pts))) {
+            let cxSum = 0, cySum = 0;
+            for (let j = 0; j < z.pts.length; j++) {
+              cxSum += z.pts[j][0];
+              cySum += z.pts[j][1];
+            }
+            const centroidX = cxSum / z.pts.length;
+            const centroidY = cySum / z.pts.length;
+            if (pointInPolygon(ax, ay, z.pts)) {
               overlaps = true;
-            } else if (z.pts.some(([zx, zy]) => {
-              const dx = zx - ax, dy = zy - ay;
-              return Math.abs(dx * u0x + dy * u0y) < hw - 1e-4 && Math.abs(dx * u1x + dy * u1y) < hh - 1e-4;
-            })) {
+            } else if (corners.some(([cx, cy]) => pointInPolygon(cx, cy, z.pts))) {
+              overlaps = true;
+            } else if (z.pts.some(([zx, zy]) => inPadInterior(zx, zy))) {
+              overlaps = true;
+            } else if (inPadInterior(centroidX, centroidY)) {
               overlaps = true;
             } else {
+              for (let j = 0; j < z.pts.length && !overlaps; j++) {
+                const p1 = z.pts[j], p2 = z.pts[(j + 1) % z.pts.length];
+                if (inPadInterior((p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2)) {
+                  overlaps = true;
+                }
+              }
               for (let i = 0; i < 4 && !overlaps; i++) {
                 const c1 = corners[i], c2 = corners[(i + 1) % 4];
                 for (let j = 0; j < z.pts.length; j++) {

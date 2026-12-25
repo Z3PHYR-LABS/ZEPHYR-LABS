@@ -539,16 +539,8 @@
         .map(s => ({ a: idToIdx.get(s.a), b: idToIdx.get(s.b), length: s.length, k: s.k, damping: s.damping }))
         .filter(s => Number.isInteger(s.a) && Number.isInteger(s.b) && s.a !== s.b)
     };
-    const preSpringRelVel = (sc.springs || []).map(s => {
-      const a = sc.bodies[idToIdx.get(s.a)];
-      const b = sc.bodies[idToIdx.get(s.b)];
-      if (!a || !b || !(s.damping > 0)) return 0;
-      const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy);
-      if (dist < 1e-8) return 0;
-      return ((b.vx - a.vx) * dx + (b.vy - a.vy) * dy) / dist;
-    });
-    let dissWork = 0;
-    const next3d = INT.step(state3d, h, { method: integratorMethod, softeningSq: 0.01 });
+    const outMetrics = { stepDampingWork: 0 };
+    const next3d = INT.step(state3d, h, { method: integratorMethod, softeningSq: 0.01, outMetrics });
     for (let i = 0; i < sc.bodies.length; i++) {
       const b = sc.bodies[i];
       if (b.fixed) continue;
@@ -558,32 +550,7 @@
       b.vx = nb.v[0];
       b.vy = -nb.v[1];
     }
-    const yoshW1 = 1 / (2 - Math.cbrt(2));
-    const yoshW0 = 1 - 2 * yoshW1;
-    const rate = INT.computeCourantRate ? INT.computeCourantRate(state3d, h) : 0;
-    const target = integratorMethod === 'yoshida4' ? 0.75 : (integratorMethod === 'rk4' ? 1.0 : 0.9);
-    const substeps = rate > target ? Math.min(256, Math.max(1, Math.ceil(rate / target))) : 1;
-    const subH = h / substeps;
-    for (let idx = 0; idx < (sc.springs || []).length; idx++) {
-      const s = sc.springs[idx];
-      if (!(s.damping > 0)) continue;
-      const a = sc.bodies[idToIdx.get(s.a)];
-      const b = sc.bodies[idToIdx.get(s.b)];
-      if (!a || !b) continue;
-      const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy);
-      if (dist < 1e-8) continue;
-      const vRelAfter = ((b.vx - a.vx) * dx + (b.vy - a.vy) * dy) / dist;
-      const vRelMid = 0.5 * (preSpringRelVel[idx] + vRelAfter);
-      const invM = (a.fixed ? 0 : 1 / a.m) + (b.fixed ? 0 : 1 / b.m);
-      let factor = 1.0;
-      if (invM > 0 && integratorMethod === 'verlet') {
-        factor = 1 / (1 + s.damping * invM * subH);
-      } else if (invM > 0 && integratorMethod === 'yoshida4') {
-        factor = (2 * yoshW1) / (1 + s.damping * invM * Math.abs(yoshW1 * subH)) +
-          yoshW0 / (1 + s.damping * invM * Math.abs(yoshW0 * subH));
-      }
-      dissWork -= s.damping * factor * vRelMid * vRelMid * h;
-    }
+    let dissWork = outMetrics.stepDampingWork;
     // Resolve 2D pair collisions and wall reflections consistent with RealityCore / RealityGhost
     const bs = sc.bodies;
     for (let i = 0; i < bs.length; i++) {

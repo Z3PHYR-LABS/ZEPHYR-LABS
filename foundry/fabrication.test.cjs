@@ -1432,3 +1432,45 @@ test('AUD-PR37-004 falsification: exportGLB accessor min/max strictly equals pac
     assert.deepEqual(acc.max, fMax, `Accessor ${accIdx} max must equal exact Float32Array max`);
   }
 });
+
+test('AUD-PR37-R2-001 falsification: checkKiCadKeepoutDrc detects keepout triangle whose vertices lie on a 10x10 smd rect pad boundary', () => {
+  const enclosedTri = `(kicad_pcb (version 20211014)
+  (zone (net 0) (net_name "Tri_Keepout") (layer "F.Cu")
+    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))
+    (polygon (pts (xy 10 20) (xy 20 20) (xy 15 10)))
+  )
+  (footprint "Test:BigPad" (layer "F.Cu") (at 15 15)
+    (fp_text reference "TP2" (at 0 0))
+    (pad "1" smd rect (at 0 0) (size 10 10) (layers "F.Cu" "F.Mask") (net 0 ""))
+  )
+)`;
+  assert.throws(
+    () => FoundryFabrication.checkKiCadKeepoutDrc(enclosedTri),
+    /Tri_Keepout/,
+    'Must detect Tri_Keepout (10,20)-(20,20)-(15,10) completely enclosed inside 10x10 smd rect pad at (15,15)'
+  );
+});
+
+test('AUD-PR37-R2-002 / ARB-PR37-R2-002 falsification: parseSExpr tags tokens so quoted parens cannot break out and malformed delimiters fail closed', () => {
+  const quotedParenBreakout = `(kicad_pcb (version 20211014)
+  (zone (net 0) (net_name "RF_Antenna_Keepout") (layer "F.Cu")
+    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))
+    (polygon (pts (xy 5 1) (xy 23 1) (xy 23 6.8) (xy 5 6.8)))
+  )
+  (footprint "Test:Quoted" (layer "F.Cu") (at 14 4)
+    (property "Note" ")")
+    (pad "1" smd rect (at 0 0) (size 1.5 1.5) (layers "F.Cu" "F.Mask") (net 0 ""))
+  )
+)`;
+  assert.throws(
+    () => FoundryFabrication.checkKiCadKeepoutDrc(quotedParenBreakout),
+    /RF_Antenna_Keepout/,
+    'Quoted ")" inside property string must NOT close footprint early and hide offending pad'
+  );
+
+  const strayClose = `(kicad_pcb (version 20211014)) )`;
+  assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(strayClose), /Unbalanced|closing parenthesis/i, 'Stray root closing paren must throw');
+
+  const unclosedQuote = `(kicad_pcb (version 20211014) (property "Note" "unterminated))`;
+  assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(unclosedQuote), /unclosed|quoted string/i, 'Unclosed quoted string must throw');
+});
