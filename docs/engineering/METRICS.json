@@ -1,6 +1,14 @@
 {
   "schemaVersion": 1,
-  "window": 24,
+  "window": 27,
+  "honestProgressBreakdown": {
+    "mergedCoreMilestones": 26,
+    "historicallyAcceptedMilestones": 24,
+    "currentlyReverifiedMilestones": 0,
+    "mergedWithOpenDefects": 2,
+    "releaseMilestonesCompleted": 0,
+    "governanceMergesExcluded": 4
+  },
   "summary": {
     "totalRoundsCompleted": 27,
     "featureRoundsCompleted": 26,
@@ -13,8 +21,11 @@
     },
     "rotationParity": "EQUAL_OR_TARGETING_PARITY",
     "verificationRate": "85.2%",
-    "unresolvedP0P1Defects": 2,
-    "epistemicGatedMerges": 23
+    "unresolvedRoundDefects": 2,
+    "openRegisterP0P1Issues": 37,
+    "unresolvedP0P1Defects": 37,
+    "epistemicGatedMerges": 23,
+    "triadVerifiedRounds": 0
   },
   "rounds": [
     {

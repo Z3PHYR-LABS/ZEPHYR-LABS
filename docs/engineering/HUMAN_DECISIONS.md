@@ -126,6 +126,22 @@ Authoritative owner decision superseding contradictory Codex-only prose in `AGEN
    - `node scripts/orchestrator.cjs sync-state` persists live repository/PR coordination state to `docs/engineering/ORCHESTRATION_STATE.json`.
    - `flash_lite` remains the default orchestration router tier; deterministic scripts perform preflight, gate checking, merge gating, and accounting reconciliation at zero AI token cost.
 
+## HD-2026-12-25-06 — Comprehensive System Recovery, Product Remediation and Verified Autonomous Continuation (Owner Decision — AUTHORIZED, 2026-12-25)
+Authoritative owner decision establishing containment and staged remediation across all 64 individual findings (`SYS-001` through `SYS-064`: 8 P0, 29 P1, 20 P2, 7 P3) from the post-HD-05 independent adversarial audit against baseline `8edc7abbbf2713db358746114041e29c64bd2d91`:
+
+1. **Containment & Phase 5 Freeze:**
+   - Ordinary feature merges (including PR #27 `foundry-7` and PR #31 `motionscope-7`) and Phase 5 cross-platform release activation are **paused** until Stages 1–7 of [`docs/engineering/REMEDIATION_REGISTER_HD06.json`](REMEDIATION_REGISTER_HD06.json) are independently closed under fresh exact-head CI and dual-auditor verification (`phase5Authorized: false`).
+   - All prior governance decisions (`HD-2026-12-24-01` through `HD-2026-12-25-05`) and Level 1 hard security, license, CI, and review-gate floors remain strictly preserved. No direct pushes to `main` are permitted.
+2. **Non-Circular Accounting Recovery (`SYS-002`, `SYS-016`, `SYS-017`, `SYS-041`):**
+   - Eliminate commit-message prefix trust (`chore(metadata|ledger):`) in `scripts/verify-progress-accounting.cjs`; commits are exempt as metadata-only **only** when `git diff-tree` confirms >= 1 changed file and 100% of changed paths belong to the 5-file `METADATA_ONLY_ALLOWLIST`. Support both squash (`(#N)`) and standard (`Merge pull request #N`) merge commits.
+   - Eliminate circular squash-merge SHA deadlock for governance PRs by permitting `mergeCommitResolution: "git_history_by_pr_number"` on **at most 1** latest/in-flight `governanceMerges[]` entry (`kind: "governance"`, `excludedFromProductMilestones: true`, positive integer `prNumber`, non-empty `decisionRef`). Older governance entries and **all** product milestone `rounds[]` entries MUST retain verified full 40-char `headSha` and `mergeCommit` SHAs.
+   - Reconcile PR #32 (`f87dec22dee678eb03255149b42ece46cf1bf6bf` / `8edc7abbbf2713db358746114041e29c64bd2d91`) and pre-register PR #33 in `governanceMerges[]`, keep historical failed merges PR #28 (`MERGED_WITH_STALE_AUDIT_AND_FAILED_CI`) and PR #29 (`MERGED_WITH_FAILED_CI`) honest and unaltered, and publish honest breakdown counts (`mergedCoreMilestones`, `historicallyAcceptedMilestones`, `currentlyReverifiedMilestones`, `mergedWithOpenDefects`, `triadVerifiedRounds`).
+3. **Staged Remediation Scope (Stages 2–9):**
+   - **Stage 2 — Repository-Enforced Trusted Review Gate:** Server-side `zephyr-review-gate` required check, unique workflow names, `npm ci`, `check_run.app.id === 15368` pinning, mandatory `windows (foundry)`, `windows (dimension)`, and `windows (reality)` smoke checks, strict `created_at`/un-edited comment checks, `attestationType`/`independenceLevel` validation, case-insensitive severity checks, temporal quota-limit binding, and TOCTOU/`baseRefName`/Commit Status guards.
+   - **Stage 3 — Durable Coordination & Synchronized Governance:** Eliminate ephemeral-VM state drift on protected `main`, preserve `codex.quotaExhausted` until `resetAt`, synchronize `.agents/skills/zephyr-engineering/SKILL.md` and intelligence corpus (`KB`/lessons), and align parallel independent initial audit flow.
+   - **Stages 4–7 — Scientific, Security, Packaging & Product Remediation:** Fix all P0/P1/P2/P3 defects in `reality/`, `foundry/`, `dimension/`, `motionscope/`, `desktop/`, compliance/SBOM/license auditing, and remaining gate/doc polish. Zero unverified claims, zero hardcoded `passed:true` shortcuts, and deterministic negative falsification tests before fixes.
+   - **Stages 8–9 — Honest Accounting & Explicit Phase 5 Gate:** Maintain truthful completion accounting separating merged vs. accepted vs. reverified vs. open-defect milestones; require explicit owner authorization before activating Phase 5 cross-platform release work.
+
 
 
 

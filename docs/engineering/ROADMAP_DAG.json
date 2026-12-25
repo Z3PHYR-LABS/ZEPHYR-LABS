@@ -29,6 +29,14 @@
       "completedMilestones": 0,
       "completionPercent": 0,
       "zeroCostPolicy": "Free public-repository GitHub Actions, GitHub Releases, and GitHub Pages only; no paid Apple Developer memberships, certificates, hosting, subscriptions, or commercial services."
+    },
+    "honestProgressBreakdown": {
+      "mergedCoreMilestones": 26,
+      "historicallyAcceptedMilestones": 24,
+      "currentlyReverifiedMilestones": 0,
+      "mergedWithOpenDefects": 2,
+      "releaseMilestonesCompleted": 0,
+      "governanceMergesExcluded": 4
     }
   },
   "tasks": [
