@@ -269,7 +269,7 @@ if(app&&typeof app.whenReady==='function'){
             report.missingGlobals=Array.isArray(domState&&domState.missingGlobals)?domState.missingGlobals:[];
             report.missingSelectors=Array.isArray(domState&&domState.missingSelectors)?domState.missingSelectors:[];
             const localScripts=Array.isArray(domState&&domState.localScripts)?domState.localScripts:[];
-            report.missingLocalScripts=localScripts.filter(rel=>!fs.existsSync(path.resolve(__dirname,rel.split(/[?#]/)[0])));
+            report.missingLocalScripts=localScripts.filter(rel=>!fs.existsSync(path.resolve(appRoot,rel.split(/[?#]/)[0])));
 
             const blockedSamples=['https://example.com/smoke','http://example.com/smoke','ws://example.com/smoke','wss://example.com/smoke','ftp://example.com/smoke','file:///etc/passwd'];
             const handlerChecks={};
@@ -286,15 +286,18 @@ if(app&&typeof app.whenReady==='function'){
             // 1. Verify product window renderer (with strict <meta> CSP) cannot fetch external HTTPS URLs.
             probeActive=true;
             let rendererFetchBlocked=false;
-            let probeWin=null;
             try{
               rendererFetchBlocked=Boolean(await window.webContents.executeJavaScript(`fetch(${JSON.stringify(OFFLINE_PROBE_URL)}).then(()=>false).catch(()=>true)`,false));
             }catch{
               rendererFetchBlocked=true;
+            }finally{
+              probeActive=false;
             }
 
             // 2. Verify session.defaultSession.webRequest.onBeforeRequest intercepts external HTTPS even without <meta> CSP
             //    using a dedicated hidden about:blank probe window destroyed immediately in finally.
+            let probeWin=null;
+            let probeFetchBlocked=false;
             try{
               probeWin=new BrowserWindow({
                 width:100,
@@ -303,21 +306,22 @@ if(app&&typeof app.whenReady==='function'){
                 webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,webviewTag:false,webSecurity:true}
               });
               probeWin.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+              probeWin.webContents.on('will-navigate',e=>e.preventDefault());
               probeWin.webContents.on('will-attach-webview',e=>e.preventDefault());
               await probeWin.loadURL('about:blank');
-              await probeWin.webContents.executeJavaScript(`fetch(${JSON.stringify(OFFLINE_PROBE_URL)}).then(()=>false).catch(()=>true)`,false);
+              probeFetchBlocked=Boolean(await probeWin.webContents.executeJavaScript(`fetch(${JSON.stringify(OFFLINE_PROBE_URL)}).then(()=>false).catch(()=>true)`,false));
             }catch{
-              // Expected network/abort rejection if blocked
+              probeFetchBlocked=false;
             }finally{
               if(probeWin&&typeof probeWin.destroy==='function')probeWin.destroy();
-              probeActive=false;
             }
             const probeInterceptedByWebRequest=smokeBlockedUrls.some(u=>u.startsWith(OFFLINE_PROBE_URL));
             report.offlineBlocking={
               handlerAllBlocked,
               rendererFetchBlocked,
+              probeFetchBlocked,
               probeInterceptedByWebRequest,
-              allBlocked:handlerAllBlocked&&rendererFetchBlocked&&probeInterceptedByWebRequest,
+              allBlocked:handlerAllBlocked&&rendererFetchBlocked&&probeFetchBlocked&&probeInterceptedByWebRequest,
               handlerChecks,
               blockedRequestsObserved:smokeBlockedUrls
             };
@@ -334,7 +338,7 @@ if(app&&typeof app.whenReady==='function'){
       });
     }
 
-    window.loadFile(path.join(__dirname,'index.html'));
+    window.loadFile(path.join(appRoot,'index.html'));
   });
   app.on('window-all-closed',()=>app.quit());
 }

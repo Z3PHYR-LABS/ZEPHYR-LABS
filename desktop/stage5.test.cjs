@@ -358,6 +358,9 @@ async function main() {
       let windowCount = 0;
       let probeWindowDestroyed = false;
       let probeLoadedAboutBlank = false;
+      let probeWindowOptions = null;
+      let probeWillNavigateDenied = false;
+      let mainLoadedFile = null;
       const mockElectron = {
         app: {
           whenReady: () => Promise.resolve(),
@@ -372,14 +375,22 @@ async function main() {
             webRequest: { onBeforeRequest: cb => { capturedCb = cb; } }
           }
         },
-        BrowserWindow: function () {
+        BrowserWindow: function (opts) {
           const id = ++windowCount;
+          if (id === 2) probeWindowOptions = opts;
           this.on = () => {};
           this.destroy = () => { if (id === 2) probeWindowDestroyed = true; };
           this.loadURL = async u => { if (id === 2 && u === 'about:blank') probeLoadedAboutBlank = true; };
           this.webContents = {
             setWindowOpenHandler: () => {},
-            on: (ev, fn) => { if (id === 1) listeners[ev] = fn; },
+            on: (ev, fn) => {
+              if (id === 1) listeners[ev] = fn;
+              if (id === 2 && ev === 'will-navigate') {
+                let prevented = false;
+                fn({ preventDefault: () => { prevented = true; } }, 'https://evil.example/');
+                probeWillNavigateDenied = prevented;
+              }
+            },
             executeJavaScript: async code => {
               if (code.includes('zephyr-offline-smoke')) {
                 // Only the dedicated about:blank probe window (id === 2) triggers webRequest (product window is blocked by <meta> CSP first)
@@ -391,7 +402,8 @@ async function main() {
               return { readyState: 'complete', domReadyTextLength: 200, missingGlobals: [], missingSelectors: [], missingLocalScripts: [] };
             }
           };
-          this.loadFile = () => {
+          this.loadFile = filePath => {
+            if (id === 1) mainLoadedFile = filePath;
             setImmediate(() => {
               if (triggerError && listeners['console-message']) {
                 listeners['console-message']({ level: 'error', message: 'Uncaught ReferenceError: boom' });
@@ -415,17 +427,32 @@ async function main() {
         setImmediate
       });
       await new Promise(r => setTimeout(r, 80));
-      return { exitCode, probeLoadedAboutBlank, probeWindowDestroyed, report: JSON.parse(fs.readFileSync(reportFile, 'utf8')) };
+      return { exitCode, mainLoadedFile, probeLoadedAboutBlank, probeWindowDestroyed, probeWindowOptions, probeWillNavigateDenied, report: JSON.parse(fs.readFileSync(reportFile, 'utf8')) };
     };
 
     try {
       const ok = await runScenario({ reportFile: path.join(tmp, 'ok.json') });
+      const expectedRoot = typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native(path.join(ROOT, 'desktop')) : fs.realpathSync(path.join(ROOT, 'desktop'));
       assert.equal(ok.report.passed, true);
+      assert.equal(ok.mainLoadedFile, path.join(expectedRoot, 'index.html'), 'window.loadFile must use canonical appRoot');
       assert.equal(ok.probeLoadedAboutBlank, true, 'Must probe webRequest from dedicated about:blank BrowserWindow');
       assert.equal(ok.probeWindowDestroyed, true, 'Hidden about:blank probe window must be destroyed in finally');
+      assert.equal(ok.probeWillNavigateDenied, true, 'probeWin must deny will-navigate');
+      assert.equal(ok.probeWindowOptions.show, false);
+      assert.equal(ok.probeWindowOptions.webPreferences.nodeIntegration, false);
+      assert.equal(ok.probeWindowOptions.webPreferences.contextIsolation, true);
+      assert.equal(ok.probeWindowOptions.webPreferences.sandbox, true);
+      assert.equal(ok.probeWindowOptions.webPreferences.webviewTag, false);
+      assert.equal(ok.probeWindowOptions.webPreferences.webSecurity, true);
       assert.equal(ok.report.offlineBlocking.rendererFetchBlocked, true);
+      assert.equal(ok.report.offlineBlocking.probeFetchBlocked, true);
       assert.equal(ok.report.offlineBlocking.probeInterceptedByWebRequest, true);
       assert.equal(ok.exitCode, 0);
+
+      // Verify root README.md references zephyr-ci-and-smoke.yml (no retired creative-tools.yml)
+      const rootReadme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+      assert(rootReadme.includes('zephyr-ci-and-smoke.yml'), 'README.md must link zephyr-ci-and-smoke.yml');
+      assert(!rootReadme.includes('creative-tools.yml'), 'README.md must not link retired creative-tools.yml');
 
       const err = await runScenario({ triggerError: true, reportFile: path.join(tmp, 'err.json') });
       assert.equal(err.report.passed, false);
