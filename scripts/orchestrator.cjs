@@ -161,8 +161,11 @@ function acquireRunLock(lockFile = DEFAULT_LOCK_FILE, options = {}) {
   if (fs.existsSync(lockFile)) {
     try {
       const existing = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
-      const age = nowMs - (existing.acquiredAtMs || 0);
-      if (age >= 0 && age < ttlMs) {
+      const expiresAtMs = Number.isFinite(existing.expiresAtMs)
+        ? existing.expiresAtMs
+        : (Number.isFinite(existing.acquiredAtMs) ? existing.acquiredAtMs + ttlMs : -Infinity);
+      // AUD-PR34-R3-006: Check expiresAtMs upper bound only so backward clock skew cannot steal an active lock.
+      if (Number.isFinite(expiresAtMs) && nowMs < expiresAtMs) {
         return { acquired: false, reason: 'LOCK_HELD', holder: existing };
       }
     } catch {
@@ -175,7 +178,7 @@ function acquireRunLock(lockFile = DEFAULT_LOCK_FILE, options = {}) {
     }
   }
 
-  const payload = { owner, acquiredAtMs: nowMs, acquiredAt: new Date(nowMs).toISOString() };
+  const payload = { owner, acquiredAtMs: nowMs, acquiredAt: new Date(nowMs).toISOString(), expiresAtMs: nowMs + ttlMs };
   try {
     const fd = fs.openSync(lockFile, 'wx');
     fs.writeFileSync(fd, JSON.stringify(payload, null, 2) + '\n', 'utf8');
@@ -453,9 +456,11 @@ function isRemediationOrGovernancePr(pr) {
   if (!pr || typeof pr !== 'object') return false;
   const branch = String(pr.headRefName || pr.branch || '');
   const title = String(pr.title || '');
+  // AUD-PR34-R3-004: Ordinary feature round branches are never exempted by title prefixes.
+  if (/round-\d+-/i.test(branch)) return false;
   return (
-    /^zephyr\/(hd06|fix|remediate|governance|accounting)/i.test(branch) ||
-    /^(chore|fix)\((governance|accounting|remediation|orchestration|security|hd06)/i.test(title)
+    /^zephyr\/(hd06|fix|remediate|governance|accounting)(?:[-/]|$)/i.test(branch) ||
+    /^(chore|fix)\((governance|accounting|remediation|orchestration|security|hd06)\)/i.test(title)
   );
 }
 
@@ -583,6 +588,7 @@ function recordHandoff(state, handoff) {
     currentStep: stage,
     completedSteps: [],
     initialAuditCompleted: { auditor: false, arbiter: false },
+    initialAuditStatus: { auditor: null, arbiter: null },
     initialAuditHasFindings: false,
     remediationCycles: 0,
     startedAt: entry.recordedAt
@@ -590,11 +596,15 @@ function recordHandoff(state, handoff) {
   if (!round.initialAuditCompleted || typeof round.initialAuditCompleted !== 'object') {
     round.initialAuditCompleted = { auditor: false, arbiter: false };
   }
+  if (!round.initialAuditStatus || typeof round.initialAuditStatus !== 'object') {
+    round.initialAuditStatus = { auditor: null, arbiter: null };
+  }
 
   if (round.headSha !== headSha) {
     round.headSha = headSha;
     round.completedSteps = [];
     round.initialAuditCompleted = { auditor: false, arbiter: false };
+    round.initialAuditStatus = { auditor: null, arbiter: null };
     round.initialAuditHasFindings = false;
   }
   if (!round.completedSteps.includes(stage)) {
@@ -607,21 +617,38 @@ function recordHandoff(state, handoff) {
   );
   if (stage === '3_automated_ci') {
     round.initialAuditCompleted = { auditor: false, arbiter: false };
+    round.initialAuditStatus = { auditor: null, arbiter: null };
     round.initialAuditHasFindings = false;
     round.currentStep = '4a_auditor_initial';
   } else if (stage === '4a_auditor_initial') {
     round.initialAuditCompleted.auditor = true;
+    round.initialAuditStatus.auditor = typeof handoff.status === 'string' ? handoff.status : null;
     if (hasFindingsFlag) round.initialAuditHasFindings = true;
     if (round.initialAuditCompleted.arbiter) {
-      round.currentStep = round.initialAuditHasFindings ? '5_builder_remediate' : '9_merge_verified_pr';
+      const bothExplicitClean = (
+        !round.initialAuditHasFindings &&
+        round.initialAuditStatus.auditor === 'clean' &&
+        round.initialAuditStatus.arbiter === 'VERIFIED'
+      );
+      round.currentStep = round.initialAuditHasFindings
+        ? '5_builder_remediate'
+        : (bothExplicitClean ? '9_merge_verified_pr' : '8_governance_gate_validate');
     } else {
       round.currentStep = '4b_arbiter_initial';
     }
   } else if (stage === '4b_arbiter_initial') {
     round.initialAuditCompleted.arbiter = true;
+    round.initialAuditStatus.arbiter = typeof handoff.verdict === 'string' ? handoff.verdict : null;
     if (hasFindingsFlag) round.initialAuditHasFindings = true;
     if (round.initialAuditCompleted.auditor) {
-      round.currentStep = round.initialAuditHasFindings ? '5_builder_remediate' : '9_merge_verified_pr';
+      const bothExplicitClean = (
+        !round.initialAuditHasFindings &&
+        round.initialAuditStatus.auditor === 'clean' &&
+        round.initialAuditStatus.arbiter === 'VERIFIED'
+      );
+      round.currentStep = round.initialAuditHasFindings
+        ? '5_builder_remediate'
+        : (bothExplicitClean ? '9_merge_verified_pr' : '8_governance_gate_validate');
     } else {
       round.currentStep = '4a_auditor_initial';
     }
@@ -656,11 +683,13 @@ function resumeRoundState(state, prNumber, liveHeadSha) {
     };
   }
   if (saved.headSha !== liveHeadSha) {
-    // Head SHA changed: invalidate stale audit/arbiter progress
+    // Head SHA changed: invalidate stale audit/arbiter progress and finding flags (AUD-PR34-R3-003)
     const retained = saved.completedSteps.filter(s => s === '1_select_milestone' || s === '2_builder_implement');
     saved.headSha = liveHeadSha;
     saved.completedSteps = retained;
     saved.initialAuditCompleted = { auditor: false, arbiter: false };
+    saved.initialAuditStatus = { auditor: null, arbiter: null };
+    saved.initialAuditHasFindings = false;
     saved.currentStep = '3_automated_ci';
     return {
       resumed: true,
@@ -794,7 +823,15 @@ function planNextAction(snapshot, state, options = {}) {
           failover
         };
       }
-      if (resumed.nextStep === '9_merge_verified_pr' && failover.canAuthorizeMerge && pr.isDraft !== true && pr.ciState === 'passed') {
+      if (
+        resumed.nextStep === '9_merge_verified_pr' &&
+        failover.canAuthorizeMerge &&
+        pr.isDraft !== true &&
+        pr.ciState === 'passed' &&
+        pr.auditorStatus === 'clean' &&
+        pr.arbiterVerdict === 'VERIFIED' &&
+        pr.hasConflict !== true
+      ) {
         return {
           action: 'MERGE_PR',
           invokeAi: false,
@@ -1078,45 +1115,39 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
       }
       try {
         const r = JSON.parse(m[1]);
-        if (r && typeof r === 'object') {
-          const rid = typeof r.reportId === 'string' ? r.reportId.trim() : '';
-          const isReplay = Boolean(rid && seenReportIds.has(rid));
-          if (rid) seenReportIds.add(rid);
-          if (isReplay) {
-            hasConflict = true;
-            auditorStatuses.add('conflict');
-            continue;
-          }
-          if (r.auditorIdentity === 'zephyr-principal-builder') {
-            hasConflict = true;
-            auditorStatuses.add('conflict');
-            continue;
-          }
-          if (
-            r.prNumber === prNumber &&
-            r.reviewedHeadSha === headSha &&
-            r.auditorIdentity === 'zephyr-adversarial-auditor'
-          ) {
-            const hasBlocking = Array.isArray(r.findings) && r.findings.some(f => f && verifyReviewGate.isBlockingFindingSeverity(f.severity));
-            const schemaValid = (
-              r.schema === 'ZEPHYR_AUDIT_REPORT_V1' &&
-              Boolean(rid) &&
-              Array.isArray(r.findings) &&
-              validAttestation(r.attestationType, c) &&
-              !(r.status === 'clean' && hasBlocking)
-            );
-            if (r.status === 'findings_raised' || hasBlocking) {
-              // Respect blocking reports from any trusted auditor (OWNER, pinned auditor, COLLABORATOR, MEMBER)
-              auditorStatuses.add(r.status === 'clean' ? 'conflict' : 'findings_raised');
-              if (r.status === 'clean') hasConflict = true;
-            } else if (!schemaValid) {
-              if (isPinned) {
-                hasConflict = true;
-                auditorStatuses.add('conflict');
-              }
-            } else if (isPinned) {
-              auditorStatuses.add(r.status || 'unknown');
+        if (!r || typeof r !== 'object' || Array.isArray(r)) {
+          hasConflict = true;
+          auditorStatuses.add('conflict');
+          continue;
+        }
+        const rid = typeof r.reportId === 'string' ? r.reportId.trim() : '';
+        const isReplay = Boolean(rid && seenReportIds.has(rid));
+        if (rid) seenReportIds.add(rid);
+        if (isReplay || r.auditorIdentity !== 'zephyr-adversarial-auditor') {
+          hasConflict = true;
+          auditorStatuses.add('conflict');
+          continue;
+        }
+        if (r.prNumber === prNumber && r.reviewedHeadSha === headSha) {
+          const hasBlocking = Array.isArray(r.findings) && r.findings.some(f => f && verifyReviewGate.isBlockingFindingSeverity(f.severity));
+          const schemaValid = (
+            r.schema === 'ZEPHYR_AUDIT_REPORT_V1' &&
+            Boolean(rid) &&
+            Array.isArray(r.findings) &&
+            validAttestation(r.attestationType, c) &&
+            !(r.status === 'clean' && hasBlocking)
+          );
+          if (r.status === 'findings_raised' || hasBlocking) {
+            // Respect blocking reports from any trusted auditor (OWNER, pinned auditor, COLLABORATOR, MEMBER)
+            auditorStatuses.add(r.status === 'clean' ? 'conflict' : 'findings_raised');
+            if (r.status === 'clean') hasConflict = true;
+          } else if (!schemaValid) {
+            if (isPinned) {
+              hasConflict = true;
+              auditorStatuses.add('conflict');
             }
+          } else if (isPinned) {
+            auditorStatuses.add(r.status || 'unknown');
           }
         }
       } catch {
@@ -1132,62 +1163,56 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
       }
       try {
         const v = JSON.parse(m[1]);
-        if (v && typeof v === 'object') {
-          const vid = typeof v.verdictId === 'string' ? v.verdictId.trim() : '';
-          const isReplay = Boolean(vid && seenVerdictIds.has(vid));
-          if (vid) seenVerdictIds.add(vid);
-          if (isReplay) {
-            hasConflict = true;
-            arbiterVerdicts.add('conflict');
-            continue;
-          }
-          if (v.reviewerIdentity === 'zephyr-principal-builder' || (v.builderIdentity && v.reviewerIdentity === v.builderIdentity)) {
-            hasConflict = true;
-            arbiterVerdicts.add('conflict');
-            continue;
-          }
-          if (
-            v.prNumber === prNumber &&
-            v.reviewedHeadSha === headSha &&
-            v.reviewerIdentity === 'zephyr-final-arbiter'
-          ) {
-            const hasBlocking = Array.isArray(v.findings) && v.findings.some(f => f && verifyReviewGate.isBlockingFindingSeverity(f.severity));
-            const provider = typeof v.modelProvider === 'string' ? v.modelProvider.trim() : '';
-            const family = typeof v.modelFamily === 'string' ? v.modelFamily.trim() : '';
-            const builderProvider = typeof v.builderModelProvider === 'string' ? v.builderModelProvider.trim() : '';
-            const validIndependence = (
-              (v.independenceLevel === 'same_provider_isolated_context') ||
-              (v.independenceLevel === 'cross_provider_verified' &&
-                v.attestationType === 'authenticated_external' &&
-                Boolean(builderProvider) &&
-                builderProvider !== provider)
-            );
-            const schemaValid = (
-              v.protocolVersion === '3.4' &&
-              Array.isArray(v.clearedFindingIds) &&
-              v.clearedFindingIds.every(id => typeof id === 'string' || typeof id === 'number') &&
-              (v.auditorReviewedHeadSha === undefined || v.auditorReviewedHeadSha === headSha) &&
-              v.builderIdentity === 'zephyr-principal-builder' &&
-              v.auditorIdentity === 'zephyr-adversarial-auditor' &&
-              Boolean(provider) &&
-              Boolean(family) &&
-              validIndependence &&
-              Boolean(vid) &&
-              Array.isArray(v.findings) &&
-              validAttestation(v.attestationType, c) &&
-              !(v.verdict === 'VERIFIED' && hasBlocking)
-            );
-            if (v.verdict === 'CHANGES_REQUIRED' || hasBlocking) {
-              arbiterVerdicts.add(v.verdict === 'VERIFIED' ? 'conflict' : 'CHANGES_REQUIRED');
-              if (v.verdict === 'VERIFIED') hasConflict = true;
-            } else if (!schemaValid) {
-              if (isPinned) {
-                hasConflict = true;
-                arbiterVerdicts.add('conflict');
-              }
-            } else if (isPinned) {
-              arbiterVerdicts.add(v.verdict || 'unknown');
+        if (!v || typeof v !== 'object' || Array.isArray(v)) {
+          hasConflict = true;
+          arbiterVerdicts.add('conflict');
+          continue;
+        }
+        const vid = typeof v.verdictId === 'string' ? v.verdictId.trim() : '';
+        const isReplay = Boolean(vid && seenVerdictIds.has(vid));
+        if (vid) seenVerdictIds.add(vid);
+        if (isReplay || v.reviewerIdentity !== 'zephyr-final-arbiter' || (v.builderIdentity && v.reviewerIdentity === v.builderIdentity)) {
+          hasConflict = true;
+          arbiterVerdicts.add('conflict');
+          continue;
+        }
+        if (v.prNumber === prNumber && v.reviewedHeadSha === headSha) {
+          const hasBlocking = Array.isArray(v.findings) && v.findings.some(f => f && verifyReviewGate.isBlockingFindingSeverity(f.severity));
+          const provider = typeof v.modelProvider === 'string' ? v.modelProvider.trim() : '';
+          const family = typeof v.modelFamily === 'string' ? v.modelFamily.trim() : '';
+          const builderProvider = typeof v.builderModelProvider === 'string' ? v.builderModelProvider.trim() : '';
+          const validIndependence = (
+            (v.independenceLevel === 'same_provider_isolated_context') ||
+            (v.independenceLevel === 'cross_provider_verified' &&
+              v.attestationType === 'authenticated_external' &&
+              Boolean(builderProvider) &&
+              builderProvider !== provider)
+          );
+          const schemaValid = (
+            v.protocolVersion === '3.4' &&
+            Array.isArray(v.clearedFindingIds) &&
+            v.clearedFindingIds.every(id => typeof id === 'string' || typeof id === 'number') &&
+            (v.auditorReviewedHeadSha === undefined || v.auditorReviewedHeadSha === headSha) &&
+            v.builderIdentity === 'zephyr-principal-builder' &&
+            v.auditorIdentity === 'zephyr-adversarial-auditor' &&
+            Boolean(provider) &&
+            Boolean(family) &&
+            validIndependence &&
+            Boolean(vid) &&
+            Array.isArray(v.findings) &&
+            validAttestation(v.attestationType, c) &&
+            !(v.verdict === 'VERIFIED' && hasBlocking)
+          );
+          if (v.verdict === 'CHANGES_REQUIRED' || hasBlocking) {
+            arbiterVerdicts.add(v.verdict === 'VERIFIED' ? 'conflict' : 'CHANGES_REQUIRED');
+            if (v.verdict === 'VERIFIED') hasConflict = true;
+          } else if (!schemaValid) {
+            if (isPinned) {
+              hasConflict = true;
+              arbiterVerdicts.add('conflict');
             }
+          } else if (isPinned) {
+            arbiterVerdicts.add(v.verdict || 'unknown');
           }
         }
       } catch {
@@ -1614,17 +1639,67 @@ function main() {
   }
 
   if (cmd === 'sync-state') {
+    if (!localOnly) {
+      const owner = `sync:${process.pid}:${crypto.randomBytes(4).toString('hex')}`;
+      const distLock = acquireDistributedLock({
+        repoDir: REPO_ROOT,
+        remote: 'origin',
+        branch: DEFAULT_STATE_BRANCH,
+        owner
+      });
+      if (!distLock.acquired) {
+        console.log(JSON.stringify({ cmd, synced: false, blocked: true, reason: distLock.reason, error: distLock.error || null }, null, 2));
+        process.exitCode = 1;
+        return;
+      }
+      const base = createInitialState();
+      const localBaseline = loadState(DEFAULT_STATE_FILE);
+      const seeded = distLock.state
+        ? {
+            ...base,
+            ...localBaseline,
+            ...distLock.state,
+            providers: { ...base.providers, ...(localBaseline.providers || {}), ...(distLock.state.providers || {}) },
+            auditedShas: distLock.state.auditedShas || localBaseline.auditedShas || {},
+            activeRounds: distLock.state.activeRounds || localBaseline.activeRounds || {},
+            handoffs: Array.isArray(distLock.state.handoffs) ? distLock.state.handoffs : (Array.isArray(localBaseline.handoffs) ? localBaseline.handoffs : []),
+            metrics: { ...base.metrics, ...(localBaseline.metrics || {}), ...(distLock.state.metrics || {}) }
+          }
+        : localBaseline;
+      let updated = seeded;
+      let syncSucceeded = false;
+      try {
+        const snapshot = fetchLiveSnapshot();
+        updated = syncCoordinationState(seeded, snapshot, { allowTriadArbiterAttestation: allowTriad });
+        saveState(updated, DEFAULT_STATE_FILE);
+        syncSucceeded = true;
+      } finally {
+        const rel = releaseDistributedLock({
+          repoDir: REPO_ROOT,
+          remote: 'origin',
+          branch: DEFAULT_STATE_BRANCH,
+          owner,
+          state: updated
+        });
+        if (!rel.released) {
+          console.log(JSON.stringify({ cmd, synced: false, error: rel.reason || rel.error || 'RELEASE_FAILED' }, null, 2));
+          process.exitCode = 1;
+          return;
+        }
+        if (syncSucceeded) {
+          console.log(JSON.stringify({ cmd, synced: true, updatedAt: updated.updatedAt, mainSha: updated.mainSha, openPrCount: (updated.openPrSummary || []).length, remoteSync: rel }, null, 2));
+        }
+      }
+      return;
+    }
+
     const state = loadState(DEFAULT_STATE_FILE);
     const snapshot = fetchLiveSnapshot();
     const updated = saveState(
       syncCoordinationState(state, snapshot, { allowTriadArbiterAttestation: allowTriad }),
       DEFAULT_STATE_FILE
     );
-    let remoteSync = { skipped: true };
-    if (!localOnly) {
-      remoteSync = syncRemoteStateBranch({ repoDir: REPO_ROOT, remote: 'origin', branch: DEFAULT_STATE_BRANCH, state: updated, lease: null });
-    }
-    console.log(JSON.stringify({ cmd, synced: true, updatedAt: updated.updatedAt, mainSha: updated.mainSha, openPrCount: (updated.openPrSummary || []).length, remoteSync }, null, 2));
+    console.log(JSON.stringify({ cmd, synced: true, updatedAt: updated.updatedAt, mainSha: updated.mainSha, openPrCount: (updated.openPrSummary || []).length, remoteSync: { skipped: true } }, null, 2));
     return;
   }
 
@@ -1644,6 +1719,9 @@ function main() {
           ...base,
           ...remoteSnap.state,
           providers: { ...base.providers, ...(remoteSnap.state.providers || {}) },
+          auditedShas: remoteSnap.state.auditedShas || {},
+          activeRounds: remoteSnap.state.activeRounds || {},
+          handoffs: Array.isArray(remoteSnap.state.handoffs) ? remoteSnap.state.handoffs : [],
           metrics: { ...base.metrics, ...(remoteSnap.state.metrics || {}) }
         };
       }
@@ -1673,6 +1751,21 @@ function main() {
         owner
       });
       if (!distLock.acquired) {
+        if (distLock.reason === 'STATE_CORRUPT') {
+          console.log(JSON.stringify({
+            cmd,
+            plan: {
+              action: 'HALT_STATE_CORRUPT',
+              invokeAi: false,
+              recommendedTier: null,
+              reason: 'STATE_CORRUPT',
+              error: distLock.error || null
+            },
+            lock: distLock
+          }, null, 2));
+          process.exitCode = 1;
+          return;
+        }
         console.log(JSON.stringify({
           cmd,
           plan: {
@@ -1716,13 +1809,17 @@ function main() {
 
         console.log(JSON.stringify({ cmd, stateBackend: DEFAULT_STATE_BRANCH, snapshot, plan, metrics: state.metrics }, null, 2));
       } finally {
-        releaseDistributedLock({
+        const rel = releaseDistributedLock({
           repoDir: REPO_ROOT,
           remote: 'origin',
           branch: DEFAULT_STATE_BRANCH,
           owner,
           state
         });
+        if (!rel.released) {
+          console.error(`Failed to release distributed lock on ${DEFAULT_STATE_BRANCH}: ${rel.reason || rel.error}`);
+          process.exitCode = 1;
+        }
       }
       return;
     }
