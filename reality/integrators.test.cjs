@@ -660,8 +660,12 @@ console.log('Passed test 18 (AUD-PR35-002 G/drag parity checks).');
 
   const sAdapt = JSON.parse(JSON.stringify(s0));
   const mAdapt = { stepDampingWork: 0 };
-  RealityIntegrators.adaptiveStep(sAdapt, 1 / 60, { method: 'rk4', tolerance: 1e-6, outMetrics: mAdapt });
+  RealityIntegrators.adaptiveStep(sAdapt, 1 / 60, { method: 'rk4', tolerance: 1e-8, outMetrics: mAdapt });
   const dEAdapt = RealityIntegrators.workEnergyAudit(s0, sAdapt).deltaEnergy;
+  assert.ok(
+    mAdapt.rejectedSteps > 0,
+    `adaptiveStep with tolerance=1e-8 must exercise rejection branch (rejectedSteps=${mAdapt.rejectedSteps})`
+  );
   assert.ok(
     Math.abs(mAdapt.stepDampingWork - dEAdapt) / Math.abs(dEAdapt) < 1e-3,
     `adaptiveStep must accumulate accepted-only stepDampingWork (got ${mAdapt.stepDampingWork}, expected ~${dEAdapt})`

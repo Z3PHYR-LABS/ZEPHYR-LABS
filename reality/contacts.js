@@ -173,7 +173,7 @@
   /**
    * Sphere vs Plane Collision (Plane: normal . x - offset = 0)
    */
-  function collideSpherePlane(bodySphere, plane) {
+  function collideSpherePlane(bodySphere, plane, planeIdx = 0) {
     const r = bodySphere.shape.radius || 0.5;
     const pNormal = Vec3.normalize(plane.normal || [0, 1, 0]);
     const pOffset = isFiniteNumber(plane.offset) ? plane.offset : 0;
@@ -184,6 +184,7 @@
     const penetration = r - dist;
     const normal = pNormal; // Points from plane towards sphere
     const point = Vec3.sub(bodySphere.p, Vec3.scale(normal, r - 0.5 * penetration));
+    const planeKey = (plane && typeof plane.id === 'string' && plane.id.trim()) ? `${planeIdx}_${plane.id.trim()}` : `${planeIdx}`;
 
     return [{
       bodyA: null, // null represents static immovable environment/plane
@@ -193,7 +194,7 @@
       penetration,
       planeRestitution: isFiniteNumber(plane.restitution) ? plane.restitution : undefined,
       planeFriction: isFiniteNumber(plane.friction) ? plane.friction : undefined,
-      id: `plane_${bodySphere.id}_0`
+      id: `plane_${planeKey}_${bodySphere.id}_0`
     }];
   }
 
@@ -201,10 +202,11 @@
    * Box vs Plane Collision
    * Tests all 8 vertices of the box against the half-space plane.
    */
-  function collideBoxPlane(bodyBox, plane) {
+  function collideBoxPlane(bodyBox, plane, planeIdx = 0) {
     const pNormal = Vec3.normalize(plane.normal || [0, 1, 0]);
     const pOffset = isFiniteNumber(plane.offset) ? plane.offset : 0;
     const h = bodyBox.shape.halfExtents || [0.5, 0.5, 0.5];
+    const planeKey = (plane && typeof plane.id === 'string' && plane.id.trim()) ? `${planeIdx}_${plane.id.trim()}` : `${planeIdx}`;
 
     const contacts = [];
     // 8 vertices in local space
@@ -229,7 +231,7 @@
           penetration,
           planeRestitution: isFiniteNumber(plane.restitution) ? plane.restitution : undefined,
           planeFriction: isFiniteNumber(plane.friction) ? plane.friction : undefined,
-          id: `plane_${bodyBox.id}_${i}`
+          id: `plane_${planeKey}_${bodyBox.id}_${i}`
         });
       }
     }
@@ -649,7 +651,18 @@
   function createRevoluteJoint(bodyA, bodyB, options = {}) {
     const localAnchorA = isFiniteVec3(options.localAnchorA) ? options.localAnchorA.slice() : [0, 0, 0];
     const localAnchorB = isFiniteVec3(options.localAnchorB) ? options.localAnchorB.slice() : [0, 0, 0];
-    const localAxisA = isFiniteVec3(options.localAxisA) ? Vec3.normalize(options.localAxisA) : [0, 0, 1];
+    const rawAxisA = isFiniteVec3(options.localAxisA) ? Vec3.normalize(options.localAxisA) : [0, 0, 1];
+    const localAxisA = Vec3.mag(rawAxisA) > EPSILON ? rawAxisA : [0, 0, 1];
+
+    let localAxisB;
+    if (isFiniteVec3(options.localAxisB)) {
+      const rawAxisB = Vec3.normalize(options.localAxisB);
+      localAxisB = Vec3.mag(rawAxisB) > EPSILON ? rawAxisB : localAxisA.slice();
+    } else {
+      const axisAWorld = Quaternion.rotateVector(bodyA.q, localAxisA);
+      const invAxisB = Vec3.normalize(Quaternion.inverseRotateVector(bodyB.q, axisAWorld));
+      localAxisB = Vec3.mag(invAxisB) > EPSILON ? invAxisB : localAxisA.slice();
+    }
 
     return {
       type: 'revolute',
@@ -659,6 +672,7 @@
       localAnchorA,
       localAnchorB,
       localAxisA,
+      localAxisB,
       accumLinearImpulse: [0, 0, 0],
       accumAngularImpulse: [0, 0]
     };
@@ -819,16 +833,24 @@
       throw new Error(`Scene bodies exceed limit of ${MAX_BODIES}.`);
     }
 
-    if (!isFiniteNumber(dt) || dt < 0) {
-      throw new Error('Time step dt must be a positive finite number.');
+    if (!isFiniteNumber(dt) || dt < 0 || dt > 0.1) {
+      throw new Error('Time step dt must be a positive finite number <= 0.1.');
     }
     if (dt === 0) {
       return scene; // Zero timestep is an explicit, safe no-op leaving state unchanged
     }
 
+    for (const b of scene.bodies) {
+      if (!b || !isFiniteVec3(b.p) || !isFiniteVec3(b.v) || !isFiniteVec3(b.omega) || !isFiniteVec3(b.L) ||
+          !Array.isArray(b.q) || b.q.length !== 4 || !b.q.every(isFiniteNumber)) {
+        throw new Error('Numerical instability: non-finite rigid body state detected.');
+      }
+    }
+
     const iterations = Number.isInteger(options.iterations) && options.iterations > 0 ? options.iterations : 15;
     const restitutionThreshold = isFiniteNumber(options.restitutionThreshold) ? options.restitutionThreshold : 0.25;
     const baumgarte = isFiniteNumber(options.baumgarte) ? clamp(options.baumgarte, 0, 1) : 0.2;
+    const angularBaumgarte = isFiniteNumber(options.angularBaumgarte) ? clamp(options.angularBaumgarte, 0, 1) : baumgarte;
     const slop = isFiniteNumber(options.slop) ? Math.max(0, options.slop) : 0.005;
     const warmStarting = options.warmStarting !== false;
 
@@ -878,10 +900,11 @@
 
     // Body vs Planes
     for (const b of scene.bodies) {
-      for (const pl of planes) {
+      for (let plIdx = 0; plIdx < planes.length; plIdx++) {
+        const pl = planes[plIdx];
         let plContacts = null;
-        if (b.shape.type === 'sphere') plContacts = collideSpherePlane(b, pl);
-        else if (b.shape.type === 'box') plContacts = collideBoxPlane(b, pl);
+        if (b.shape.type === 'sphere') plContacts = collideSpherePlane(b, pl, plIdx);
+        else if (b.shape.type === 'box') plContacts = collideBoxPlane(b, pl, plIdx);
         if (plContacts) contacts.push(...plContacts);
       }
     }
@@ -1004,8 +1027,23 @@
 
         // Angular locked axes orthogonal to hinge axis
         const axisWorld = Quaternion.rotateVector(bA.q, j.localAxisA);
+        const axisBWorld = Quaternion.rotateVector(bB.q, j.localAxisB || j.localAxisA);
         const { t1: b1, t2: b2 } = computeTangentBasis(axisWorld);
         j.lockedAxes = [b1, b2];
+
+        // Angular Baumgarte axis-alignment stabilization (bounds hinge-axis orientation drift)
+        const angCross = Vec3.cross(axisWorld, axisBWorld);
+        const angCrossLen = Vec3.mag(angCross);
+        const angDot = Vec3.dot(axisWorld, axisBWorld);
+        const angAngle = Math.atan2(angCrossLen, angDot);
+        const angErrVec = angCrossLen > EPSILON
+          ? Vec3.scale(angCross, angAngle / angCrossLen)
+          : (angDot < 0 ? Vec3.scale(b1, Math.PI) : [0, 0, 0]);
+        j.angularBiases = [
+          (angularBaumgarte / dt) * Vec3.dot(angErrVec, b1),
+          (angularBaumgarte / dt) * Vec3.dot(angErrVec, b2)
+        ];
+
         j.angularEffMasses = [b1, b2].map(b => {
           let K = 0;
           if (!bA.fixed) K += Vec3.dot(b, Inertia.transformVector(bA.invI_world, b));
@@ -1138,11 +1176,13 @@
             }
           }
 
-          // Angular locked axes
+          // Angular locked axes with Baumgarte axis-alignment stabilization
+          const angBias0 = j.angularBiases ? j.angularBiases[0] : 0;
+          const angBias1 = j.angularBiases ? j.angularBiases[1] : 0;
           if (j.angInvK) {
             const omegaRel = Vec3.sub(bB.omega, bA.omega);
-            const w0 = Vec3.dot(omegaRel, j.lockedAxes[0]);
-            const w1 = Vec3.dot(omegaRel, j.lockedAxes[1]);
+            const w0 = Vec3.dot(omegaRel, j.lockedAxes[0]) + angBias0;
+            const w1 = Vec3.dot(omegaRel, j.lockedAxes[1]) + angBias1;
             const deltaLambda0 = -(j.angInvK[0][0] * w0 + j.angInvK[0][1] * w1);
             const deltaLambda1 = -(j.angInvK[1][0] * w0 + j.angInvK[1][1] * w1);
             j.accumAngularImpulse[0] += deltaLambda0;
@@ -1157,7 +1197,7 @@
             for (let k = 0; k < 2; k++) {
               const axis = j.lockedAxes[k];
               const omegaRel = Vec3.sub(bB.omega, bA.omega);
-              const wRelAxis = Vec3.dot(omegaRel, axis);
+              const wRelAxis = Vec3.dot(omegaRel, axis) + (k === 0 ? angBias0 : angBias1);
               const deltaLambdaAng = -wRelAxis * j.angularEffMasses[k];
               j.accumAngularImpulse[k] += deltaLambdaAng;
 
@@ -1236,6 +1276,11 @@
 
       // Recompute world inverse inertia cache for next step
       b.invI_world = Inertia.transformTensor(b.invI_body, b.q);
+
+      if (!isFiniteVec3(b.p) || !isFiniteVec3(b.v) || !isFiniteVec3(b.omega) || !isFiniteVec3(b.L) ||
+          !Array.isArray(b.q) || b.q.length !== 4 || !b.q.every(isFiniteNumber)) {
+        throw new Error('Numerical instability: non-finite post-step rigid body state detected.');
+      }
     }
 
     // 6. Cache Warm-Starting Data & expose real per-step contact manifolds

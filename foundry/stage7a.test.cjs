@@ -382,6 +382,24 @@ function makeRawZipEntry(name, compData, uncompData, method, crcOverride) {
     assert.equal(FoundryLayout.checkLidLocatingLip(obb, { w: 40, l: 64, top: 18, wall: 2, lipWidth: 0, lipDepth: 2 }).interferes, false);
   });
 
+  await test('AUD-PR40-R3-P2-003: extractZip rejects cdOffset > eocdOffset and truncated central directory before totalEntries', () => {
+    const badOffset = Buffer.alloc(22);
+    badOffset.writeUInt32LE(0x06054b50, 0);
+    badOffset.writeUInt16LE(1, 8);
+    badOffset.writeUInt16LE(1, 10);
+    badOffset.writeUInt32LE(0, 12);
+    badOffset.writeUInt32LE(999, 16); // cdOffset > eocdOffset (0)
+    assert.throws(() => FoundryFabrication.extractZip(badOffset), /central directory|offset|truncat/i);
+
+    const truncatedCd = Buffer.alloc(22);
+    truncatedCd.writeUInt32LE(0x06054b50, 0);
+    truncatedCd.writeUInt16LE(2, 8);
+    truncatedCd.writeUInt16LE(2, 10); // claims 2 entries, 0 bytes available
+    truncatedCd.writeUInt32LE(0, 12);
+    truncatedCd.writeUInt32LE(0, 16);
+    assert.throws(() => FoundryFabrication.extractZip(truncatedCd), /central directory|truncat|entries/i);
+  });
+
   console.log(`PASS: ${passed} Foundry Stage 7A tests passed.`);
 })().catch(err => {
   console.error('FAIL:', err);

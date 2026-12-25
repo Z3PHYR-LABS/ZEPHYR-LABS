@@ -245,8 +245,13 @@ const RealityIntegrators = (function makeIntegrators() {
 
   function resolveMethodAndOrder(state, options = {}) {
     const dampingPresent = options.damping !== false && hasViscousDamping(state);
-    let method = options.method || 'verlet';
-    if (dampingPresent && options.routeDampedToRK4 === true && (method === 'verlet' || method === 'yoshida' || method === 'yoshida4')) {
+    const hasExplicitMethod = typeof options.method === 'string' && options.method.length > 0;
+    const shouldRouteDamped = dampingPresent && (
+      options.routeDampedToRK4 === true ||
+      (options.routeDampedToRK4 !== false && !hasExplicitMethod)
+    );
+    let method = options.method || (shouldRouteDamped ? 'rk4' : 'verlet');
+    if (shouldRouteDamped && (method === 'verlet' || method === 'yoshida' || method === 'yoshida4')) {
       method = 'rk4';
     }
     let order;
@@ -647,8 +652,13 @@ const RealityIntegrators = (function makeIntegrators() {
     const maxIterations = Number.isInteger(options.maxIterations) && options.maxIterations > 0 ? options.maxIterations : 10000;
     const { method, order } = resolveMethodAndOrder(state, options);
     const { outMetrics: callerMetrics, ...trialOpts } = options;
-    if (callerMetrics && typeof callerMetrics === 'object' && typeof callerMetrics.stepDampingWork !== 'number') {
-      callerMetrics.stepDampingWork = 0;
+    if (callerMetrics && typeof callerMetrics === 'object') {
+      if (typeof callerMetrics.stepDampingWork !== 'number') callerMetrics.stepDampingWork = 0;
+      callerMetrics.rejectedSteps = 0;
+      callerMetrics.toleranceExceeded = false;
+      callerMetrics.converged = true;
+      callerMetrics.maxExceededError = 0;
+      callerMetrics.maxError = 0;
     }
 
     const ratePerSec = computeCourantRate(state, 1.0);
@@ -660,6 +670,10 @@ const RealityIntegrators = (function makeIntegrators() {
     let t = 0;
     let curH = Math.min(dt, 1 / 120, maxStableH);
     let iterations = 0;
+    let rejectedSteps = 0;
+    let toleranceExceeded = false;
+    let maxExceededError = 0;
+    let maxError = 0;
 
     while (t < dt - 1e-12) {
       if (++iterations > maxIterations) {
@@ -671,8 +685,21 @@ const RealityIntegrators = (function makeIntegrators() {
 
       const halving = stepHalving(state, h, { ...trialOpts, method, order, _suppressCallerMetrics: true });
       const err = halving.error;
+      if (err > maxError) maxError = err;
 
       if (err <= tol || h <= minDt) {
+        if (err > tol && h <= minDt) {
+          toleranceExceeded = true;
+          if (err > maxExceededError) maxExceededError = err;
+          if (callerMetrics && typeof callerMetrics === 'object') {
+            callerMetrics.toleranceExceeded = true;
+            callerMetrics.converged = false;
+            callerMetrics.maxExceededError = maxExceededError;
+          }
+          if (options.strictTolerance === true) {
+            throw Error(`Adaptive integration hit minDt (${minDt}) with error ${err.toExponential(3)} exceeding tolerance ${tol.toExponential(3)}.`);
+          }
+        }
         // Accept step (use extrapolated solution for higher accuracy if requested)
         const chosen = options.extrapolate ? halving.extrapolated : halving.state;
         for (let i = 0; i < state.bodies.length; i++) {
@@ -681,6 +708,7 @@ const RealityIntegrators = (function makeIntegrators() {
         }
         if (callerMetrics && typeof callerMetrics === 'object') {
           callerMetrics.stepDampingWork += halving.stepDampingWork;
+          callerMetrics.maxError = maxError;
         }
         t += h;
         // Adjust step size up for next step: h_new = h * safety * (tol / err)^(1/(order+1))
@@ -688,6 +716,11 @@ const RealityIntegrators = (function makeIntegrators() {
         curH = Math.min(maxStableH, Math.max(minDt, h * factor));
       } else {
         // Reject and shrink step size (do not accumulate rejected work into callerMetrics)
+        rejectedSteps += 1;
+        if (callerMetrics && typeof callerMetrics === 'object') {
+          callerMetrics.rejectedSteps = rejectedSteps;
+          callerMetrics.maxError = maxError;
+        }
         const factor = Math.max(0.1, Math.min(0.5, 0.9 * Math.pow(tol / err, 1 / (order + 1))));
         curH = Math.min(maxStableH, Math.max(minDt, h * factor));
       }
@@ -798,7 +831,7 @@ const RealityIntegrators = (function makeIntegrators() {
     const v3 = runInterval('verlet', 0.01);
     const diffV12 = Math.hypot(v1.x - v2.x, (v1.v - v2.v) / omega);
     const diffV23 = Math.hypot(v2.x - v3.x, (v2.v - v3.v) / omega);
-    const verletHalvingRatio = diffV23 > 1e-14 ? diffV12 / diffV23 : 4.0;
+    const verletHalvingRatio = diffV23 > 1e-14 ? diffV12 / diffV23 : null;
 
     // Order 4 (Yoshida & RK4): h, h/2, h/4 -> ratio diff(h, h/2) / diff(h/2, h/4) -> ~16.0
     const y1 = runInterval('yoshida', 0.04);
@@ -806,14 +839,14 @@ const RealityIntegrators = (function makeIntegrators() {
     const y3 = runInterval('yoshida', 0.01);
     const diffY12 = Math.hypot(y1.x - y2.x, (y1.v - y2.v) / omega);
     const diffY23 = Math.hypot(y2.x - y3.x, (y2.v - y3.v) / omega);
-    const yoshidaHalvingRatio = diffY23 > 1e-14 ? diffY12 / diffY23 : 16.0;
+    const yoshidaHalvingRatio = diffY23 > 1e-14 ? diffY12 / diffY23 : null;
 
     const r1 = runInterval('rk4', 0.04);
     const r2 = runInterval('rk4', 0.02);
     const r3 = runInterval('rk4', 0.01);
     const diffR12 = Math.hypot(r1.x - r2.x, (r1.v - r2.v) / omega);
     const diffR23 = Math.hypot(r2.x - r3.x, (r2.v - r3.v) / omega);
-    const rk4HalvingRatio = diffR23 > 1e-14 ? diffR12 / diffR23 : 16.0;
+    const rk4HalvingRatio = diffR23 > 1e-14 ? diffR12 / diffR23 : null;
 
     return {
       methods: results,
@@ -822,19 +855,19 @@ const RealityIntegrators = (function makeIntegrators() {
           method: 'verlet',
           ratio: verletHalvingRatio,
           expectedRatio: 4.0,
-          verified: Math.abs(verletHalvingRatio - 4.0) < 0.25
+          verified: verletHalvingRatio !== null && Math.abs(verletHalvingRatio - 4.0) < 0.25
         },
         order4Yoshida: {
           method: 'yoshida',
           ratio: yoshidaHalvingRatio,
           expectedRatio: 16.0,
-          verified: Math.abs(yoshidaHalvingRatio - 16.0) < 0.8
+          verified: yoshidaHalvingRatio !== null && Math.abs(yoshidaHalvingRatio - 16.0) < 0.8
         },
         order4RK4: {
           method: 'rk4',
           ratio: rk4HalvingRatio,
           expectedRatio: 16.0,
-          verified: Math.abs(rk4HalvingRatio - 16.0) < 0.8
+          verified: rk4HalvingRatio !== null && Math.abs(rk4HalvingRatio - 16.0) < 0.8
         }
       }
     };

@@ -829,9 +829,19 @@
       "prNumber": 40,
       "kind": "governance",
       "decisionRef": "HD-2026-12-25-06",
-      "mergeCommitResolution": "git_history_by_pr_number",
+      "headSha": "b7bdc3db9c2c8fca654ca952af6a8e0c34e7c5aa",
+      "mergeCommit": "bdcb6e3a6d095409534f3ee5d7da2f378e8fa479",
+      "mergedAt": "2026-12-25T16:34:11Z",
       "excludedFromProductMilestones": true,
       "scope": "HD-2026-12-25-06 Stage 7A: Foundry, Dimension, MotionScope & Infra P2/P3 remediation (SYS-046, SYS-047, SYS-048, SYS-056, SYS-057, SYS-059, SYS-061, SYS-063, SYS-064), PR #39 P2 notes, HD-2026-12-25-08, Stage 6C register closure, and PR #39 backfill"
+    },
+    {
+      "prNumber": 41,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-25-06",
+      "mergeCommitResolution": "git_history_by_pr_number",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-25-06 Stage 7B: Reality P2/P3 remediation (SYS-049, SYS-050, SYS-051, SYS-052, SYS-053, SYS-054, SYS-062), AUD-PR37-R4-P2-001, PR #40 P2 follow-ups (AUD-PR40-R3-P2-001..004), Stage 7A register closure, and PR #40 backfill"
     }
   ],
   "rotation": {
@@ -866,7 +876,7 @@
       "currentlyReverifiedMilestones": 0,
       "mergedWithOpenDefects": 2,
       "releaseMilestonesCompleted": 0,
-      "governanceMergesExcluded": 11
+      "governanceMergesExcluded": 12
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",

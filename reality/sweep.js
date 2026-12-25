@@ -411,10 +411,12 @@
   function runParameterSweep(baseScene, config, options = {}) {
     const validated = validateSweepConfig(config);
     const jobId = options.jobId || `sweep_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const timeoutMs = Math.max(1000, Math.min(30000, Number(options.timeoutMs) || 15000));
+    const timeoutMs = Math.max(10, Math.min(30000, Number(options.timeoutMs) || 15000));
 
     let isCancelled = false;
+    let isTimedOut = false;
     let isDone = false;
+    let terminalStatus = 'running';
     let worker = null;
     let timeoutTimer = null;
 
@@ -425,25 +427,38 @@
       rejectPromise = reject;
     });
 
-    function cancel() {
-      if (isDone || isCancelled) return false;
-      isCancelled = true;
-      if (timeoutTimer) clearTimeout(timeoutTimer);
+    function abort(status, message) {
+      if (isDone || isCancelled || isTimedOut) return false;
+      terminalStatus = status;
+      if (status === 'timeout') isTimedOut = true;
+      else isCancelled = true;
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
       if (worker) {
         try {
           if (typeof worker.terminate === 'function') worker.terminate();
         } catch {}
       }
-      rejectPromise(new Error(`Parameter sweep cancelled: ${jobId}`));
+      const err = new Error(message);
+      err.status = status;
+      err.jobId = jobId;
+      rejectPromise(err);
       return true;
+    }
+
+    function cancel() {
+      return abort('cancelled', `Parameter sweep cancelled: ${jobId}`);
+    }
+
+    function getStatus() {
+      return terminalStatus;
     }
 
     // Set timeout guard
     timeoutTimer = setTimeout(() => {
-      if (!isDone && !isCancelled) {
-        cancel();
-        rejectPromise(new Error(`Parameter sweep timed out after ${timeoutMs}ms: ${jobId}`));
-      }
+      abort('timeout', `Parameter sweep timed out after ${timeoutMs}ms: ${jobId}`);
     }, timeoutMs);
 
     // Compute parameter step values
@@ -458,7 +473,7 @@
         worker = new Worker(workerUrl);
 
         worker.onmessage = event => {
-          if (isCancelled || isDone) return;
+          if (isCancelled || isTimedOut || isDone) return;
           const msg = event.data;
           if (!msg || msg.jobId !== jobId) return;
 
@@ -468,21 +483,33 @@
             }
           } else if (msg.type === 'done') {
             isDone = true;
-            if (timeoutTimer) clearTimeout(timeoutTimer);
+            terminalStatus = 'done';
+            if (timeoutTimer) {
+              clearTimeout(timeoutTimer);
+              timeoutTimer = null;
+            }
             try { worker.terminate(); } catch {}
-            resolvePromise(msg.result);
+            resolvePromise({ ...msg.result, status: 'done' });
           } else if (msg.type === 'error') {
             isDone = true;
-            if (timeoutTimer) clearTimeout(timeoutTimer);
+            terminalStatus = 'error';
+            if (timeoutTimer) {
+              clearTimeout(timeoutTimer);
+              timeoutTimer = null;
+            }
             try { worker.terminate(); } catch {}
             rejectPromise(new Error(msg.error || 'Worker sweep failed'));
           }
         };
 
         worker.onerror = err => {
-          if (isCancelled || isDone) return;
+          if (isCancelled || isTimedOut || isDone) return;
           isDone = true;
-          if (timeoutTimer) clearTimeout(timeoutTimer);
+          terminalStatus = 'error';
+          if (timeoutTimer) {
+            clearTimeout(timeoutTimer);
+            timeoutTimer = null;
+          }
           try { worker.terminate(); } catch {}
           rejectPromise(err);
         };
@@ -495,7 +522,7 @@
           paramValues
         });
 
-        return { jobId, promise, cancel };
+        return { jobId, promise, cancel, getStatus };
       } catch (e) {
         // Fall back to cooperative chunking
       }
@@ -506,7 +533,7 @@
     let currentIdx = 0;
 
     function runNextChunk() {
-      if (isCancelled) return;
+      if (isCancelled || isTimedOut) return;
 
       const tStart = Date.now();
       while (currentIdx < paramValues.length && Date.now() - tStart < 30) {
@@ -532,7 +559,11 @@
         setTimeout(runNextChunk, 4);
       } else {
         isDone = true;
-        if (timeoutTimer) clearTimeout(timeoutTimer);
+        terminalStatus = 'done';
+        if (timeoutTimer) {
+          clearTimeout(timeoutTimer);
+          timeoutTimer = null;
+        }
 
         const stableRuns = results.filter(r => r.stable);
         const periods = stableRuns.map(r => r.period).filter(p => p !== null);
@@ -551,6 +582,7 @@
 
         const finalPayload = {
           jobId,
+          status: 'done',
           config: validated,
           results,
           summary
@@ -563,7 +595,7 @@
     // Launch execution
     setTimeout(runNextChunk, 0);
 
-    return { jobId, promise, cancel };
+    return { jobId, promise, cancel, getStatus };
   }
 
   return {

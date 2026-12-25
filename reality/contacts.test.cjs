@@ -442,7 +442,7 @@ test('Deterministic Rapier Comparison: PGS sequential impulses vs Rapier LCP inv
   const dt = 1 / 120;
   stepRigidScene(scene, dt, { iterations: 25 });
 
-  const warm = scene._warmMap.get('plane_rapier_A_0');
+  const warm = scene._warmMap.get('plane_0_rapier_A_0');
   assert.ok(warm !== undefined, 'Warm start cache must store contact');
   assert.ok(warm.normal >= 0, `Normal impulse ${warm.normal} must be >= 0 (unilateral constraint)`);
 
@@ -469,7 +469,7 @@ test('Coulomb Friction Cone: Diagonal sliding projects combined tangent impulse 
   };
 
   stepRigidScene(scene, 1 / 120, { iterations: 25 });
-  const warm = scene._warmMap.get('plane_diag_sphere_0');
+  const warm = scene._warmMap.get('plane_0_diag_sphere_0');
   assert.ok(warm !== undefined, 'Warm start cache must store contact');
 
   const tangentMag = Math.hypot(warm.tangent1, warm.tangent2);
@@ -526,20 +526,20 @@ test('Joint Constraint Stability: Off-center spherical and revolute anchors with
       scene: {
         bodies: [box, fixedBody],
         joints: [joint],
-        gravity: [0, 0, 0],
-        solverIterations: iters
+        gravity: [0, 0, 0]
       },
+      iters,
       box,
       fixedBody
     };
   };
 
   // Test 10 iterations
-  const { scene: scene10, box: box10, fixedBody: fixed10 } = makeScene(10);
+  const { scene: scene10, box: box10, fixedBody: fixed10, iters: iters10 } = makeScene(10);
   const initialE = auditSceneEnergyAndMomentum(scene10).totalEnergy;
   assert.ok(Math.abs(initialE - 7.0) < 1e-10, `Initial kinetic energy must be 7 J, got ${initialE}`);
 
-  stepRigidScene(scene10, 1 / 120);
+  stepRigidScene(scene10, 1 / 120, { iterations: iters10 });
   const energy10 = auditSceneEnergyAndMomentum(scene10).totalEnergy;
   assert.ok(energy10 <= initialE + 1e-9, `10-iteration energy ${energy10} must not exceed initial energy ${initialE}`);
 
@@ -549,8 +549,8 @@ test('Joint Constraint Stability: Off-center spherical and revolute anchors with
   assert.ok(sep10 < 1e-3, `Anchor separation ${sep10} must remain < 1mm`);
 
   // Test 30 iterations: must remain bounded and not diverge
-  const { scene: scene30, box: box30, fixedBody: fixed30 } = makeScene(30);
-  stepRigidScene(scene30, 1 / 120);
+  const { scene: scene30, box: box30, fixedBody: fixed30, iters: iters30 } = makeScene(30);
+  stepRigidScene(scene30, 1 / 120, { iterations: iters30 });
   const energy30 = auditSceneEnergyAndMomentum(scene30).totalEnergy;
   assert.ok(energy30 <= initialE + 1e-9, `30-iteration energy ${energy30} must not exceed initial energy ${initialE}`);
 
@@ -561,7 +561,7 @@ test('Joint Constraint Stability: Off-center spherical and revolute anchors with
   assert.ok(Math.abs(energy30 - energy10) < 1e-6, `Energy must be consistent across iteration counts without divergence`);
 
   // Analogous Revolute Joint test with off-center anchor
-  const { scene: revScene, box: revBox, fixedBody: revFixed } = makeScene(10);
+  const { scene: revScene, box: revBox, fixedBody: revFixed, iters: revIters } = makeScene(10);
   revScene.joints = [
     createRevoluteJoint(revFixed, revBox, {
       localAnchorA: [0, 0, 0],
@@ -569,7 +569,7 @@ test('Joint Constraint Stability: Off-center spherical and revolute anchors with
       localAxisA: [0, 0, 1]
     })
   ];
-  stepRigidScene(revScene, 1 / 120);
+  stepRigidScene(revScene, 1 / 120, { iterations: revIters });
   const revEnergy = auditSceneEnergyAndMomentum(revScene).totalEnergy;
   assert.ok(revEnergy <= initialE + 1e-9, `Revolute off-center energy ${revEnergy} must not exceed initial energy ${initialE}`);
   const pARev = revFixed.p;
@@ -675,7 +675,7 @@ test('Edge-Edge Collision Manifold: Closest points on supporting edges impart an
     gravity: [0, 0, 0]
   };
 
-  stepRigidScene(scene, 1 / 120, { velocityIterations: 10, positionIterations: 5 });
+  stepRigidScene(scene, 1 / 120, { iterations: 10 });
 
   const omegaMag = Vec3.mag(boxA.omega);
   assert.ok(omegaMag > 0.5, `Off-center impact must impart angular velocity to boxA, got omega = ${omegaMag}`);

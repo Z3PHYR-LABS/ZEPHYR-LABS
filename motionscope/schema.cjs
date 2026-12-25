@@ -476,7 +476,7 @@ function migrate(raw) {
           if (Array.isArray(e.scripts)) {
             normEvent.scripts = e.scripts.slice(0, 10).map(s => {
               if (typeof s === 'string') return sanitizeScriptUrl(s);
-              if (s && typeof s === 'object') {
+              if (s && typeof s === 'object' && !Array.isArray(s)) {
                 const cleanS = {};
                 if (typeof s.invoker === 'string' && s.invoker.length > 0) cleanS.invoker = sanitizeInvoker(s.invoker);
                 if (typeof s.invokerType === 'string' && s.invokerType.length > 0) cleanS.invokerType = sanitizeString(s.invokerType, 64);

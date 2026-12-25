@@ -342,182 +342,249 @@
    *   Delta(Kinetic + Potential) = W_dissipated
    *   Total Mechanical Energy E(t) - W_dissipated(t) = E(0) (constant)
    */
-  function stepWithWorkEnergy(scene, dt = 1 / 240) {
+  function computeGhostCourantRate(scene, dt) {
+    const bs = scene.bodies;
+    const ix = new Map(bs.map((b, i) => [b.id, i]));
+    let maxRate = 0;
+    const omegaSqSums = new Array(bs.length).fill(0);
+    const gammaSums = new Array(bs.length).fill(0);
+
+    for (const l of (scene.springs || [])) {
+      const i = ix.get(l.a);
+      const j = ix.get(l.b);
+      if (i === undefined || j === undefined || i === j) continue;
+      const a = bs[i];
+      const b = bs[j];
+      const k = isFiniteNumber(l.k) && l.k > 0 ? l.k : 0;
+      const c = isFiniteNumber(l.damping) && l.damping > 0 ? l.damping : 0;
+      const invA = a.fixed || !isFiniteNumber(a.m) || a.m <= 0 ? 0 : 1 / a.m;
+      const invB = b.fixed || !isFiniteNumber(b.m) || b.m <= 0 ? 0 : 1 / b.m;
+      const massFactor = invA + invB;
+      if (!a.fixed) {
+        omegaSqSums[i] += k * massFactor;
+        gammaSums[i] += c * massFactor;
+      }
+      if (!b.fixed) {
+        omegaSqSums[j] += k * massFactor;
+        gammaSums[j] += c * massFactor;
+      }
+    }
+
+    for (let i = 0; i < bs.length; i++) {
+      const b = bs[i];
+      if (b.fixed) continue;
+      const springRate = (gammaSums[i] + Math.sqrt(omegaSqSums[i])) * dt;
+      if (springRate > maxRate) maxRate = springRate;
+    }
+    return maxRate;
+  }
+
+  function stepWithWorkEnergy(scene, dt = 1 / 240, options = {}) {
     if (!isFiniteNumber(dt) || dt <= 0 || dt > 0.1) {
       throw new Error('Invalid dt: must be a positive finite number <= 0.1');
     }
 
     const bs = scene.bodies;
-    const f = bs.map(b => ({ x: 0, y: b.m * (scene.gravity || 0) }));
     const ix = new Map(bs.map((b, i) => [b.id, i]));
+    const g = isFiniteNumber(scene.gravity) ? scene.gravity : 0;
+    const bounce = clamp(isFiniteNumber(scene.bounce) ? scene.bounce : 1, 0, 1);
+
+    const maxSubsteps = Number.isInteger(options.maxSubsteps) && options.maxSubsteps > 0 ? options.maxSubsteps : 256;
+    const courantRate = computeGhostCourantRate(scene, dt);
+    let substeps = 1;
+    if (options.substepping !== false && courantRate > 0.1) {
+      substeps = Math.ceil(courantRate / 0.1);
+      if (substeps > maxSubsteps) {
+        if ((courantRate / maxSubsteps) > 1.8) {
+          throw new Error(`Simulation became unstable; Courant rate ${courantRate.toFixed(2)} exceeds limit for maxSubsteps=${maxSubsteps}.`);
+        }
+        substeps = maxSubsteps;
+      }
+    }
+    const subDt = dt / substeps;
 
     let workDamping = 0;
     let workInelasticBody = 0;
     let workInelasticWall = 0;
+    let projectionDeltaUg = 0;
 
-    // 1. Gravitational N-body attraction
-    if (scene.G) {
+    for (let stepIdx = 0; stepIdx < substeps; stepIdx++) {
+      const f = bs.map(b => ({ x: 0, y: b.m * g }));
+
+      // 1. Gravitational N-body attraction
+      if (scene.G) {
+        for (let i = 0; i < bs.length; i++) {
+          for (let j = i + 1; j < bs.length; j++) {
+            const a = bs[i];
+            const b = bs[j];
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const d2 = dx * dx + dy * dy + 0.01;
+            const q = scene.G * a.m * b.m / Math.pow(d2, 1.5);
+            f[i].x += q * dx;
+            f[i].y += q * dy;
+            f[j].x -= q * dx;
+            f[j].y -= q * dy;
+          }
+        }
+      }
+
+      // 2. Springs & Viscous Damping Dissipation
+      for (const l of (scene.springs || [])) {
+        const i = ix.get(l.a);
+        const j = ix.get(l.b);
+        const a = bs[i];
+        const b = bs[j];
+        if (!a || !b) continue;
+
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 1e-8) continue;
+
+        const nx = dx / d;
+        const ny = dy / d;
+        const relV = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+        const dampingCoeff = isFiniteNumber(l.damping) ? l.damping : 0;
+        const dampingForce = dampingCoeff * relV;
+        const springForce = (isFiniteNumber(l.k) ? l.k : 0) * (d - l.length);
+        const q = springForce + dampingForce;
+
+        f[i].x += q * nx;
+        f[i].y += q * ny;
+        f[j].x -= q * nx;
+        f[j].y -= q * ny;
+
+        // Work dissipated by viscous spring damping: P = F_damp * v_rel = -damping * (v_rel . n)^2 <= 0
+        if (dampingCoeff > 0 && Math.abs(relV) > 1e-12) {
+          workDamping -= dampingCoeff * relV * relV * subDt;
+        }
+      }
+
+      // 3. Integration update (Semi-implicit Euler)
+      bs.forEach((b, i) => {
+        if (b.fixed) return;
+        b.vx += (f[i].x / b.m) * subDt;
+        b.vy += (f[i].y / b.m) * subDt;
+        b.x += b.vx * subDt;
+        b.y += b.vy * subDt;
+      });
+
+      // 4. Body-to-body contacts & Inelastic impulse dissipation (+ overlap projection delta-Ug)
       for (let i = 0; i < bs.length; i++) {
         for (let j = i + 1; j < bs.length; j++) {
           const a = bs[i];
           const b = bs[j];
           const dx = b.x - a.x;
           const dy = b.y - a.y;
-          const d2 = dx * dx + dy * dy + 0.01;
-          const q = scene.G * a.m * b.m / Math.pow(d2, 1.5);
-          f[i].x += q * dx;
-          f[i].y += q * dy;
-          f[j].x -= q * dx;
-          f[j].y -= q * dy;
-        }
-      }
-    }
+          const d = Math.hypot(dx, dy);
+          const rr = a.r + b.r;
+          if (d >= rr) continue;
 
-    // 2. Springs & Viscous Damping Dissipation
-    for (const l of (scene.springs || [])) {
-      const i = ix.get(l.a);
-      const j = ix.get(l.b);
-      const a = bs[i];
-      const b = bs[j];
-      if (!a || !b) continue;
+          const nx = d > 1e-8 ? dx / d : 1;
+          const ny = d > 1e-8 ? dy / d : 0;
+          const ia = a.fixed ? 0 : 1 / a.m;
+          const ib = b.fixed ? 0 : 1 / b.m;
+          const sum = ia + ib;
+          if (!sum) continue;
 
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const d = Math.hypot(dx, dy);
-      if (d < 1e-8) continue;
-
-      const nx = dx / d;
-      const ny = dy / d;
-      const relV = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
-      const dampingCoeff = isFiniteNumber(l.damping) ? l.damping : 0;
-      const dampingForce = dampingCoeff * relV;
-      const springForce = (isFiniteNumber(l.k) ? l.k : 0) * (d - l.length);
-      const q = springForce + dampingForce;
-
-      f[i].x += q * nx;
-      f[i].y += q * ny;
-      f[j].x -= q * nx;
-      f[j].y -= q * ny;
-
-      // Work dissipated by viscous spring damping: P = F_damp * v_rel = -damping * (v_rel . n)^2 <= 0
-      if (dampingCoeff > 0 && Math.abs(relV) > 1e-12) {
-        workDamping -= dampingCoeff * relV * relV * dt;
-      }
-    }
-
-    // 3. Integration update (Semi-implicit Euler)
-    bs.forEach((b, i) => {
-      if (b.fixed) return;
-      b.vx += (f[i].x / b.m) * dt;
-      b.vy += (f[i].y / b.m) * dt;
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-    });
-
-    // 4. Body-to-body contacts & Inelastic impulse dissipation
-    const bounce = clamp(isFiniteNumber(scene.bounce) ? scene.bounce : 1, 0, 1);
-
-    for (let i = 0; i < bs.length; i++) {
-      for (let j = i + 1; j < bs.length; j++) {
-        const a = bs[i];
-        const b = bs[j];
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const d = Math.hypot(dx, dy);
-        const rr = a.r + b.r;
-        if (d >= rr) continue;
-
-        const nx = d > 1e-8 ? dx / d : 1;
-        const ny = d > 1e-8 ? dy / d : 0;
-        const ia = a.fixed ? 0 : 1 / a.m;
-        const ib = b.fixed ? 0 : 1 / b.m;
-        const sum = ia + ib;
-        if (!sum) continue;
-
-        const overlap = rr - d;
-        a.x -= (nx * overlap * ia) / sum;
-        a.y -= (ny * overlap * ia) / sum;
-        b.x += (nx * overlap * ib) / sum;
-        b.y += (ny * overlap * ib) / sum;
-
-        const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
-        if (rel < 0) {
-          const impulse = (-(1 + bounce) * rel) / sum;
-          a.vx -= impulse * nx * ia;
-          a.vy -= impulse * ny * ia;
-          b.vx += impulse * nx * ib;
-          b.vy += impulse * ny * ib;
-
-          // Inelastic kinetic energy dissipation: Delta K = -0.5 * ((1 - e^2)/(ia + ib)) * rel^2 <= 0
-          if (bounce < 1) {
-            const deltaK = -0.5 * ((1 - bounce * bounce) / sum) * rel * rel;
-            workInelasticBody += deltaK;
+          const overlap = rr - d;
+          const dyA = -(ny * overlap * ia) / sum;
+          const dyB = (ny * overlap * ib) / sum;
+          a.x -= (nx * overlap * ia) / sum;
+          a.y += dyA;
+          b.x += (nx * overlap * ib) / sum;
+          b.y += dyB;
+          if (g !== 0) {
+            // Ug = m * g * (8 - y), so delta-Ug = -m * g * delta-y
+            projectionDeltaUg -= g * ((a.fixed ? 0 : a.m * dyA) + (b.fixed ? 0 : b.m * dyB));
           }
-        }
-      }
-    }
 
-    // 5. Boundary wall collisions & Wall inelastic dissipation
-    if (scene.wall) {
-      for (const b of bs) {
-        if (b.fixed) continue;
+          const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+          if (rel < 0) {
+            const impulse = (-(1 + bounce) * rel) / sum;
+            a.vx -= impulse * nx * ia;
+            a.vy -= impulse * ny * ia;
+            b.vx += impulse * nx * ib;
+            b.vy += impulse * ny * ib;
 
-        // X boundaries [b.r, 12 - b.r]
-        if (b.x < b.r) {
-          b.x = b.r;
-          if (b.vx < 0) {
-            const vBefore = b.vx;
-            b.vx = -b.vx * bounce;
+            // Inelastic kinetic energy dissipation: Delta K = -0.5 * ((1 - e^2)/(ia + ib)) * rel^2 <= 0
             if (bounce < 1) {
-              workInelasticWall -= 0.5 * b.m * vBefore * vBefore * (1 - bounce * bounce);
-            }
-          }
-        } else if (b.x > 12 - b.r) {
-          b.x = 12 - b.r;
-          if (b.vx > 0) {
-            const vBefore = b.vx;
-            b.vx = -b.vx * bounce;
-            if (bounce < 1) {
-              workInelasticWall -= 0.5 * b.m * vBefore * vBefore * (1 - bounce * bounce);
-            }
-          }
-        }
-
-        // Y boundaries [b.r, 8 - b.r]
-        if (b.y < b.r) {
-          b.y = b.r;
-          if (b.vy < 0) {
-            const vBefore = b.vy;
-            b.vy = -b.vy * bounce;
-            if (bounce < 1) {
-              workInelasticWall -= 0.5 * b.m * vBefore * vBefore * (1 - bounce * bounce);
-            }
-          }
-        } else if (b.y > 8 - b.r) {
-          b.y = 8 - b.r;
-          if (b.vy > 0) {
-            const vBefore = b.vy;
-            b.vy = -b.vy * bounce;
-            if (bounce < 1) {
-              workInelasticWall -= 0.5 * b.m * vBefore * vBefore * (1 - bounce * bounce);
+              const deltaK = -0.5 * ((1 - bounce * bounce) / sum) * rel * rel;
+              workInelasticBody += deltaK;
             }
           }
         }
       }
+
+      // 5. Boundary wall collisions & Wall inelastic dissipation (+ overlap projection delta-Ug)
+      if (scene.wall) {
+        for (const b of bs) {
+          if (b.fixed) continue;
+
+          // X boundaries [b.r, 12 - b.r]
+          if (b.x < b.r) {
+            b.x = b.r;
+            if (b.vx < 0) {
+              const vBefore = b.vx;
+              b.vx = -b.vx * bounce;
+              if (bounce < 1) {
+                workInelasticWall -= 0.5 * b.m * vBefore * vBefore * (1 - bounce * bounce);
+              }
+            }
+          } else if (b.x > 12 - b.r) {
+            b.x = 12 - b.r;
+            if (b.vx > 0) {
+              const vBefore = b.vx;
+              b.vx = -b.vx * bounce;
+              if (bounce < 1) {
+                workInelasticWall -= 0.5 * b.m * vBefore * vBefore * (1 - bounce * bounce);
+              }
+            }
+          }
+
+          // Y boundaries [b.r, 8 - b.r]
+          if (b.y < b.r) {
+            const prevY = b.y;
+            b.y = b.r;
+            if (g !== 0) projectionDeltaUg -= b.m * g * (b.y - prevY);
+            if (b.vy < 0) {
+              const vBefore = b.vy;
+              b.vy = -b.vy * bounce;
+              if (bounce < 1) {
+                workInelasticWall -= 0.5 * b.m * vBefore * vBefore * (1 - bounce * bounce);
+              }
+            }
+          } else if (b.y > 8 - b.r) {
+            const prevY = b.y;
+            b.y = 8 - b.r;
+            if (g !== 0) projectionDeltaUg -= b.m * g * (b.y - prevY);
+            if (b.vy > 0) {
+              const vBefore = b.vy;
+              b.vy = -b.vy * bounce;
+              if (bounce < 1) {
+                workInelasticWall -= 0.5 * b.m * vBefore * vBefore * (1 - bounce * bounce);
+              }
+            }
+          }
+        }
+      }
+
+      if (bs.some(b => ![b.x, b.y, b.vx, b.vy].every(Number.isFinite))) {
+        throw new Error('Simulation became unstable; reset or lower stiffness.');
+      }
     }
 
-    if (bs.some(b => ![b.x, b.y, b.vx, b.vy].every(Number.isFinite))) {
-      throw new Error('Simulation became unstable; reset or lower stiffness.');
-    }
-
-    const stepDissipatedWork = workDamping + workInelasticBody + workInelasticWall;
+    const stepDissipatedWork = workDamping + workInelasticBody + workInelasticWall + projectionDeltaUg;
 
     return {
       scene,
       stepDissipatedWork,
       workDamping,
       workInelasticBody,
-      workInelasticWall
+      workInelasticWall,
+      projectionDeltaUg,
+      substeps
     };
   }
 

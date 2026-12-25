@@ -981,13 +981,13 @@
         "SYS-027"
       ],
       "correctivePr": 40,
-      "correctiveCommit": null,
+      "correctiveCommit": "bdcb6e3a6d095409534f3ee5d7da2f378e8fa479",
       "acceptanceTest": "Enforce maxOutputLength, CRC32, matched precision, caliperScale in [0.8,1.2], and unified boss geometry.",
       "negativeFalsificationTest": "caliperScale:-1 and bad CRC32 3MF throw errors.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #40 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211563, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211935)."
     },
     {
       "id": "SYS-047",
@@ -1003,13 +1003,13 @@
         "SYS-031"
       ],
       "correctivePr": 40,
-      "correctiveCommit": null,
+      "correctiveCommit": "bdcb6e3a6d095409534f3ee5d7da2f378e8fa479",
       "acceptanceTest": "Single source-of-truth modules, safe mixed-operand handling, sliver guard, cooperative inner-loop cancel.",
       "negativeFalsificationTest": "Mixed OrthogonalCSG + cylinder subtraction succeeds cleanly.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C). Module parity preserved across CJS/ESM wrappers (board-rules.js, board-rules.cjs, core/board-rules.js, csg.cjs, core/csg.js) tested by rules.test.cjs and stage7a.test.cjs."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #40 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211563, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211935). Module parity preserved across CJS/ESM wrappers (board-rules.js, board-rules.cjs, core/board-rules.js, csg.cjs, core/csg.js) tested by rules.test.cjs and stage7a.test.cjs."
     },
     {
       "id": "SYS-048",
@@ -1025,13 +1025,13 @@
         "SYS-028"
       ],
       "correctivePr": 40,
-      "correctiveCommit": null,
+      "correctiveCommit": "bdcb6e3a6d095409534f3ee5d7da2f378e8fa479",
       "acceptanceTest": "SAT test against 4 perimeter lip OBBs; OBB assembly rendering; migrate() called on import.",
       "negativeFalsificationTest": "Schema 0 JSON imports cleanly; tilted edge colliding with lip is detected.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #40 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211563, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211935)."
     },
     {
       "id": "SYS-049",
@@ -1047,14 +1047,14 @@
         "SYS-023",
         "SYS-024"
       ],
-      "correctivePr": null,
+      "correctivePr": 41,
       "correctiveCommit": null,
       "acceptanceTest": "Include plane index in cache key, guard dt & finite post-step state, pass options.iterations in tests.",
       "negativeFalsificationTest": "Multi-plane scene preserves distinct impulses; dt=10 throws.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #41; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-050",
@@ -1067,14 +1067,14 @@
       "baselineEvidence": "L771 divides by e0.total without Math.abs; L560 accepts err>tol at minDt silently; L683 returns hardcoded 4.0/16.0.",
       "rootCause": "Missing Math.abs and unflagged fallback branches.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 41,
       "correctiveCommit": null,
       "acceptanceTest": "Math.abs(e0.total), flag toleranceExceeded at minDt, return verified:false on degenerate diff23, align routeDampedToRK4.",
       "negativeFalsificationTest": "Negative e0.total yields positive relativeEnergyDrift.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #41 (including AUD-PR37-R4-P2-001 Test 21 tightening); awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-051",
@@ -1087,14 +1087,14 @@
       "baselineEvidence": "L905 allows negative dt; L927 underestimates lambda_max for non-diagonal invI_body; stepRK4 omits speed guard.",
       "rootCause": "Missing input guard and diagonal-only eigenvalue bound.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 41,
       "correctiveCommit": null,
       "acceptanceTest": "Validate dt>0, use Gershgorin/trace spectral bound, enforce MAX_ANGULAR_SPEED on omega_new in Verlet & RK4.",
       "negativeFalsificationTest": "Negative dt throws; non-diagonal SPD inertia uses safe substep count.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #41; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-052",
@@ -1109,14 +1109,14 @@
       "dependencies": [
         "SYS-024"
       ],
-      "correctivePr": null,
+      "correctivePr": 41,
       "correctiveCommit": null,
       "acceptanceTest": "Store localAxisB and apply angular Baumgarte axis-alignment bias.",
       "negativeFalsificationTest": "1000-step hinged body under transverse impulse keeps axis tilt bounded.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #41; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-053",
@@ -1129,14 +1129,14 @@
       "baselineEvidence": "L245 regex rejects '1' numerator; L868 allows m^0.5 while rejecting m^1.",
       "rootCause": "Missing dimensionless '1' token and inconsistent sqrt exponent rule.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 41,
       "correctiveCommit": null,
       "acceptanceTest": "Support '1/s' inverse units and enforce consistent sqrt dimensional policy.",
       "negativeFalsificationTest": "parseCompoundUnit('1/s') succeeds; sqrt(2[m^0.5]) follows unified policy.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #41; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-054",
@@ -1149,14 +1149,14 @@
       "baselineEvidence": "sweep.js:444 calls cancel() before timeout reject; ghost.js:438 shifts y during overlap projection without tracking delta-Ug.",
       "rootCause": "Reused cancel() in timeout handler; simplified Euler stepper.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 41,
       "correctiveCommit": null,
       "acceptanceTest": "Timeout rejects with timeout error; ghost.js adds Courant substepping and tracks projection residual.",
       "negativeFalsificationTest": "Timed-out sweep error message contains 'timed out'.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #41; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-055",
@@ -1196,13 +1196,13 @@
         "SYS-033"
       ],
       "correctivePr": 40,
-      "correctiveCommit": null,
+      "correctiveCommit": "bdcb6e3a6d095409534f3ee5d7da2f378e8fa479",
       "acceptanceTest": "Dynamic webgl2 capability check, alpha/non-overlapping lid, SLERP rotation in cubic mode, sorted/deduped keys in migrate().",
       "negativeFalsificationTest": "WebGL1 mock returns webgl2:false; unsorted keys survive migrate()->validate().",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #40 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211563, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211935)."
     },
     {
       "id": "SYS-057",
@@ -1219,13 +1219,13 @@
         "SYS-037"
       ],
       "correctivePr": 40,
-      "correctiveCommit": null,
+      "correctiveCommit": "bdcb6e3a6d095409534f3ee5d7da2f378e8fa479",
       "acceptanceTest": "Explicit MV3 CSP with connect-src 'none', merged hidden gaps, ??50, LoAF UI + clean slider a11y, expanded installed.test.cjs, Node >=22.12.0.",
       "negativeFalsificationTest": "Overlapping hidden gap is merged; 0ms task stays 0ms; manifest CSP present.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #40 (including PR #39 P2 notes AUD-PR39-R2-001..004); awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #40 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211563, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211935; including PR #39 P2 notes AUD-PR39-R2-001..004)."
     },
     {
       "id": "SYS-058",
@@ -1263,13 +1263,13 @@
         "SYS-001"
       ],
       "correctivePr": 40,
-      "correctiveCommit": null,
+      "correctiveCommit": "bdcb6e3a6d095409534f3ee5d7da2f378e8fa479",
       "acceptanceTest": "Match markers at line start outside code/JSON strings; require prState==='OPEN' strictly.",
       "negativeFalsificationTest": "Quoted marker in summary passes; prState:undefined fails closed.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #40 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211563, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211935)."
     },
     {
       "id": "SYS-060",
@@ -1306,13 +1306,13 @@
       "rootCause": "Minor edge-case and copy drift.",
       "dependencies": [],
       "correctivePr": 40,
-      "correctiveCommit": null,
+      "correctiveCommit": "bdcb6e3a6d095409534f3ee5d7da2f378e8fa479",
       "acceptanceTest": "Object.hasOwn guard, accurate SAT JSDoc, 'four orthogonal orientations' copy.",
       "negativeFalsificationTest": "color:'toString' safely falls back to default Vf.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #40 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211563, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211935)."
     },
     {
       "id": "SYS-062",
@@ -1325,14 +1325,14 @@
       "baselineEvidence": "expressions.js:184 has uA without µA; L398 omits MAX_TOKENS guard; index.html:153 claims substepped Euler.",
       "rootCause": "Minor omissions and stale UI copy.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 41,
       "correctiveCommit": null,
       "acceptanceTest": "Add µA alias, guard UNIT tokens with MAX_TOKENS, align index.html solver description.",
       "negativeFalsificationTest": "parse('5[µA]') succeeds; oversized unit-token stream throws.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #41; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-063",
@@ -1348,13 +1348,13 @@
         "SYS-033"
       ],
       "correctivePr": 40,
-      "correctiveCommit": null,
+      "correctiveCommit": "bdcb6e3a6d095409534f3ee5d7da2f378e8fa479",
       "acceptanceTest": "Use padStart(2,'0') and render preview stage buttons dynamically from scene.story.chapters.",
       "negativeFalsificationTest": "10-chapter story displays 'STAGE 10'.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #40 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211563, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211935)."
     },
     {
       "id": "SYS-064",
@@ -1368,13 +1368,13 @@
       "rootCause": "Non-portable binary name.",
       "dependencies": [],
       "correctivePr": 40,
-      "correctiveCommit": null,
+      "correctiveCommit": "bdcb6e3a6d095409534f3ee5d7da2f378e8fa479",
       "acceptanceTest": "Use portable node or python3-compatible static server script.",
       "negativeFalsificationTest": "Demo server command runs without requiring legacy 'python' binary.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #40 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211563, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/40#issuecomment-8071211935)."
     }
   ]
 }

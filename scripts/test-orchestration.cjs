@@ -1984,6 +1984,24 @@ test('Falsification (SYS-059): executeGatedMerge rejects prState:undefined and s
   assert.equal(snap.auditorStatus, 'clean', `Quoted marker in JSON summary must not yield conflict (got ${snap.auditorStatus})`);
 });
 
+// 64. Falsification (AUD-PR40-R3-P2-001): applyPlanStateUpdate with heartbeat:true does not increment aiInvocationsTriggered
+test('Falsification (AUD-PR40-R3-P2-001): heartbeat polls increment totalPolls/executionLog without incrementing aiInvocationsTriggered', () => {
+  const state = orch.createInitialState();
+  state.metrics.totalPolls += 1;
+  const plan = { action: 'REMEDIATE_STAGE', invokeAi: true, digest: 'hb-digest-1', remediationStage: { stage: 7 } };
+  orch.applyPlanStateUpdate(state, plan, { heartbeat: true });
+  assert.equal(state.metrics.totalPolls, 1, 'Heartbeat must still count toward totalPolls');
+  assert.equal(state.metrics.aiInvocationsTriggered, 0, 'Heartbeat must NOT increment aiInvocationsTriggered');
+
+  orch.recordExecutionLog(state, { owner: 'gha-heartbeat', snapshot: { mainSha: HEAD_SHA, mainCiState: 'passed', openPrs: [] }, plan, heartbeat: true });
+  assert.equal(state.executionLog.length, 1);
+  assert.equal(state.executionLog[0].heartbeat, true);
+
+  // Non-heartbeat AI-invoking plan still increments aiInvocationsTriggered
+  orch.applyPlanStateUpdate(state, plan, { heartbeat: false });
+  assert.equal(state.metrics.aiInvocationsTriggered, 1);
+});
+
 console.log(`\nOrchestration validation summary: ${passed} passed, ${process.exitCode ? 'FAILURES DETECTED' : '0 failed'}.`);
 
 
