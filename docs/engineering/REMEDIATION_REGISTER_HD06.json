@@ -114,13 +114,13 @@
         "SYS-024"
       ],
       "correctivePr": 35,
-      "correctiveCommit": null,
+      "correctiveCommit": "2b92ea5b97fa7575563e463c56540e3765671502",
       "acceptanceTest": "Real ground plane in scene.planes, real contact force/penetration readout, zero clamps/hardcoded passes.",
       "negativeFalsificationTest": "Removing ground plane causes verifyBenchmark('stacking-equilibrium') to fail.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_35",
-      "remainingLimitations": "Implemented in PR #35; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #35 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/35#issuecomment-8053731048, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/35#issuecomment-8053731432)."
     },
     {
       "id": "SYS-006",
@@ -134,13 +134,13 @@
       "rootCause": "Typo referencing doc instead of document inside initApp.",
       "dependencies": [],
       "correctivePr": 35,
-      "correctiveCommit": null,
+      "correctiveCommit": "2b92ea5b97fa7575563e463c56540e3765671502",
       "acceptanceTest": "Playwright click on #export-verif-report triggers download with 0 pageerrors.",
       "negativeFalsificationTest": "Browser test clicking #export-verif-report fails if doc typo is reintroduced.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_35",
-      "remainingLimitations": "Implemented in PR #35; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #35 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/35#issuecomment-8053731048, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/35#issuecomment-8053731432)."
     },
     {
       "id": "SYS-007",
@@ -153,14 +153,14 @@
       "baselineEvidence": "reality/index.html:161-163 loads ghost.js, sweep.js, verification.js; desktop/prepare.cjs:5 omits all 4 Reality files and Dimension launch JSON.",
       "rootCause": "Hand-maintained copy allowlist drifted without automated asset-completeness check.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 36,
       "correctiveCommit": null,
       "acceptanceTest": "All referenced HTML/Worker/example assets copied and verified automatically in prepare.cjs.",
       "negativeFalsificationTest": "Omitting any <script src> from prepare.cjs fails asset-manifest check.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 5 remediation."
+      "remainingLimitations": "Implemented in PR #36; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-008",
@@ -390,14 +390,14 @@
       "baselineEvidence": "Reproduced: desktop/package-lock.json has 284 packages including Python-2.0, BlueOak-1.0.0, WTFPL, 0BSD, glob@7, rimraf@2; audit-compliance.cjs scans 0 entries.",
       "rootCause": "Placeholder script skips v.dev and omits desktop/package-lock.json, SPDX parsing, SBOM, and Chromium notices.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 36,
       "correctiveCommit": null,
       "acceptanceTest": "Audit all lockfiles (root + desktop), parse SPDX, generate SBOM & THIRD_PARTY_NOTICES, resolve/escalate non-allowlisted deps.",
       "negativeFalsificationTest": "Injecting GPL-3.0 dev dep into desktop/package-lock.json causes audit-compliance.cjs to exit 1.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 5 remediation."
+      "remainingLimitations": "Implemented in PR #36; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-019",
@@ -410,14 +410,14 @@
       "baselineEvidence": "Static allowlist omits export.js; only pageerror tracked, ignoring HTTP 404/console errors.",
       "rootCause": "Allowlist drifted after dimension-6; insecure inline fallback in dimension/app.js masked 404.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 36,
       "correctiveCommit": null,
       "acceptanceTest": "Add export.js & examples/product-launch.json to browser-check.cjs, fail on any HTTP>=400 or console error, remove insecure fallback.",
       "negativeFalsificationTest": "Missing script returns 404 and fails browser-check.cjs.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 5 remediation."
+      "remainingLimitations": "Implemented in PR #36; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-020",
@@ -432,14 +432,14 @@
       "dependencies": [
         "SYS-007"
       ],
-      "correctivePr": null,
+      "correctivePr": 36,
       "correctiveCommit": null,
       "acceptanceTest": "Verify real renderer launch, 0 console/page/404 errors, UI ready token, and offline blocking.",
       "negativeFalsificationTest": "Removing verification.js from desktop/work/reality causes packaged-smoke.cjs to fail.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 5 remediation."
+      "remainingLimitations": "Implemented in PR #36; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-021",
@@ -453,13 +453,13 @@
       "rootCause": "Incomplete protocol filter and omitted CSP on sibling HTML page.",
       "dependencies": [],
       "correctivePr": 35,
-      "correctiveCommit": null,
+      "correctiveCommit": "2b92ea5b97fa7575563e463c56540e3765671502",
       "acceptanceTest": "Block ws/wss/ftp/http/https and out-of-bundle file:// in main.cjs; add strict CSP to reality/spatial.html.",
       "negativeFalsificationTest": "Static security audit fails if spatial.html lacks CSP or main.cjs allows ws://.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_35",
-      "remainingLimitations": "Implemented in PR #35; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #35 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/35#issuecomment-8053731048, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/35#issuecomment-8053731432)."
     },
     {
       "id": "SYS-022",
@@ -476,13 +476,13 @@
         "SYS-024"
       ],
       "correctivePr": 35,
-      "correctiveCommit": null,
+      "correctiveCommit": "2b92ea5b97fa7575563e463c56540e3765671502",
       "acceptanceTest": "All 11 benchmarks exercise actual RealityIntegrators, RealityRotation, RealityContacts, RealityExpressions.",
       "negativeFalsificationTest": "Breaking RealityIntegrators.verlet or RealityRotation.stepYoshida4 fails verification-lab.test.cjs.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_35",
-      "remainingLimitations": "Implemented in PR #35; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #35 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/35#issuecomment-8053731048, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/35#issuecomment-8053731432)."
     },
     {
       "id": "SYS-023",
@@ -496,13 +496,13 @@
       "rootCause": "Double-flip of body order and normal direction.",
       "dependencies": [],
       "correctivePr": 35,
-      "correctiveCommit": null,
+      "correctiveCommit": "2b92ea5b97fa7575563e463c56540e3765671502",
       "acceptanceTest": "Normal consistently points from bodyA to bodyB for both isFlipped=false and isFlipped=true.",
       "negativeFalsificationTest": "Rotated box A vs axis-aligned box B separates cleanly under stepRigidScene.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_35",
-      "remainingLimitations": "Implemented in PR #35; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #35 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/35#issuecomment-8053731048, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/35#issuecomment-8053731432)."
     },
     {
       "id": "SYS-024",
@@ -516,13 +516,13 @@
       "rootCause": "Kinematic q update ignores gyroscopic omega x L term and overwrites L.",
       "dependencies": [],
       "correctivePr": 35,
-      "correctiveCommit": null,
+      "correctiveCommit": "2b92ea5b97fa7575563e463c56540e3765671502",
       "acceptanceTest": "Use RealityRotation.stepVerlet/stepYoshida4 for rotational drift and update L consistently on joint impulses.",
       "negativeFalsificationTest": "Torque-free anisotropic box |dL|/|L0| < 1e-12 over 100 steps.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_35",
-      "remainingLimitations": "Implemented in PR #35; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #35 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/35#issuecomment-8053731048, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/35#issuecomment-8053731432)."
     },
     {
       "id": "SYS-025",
@@ -576,13 +576,13 @@
       "rootCause": "Missing allowlist validation and context-specific escaping.",
       "dependencies": [],
       "correctivePr": 35,
-      "correctiveCommit": null,
+      "correctiveCommit": "2b92ea5b97fa7575563e463c56540e3765671502",
       "acceptanceTest": "Strict identifier sanitization + XML escaping across CadQuery, OpenSCAD, and 3MF exporters.",
       "negativeFalsificationTest": "Payload with triple-quotes/newlines/XML quotes is safely escaped or rejected.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "IN_PROGRESS_PR_35",
-      "remainingLimitations": "Implemented in PR #35; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #35 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/35#issuecomment-8053731048, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/35#issuecomment-8053731432)."
     },
     {
       "id": "SYS-028",
@@ -1285,14 +1285,14 @@
         "SYS-007",
         "SYS-020"
       ],
-      "correctivePr": null,
+      "correctivePr": 36,
       "correctiveCommit": null,
       "acceptanceTest": "Configure hardened Electron Fuses post-pack and include clear unsigned-binary documentation.",
       "negativeFalsificationTest": "Fuse verification confirms RunAsNode disabled.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 5 remediation."
+      "remainingLimitations": "Implemented in PR #36; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-061",

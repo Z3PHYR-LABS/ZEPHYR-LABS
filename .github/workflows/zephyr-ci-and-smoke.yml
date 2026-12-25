@@ -41,6 +41,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: node desktop/browser-check.cjs
+      - run: node desktop/stage5.test.cjs
       - run: node desktop/offline-export.test.cjs
       - run: node motionscope/tests/installed.test.cjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

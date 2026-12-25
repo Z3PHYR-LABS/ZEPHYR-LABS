@@ -1,15 +1,28 @@
 'use strict';
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
+const { PRODUCT_NAMES, verifyAssetManifest } = require('./prepare.cjs');
 
 const VALID_PRODUCTS = new Set(['foundry', 'dimension', 'reality']);
 const APP_READY_TARGET_MS = 15000;
-const STABILITY_WINDOW_MS = 5000;
 const EXTRACTION_TIMEOUT_MS = 45000;
+const SMOKE_TOTAL_TIMEOUT_MS = EXTRACTION_TIMEOUT_MS + APP_READY_TARGET_MS;
 const MIN_EXE_BYTES = 10 * 1024 * 1024;
+const FUSE_SENTINEL = 'dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX';
+const FUSE_STATE_DISABLE = 48; // '0'
+const FUSE_STATE_ENABLE = 49; // '1'
+const FUSE_INDICES = {
+  RunAsNode: 0,
+  EnableCookieEncryption: 1,
+  EnableNodeOptionsEnvironmentVariable: 2,
+  EnableNodeCliInspectArguments: 3,
+  EnableEmbeddedAsarIntegrityValidation: 4,
+  OnlyLoadAppFromAsar: 5
+};
 
 function verifyElectronSecurity(mainJsPath) {
   assert(fs.existsSync(mainJsPath), `Missing Electron main entry: ${mainJsPath}`);
@@ -22,6 +35,90 @@ function verifyElectronSecurity(mainJsPath) {
   assert(/setPermissionRequestHandler/.test(src), 'Electron must deny permission requests');
   assert(/onBeforeRequest/.test(src) && /cancel\s*:\s*true/.test(src), 'Electron must block external HTTP(S) requests');
   assert(/setWindowOpenHandler/.test(src) && /action\s*:\s*['"]deny['"]/.test(src), 'Electron must deny popup windows');
+}
+
+function readFuseWireFromBuffer(buf) {
+  const sentinelBuf = Buffer.from(FUSE_SENTINEL, 'ascii');
+  const idx = buf.indexOf(sentinelBuf);
+  if (idx === -1) {
+    throw new Error('Electron fuse sentinel not found in binary');
+  }
+  const versionOffset = idx + sentinelBuf.length;
+  const lengthOffset = versionOffset + 1;
+  if (lengthOffset >= buf.length) {
+    throw new Error('Truncated Electron fuse wire header');
+  }
+  const version = buf[versionOffset];
+  const wireLength = buf[lengthOffset];
+  const dataStart = lengthOffset + 1;
+  if (dataStart + wireLength > buf.length) {
+    throw new Error('Truncated Electron fuse wire payload');
+  }
+  const wire = { version, length: wireLength };
+  for (let i = 0; i < wireLength; i++) {
+    wire[i] = buf[dataStart + i];
+  }
+  return wire;
+}
+
+function verifyFuseStates(wire) {
+  const errors = [];
+  if (!wire || wire.version !== 1) {
+    return { ok: false, errors: [`Expected Electron fuse wire version 1, found ${wire ? wire.version : 'missing'}`] };
+  }
+  for (const name of ['RunAsNode', 'EnableNodeOptionsEnvironmentVariable', 'EnableNodeCliInspectArguments']) {
+    const idx = FUSE_INDICES[name];
+    if (wire[idx] !== FUSE_STATE_DISABLE) {
+      errors.push(`Electron fuse ${name} must be DISABLE (${FUSE_STATE_DISABLE}), found ${wire[idx]}`);
+    }
+  }
+  for (const name of ['EnableCookieEncryption', 'OnlyLoadAppFromAsar']) {
+    const idx = FUSE_INDICES[name];
+    if (wire[idx] !== FUSE_STATE_ENABLE) {
+      errors.push(`Electron fuse ${name} must be ENABLE (${FUSE_STATE_ENABLE}), found ${wire[idx]}`);
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+function verifyElectronFuses(binaryPath) {
+  assert(fs.existsSync(binaryPath), `Missing unpacked Electron binary for fuse check: ${binaryPath}`);
+  const buf = fs.readFileSync(binaryPath);
+  const wire = readFuseWireFromBuffer(buf);
+  const check = verifyFuseStates(wire);
+  assert(check.ok, `Electron fuse verification failed for ${binaryPath}: ${check.errors.join('; ')}`);
+  return { binary: path.basename(binaryPath), fuseWireVersion: wire.version, fuseCount: wire.length, hardened: true };
+}
+
+function verifyPreparedBundle(workDir, product) {
+  verifyElectronSecurity(path.join(workDir, 'main.cjs'));
+  assert(fs.existsSync(path.join(workDir, 'package.json')), 'Missing prepared package.json');
+  assert(fs.existsSync(path.join(workDir, 'package-lock.json')), 'Missing prepared package-lock.json');
+  assert(fs.existsSync(path.join(workDir, 'index.html')), 'Missing prepared index.html');
+  assert(fs.existsSync(path.join(workDir, 'after-pack.cjs')), 'Missing prepared after-pack.cjs');
+  const manifest = verifyAssetManifest(product, workDir);
+  assert(manifest.ok, `Prepared asset manifest check failed for ${product}:\n - ${manifest.errors.join('\n - ')}`);
+  return manifest;
+}
+
+function validateSmokeReport(report, product) {
+  assert(report && typeof report === 'object', 'Smoke report must be a JSON object');
+  assert.equal(report.passed, true, `Smoke report failed: ${report.error || JSON.stringify(report)}`);
+  assert.equal(report.product, product, `Smoke report product mismatch: expected ${product}, got ${report.product}`);
+  assert.equal(report.windowCreated, true, 'Smoke report must confirm renderer window creation');
+  assert.equal(report.didFinishLoad, true, 'Smoke report must confirm did-finish-load completed');
+  assert.equal(report.readyState, 'complete', `Expected document.readyState==='complete', got ${report.readyState}`);
+  assert(Number(report.domReadyTextLength) > 0, 'Smoke report must confirm non-empty rendered DOM text');
+  assert.deepEqual(report.consoleErrors || [], [], `Unexpected renderer console errors: ${JSON.stringify(report.consoleErrors)}`);
+  assert.deepEqual(report.didFailLoadErrors || [], [], `Unexpected did-fail-load errors: ${JSON.stringify(report.didFailLoadErrors)}`);
+  assert.equal(report.renderProcessGone, null, `Renderer process crashed: ${JSON.stringify(report.renderProcessGone)}`);
+  assert.equal(report.unresponsive, false, 'Renderer became unresponsive');
+  assert.deepEqual(report.missingGlobals || [], [], `Missing expected product globals: ${JSON.stringify(report.missingGlobals)}`);
+  assert.deepEqual(report.missingSelectors || [], [], `Missing expected UI selectors: ${JSON.stringify(report.missingSelectors)}`);
+  assert.deepEqual(report.missingLocalScripts || [], [], `Missing local <script src> files: ${JSON.stringify(report.missingLocalScripts)}`);
+  assert(report.offlineBlocking && report.offlineBlocking.allBlocked === true, `Offline blocking check failed: ${JSON.stringify(report.offlineBlocking)}`);
+  assert.equal(report.offlineBlocking.handlerAllBlocked, true, 'onBeforeRequest handler must block all disallowed schemes');
+  assert.equal(report.offlineBlocking.rendererFetchBlocked, true, 'Renderer fetch(https://...) must be blocked offline');
 }
 
 function listWindowsProcesses() {
@@ -53,71 +150,120 @@ function killTree(pid) {
   }
 }
 
-async function runWindowsExeSmoke(exePath, product) {
+async function runWindowsExeSmoke(exePath, product, workDir) {
   const stat = fs.statSync(exePath);
   assert(stat.size >= MIN_EXE_BYTES, `Packaged EXE suspiciously small (${stat.size} bytes): ${exePath}`);
 
+  // Verify Electron fuses on unpacked binary prior to launching portable EXE
+  const unpackedExe = path.join(workDir, 'dist', 'win-unpacked', `${PRODUCT_NAMES[product]}.exe`);
+  const fuseResult = verifyElectronFuses(unpackedExe);
+
+  const reportDir = fs.mkdtempSync(path.join(os.tmpdir(), `zephyr-smoke-${product}-`));
+  const reportPath = path.join(reportDir, 'report.json');
   const beforePids = new Set(listWindowsProcesses().map(p => p.pid));
   const spawnStart = performance.now();
   const child = spawn(exePath, [], {
     stdio: 'ignore',
     windowsHide: true,
-    env: { ...process.env }
+    env: {
+      ...process.env,
+      ZEPHYR_PACKAGED_SMOKE: '1',
+      ZEPHYR_SMOKE_PRODUCT: product,
+      ZEPHYR_SMOKE_REPORT: reportPath,
+      ZEPHYR_SMOKE_SETTLE_MS: '1500'
+    }
   });
 
-  let exitedEarly = null;
+  let exited = null;
   let spawnError = null;
   child.on('error', err => { spawnError = err; });
-  child.on('exit', (code, signal) => { exitedEarly = { code, signal, atMs: Math.round(performance.now() - spawnStart) }; });
+  child.on('exit', (code, signal) => { exited = { code, signal, atMs: Math.round(performance.now() - spawnStart) }; });
 
   try {
     let extractedAtMs = null;
     let unpackedPid = null;
-    const deadline = spawnStart + EXTRACTION_TIMEOUT_MS;
+    let report = null;
+    const deadline = spawnStart + SMOKE_TOTAL_TIMEOUT_MS;
 
     while (performance.now() < deadline) {
       if (spawnError) throw spawnError;
-      if (exitedEarly) {
-        throw new Error(`Packaged EXE exited prematurely after ${exitedEarly.atMs}ms (code=${exitedEarly.code}, signal=${exitedEarly.signal})`);
+
+      if (fs.existsSync(reportPath)) {
+        try {
+          const text = fs.readFileSync(reportPath, 'utf8').trim();
+          if (text) {
+            report = JSON.parse(text);
+            break;
+          }
+        } catch {
+          // Wait briefly if write is still flushing.
+        }
       }
-      const procs = listWindowsProcesses();
-      const candidate = procs.find(
-        p => p.pid && p.pid !== child.pid && !beforePids.has(p.pid) && /zephyr|electron/i.test(p.name)
-      );
-      if (candidate) {
-        extractedAtMs = Math.round(performance.now() - spawnStart);
-        unpackedPid = candidate.pid;
-        break;
+
+      if (extractedAtMs === null) {
+        const procs = listWindowsProcesses();
+        const candidate = procs.find(
+          p => p.pid && p.pid !== child.pid && !beforePids.has(p.pid) && /zephyr|electron/i.test(p.name)
+        );
+        if (candidate) {
+          extractedAtMs = Math.round(performance.now() - spawnStart);
+          unpackedPid = candidate.pid;
+        }
       }
-      await new Promise(r => setTimeout(r, 400));
+
+      if (exited && !report) {
+        // Give one final flush check before failing
+        await new Promise(r => setTimeout(r, 250));
+        if (fs.existsSync(reportPath)) {
+          const text = fs.readFileSync(reportPath, 'utf8').trim();
+          if (text) {
+            report = JSON.parse(text);
+            break;
+          }
+        }
+        throw new Error(`Packaged EXE exited after ${exited.atMs}ms without producing a smoke report (code=${exited.code}, signal=${exited.signal})`);
+      }
+
+      await new Promise(r => setTimeout(r, 300));
     }
 
-    const appStart = performance.now();
-    await new Promise(r => setTimeout(r, STABILITY_WINDOW_MS));
-    if (spawnError) throw spawnError;
-    if (exitedEarly) {
-      throw new Error(`Packaged EXE crashed during stability window after ${exitedEarly.atMs}ms (code=${exitedEarly.code}, signal=${exitedEarly.signal})`);
+    if (!report) {
+      throw new Error(`Timed out after ${SMOKE_TOTAL_TIMEOUT_MS}ms waiting for renderer smoke report (hung or crashed before ready)`);
     }
-    const appReadyObservedMs = Math.round(performance.now() - appStart);
-    assert(
-      extractedAtMs !== null || child.exitCode === null,
-      'Portable wrapper neither spawned unpacked Electron process nor stayed alive'
-    );
-    assert(appReadyObservedMs <= APP_READY_TARGET_MS, `App-ready window exceeded ${APP_READY_TARGET_MS}ms`);
 
+    validateSmokeReport(report, product);
+
+    // Wait briefly for wrapper exit and verify no non-zero failure exit
+    const exitWaitDeadline = performance.now() + 5000;
+    while (!exited && performance.now() < exitWaitDeadline) {
+      await new Promise(r => setTimeout(r, 150));
+    }
+    if (exited && exited.code !== 0 && exited.code !== null) {
+      throw new Error(`Packaged EXE exited with non-zero code ${exited.code} (signal=${exited.signal})`);
+    }
+
+    const totalMs = Math.round(performance.now() - spawnStart);
     return {
       product,
       exe: path.basename(exePath),
       sizeBytes: stat.size,
       portableExtractionMs: extractedAtMs,
       unpackedElectronPid: unpackedPid,
-      stabilityWindowMs: appReadyObservedMs,
+      smokeElapsedMs: totalMs,
       appReadyTargetMs: APP_READY_TARGET_MS,
       securityInvariantsPassed: true,
+      fuseVerification: fuseResult,
+      rendererSmokePassed: true,
+      offlineBlockingVerified: true,
+      consoleErrorCount: report.consoleErrors.length,
+      didFailLoadCount: report.didFailLoadErrors.length,
       crashed: false
     };
   } finally {
     killTree(child.pid);
+    try {
+      fs.rmSync(reportDir, { recursive: true, force: true });
+    } catch {}
   }
 }
 
@@ -130,13 +276,17 @@ async function main() {
   }
 
   const workDir = path.join(__dirname, 'work', product);
-  verifyElectronSecurity(path.join(workDir, 'main.cjs'));
+  const manifest = verifyPreparedBundle(workDir, product);
 
   if (dryRun) {
-    assert(fs.existsSync(path.join(workDir, 'package.json')), 'Missing prepared package.json');
-    assert(fs.existsSync(path.join(workDir, 'package-lock.json')), 'Missing prepared package-lock.json');
-    assert(fs.existsSync(path.join(workDir, 'index.html')), 'Missing prepared index.html');
-    console.log(JSON.stringify({ product, mode: 'dry-run', securityInvariantsPassed: true }));
+    console.log(JSON.stringify({
+      product,
+      mode: 'dry-run',
+      securityInvariantsPassed: true,
+      assetManifestOk: manifest.ok,
+      checkedFiles: manifest.checkedFiles,
+      checkedReferences: manifest.checkedReferences
+    }));
     return;
   }
 
@@ -149,11 +299,23 @@ async function main() {
   const exes = fs.readdirSync(distDir).filter(f => /\.exe$/i.test(f));
   assert(exes.length >= 1, `No .exe artifact found in ${distDir}`);
   const exePath = path.join(distDir, exes[0]);
-  const summary = await runWindowsExeSmoke(exePath, product);
+  const summary = await runWindowsExeSmoke(exePath, product, workDir);
   console.log(JSON.stringify(summary));
 }
 
-main().catch(err => {
-  console.error(err);
-  process.exitCode = 1;
-});
+module.exports = {
+  verifyElectronSecurity,
+  readFuseWireFromBuffer,
+  verifyFuseStates,
+  verifyElectronFuses,
+  verifyPreparedBundle,
+  validateSmokeReport,
+  runWindowsExeSmoke
+};
+
+if (require.main === module) {
+  main().catch(err => {
+    console.error(err);
+    process.exitCode = 1;
+  });
+}

@@ -333,9 +333,13 @@ test('Falsification: Browser editor and standalone export embed curve engine, pr
   const path = require('node:path');
   const indexHtml = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
   assert.ok(indexHtml.includes('<script src="curves.js"></script>'), 'index.html must load curves.js');
+  assert.ok(indexHtml.includes('<script src="export.js"></script>'), 'index.html must load export.js');
 
   const appJs = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
-  assert.ok(appJs.includes('DimensionCurvesSource'), 'app.js must embed DimensionCurvesSource in standalone HTML exports');
+  assert.ok(appJs.includes('C.export.exportHTML'), 'app.js must delegate standalone HTML export to export.js');
+
+  const exportJs = fs.readFileSync(path.join(__dirname, 'export.js'), 'utf8');
+  assert.ok(exportJs.includes('const DimensionCurves ='), 'export.js must embed DimensionCurves in standalone HTML exports');
 
   // Verify that an exported standalone script executes with shortest-path SLERP
   const testObj = {

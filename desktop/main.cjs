@@ -1,7 +1,69 @@
 const {app,BrowserWindow,session}=require('electron');
+const fs=require('node:fs');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
+
+const PRODUCT_SMOKE_SPECS={
+  reality:{
+    globals:['RealityIntegrators','RealityRotation','RealityContacts','RealityExpressions','RealityGhost','RealitySweeps','RealityVerification','RealityCore'],
+    selectors:['#clock','#view','#run-verification','#export-verif-report']
+  },
+  dimension:{
+    globals:['DimensionCurves','DimensionStory','DimensionGLTF','DimensionExport','DimensionCore','DimensionRenderer'],
+    selectors:['#view','#export','#position']
+  },
+  foundry:{
+    globals:['DimensionCore','FoundryLayout','AssemblyGeometry','EnclosureMesh','FoundryBoardRules','FoundryFabrication','FoundryCore'],
+    selectors:['#assembly-view','#valid','#stl-base']
+  }
+};
+
+function detectProduct(envProduct){
+  if(envProduct&&Object.hasOwn(PRODUCT_SMOKE_SPECS,envProduct))return envProduct;
+  try{
+    const pkg=JSON.parse(fs.readFileSync(path.join(__dirname,'package.json'),'utf8'));
+    const suffix=String(pkg.name||'').replace(/^zephyr-/,'');
+    if(Object.hasOwn(PRODUCT_SMOKE_SPECS,suffix))return suffix;
+  }catch{}
+  return null;
+}
+
+function shouldBlockRequest(raw,bundleRootUrl,bundlePrefixUrl){
+  if(typeof raw!=='string'||!raw)return true;
+  if(raw.startsWith('file://')){
+    try{
+      const normalized=new URL(raw).href;
+      return !(normalized===bundleRootUrl||normalized.startsWith(bundlePrefixUrl));
+    }catch{
+      return true;
+    }
+  }
+  if(raw.startsWith('blob:file:///')||raw.startsWith('blob:null/')){
+    return false;
+  }
+  return true;
+}
+
+function writeSmokeReport(reportPath,report){
+  if(reportPath){
+    try{
+      fs.mkdirSync(path.dirname(reportPath),{recursive:true});
+      fs.writeFileSync(reportPath,JSON.stringify(report,null,2));
+    }catch(err){
+      console.error('Failed to write smoke report:',err);
+    }
+  }
+  console.log(JSON.stringify(report));
+}
+
 app.whenReady().then(()=>{
+  const isSmokeMode=typeof process!=='undefined'&&process.env&&process.env.ZEPHYR_PACKAGED_SMOKE==='1';
+  const smokeReportPath=isSmokeMode&&process.env.ZEPHYR_SMOKE_REPORT?process.env.ZEPHYR_SMOKE_REPORT:null;
+  const smokeProduct=isSmokeMode?detectProduct(process.env.ZEPHYR_SMOKE_PRODUCT):null;
+  const smokeSettleMs=isSmokeMode&&Number(process.env.ZEPHYR_SMOKE_SETTLE_MS)>=0?Math.min(10000,Number(process.env.ZEPHYR_SMOKE_SETTLE_MS)):1500;
+  const smokeBlockedUrls=[];
+  let probeActive=false;
+
   const ses=session.defaultSession;
   ses.setPermissionRequestHandler((_wc,_permission,cb)=>cb(false));
   ses.setPermissionCheckHandler(()=>false);
@@ -9,24 +71,182 @@ app.whenReady().then(()=>{
   const bundlePrefixUrl=bundleRootUrl.endsWith('/')?bundleRootUrl:bundleRootUrl+'/';
   ses.webRequest.onBeforeRequest((details,callback)=>{
     const raw=details&&typeof details.url==='string'?details.url:'';
-    if(raw.startsWith('file://')){
-      try{
-        const normalized=new URL(raw).href;
-        return callback({cancel:!(normalized===bundleRootUrl||normalized.startsWith(bundlePrefixUrl))});
-      }catch{
-        return callback({cancel:true});
-      }
+    const blocked=shouldBlockRequest(raw,bundleRootUrl,bundlePrefixUrl);
+    if(blocked&&isSmokeMode&&smokeBlockedUrls.length<50){
+      smokeBlockedUrls.push(raw.slice(0,200));
     }
-    if(raw.startsWith('blob:file:///')||raw.startsWith('blob:null/')){
-      return callback({cancel:false});
-    }
-    return callback({cancel:true});
+    if(blocked)return callback({cancel:true});
+    return callback({cancel:false});
   });
-  const window=new BrowserWindow({width:1360,height:860,minWidth:650,minHeight:480,backgroundColor:'#15171b',autoHideMenuBar:true,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,webviewTag:false,webSecurity:true}});
+
+  const window=new BrowserWindow({
+    width:1360,
+    height:860,
+    minWidth:650,
+    minHeight:480,
+    show:!isSmokeMode,
+    backgroundColor:'#15171b',
+    autoHideMenuBar:true,
+    webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,webviewTag:false,webSecurity:true}
+  });
   window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   const allowed=new Set(['index.html','spatial.html'].map(name=>pathToFileURL(path.join(__dirname,name)).href));
   window.webContents.on('will-navigate',(e,url)=>{if(!allowed.has(url))e.preventDefault()});
   window.webContents.on('will-attach-webview',e=>e.preventDefault());
+
+  if(isSmokeMode){
+    const report={
+      product:smokeProduct,
+      passed:false,
+      windowCreated:true,
+      didFinishLoad:false,
+      readyState:null,
+      domReadyTextLength:0,
+      consoleErrors:[],
+      didFailLoadErrors:[],
+      renderProcessGone:null,
+      unresponsive:false,
+      missingGlobals:[],
+      missingSelectors:[],
+      missingLocalScripts:[],
+      offlineBlocking:{
+        handlerAllBlocked:false,
+        rendererFetchBlocked:false,
+        allBlocked:false,
+        handlerChecks:{},
+        blockedRequestsObserved:smokeBlockedUrls
+      },
+      error:null
+    };
+    let finished=false;
+    let watchdog=null;
+    const finalize=(errMessage)=>{
+      if(finished)return;
+      finished=true;
+      if(watchdog&&typeof clearTimeout==='function')clearTimeout(watchdog);
+      if(errMessage)report.error=String(errMessage);
+      report.passed=(
+        !report.error&&
+        report.windowCreated===true&&
+        report.didFinishLoad===true&&
+        report.readyState==='complete'&&
+        report.domReadyTextLength>0&&
+        report.consoleErrors.length===0&&
+        report.didFailLoadErrors.length===0&&
+        report.renderProcessGone===null&&
+        report.unresponsive===false&&
+        report.missingGlobals.length===0&&
+        report.missingSelectors.length===0&&
+        report.missingLocalScripts.length===0&&
+        report.offlineBlocking.allBlocked===true
+      );
+      writeSmokeReport(smokeReportPath,report);
+      if(typeof app.exit==='function')app.exit(report.passed?0:1);
+      else app.quit();
+    };
+
+    if(typeof setTimeout==='function'){
+      watchdog=setTimeout(()=>finalize('Timed out waiting for packaged renderer smoke check'),20000);
+    }
+
+    window.on('unresponsive',()=>{
+      report.unresponsive=true;
+      finalize('Renderer window became unresponsive');
+    });
+
+    window.webContents.on('render-process-gone',(_e,details)=>{
+      report.renderProcessGone=details||{reason:'unknown'};
+      finalize('Renderer process terminated unexpectedly');
+    });
+
+    window.webContents.on('console-message',(event,level,message)=>{
+      if(probeActive)return;
+      // Electron 35+ passes an Event object { level: 'error', message }; older versions pass positional args.
+      if(event&&typeof event==='object'&&typeof event.level==='string'){
+        if(event.level==='error'){
+          report.consoleErrors.push(String(event.message||'console.error'));
+        }
+      }else if(level===3||level==='error'){
+        report.consoleErrors.push(String(message||'console.error'));
+      }
+    });
+
+    window.webContents.on('did-fail-load',(_e,errorCode,errorDescription,validatedURL,isMainFrame)=>{
+      if(probeActive)return;
+      if(errorCode===0||errorCode===-3)return;
+      report.didFailLoadErrors.push({errorCode,errorDescription:String(errorDescription||''),url:String(validatedURL||''),isMainFrame:Boolean(isMainFrame)});
+    });
+
+    window.webContents.on('did-finish-load',()=>{
+      report.didFinishLoad=true;
+      const runChecks=async()=>{
+        try{
+          const spec=smokeProduct&&Object.hasOwn(PRODUCT_SMOKE_SPECS,smokeProduct)?PRODUCT_SMOKE_SPECS[smokeProduct]:{globals:[],selectors:[]};
+          const probeCode=`(function(){
+            const globals=${JSON.stringify(spec.globals)};
+            const selectors=${JSON.stringify(spec.selectors)};
+            const missingGlobals=globals.filter(g=>typeof globalThis[g]==='undefined');
+            const missingSelectors=selectors.filter(s=>!document.querySelector(s));
+            const localScripts=Array.from(document.querySelectorAll('script[src]')).map(el=>el.getAttribute('src')||'').filter(s=>s&&!/^(https?|data|blob):/i.test(s));
+            return {
+              readyState:document.readyState,
+              domReadyTextLength:(document.body&&document.body.innerText||'').trim().length,
+              missingGlobals,
+              missingSelectors,
+              localScripts
+            };
+          })()`;
+          const domState=await window.webContents.executeJavaScript(probeCode,false);
+          report.readyState=domState&&domState.readyState||null;
+          report.domReadyTextLength=Number(domState&&domState.domReadyTextLength)||0;
+          report.missingGlobals=Array.isArray(domState&&domState.missingGlobals)?domState.missingGlobals:[];
+          report.missingSelectors=Array.isArray(domState&&domState.missingSelectors)?domState.missingSelectors:[];
+          const localScripts=Array.isArray(domState&&domState.localScripts)?domState.localScripts:[];
+          report.missingLocalScripts=localScripts.filter(rel=>!fs.existsSync(path.resolve(__dirname,rel.split(/[?#]/)[0])));
+
+          // Test onBeforeRequest policy directly against disallowed schemes & allowed bundle URL
+          const blockedSamples=['https://example.com/smoke','http://example.com/smoke','ws://example.com/smoke','wss://example.com/smoke','ftp://example.com/smoke','file:///etc/passwd'];
+          const handlerChecks={};
+          let handlerAllBlocked=true;
+          for(const u of blockedSamples){
+            const blocked=shouldBlockRequest(u,bundleRootUrl,bundlePrefixUrl);
+            handlerChecks[u]=blocked;
+            if(!blocked)handlerAllBlocked=false;
+          }
+          const idxUrl=pathToFileURL(path.join(__dirname,'index.html')).href;
+          handlerChecks[idxUrl]=shouldBlockRequest(idxUrl,bundleRootUrl,bundlePrefixUrl);
+          if(handlerChecks[idxUrl]!==false)handlerAllBlocked=false;
+
+          // Probe renderer offline isolation (mark probeActive so the expected CSP/net block does not pollute startup consoleErrors)
+          probeActive=true;
+          let rendererFetchBlocked=false;
+          try{
+            rendererFetchBlocked=Boolean(await window.webContents.executeJavaScript("fetch('https://example.invalid/zephyr-offline-smoke').then(()=>false).catch(()=>true)",false));
+          }catch{
+            rendererFetchBlocked=true;
+          }finally{
+            probeActive=false;
+          }
+          report.offlineBlocking={
+            handlerAllBlocked,
+            rendererFetchBlocked,
+            allBlocked:handlerAllBlocked&&rendererFetchBlocked,
+            handlerChecks,
+            blockedRequestsObserved:smokeBlockedUrls
+          };
+          finalize(null);
+        }catch(err){
+          finalize(err&&err.message?err.message:String(err));
+        }
+      };
+      if(typeof setTimeout==='function'&&smokeSettleMs>0){
+        setTimeout(runChecks,smokeSettleMs);
+      }else{
+        runChecks();
+      }
+    });
+  }
+
   window.loadFile(path.join(__dirname,'index.html'));
 });
 app.on('window-all-closed',()=>app.quit());
