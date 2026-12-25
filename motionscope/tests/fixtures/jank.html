@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; img-src 'none';">
   <title>MotionScope Challenge Fixture: Jank vs Optimized</title>
   <style>
     body {
@@ -160,7 +161,7 @@
     };
 
     document.getElementById('btn-thrash').onclick = () => {
-      log('status-thrash', 'Threshing layout...');
+      log('status-thrash', 'Thrashing layout...');
       const target = document.getElementById('thrash-target');
       for (let i = 0; i < 50; i++) {
         // Force reflow by reading offsetHeight inside write loop

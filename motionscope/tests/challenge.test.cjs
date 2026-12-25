@@ -3,73 +3,262 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
-const { summarize, validateReport } = require('../metrics.cjs');
+const { summarize } = require('../metrics.cjs');
+const { validate } = require('../schema.cjs');
 const { compareReports, exportComparisonCSV } = require('../compare.cjs');
+const {
+  encodeZip,
+  readPortableZip,
+  escapeHtml,
+  buildPortableReportZip
+} = require('../portable-zip.cjs');
 
-test('MotionScope Challenge Fixture (motionscope-7): jank.html exists and is valid HTML', () => {
-  const fixturePath = path.join(__dirname, 'fixtures', 'jank.html');
-  assert(fs.existsSync(fixturePath), 'jank.html fixture must exist');
-  const content = fs.readFileSync(fixturePath, 'utf8');
-  assert(content.includes('MotionScope Challenge Fixture'), 'Fixture must contain title');
-  assert(content.includes('btn-jank-heavy'), 'Fixture must contain heavy jank control');
-  assert(content.includes('btn-thrash'), 'Fixture must contain layout thrashing control');
-});
+const decoder = new TextDecoder('utf-8', { fatal: true });
 
-test('MotionScope Challenge Falsification: before/after capture comparison and portable reporting', () => {
-  // Baseline (janky run)
+function makeBeforeAfterReports() {
+  // Controlled "before" (janky run with 120ms longtask, layout-shift, and a hidden-tab gap)
+  const jankyFrames = [];
+  for (let i = 0; i < 60; i++) {
+    const time = i < 30 ? (i + 1) * 33.3 : 4000 + (i - 29) * 33.3;
+    jankyFrames.push({
+      time: Math.round(time * 100) / 100,
+      dt: i % 2 === 0 ? 16.7 : 50.0
+    });
+  }
   const jankyReport = {
     schemaVersion: 1,
-    page: 'http://localhost/jank.html',
-    recordedAt: new Date().toISOString(),
-    durationMs: 2000,
+    page: 'http://127.0.0.1/jank.html?mode=before',
+    recordedAt: '2026-12-25T12:00:00.000Z',
+    durationMs: 6000,
     viewport: { width: 1440, height: 900, dpr: 1 },
-    frames: Array.from({ length: 60 }, (_, i) => ({
-      time: i * 33.3,
-      dt: i % 2 === 0 ? 16.7 : 50.0 // dropped frames & jank
-    })),
+    frames: jankyFrames,
     events: [
       { kind: 'longtask', time: 500, duration: 120 },
-      { kind: 'layout-shift', time: 800, value: 0.25 }
+      { kind: 'loaf', time: 500, duration: 120, blockingDuration: 70, scripts: [{ sourceURL: 'http://127.0.0.1/jank.html', duration: 115 }] },
+      { kind: 'layout-shift', time: 800, value: 0.25, hadRecentInput: false },
+      { kind: 'visibility', time: 1100, state: 'hidden' },
+      { kind: 'visibility', time: 3900, state: 'visible' }
     ],
     animations: [],
-    support: { longtask: true, 'layout-shift': true },
+    support: { longtask: true, 'layout-shift': true, loaf: true },
     truncated: false,
     endReason: 'user',
-    overhead: { instrumentationMs: 0.2, avgFrameOverheadMs: 0.03, overheadPercent: 0.1, sampleCount: 60 }
+    overhead: {
+      instrumentationMs: 1.8,
+      avgFrameOverheadMs: 0.03,
+      p95FrameOverheadMs: 0.05,
+      maxFrameOverheadMs: 0.09,
+      overheadPercent: 0.03,
+      sampleCount: 60
+    }
   };
 
-  // Optimized (after fix run)
+  // Controlled "after" (optimized run: steady 60Hz, zero long tasks, zero CLS)
   const optimizedReport = {
     schemaVersion: 1,
-    page: 'http://localhost/jank.html',
-    recordedAt: new Date().toISOString(),
+    page: 'http://127.0.0.1/jank.html?mode=after',
+    recordedAt: '2026-12-25T12:01:00.000Z',
     durationMs: 2000,
     viewport: { width: 1440, height: 900, dpr: 1 },
     frames: Array.from({ length: 120 }, (_, i) => ({
-      time: i * 16.67,
-      dt: 16.67 // steady 60Hz
+      time: Math.round((i + 1) * 16.67 * 100) / 100,
+      dt: 16.67
     })),
     events: [],
     animations: [],
-    support: { longtask: true, 'layout-shift': true },
+    support: { longtask: true, 'layout-shift': true, loaf: true },
     truncated: false,
     endReason: 'user',
-    overhead: { instrumentationMs: 0.15, avgFrameOverheadMs: 0.02, overheadPercent: 0.08, sampleCount: 120 }
+    overhead: {
+      instrumentationMs: 2.4,
+      avgFrameOverheadMs: 0.02,
+      p95FrameOverheadMs: 0.04,
+      maxFrameOverheadMs: 0.06,
+      overheadPercent: 0.12,
+      sampleCount: 120
+    }
   };
+
+  return { jankyReport, optimizedReport };
+}
+
+test('MotionScope Challenge Fixture (motionscope-7): jank.html exists, is offline-safe, has strict CSP, and zero eval/PII', () => {
+  const fixturePath = path.join(__dirname, 'fixtures', 'jank.html');
+  assert(fs.existsSync(fixturePath), 'jank.html fixture must exist');
+  const content = fs.readFileSync(fixturePath, 'utf8');
+
+  assert(content.includes('MotionScope Challenge Fixture'), 'Fixture must contain title');
+  assert(content.includes('btn-jank-heavy'), 'Fixture must contain heavy jank control');
+  assert(content.includes('btn-jank-mild'), 'Fixture must contain mild jank control');
+  assert(content.includes('btn-smooth'), 'Fixture must contain smooth control');
+  assert(content.includes('btn-thrash'), 'Fixture must contain layout thrashing control');
+  assert(content.includes('btn-thrash-optimized'), 'Fixture must contain optimized batch layout control');
+  assert(content.includes('btn-toggle-anim'), 'Fixture must contain animation toggle control');
+
+  // Offline / security invariants
+  assert.match(content, /Content-Security-Policy/i, 'jank.html must declare a Content-Security-Policy meta tag');
+  assert.match(content, /connect-src\s+'none'/i, 'jank.html CSP must block network via connect-src none');
+  assert(!/https?:\/\//i.test(content), 'jank.html must not reference external http/https resources');
+  assert(!/\beval\s*\(|new\s+Function\s*\(/i.test(content), 'jank.html must not use eval or new Function');
+  assert(!/<input\b/i.test(content), 'jank.html must not contain PII text inputs');
+});
+
+test('MotionScope Challenge Falsification: controlled before/after capture comparison, hidden-gap exclusion, and CSV export', () => {
+  const { jankyReport, optimizedReport } = makeBeforeAfterReports();
+
+  // Both reports must pass strict schema validation
+  assert.doesNotThrow(() => validate(jankyReport));
+  assert.doesNotThrow(() => validate(optimizedReport));
 
   const jankySummary = summarize(jankyReport);
   const optimizedSummary = summarize(optimizedReport);
 
-  assert(jankySummary.slow > optimizedSummary.slow, 'Janky report should have more slow intervals');
-  assert(jankySummary.droppedFrames > optimizedSummary.droppedFrames, 'Janky report should have more dropped frames');
+  assert(jankySummary.hiddenGapsCount >= 1, 'Hidden-tab gap must be detected and excluded from visible percentiles');
+  assert(jankySummary.hiddenDurationMs >= 2700, `Expected hidden gap >= 2700ms, got ${jankySummary.hiddenDurationMs}`);
+  assert(jankySummary.slow > optimizedSummary.slow, 'Janky report must have more slow intervals than optimized');
+  assert(jankySummary.droppedFrames > optimizedSummary.droppedFrames, 'Janky report must have more dropped frames');
+  assert(jankySummary.longTasks > optimizedSummary.longTasks, 'Janky report must have more long tasks');
+  assert(jankySummary.cls > optimizedSummary.cls, 'Janky report must have higher CLS');
 
   const comparison = compareReports(jankyReport, optimizedReport);
   assert(comparison, 'Comparison object must be generated');
   assert.equal(comparison.badges.fps, 'improved');
+  assert.equal(comparison.badges.p95, 'improved');
+  assert.equal(comparison.badges.slow, 'improved');
   assert.equal(comparison.badges.droppedFrames, 'improved');
+  assert.equal(comparison.badges.longTasks, 'improved');
+  assert.equal(comparison.badges.cls, 'improved');
 
-  const csv = exportComparisonCSV(comparison);
+  const csv = exportComparisonCSV(comparison, {
+    baselinePage: jankyReport.page,
+    currentPage: optimizedReport.page
+  });
   assert(typeof csv === 'string' && csv.length > 0, 'Exported CSV report must be non-empty');
   assert(csv.includes('Metric'), 'CSV must contain Metric header');
+  assert(csv.includes('improved'), 'CSV must record improved badges');
+});
+
+test('MotionScope Challenge Portable Report ZIP: single & A/B comparison round-trip, CRC-32, XSS escaping, and honest caveats', () => {
+  const { jankyReport, optimizedReport } = makeBeforeAfterReports();
+
+  // 1. Single-report portable ZIP
+  const single = buildPortableReportZip(optimizedReport, {
+    exportedAt: '2026-12-25T12:05:00.000Z'
+  });
+  const view = new DataView(single.bytes.buffer, single.bytes.byteOffset, single.bytes.byteLength);
+  assert.equal(view.getUint32(0, true), 0x04034b50, 'ZIP must start with PKZIP local file header magic');
+  const parsedSingle = readPortableZip(single.bytes);
+  assert.deepEqual(
+    parsedSingle.files,
+    ['manifest.json', 'report.json', 'frames.csv', 'report.ndjson', 'summary.html']
+  );
+  const singleManifest = JSON.parse(decoder.decode(parsedSingle.entries.get('manifest.json')));
+  assert.equal(singleManifest.format, 'motionscope-portable-report');
+  assert.equal(singleManifest.mode, 'single');
+  assert.equal(singleManifest.privacy.zeroPII, true);
+  assert.equal(singleManifest.privacy.zeroNetwork, true);
+
+  // 2. Before/After A/B comparison portable ZIP with unmeasured overhead check
+  const unmeasuredCurrent = {
+    ...optimizedReport,
+    page: 'http://127.0.0.1/jank.html?mode=after&a=1&b=2',
+    overhead: undefined
+  };
+  const bundle = buildPortableReportZip(unmeasuredCurrent, {
+    baselineReport: jankyReport,
+    threshold: 25,
+    exportedAt: '2026-12-25T12:06:00.000Z'
+  });
+  const parsed = readPortableZip(bundle.bytes);
+  assert.deepEqual(
+    parsed.files,
+    [
+      'manifest.json',
+      'report.json',
+      'frames.csv',
+      'report.ndjson',
+      'baseline.json',
+      'comparison.json',
+      'comparison.csv',
+      'summary.html'
+    ]
+  );
+
+  const manifest = JSON.parse(decoder.decode(parsed.entries.get('manifest.json')));
+  assert.equal(manifest.mode, 'comparison');
+
+  const compJson = JSON.parse(decoder.decode(parsed.entries.get('comparison.json')));
+  assert.equal(compJson.badges.fps, 'improved');
+  assert.equal(compJson.badges.droppedFrames, 'improved');
+
+  const summaryHtml = decoder.decode(parsed.entries.get('summary.html'));
+  assert.match(summaryHtml, /script-src 'none'/, 'summary.html must forbid script execution via CSP');
+  assert.match(summaryHtml, /connect-src 'none'/, 'summary.html must forbid network connections via CSP');
+  assert(summaryHtml.includes('mode=after&amp;a=1&amp;b=2'), 'Query ampersands must be HTML-escaped in summary.html');
+  assert(summaryHtml.includes('Unmeasured'), 'Missing overhead must render explicit Unmeasured (Stage 6C SYS-036)');
+  assert(/not compositor/i.test(summaryHtml), 'summary.html must state rAF intervals are not compositor FPS');
+  assert(/temporal correlation, not causal/i.test(summaryHtml), 'summary.html must state LoAF correlation not causality');
+  assert(/Hidden-tab intervals are excluded/i.test(summaryHtml), 'summary.html must state hidden-tab exclusion');
+
+  // Defense-in-depth XSS check: schema rejects <script> in page URL, and escapeHtml escapes all HTML entities
+  assert.throws(
+    () => buildPortableReportZip({ ...optimizedReport, page: 'http://127.0.0.1/jank.html?<script>alert(1)</script>' }),
+    /Unsafe|disallowed/i
+  );
+  assert.equal(
+    escapeHtml('<script>alert("xss") & \'test\'</script>'),
+    '&lt;script&gt;alert(&quot;xss&quot;) &amp; &#39;test&#39;&lt;/script&gt;'
+  );
+});
+
+test('MotionScope Portable ZIP Falsification: rejects CRC-32 tampering, path traversal, invalid buffers, and invalid reports', () => {
+  const { optimizedReport } = makeBeforeAfterReports();
+  const { bytes } = buildPortableReportZip(optimizedReport);
+
+  // Tamper one payload byte inside the ZIP -> CRC-32 check must reject
+  const tampered = new Uint8Array(bytes);
+  tampered[60] ^= 0xff;
+  assert.throws(() => readPortableZip(tampered), /CRC-32 mismatch/i);
+
+  // Path traversal entry names must be rejected
+  assert.throws(() => encodeZip([{ name: '../escape.txt', data: 'nope' }]), /unsafe path segment/i);
+  assert.throws(() => encodeZip([{ name: '/etc/passwd', data: 'nope' }]), /safe relative POSIX path/i);
+  assert.throws(() => encodeZip([{ name: 'a\0b.txt', data: 'nope' }]), /control characters/i);
+
+  // Invalid/truncated buffers must be rejected
+  assert.throws(() => readPortableZip(new Uint8Array(10)), /too small/i);
+  assert.throws(() => readPortableZip(new Uint8Array(64)), /EOCD/i);
+
+  // Invalid report schema must be rejected before ZIP creation
+  assert.throws(() => buildPortableReportZip({ schemaVersion: 999, frames: [] }));
+});
+
+test('MotionScope Portable ZIP ESM/CJS parity and report UI wiring', async () => {
+  const { jankyReport, optimizedReport } = makeBeforeAfterReports();
+  const esmMod = await import(pathToFileURL(path.join(__dirname, '..', 'extension', 'portable-zip.js')).href);
+
+  const cjsBundle = buildPortableReportZip(optimizedReport, {
+    baselineReport: jankyReport,
+    exportedAt: '2026-12-25T12:10:00.000Z'
+  });
+  const esmBundle = esmMod.buildPortableReportZip(optimizedReport, {
+    baselineReport: jankyReport,
+    exportedAt: '2026-12-25T12:10:00.000Z'
+  });
+
+  assert.deepEqual(esmBundle.files, cjsBundle.files, 'ESM and CJS portable ZIP entry lists must match');
+  assert.equal(esmBundle.bytes.length, cjsBundle.bytes.length, 'ESM and CJS portable ZIP byte lengths must match');
+  assert.deepEqual(
+    esmMod.readPortableZip(cjsBundle.bytes).files,
+    readPortableZip(esmBundle.bytes).files,
+    'ESM and CJS ZIP readers must cross-verify each other'
+  );
+
+  // Verify UI wiring in extension/report.html and extension/report.js
+  const reportHtml = fs.readFileSync(path.join(__dirname, '..', 'extension', 'report.html'), 'utf8');
+  const reportJs = fs.readFileSync(path.join(__dirname, '..', 'extension', 'report.js'), 'utf8');
+  assert(reportHtml.includes('id="exportZip"'), 'report.html must expose #exportZip button');
+  assert(reportJs.includes('buildPortableReportZip'), 'report.js must import and use buildPortableReportZip');
 });
