@@ -112,6 +112,8 @@ function listMergedPrCommits(baselineSha, cwd, commitFilesFn = listCommitFiles) 
 
 const REGISTER_SEVERITIES = new Set(['P0', 'P1', 'P2', 'P3']);
 const REGISTER_CLOSED_STATUSES = new Set(['CLOSED', 'VERIFIED_CLOSED']);
+const PASSING_AUDITOR_RESULTS = new Set(['CLEAN', 'VERIFIED', 'PASS', 'PASSED']);
+const VALID_REGISTER_PRODUCTS = new Set(['foundry', 'dimension', 'reality', 'motionscope', 'infra', 'security', 'release']);
 
 function validateRemediationRegister(register, { canCheckGit = false, repoDir = process.cwd(), gitCheckFn = commitExistsInGit } = {}) {
   const errors = [];
@@ -171,6 +173,9 @@ function validateRemediationRegister(register, { canCheckGit = false, repoDir = 
     } else {
       actualCounts[issue.severity] += 1;
     }
+    if (!VALID_REGISTER_PRODUCTS.has(issue.product)) {
+      errors.push(`REMEDIATION_REGISTER_HD06.json ${issue.id} has invalid product: ${issue.product}`);
+    }
     if (!Number.isInteger(issue.stage) || issue.stage <= 0) {
       errors.push(`REMEDIATION_REGISTER_HD06.json ${issue.id} must have a positive integer stage (found ${issue.stage})`);
     }
@@ -179,7 +184,7 @@ function validateRemediationRegister(register, { canCheckGit = false, repoDir = 
       openIssuesCount += 1;
       if (issue.severity === 'P0' || issue.severity === 'P1') {
         openP0P1Count += 1;
-        if (typeof issue.product === 'string' && issue.product) {
+        if (VALID_REGISTER_PRODUCTS.has(issue.product)) {
           openP0P1ByProduct[issue.product] = (openP0P1ByProduct[issue.product] || 0) + 1;
         }
       }
@@ -189,22 +194,25 @@ function validateRemediationRegister(register, { canCheckGit = false, repoDir = 
       }
       if (!SHA40_RE.test(issue.correctiveCommit || '')) {
         errors.push(`REMEDIATION_REGISTER_HD06.json ${issue.id} marked ${issue.status} requires 40-char correctiveCommit`);
+      } else if (canCheckGit && !gitCheckFn(issue.correctiveCommit, repoDir)) {
+        gitFailed = true;
+        errors.push(`REMEDIATION_REGISTER_HD06.json ${issue.id} correctiveCommit ${issue.correctiveCommit} not found in git history`);
       }
-      if (
-        typeof issue.auditorBResult !== 'string' ||
-        issue.auditorBResult.trim().length === 0 ||
-        issue.auditorBResult.trim().toUpperCase() === 'PENDING'
-      ) {
-        errors.push(`REMEDIATION_REGISTER_HD06.json ${issue.id} marked ${issue.status} requires non-PENDING auditorBResult`);
+      const normB = typeof issue.auditorBResult === 'string' ? issue.auditorBResult.trim().toUpperCase() : '';
+      if (!PASSING_AUDITOR_RESULTS.has(normB)) {
+        errors.push(`REMEDIATION_REGISTER_HD06.json ${issue.id} marked ${issue.status} requires passing auditorBResult (found ${issue.auditorBResult})`);
       }
-      if (
-        typeof issue.auditorCResult !== 'string' ||
-        issue.auditorCResult.trim().length === 0 ||
-        issue.auditorCResult.trim().toUpperCase() === 'PENDING'
-      ) {
-        errors.push(`REMEDIATION_REGISTER_HD06.json ${issue.id} marked ${issue.status} requires non-PENDING auditorCResult`);
+      const normC = typeof issue.auditorCResult === 'string' ? issue.auditorCResult.trim().toUpperCase() : '';
+      if (!PASSING_AUDITOR_RESULTS.has(normC)) {
+        errors.push(`REMEDIATION_REGISTER_HD06.json ${issue.id} marked ${issue.status} requires passing auditorCResult (found ${issue.auditorCResult})`);
       }
     }
+  }
+
+  if (register.phase5Authorized === true && (register.containmentActive !== false || openIssuesCount > 0)) {
+    errors.push(
+      `REMEDIATION_REGISTER_HD06.json cannot set phase5Authorized=true while containmentActive=${register.containmentActive} or open issues remain (${openIssuesCount})`
+    );
   }
 
   for (const sev of ['P0', 'P1', 'P2', 'P3']) {
@@ -379,6 +387,12 @@ function validateAccounting({
       errors.push(`Round ${r.round} (${r.taskId}) mergeCommit ${r.mergeCommit} not found in git history`);
     }
 
+    if (r.ciVerifiedAtMerge !== undefined && typeof r.ciVerifiedAtMerge !== 'boolean') {
+      errors.push(`Round ${r.round} (${r.taskId}) ciVerifiedAtMerge must be a boolean if provided (found ${typeof r.ciVerifiedAtMerge})`);
+    }
+    if (r.remediationPrNumber !== undefined && (!Number.isInteger(r.remediationPrNumber) || r.remediationPrNumber <= 0)) {
+      errors.push(`Round ${r.round} (${r.taskId}) remediationPrNumber must be a positive integer if provided (found ${r.remediationPrNumber})`);
+    }
     if (r.auditedVerdict === 'MERGED_WITH_UNRESOLVED_P1_DEFECTS' && !r.remediationPrNumber) {
       errors.push(`Round ${r.round} (${r.taskId}) marked MERGED_WITH_UNRESOLVED_P1_DEFECTS without remediationPrNumber`);
     }
@@ -658,8 +672,11 @@ function validateAccounting({
     }
   }
   let registerCheck = null;
+  const deferredStatus = String(ledger.currentState?.deferredReleasePhaseStatus || '');
   const registerRequired =
-    String(ledger.currentState?.deferredReleasePhaseStatus || '').includes('HD06') ||
+    deferredStatus.includes('HD06') ||
+    deferredStatus.includes('HD-2026-12-25-06') ||
+    governanceMerges.some(g => g?.decisionRef === 'HD-2026-12-25-06') ||
     metrics.summary?.openRegisterP0P1Issues !== undefined;
   if (activeRegister !== null) {
     registerCheck = validateRemediationRegister(activeRegister, { canCheckGit, repoDir, gitCheckFn });
@@ -757,7 +774,7 @@ function validateAccounting({
       const allProductsHaveOpenP0P1 = PRODUCTS.every(p => (registerCheck.openP0P1ByProduct[p] || 0) > 0);
       if (allProductsHaveOpenP0P1) {
         errors.push(`currentlyReverifiedMilestones (${currentlyReverifiedMilestones}) cannot be > 0 while open P0/P1 issues exist across all 4 products`);
-      } else if (activeRegister.phase5Authorized !== true) {
+      } else if (registerCheck.openP0P1Count > 0 || activeRegister.phase5Authorized !== true) {
         const revIds = Array.isArray(ledger.reverifiedMilestoneIds) ? ledger.reverifiedMilestoneIds : null;
         const revIdSet = revIds ? new Set(revIds) : new Set();
         const taskById = new Map(coreTasks.map(t => [t.id, t]));
@@ -769,7 +786,7 @@ function validateAccounting({
           !hasOpenDefectMember &&
           revIds.every(id => uniqueCompletedCoreIds.has(id) && !(registerCheck.openP0P1ByProduct[taskById.get(id)?.product] > 0));
         if (!hasValidEvidence) {
-          errors.push(`currentlyReverifiedMilestones (${currentlyReverifiedMilestones}) requires matching per-milestone ledger.reverifiedMilestoneIds with zero open defect core milestones and zero open P0/P1 register issues in those products while phase5Authorized !== true`);
+          errors.push(`currentlyReverifiedMilestones (${currentlyReverifiedMilestones}) requires matching per-milestone ledger.reverifiedMilestoneIds with zero open defect core milestones and zero open P0/P1 register issues in those products while openP0P1Count > 0 or phase5Authorized !== true`);
         }
       }
     }

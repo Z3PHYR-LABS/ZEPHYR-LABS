@@ -2034,5 +2034,105 @@ check('HD-2026-12-25-06 [R2 AUD-PR33-R2-001..006]: strict register booleans, ope
   assert(bprRes.errors.some(e => e.includes('prNumber')));
 });
 
+// 30. Falsification tests for Round-3 findings (AUD-PR33-R3-001..005, ARB-PR33-R3-001..002)
+check('HD-2026-12-25-06 [R3 AUD-PR33-R3-001..005]: phase5Authorized consistency, passing auditor allowlist & git commit check, product allowlist, HD-2026-12-25-06 registerRequired, strict ciVerifiedAtMerge & remediationPrNumber', () => {
+  const { ledger, dag, metrics, remediationRegister } = loadAccountingFixtures();
+
+  // AUD-PR33-R3-001a / ARB-PR33-R3-001: phase5Authorized=true with containmentActive=true or openIssues>0 MUST fail closed
+  const badAuthReg = JSON.parse(JSON.stringify(remediationRegister));
+  badAuthReg.phase5Authorized = true;
+  const baRes = validateAccounting({ ledger, dag, metrics, remediationRegister: badAuthReg, checkGitHistory: false });
+  assert.equal(baRes.ok, false);
+  assert(baRes.errors.some(e => e.includes('phase5Authorized=true') && (e.includes('containmentActive') || e.includes('open'))));
+
+  // AUD-PR33-R3-001b: phase5Authorized=true with open P0/P1 issues MUST still enforce reverifiedMilestoneIds
+  const partialOpenReg = JSON.parse(JSON.stringify(remediationRegister));
+  partialOpenReg.phase5Authorized = true;
+  partialOpenReg.containmentActive = false;
+  for (const i of partialOpenReg.issues) {
+    if (i.product === 'foundry') {
+      i.status = 'VERIFIED_CLOSED';
+      i.correctivePr = 35;
+      i.correctiveCommit = 'a'.repeat(40);
+      i.auditorBResult = 'CLEAN';
+      i.auditorCResult = 'VERIFIED';
+    }
+  }
+  const revL = JSON.parse(JSON.stringify(ledger));
+  const revD = JSON.parse(JSON.stringify(dag));
+  const revM = JSON.parse(JSON.stringify(metrics));
+  revL.progressAccounting.honestProgressBreakdown.currentlyReverifiedMilestones = 1;
+  revD.progressAccounting.honestProgressBreakdown.currentlyReverifiedMilestones = 1;
+  revM.honestProgressBreakdown.currentlyReverifiedMilestones = 1;
+  const revRes = validateAccounting({
+    ledger: revL, dag: revD, metrics: revM, remediationRegister: partialOpenReg, checkGitHistory: false
+  });
+  assert.equal(revRes.ok, false);
+  assert(revRes.errors.some(e => e.includes('reverifiedMilestoneIds')));
+
+  // AUD-PR33-R3-002a / ARB-PR33-R3-002: CLOSED/VERIFIED_CLOSED with non-passing auditorBResult/auditorCResult MUST fail closed
+  const badAuditorReg = JSON.parse(JSON.stringify(remediationRegister));
+  const s2 = badAuditorReg.issues.find(i => i.id === 'SYS-002');
+  s2.status = 'VERIFIED_CLOSED';
+  s2.correctivePr = 33;
+  s2.correctiveCommit = 'a'.repeat(40);
+  s2.auditorBResult = 'FINDINGS_RAISED';
+  s2.auditorCResult = 'CHANGES_REQUIRED';
+  const badAudRes = validateAccounting({ ledger, dag, metrics, remediationRegister: badAuditorReg, checkGitHistory: false });
+  assert.equal(badAudRes.ok, false);
+  assert(badAudRes.errors.some(e => e.includes('SYS-002') && e.includes('auditorBResult')));
+  assert(badAudRes.errors.some(e => e.includes('SYS-002') && e.includes('auditorCResult')));
+
+  // AUD-PR33-R3-002b: CLOSED/VERIFIED_CLOSED correctiveCommit absent from git history MUST fail closed and fail gitHistoryVerification
+  const badCommitReg = JSON.parse(JSON.stringify(remediationRegister));
+  const s2c = badCommitReg.issues.find(i => i.id === 'SYS-002');
+  s2c.status = 'VERIFIED_CLOSED';
+  s2c.correctivePr = 33;
+  s2c.correctiveCommit = '9'.repeat(40);
+  s2c.auditorBResult = 'CLEAN';
+  s2c.auditorCResult = 'VERIFIED';
+  const badComRes = validateAccounting({
+    ledger, dag, metrics, remediationRegister: badCommitReg,
+    checkGitHistory: true, requireFullHistory: true,
+    shallowCheckFn: () => false,
+    gitCheckFn: sha => sha !== '9'.repeat(40),
+    headCheckFn: () => true,
+    mergedPrsFn: () => []
+  });
+  assert.equal(badComRes.ok, false);
+  assert.equal(badComRes.gitHistoryVerification, 'FAILED');
+  assert(badComRes.errors.some(e => e.includes('SYS-002') && e.includes('correctiveCommit') && e.includes('not found in git history')));
+
+  // AUD-PR33-R3-003: invalid issue.product MUST fail closed
+  const badProdReg = JSON.parse(JSON.stringify(remediationRegister));
+  badProdReg.issues.find(i => i.id === 'SYS-002').product = 'unknown-product';
+  const badProdRes = validateAccounting({ ledger, dag, metrics, remediationRegister: badProdReg, checkGitHistory: false });
+  assert.equal(badProdRes.ok, false);
+  assert(badProdRes.errors.some(e => e.includes('SYS-002') && e.includes('product')));
+
+  // AUD-PR33-R3-004: deferredReleasePhaseStatus='READY' + omitted openRegisterP0P1Issues still requires register when HD-2026-12-25-06 is in governanceMerges
+  const stealthL = JSON.parse(JSON.stringify(ledger));
+  stealthL.currentState.deferredReleasePhaseStatus = 'READY';
+  const stealthM = JSON.parse(JSON.stringify(metrics));
+  delete stealthM.summary.openRegisterP0P1Issues;
+  const stealthRes = validateAccounting({ ledger: stealthL, dag, metrics: stealthM, remediationRegister: null, checkGitHistory: false });
+  assert.equal(stealthRes.ok, false);
+  assert(stealthRes.errors.some(e => e.includes('Missing mandatory docs/engineering/REMEDIATION_REGISTER_HD06.json')));
+
+  // AUD-PR33-R3-005a: non-boolean ciVerifiedAtMerge ('false' or null) MUST fail closed
+  const strCiL = JSON.parse(JSON.stringify(ledger));
+  strCiL.rounds.find(r => r.prNumber === 26).ciVerifiedAtMerge = 'false';
+  const strCiRes = validateAccounting({ ledger: strCiL, dag, metrics, remediationRegister, checkGitHistory: false });
+  assert.equal(strCiRes.ok, false);
+  assert(strCiRes.errors.some(e => e.includes('ciVerifiedAtMerge') && e.includes('boolean')));
+
+  // AUD-PR33-R3-005b: invalid remediationPrNumber MUST fail closed
+  const badRemPrL = JSON.parse(JSON.stringify(ledger));
+  badRemPrL.rounds.find(r => r.prNumber === 6).remediationPrNumber = '9';
+  const brpRes = validateAccounting({ ledger: badRemPrL, dag, metrics, remediationRegister, checkGitHistory: false });
+  assert.equal(brpRes.ok, false);
+  assert(brpRes.errors.some(e => e.includes('remediationPrNumber')));
+});
+
 console.log(`All ${passed} gate regression tests passed cleanly.`);
 
