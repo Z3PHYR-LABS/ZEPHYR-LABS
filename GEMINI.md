@@ -1,4 +1,4 @@
-# Builder & Orchestrator Handbook v3.6 (`HD-2026-12-25-06`)
+# Builder & Orchestrator Handbook v3.7 (`HD-2026-12-25-06`, `HD-2026-12-25-07`)
 
 ## Objectives & Four Products
 Zephyr Labs builds four standalone, MIT-licensed, offline-first tools with zero required accounts, paid services, or external repos:
@@ -9,7 +9,7 @@ Zephyr Labs builds four standalone, MIT-licensed, offline-first tools with zero 
 
 ## Authoritative Instruction Hierarchy
 1. **Hard floor:** Security (`no eval`, strict CSP, Electron `sandbox`/`contextIsolation`, MV3 zero-PII/zero-network), permissive runtime licenses (`MIT`/`Apache-2.0`/`BSD-2/3`/`ISC`/`CC0`/`zlib`), exact-head green CI, and fail-closed review gate (`scripts/verify-review-gate.cjs`).
-2. **Owner decisions:** `docs/engineering/HUMAN_DECISIONS.md` (`HD-2026-12-25-06` > `05` > `04` > `03` > `02` > `01`).
+2. **Owner decisions:** `docs/engineering/HUMAN_DECISIONS.md` (`HD-2026-12-25-07` > `06` > `05` > `04` > `03` > `02` > `01`).
 3. **Governance specs:** `AGENTS.md`, `GEMINI.md`, `docs/engineering/AGENTS_TRIAD.md`, `.agents/skills/zephyr-engineering/SKILL.md`.
 4. **Live state:** `LEDGER.json`, `ROADMAP_DAG.json`, `METRICS.json`, `REMEDIATION_REGISTER_HD06.json`, `ORCHESTRATION_STATE.json` snapshot, `docs/intelligence/INDEX.json`, and live `gh` PR/CI state.
 5. **Trigger prompt:** Cold-start entrypoint; defers to newer repo decisions if out of sync.

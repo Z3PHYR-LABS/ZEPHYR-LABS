@@ -1,4 +1,4 @@
-# Role Router (`HD-2026-12-24-04`, `HD-2026-12-25-05`, `HD-2026-12-25-06`)
+# Role Router (`HD-2026-12-24-04`, `HD-2026-12-25-05`, `HD-2026-12-25-06`, `HD-2026-12-25-07`)
 - Single autonomous orchestrator (`a9fa2f09-ddf4-508c-902a-ca8e55dbc978`, `flash_lite` router + `scripts/orchestrator.cjs`) coordinates exactly 1 developer (`zephyr-principal-builder`) and 2 independent read-only auditors (`zephyr-adversarial-auditor`, `zephyr-final-arbiter`) in isolated sessions (`docs/engineering/AGENTS_TRIAD.md`).
 - `chatgpt-codex-connector[bot]` and `chatgpt-principal-auditor` are **optional** external reviewers when available, never mandatory dependencies or writers. Do not post `@codex review` while Codex quota is exhausted.
 ## Code Review Rules
@@ -7,9 +7,9 @@ Report reproducible P0/P1 defects with file, line, exact input, expected/actual,
 - Dimension: glTF hierarchy/PBR, quaternion curves, bounded GPU over 25 cycles, stored XSS, offline exports, WCAG AA and reduced motion.
 - Reality: step-halving order 2/4, conservative Hamiltonian where applicable, work-energy/momentum elsewhere, inertia tensors, quaternion norm, eval-free SI AST, finite/stiff guards.
 - MotionScope: installed MV3 lifecycle (`activeTab`/`storage`/`scripting`), zero typed values/PII or extension network, visible rAF percentiles/hidden gaps, 60/90/120/144 Hz and VRR caveats; LoAF correlation not causality, no compositor FPS claims.
-- All: golden migrations, mutations, strict CSP, Electron `sandbox`/`contextIsolation: true`, `nodeIntegration: false`. Runtime allowlist: MIT Apache-2.0 BSD-2/3 ISC CC0 zlib; audit transitive WASM/assets, integrity, notices/SBOM. No GPL/AGPL/SSPL/CC-BY-NC.
+- All: golden migrations, mutations, strict CSP, Electron `sandbox`/`contextIsolation: true`, `nodeIntegration: false`. Runtime allowlist: MIT Apache-2.0 BSD-2/3 ISC CC0 zlib; audit transitive WASM/assets, integrity, notices/SBOM (12 pinned build-only unbundled `dev:true` exceptions per `HD-2026-12-25-07`). No GPL/AGPL/SSPL/CC-BY-NC.
 Both auditors run independent initial assessments (`4a_auditor_initial` + `4b_arbiter_initial`) before sharing findings and post TWO SEPARATE unedited exact-SHA PR comments (`<!-- ZEPHYR_AUDIT_REPORT_V1 -->` and `<!-- ZEPHYR_AI_VERDICT_V3 -->`); no self-approval. Same-account owner comments MUST declare `"attestationType": "same_account_attestation"` and never `"authenticated_external"` or `cross_provider_verified`.
-## Merge Gate Verification Rules (`HD-2026-12-24-03`..`HD-2026-12-25-06`)
+## Merge Gate Verification Rules (`HD-2026-12-24-03`..`HD-2026-12-25-07`)
 Every PR merge MUST pass `node scripts/orchestrator.cjs merge --pr <n> --allow-triad`, backed by branch protection on `main` (`core`, `accounting`, `browser`, `unit`, `monitor`, `windows (foundry)`, `windows (dimension)`, `windows (reality)`, `zephyr-review-gate`, `enforce_admins: true`). Raw `gh pr merge` is forbidden.
 - Exact head SHA: live `currentHeadSha` rechecked immediately before merge must equal `headSha`, `prHeadSha`, `baseRefName === 'main'`, all CI check-run `head_sha`s (`app.id === 15368`), and both auditor `reviewedHeadSha`s.
 - Dual-artifact verification (Path C): requires TWO distinct, unedited (`updated_at === created_at`), non-replayed exact-head comments: Agent B `ZEPHYR_AUDIT_REPORT_V1` (`status: "clean"`, unique `reportId`) AND Agent C `ZEPHYR_AI_VERDICT_V3` (`protocolVersion: "3.4"`, `verdict: "VERIFIED"`, unique `verdictId`, array `clearedFindingIds`). Agent C claims never substitute for Agent B's report.
@@ -23,7 +23,7 @@ Every PR merge MUST pass `node scripts/orchestrator.cjs merge --pr <n> --allow-t
 - Stateless PR context (`HD-2026-12-24-02`): cite `AGENTS.md`/`HUMAN_DECISIONS.md` refs, milestone criteria, deferred Phase 5 notice, and all 5 epistemic tiers.
 ## Instruction Hierarchy
 1. Hard floor (never bypassed): security, permissive licenses, exact-head green CI, fail-closed review gate (`scripts/verify-review-gate.cjs`).
-2. Latest owner decisions in `docs/engineering/HUMAN_DECISIONS.md` (`HD-2026-12-25-06` > `05` > `04` > `03` > `02` > `01`).
+2. Latest owner decisions in `docs/engineering/HUMAN_DECISIONS.md` (`HD-2026-12-25-07` > `06` > `05` > `04` > `03` > `02` > `01`).
 3. Governance docs: `AGENTS.md`, `GEMINI.md`, `docs/engineering/AGENTS_TRIAD.md`, `.agents/skills/zephyr-engineering/SKILL.md`.
 4. Live repo/GitHub state (`LEDGER.json`, `ROADMAP_DAG.json`, `METRICS.json`, `ORCHESTRATION_STATE.json` snapshot, `.zephyr-cache/runtime-state.json` runtime cache, `gh`).
 5. Trigger prompt. Conflicts with Level 1 stop and log in `HUMAN_DECISIONS.md`.

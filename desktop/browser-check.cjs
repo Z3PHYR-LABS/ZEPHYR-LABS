@@ -1,11 +1,441 @@
-const {chromium}=require('playwright');
-const fs=require('node:fs/promises'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
-const root=path.resolve(__dirname,'..'),allowed=new Set(['reality','foundry','dimension']),types={'html':'text/html','js':'text/javascript','css':'text/css'};
-const server=http.createServer(async(req,res)=>{try{const parts=req.url.split('?')[0].split('/').filter(Boolean);if(parts.length!==2||!allowed.has(parts[0])||!['index.html','core.js','app.js','style.css','spatial.html','spatial.js','spatial-renderer.js','spatial-core.js','integrators.js','rotation.js','contacts.js','expressions.js','ghost.js','sweep.js','sweep-worker.js','verification.js','assembly.js','assembly-renderer.js','enclosure-mesh.js','layout.js','csg.js','board-rules.js','fabrication.js','renderer.js','gltf.js','curves.js','story.js'].includes(parts[1])){res.writeHead(404);return res.end();}const data=await fs.readFile(path.join(root,...parts));res.writeHead(200,{'Content-Type':types[parts[1].split('.').pop()]});res.end(data);}catch{res.writeHead(500);res.end();}});
-(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;let browser;try{browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||(require('node:fs').existsSync('/usr/bin/google-chrome')?'/usr/bin/google-chrome':undefined),args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox']});const page=await browser.newPage({viewport:{width:1280,height:900},acceptDownloads:true});await fs.mkdir(path.join(root,'screenshots'),{recursive:true});const errors=[];page.on('pageerror',e=>errors.push(String(e)));
-const download=async selector=>{const [d]=await Promise.all([page.waitForEvent('download'),page.click(selector)]);return fs.readFile(await d.path(),'utf8');};
-const downloadBytes=async selector=>{const [d]=await Promise.all([page.waitForEvent('download'),page.click(selector)]);return fs.readFile(await d.path());};
-await page.goto(base+'/reality/index.html');await page.waitForFunction(()=>parseFloat(document.querySelector('#clock').textContent)>.1);await page.click('#play');await page.selectOption('#preset','collision');await page.click('#step');assert((await page.locator('#te').textContent()).includes('J'));assert(JSON.parse(await download('#save')).bodies.length===2);await page.click('#add');await page.locator('#view').click({position:{x:100,y:100}});assert(JSON.parse(await download('#save')).bodies.length===3);await page.click('#run-verification');await page.waitForFunction(()=>document.querySelector('#verification-status').textContent.includes('PASSED'));assert((await page.locator('#verification-status').textContent()).includes('11/11 benchmarks compliant'));const verifMd=await download('#export-verif-report');assert(verifMd.includes('# Zephyr Reality Physical Verification Laboratory Report')&&verifMd.includes('11 / 11 benchmarks verified'),'Exported verification report must contain 11/11 summary');console.log('Reality browser controls/export passed');
-await page.goto(base+'/reality/spatial.html');await page.waitForFunction(()=>document.querySelector('#metrics').textContent.includes('bodies'));assert.equal(await page.locator('#error').textContent(),'');const spatialCsp=await page.evaluate(()=>document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content')||'');const cspMap=Object.fromEntries(spatialCsp.split(';').map(s=>s.trim()).filter(Boolean).map(p=>{const [k,...v]=p.split(/\s+/);return [k.toLowerCase(),v];}));assert.deepEqual(cspMap['default-src'],["'self'"],'spatial.html CSP default-src must be self');assert.deepEqual(cspMap['script-src'],["'self'"],'spatial.html CSP script-src must be self only (no unsafe-inline or unsafe-eval)');assert.deepEqual(cspMap['connect-src'],["'none'"],'spatial.html CSP connect-src must be none');assert.deepEqual(cspMap['object-src'],["'none'"],'spatial.html CSP object-src must be none');assert(!spatialCsp.includes("'unsafe-eval'"),'spatial.html CSP must never include unsafe-eval');const vm=require('node:vm'),{pathToFileURL}=require('node:url'),desktopDir=path.join(root,'desktop'),mainSrc=await fs.readFile(path.join(desktopDir,'main.cjs'),'utf8');let capturedFilter=null,capturedCb=null;const mockSes={setPermissionRequestHandler:()=>{},setPermissionCheckHandler:()=>{},webRequest:{onBeforeRequest:(a,b)=>{if(typeof a==='function'){capturedFilter=null;capturedCb=a;}else{capturedFilter=a;capturedCb=b;}}}};const mockElectron={app:{whenReady:()=>Promise.resolve(),on:()=>{},quit:()=>{}},session:{defaultSession:mockSes},BrowserWindow:function(){this.webContents={setWindowOpenHandler:()=>{},on:()=>{}};this.loadFile=()=>{};}};const fakeRequire=m=>m==='electron'?mockElectron:require(m);vm.runInNewContext(mainSrc,{require:fakeRequire,__dirname:desktopDir,URL,Promise,Set,console});await new Promise(r=>setImmediate(r));assert.equal(capturedFilter,null,'desktop/main.cjs onBeforeRequest must be unfiltered default-deny across all schemes');assert.equal(typeof capturedCb,'function','desktop/main.cjs must register onBeforeRequest callback');const testReq=u=>{let res=null;capturedCb({url:u},r=>{res=r;});return res&&res.cancel;};const bundleIdx=pathToFileURL(path.join(desktopDir,'index.html')).href,bundleSpatial=pathToFileURL(path.join(desktopDir,'spatial.html')).href,evilSibling=pathToFileURL(desktopDir+'-evil').href+'/x.html',traversal=pathToFileURL(path.join(desktopDir,'..','package.json')).href;for(const blocked of ['http://example.com/a','https://example.com/a','ws://example.com/s','wss://example.com/s','ftp://example.com/f','gopher://example.com/g','file:///etc/passwd',evilSibling,traversal,'blob:https://evil.com/uuid','data:text/html,<script>1</script>'])assert.equal(testReq(blocked),true,`desktop/main.cjs must cancel ${blocked}`);for(const okUrl of [bundleIdx,bundleSpatial,'blob:file:///test-uuid','blob:null/test-uuid'])assert.equal(testReq(okUrl),false,`desktop/main.cjs must allow ${okUrl}`);await page.selectOption('#preset','chain');await page.waitForFunction(()=>document.querySelector('#metrics').textContent.includes('5 elastic links'));await page.click('#play');const spatial=JSON.parse(await download('#save'));assert.equal(spatial.springs.length,5);assert.equal(spatial.bodies.length,6);assert(spatial.bodies[0].fixed);await page.locator('#load').setInputFiles({name:'experiment.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(spatial))});await page.waitForFunction(()=>document.querySelector('#metrics').textContent.includes('5 elastic links'));assert.equal(await page.locator('#error').textContent(),'');await page.screenshot({path:path.join(root,'screenshots/reality-3d.png')});await page.goto(base+'/foundry/index.html');await page.waitForSelector('#assembly-view[data-ready=true]');await page.locator('#assembly-view').screenshot({path:path.join(root,'screenshots/foundry-3d.png')});assert.equal(await page.locator('#valid').textContent(),'RULE CHECK PASSED');assert((await download('#ino')).includes('Wire.begin(21, 22)'));assert((await download('#scad')).includes('enclosure_base'));assert((await page.locator('#mesh-check').textContent()).includes('Closed mesh edge checks passed'));for(const id of ['#stl-base','#stl-lid']){const bytes=await downloadBytes(id);assert.equal(bytes.length,84+50*bytes.readUInt32LE(80));assert(bytes.length>84);}const mfBytes=await downloadBytes('#mf-package');assert.equal(mfBytes.readUInt32LE(0),0x04034b50);assert((await download('#kicad')).includes('(kicad_pcb'));const glbBytes=await downloadBytes('#glb');assert.equal(glbBytes.readUInt32LE(0),0x46546c67);const couponBytes=await downloadBytes('#coupon');assert.equal(couponBytes.length,84+50*couponBytes.readUInt32LE(80));await page.locator('#mech-portBottom').fill('0');await page.locator('#mech-portBottom').press('Tab');assert(await page.locator('#stl-base').isDisabled());await page.locator('#reset').click();assert(!(await page.locator('#stl-base').isDisabled()));await page.locator('#inside-led1').check();await page.locator('#fit-led1-y').fill('4');await page.locator('#fit-led1-y').press('Tab');assert((await page.locator('#fit-findings').textContent()).includes('Envelope interference'));await page.locator('#fit-led1-w').fill('3');await page.locator('#fit-led1-w').press('Tab');await page.locator('#pack').click();const fit=JSON.parse(await download('#fit-export'));assert(fit.pass);assert.equal(fit.boxes.length,2);await page.screenshot({path:path.join(root,'screenshots/foundry-fit.png'),fullPage:true});await page.selectOption('#type','i2c');await page.click('#add');assert.equal(await page.locator('#valid').textContent(),'CHECK REQUIRED');assert(await page.locator('#ino').isDisabled());assert(await page.locator('#kicad').isDisabled());console.log('Foundry browser validation/export passed');
-await page.goto(base+'/dimension/index.html');await page.waitForFunction(()=>parseFloat(document.querySelector('#position').textContent)>.1);assert.equal(await page.locator('#status').textContent(),'');assert(await page.locator('#view').evaluate(c=>!!c.getContext('webgl')));await page.locator('#timeline').fill('500');await page.click('#key-add');assert.equal(await page.locator('#key-editor h3').textContent(),'orb / 50.0%');await page.getByLabel('Key Y',{exact:true}).fill('2');await page.getByLabel('Key Y',{exact:true}).press('Tab');await page.selectOption('#key-easing','hold');const keyed=JSON.parse(await download('#save'));assert.equal(keyed.objects[0].keys[0].tick,500);assert.equal(keyed.objects[0].keys[0].pose[1],2);assert.equal(keyed.objects[0].keys[0].easing,'hold');await page.screenshot({path:path.join(root,'screenshots/dimension.png')});await page.click('#key-delete');assert.equal(JSON.parse(await download('#save')).objects[0].keys.length,0);await page.click('#key-add');await page.click('#add');assert.equal(JSON.parse(await download('#save')).objects.length,3);await page.selectOption('#mode','scroll');const html=await download('#export');assert(html.includes('240vh')&&html.includes('requestAnimationFrame')&&html.includes('"keys":[{"tick":500'));assert.equal(await page.locator('#status').textContent(),'Standalone HTML exported.');const glb=(function fixture(){const json={asset:{version:"2.0"},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],meshes:[{primitives:[{attributes:{POSITION:0},indices:1,material:0}]}],buffers:[{byteLength:44}],bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:6}],accessors:[{bufferView:0,componentType:5126,count:3,type:"VEC3"},{bufferView:1,componentType:5123,count:3,type:"SCALAR"}],materials:[{pbrMetallicRoughness:{baseColorFactor:[1,.25,0,1],metallicFactor:.8,roughnessFactor:.2}}]};const bytes=Array.from(JSON.stringify(json),c=>c.charCodeAt(0)),len=Math.ceil(bytes.length/4)*4,b=new ArrayBuffer(12+8+len+8+44),d=new DataView(b),u=new Uint8Array(b);d.setUint32(0,0x46546c67,true);d.setUint32(4,2,true);d.setUint32(8,b.byteLength,true);d.setUint32(12,len,true);d.setUint32(16,0x4e4f534a,true);u.fill(32,20,20+len);u.set(bytes,20);let at=20+len;d.setUint32(at,44,true);d.setUint32(at+4,0x004e4942,true);at+=8;[0,0,0,2,0,0,0,2,0].forEach((v,i)=>d.setFloat32(at+i*4,v,true));[0,1,2].forEach((v,i)=>d.setUint16(at+36+i*2,v,true));return b})();await page.locator('#glb-import').setInputFiles({name:'triangle.glb',mimeType:'model/gltf-binary',buffer:Buffer.from(glb)});await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('GLB imported'));await page.getByRole('button',{name:'Gold',exact:true}).click();const imported=JSON.parse(await download('#save')).objects.find(o=>o.shape==='imported');assert.equal(imported.mesh.indices.length,3);assert.equal(imported.metalness,1);assert.equal(imported.roughness,.23);const exported=await download('#export');assert(exported.includes('"shape":"imported"')&&exported.includes('"metalness":1'));await page.screenshot({path:path.join(root,'screenshots/dimension-materials.png')});console.log('Dimension WebGL/editor/GLB/material/export passed');
-assert.deepEqual(errors,[]);await page.close();}finally{if(browser)await browser.close();server.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
+'use strict';
+
+const fsSync = require('node:fs');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const http = require('node:http');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const { pathToFileURL } = require('node:url');
+
+const DEFAULT_ROOT = path.resolve(__dirname, '..');
+const ALLOWED_PRODUCTS = new Set(['reality', 'foundry', 'dimension']);
+const CONTENT_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.cjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.wasm': 'application/wasm'
+};
+
+function resolveSafeProductFile(baseRoot, rawUrl) {
+  let pathname;
+  try {
+    pathname = decodeURIComponent(String(rawUrl || '/').split('?')[0].split('#')[0]);
+  } catch {
+    return { status: 400, filePath: null };
+  }
+  if (pathname.includes('\0') || pathname.includes('\\')) {
+    return { status: 403, filePath: null };
+  }
+  if (pathname === '/favicon.ico') {
+    return { status: 204, filePath: null };
+  }
+  const segments = pathname.split('/').filter(Boolean);
+  if (segments.length < 2) {
+    return { status: 404, filePath: null };
+  }
+  const product = segments[0];
+  if (!ALLOWED_PRODUCTS.has(product)) {
+    return { status: 404, filePath: null };
+  }
+  if (segments.some(s => s === '..' || s === '.' || s.startsWith('.'))) {
+    return { status: 403, filePath: null };
+  }
+  const fileName = segments[segments.length - 1];
+  if (fileName === 'test.cjs' || fileName.endsWith('.test.cjs')) {
+    return { status: 404, filePath: null };
+  }
+  const ext = path.extname(fileName).toLowerCase();
+  if (!Object.hasOwn(CONTENT_TYPES, ext)) {
+    return { status: 404, filePath: null };
+  }
+  const productRoot = path.resolve(baseRoot, product);
+  const resolved = path.resolve(baseRoot, ...segments);
+  if (!resolved.startsWith(productRoot + path.sep)) {
+    return { status: 403, filePath: null };
+  }
+  return { status: 200, filePath: resolved, contentType: CONTENT_TYPES[ext] };
+}
+
+function createProductServer(baseRoot = DEFAULT_ROOT) {
+  return http.createServer(async (req, res) => {
+    try {
+      const target = resolveSafeProductFile(baseRoot, req.url);
+      if (target.status !== 200) {
+        res.writeHead(target.status);
+        return res.end();
+      }
+      const stat = await fs.lstat(target.filePath).catch(() => null);
+      if (!stat) {
+        res.writeHead(404);
+        return res.end();
+      }
+      const productRoot = path.resolve(baseRoot, target.filePath.slice(path.resolve(baseRoot).length + 1).split(path.sep)[0]);
+      const realProductRoot = await fs.realpath(productRoot).catch(() => null);
+      const realTarget = await fs.realpath(target.filePath).catch(() => null);
+      if (!realProductRoot || !realTarget || !realTarget.startsWith(realProductRoot + path.sep)) {
+        res.writeHead(403);
+        return res.end();
+      }
+      const realStat = await fs.stat(realTarget).catch(() => null);
+      if (!realStat || !realStat.isFile()) {
+        res.writeHead(404);
+        return res.end();
+      }
+      const data = await fs.readFile(realTarget);
+      res.writeHead(200, { 'Content-Type': target.contentType });
+      res.end(data);
+    } catch {
+      res.writeHead(500);
+      res.end();
+    }
+  });
+}
+
+function resolveChromiumPath() {
+  return process.env.CHROMIUM_PATH || (fsSync.existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined);
+}
+
+function assertCleanPageDiagnostics({ pageErrors = [], consoleErrors = [], httpErrors = [], requestFailures = [] }) {
+  assert.deepEqual(httpErrors, [], `Unexpected HTTP >= 400 responses: ${JSON.stringify(httpErrors)}`);
+  assert.deepEqual(consoleErrors, [], `Unexpected console.error messages: ${JSON.stringify(consoleErrors)}`);
+  assert.deepEqual(pageErrors, [], `Unexpected uncaught pageerror exceptions: ${JSON.stringify(pageErrors)}`);
+  assert.deepEqual(requestFailures, [], `Unexpected failed network requests: ${JSON.stringify(requestFailures)}`);
+}
+
+function attachStrictListeners(page, diagnostics) {
+  page.on('pageerror', err => diagnostics.pageErrors.push(String(err)));
+  page.on('console', msg => {
+    if (msg.type() === 'error') {
+      diagnostics.consoleErrors.push(msg.text());
+    }
+  });
+  page.on('response', res => {
+    if (res.status() >= 400) {
+      diagnostics.httpErrors.push({ status: res.status(), url: res.url() });
+    }
+  });
+  page.on('requestfailed', req => {
+    diagnostics.requestFailures.push({
+      url: req.url(),
+      errorText: req.failure() ? req.failure().errorText : 'failed'
+    });
+  });
+}
+
+async function checkSinglePageForErrors(url) {
+  const { chromium } = require('playwright');
+  let browser;
+  const diagnostics = { pageErrors: [], consoleErrors: [], httpErrors: [], requestFailures: [] };
+  try {
+    browser = await chromium.launch({
+      executablePath: resolveChromiumPath(),
+      args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox']
+    });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    attachStrictListeners(page, diagnostics);
+    await page.goto(url, { waitUntil: 'networkidle' });
+    assertCleanPageDiagnostics(diagnostics);
+    return diagnostics;
+  } finally {
+    if (browser) await browser.close();
+  }
+}
+
+async function runBrowserChecks(root = DEFAULT_ROOT) {
+  const { chromium } = require('playwright');
+  const server = createProductServer(root);
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  let browser;
+  try {
+    browser = await chromium.launch({
+      executablePath: resolveChromiumPath(),
+      args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox']
+    });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
+    await fs.mkdir(path.join(root, 'screenshots'), { recursive: true });
+    const diagnostics = { pageErrors: [], consoleErrors: [], httpErrors: [], requestFailures: [] };
+    attachStrictListeners(page, diagnostics);
+
+    const download = async selector => {
+      const [d] = await Promise.all([page.waitForEvent('download'), page.click(selector)]);
+      return fs.readFile(await d.path(), 'utf8');
+    };
+    const downloadBytes = async selector => {
+      const [d] = await Promise.all([page.waitForEvent('download'), page.click(selector)]);
+      return fs.readFile(await d.path());
+    };
+
+    // Reality 2D workbench + Verification Lab + Sweep Worker reachability
+    await page.goto(base + '/reality/index.html');
+    await page.waitForFunction(() => parseFloat(document.querySelector('#clock').textContent) > 0.1);
+    const workerRes = await page.evaluate(async () => {
+      const r = await fetch('./sweep-worker.js');
+      return r.status;
+    });
+    assert.equal(workerRes, 200, 'reality/sweep-worker.js must be served with HTTP 200');
+    await page.click('#play');
+    await page.selectOption('#preset', 'collision');
+    await page.click('#step');
+    assert((await page.locator('#te').textContent()).includes('J'));
+    assert(JSON.parse(await download('#save')).bodies.length === 2);
+    await page.click('#add');
+    await page.locator('#view').click({ position: { x: 100, y: 100 } });
+    assert(JSON.parse(await download('#save')).bodies.length === 3);
+    await page.click('#run-verification');
+    await page.waitForFunction(() => document.querySelector('#verification-status').textContent.includes('PASSED'));
+    assert((await page.locator('#verification-status').textContent()).includes('11/11 benchmarks compliant'));
+    const verifMd = await download('#export-verif-report');
+    assert(
+      verifMd.includes('# Zephyr Reality Physical Verification Laboratory Report') &&
+      verifMd.includes('11 / 11 benchmarks verified'),
+      'Exported verification report must contain 11/11 summary'
+    );
+    assertCleanPageDiagnostics(diagnostics);
+    console.log('Reality browser controls/export passed');
+
+    // Reality 3D Spatial Lab + CSP + Electron main.cjs onBeforeRequest policy check
+    await page.goto(base + '/reality/spatial.html');
+    await page.waitForFunction(() => document.querySelector('#metrics').textContent.includes('bodies'));
+    assert.equal(await page.locator('#error').textContent(), '');
+    const spatialCsp = await page.evaluate(
+      () => document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') || ''
+    );
+    const cspMap = Object.fromEntries(
+      spatialCsp
+        .split(';')
+        .map(s => s.trim())
+        .filter(Boolean)
+        .map(p => {
+          const [k, ...v] = p.split(/\s+/);
+          return [k.toLowerCase(), v];
+        })
+    );
+    assert.deepEqual(cspMap['default-src'], ["'self'"], 'spatial.html CSP default-src must be self');
+    assert.deepEqual(cspMap['script-src'], ["'self'"], 'spatial.html CSP script-src must be self only (no unsafe-inline or unsafe-eval)');
+    assert.deepEqual(cspMap['connect-src'], ["'none'"], 'spatial.html CSP connect-src must be none');
+    assert.deepEqual(cspMap['object-src'], ["'none'"], 'spatial.html CSP object-src must be none');
+    assert(!spatialCsp.includes("'unsafe-eval'"), 'spatial.html CSP must never include unsafe-eval');
+
+    const desktopDir = path.join(root, 'desktop');
+    const mainSrc = await fs.readFile(path.join(desktopDir, 'main.cjs'), 'utf8');
+    let capturedFilter = null;
+    let capturedCb = null;
+    const mockSes = {
+      setPermissionRequestHandler: () => {},
+      setPermissionCheckHandler: () => {},
+      webRequest: {
+        onBeforeRequest: (a, b) => {
+          if (typeof a === 'function') {
+            capturedFilter = null;
+            capturedCb = a;
+          } else {
+            capturedFilter = a;
+            capturedCb = b;
+          }
+        }
+      }
+    };
+    const mockElectron = {
+      app: { whenReady: () => Promise.resolve(), on: () => {}, quit: () => {} },
+      session: { defaultSession: mockSes },
+      BrowserWindow: function () {
+        this.webContents = { setWindowOpenHandler: () => {}, on: () => {} };
+        this.loadFile = () => {};
+      }
+    };
+    const fakeRequire = m => (m === 'electron' ? mockElectron : require(m));
+    vm.runInNewContext(mainSrc, { require: fakeRequire, __dirname: desktopDir, URL, Promise, Set, console });
+    await new Promise(r => setImmediate(r));
+    assert.equal(capturedFilter, null, 'desktop/main.cjs onBeforeRequest must be unfiltered default-deny across all schemes');
+    assert.equal(typeof capturedCb, 'function', 'desktop/main.cjs must register onBeforeRequest callback');
+    const testReq = u => {
+      let res = null;
+      capturedCb({ url: u }, r => { res = r; });
+      return res && res.cancel;
+    };
+    const bundleIdx = pathToFileURL(path.join(desktopDir, 'index.html')).href;
+    const bundleSpatial = pathToFileURL(path.join(desktopDir, 'spatial.html')).href;
+    const evilSibling = pathToFileURL(desktopDir + '-evil').href + '/x.html';
+    const traversal = pathToFileURL(path.join(desktopDir, '..', 'package.json')).href;
+    for (const blocked of [
+      'http://example.com/a',
+      'https://example.com/a',
+      'ws://example.com/s',
+      'wss://example.com/s',
+      'ftp://example.com/f',
+      'gopher://example.com/g',
+      'file:///etc/passwd',
+      evilSibling,
+      traversal,
+      'blob:https://evil.com/uuid',
+      'data:text/html,<script>1</script>'
+    ]) {
+      assert.equal(testReq(blocked), true, `desktop/main.cjs must cancel ${blocked}`);
+    }
+    for (const okUrl of [bundleIdx, bundleSpatial, 'blob:file:///test-uuid', 'blob:null/test-uuid']) {
+      assert.equal(testReq(okUrl), false, `desktop/main.cjs must allow ${okUrl}`);
+    }
+
+    await page.selectOption('#preset', 'chain');
+    await page.waitForFunction(() => document.querySelector('#metrics').textContent.includes('5 elastic links'));
+    await page.click('#play');
+    const spatial = JSON.parse(await download('#save'));
+    assert.equal(spatial.springs.length, 5);
+    assert.equal(spatial.bodies.length, 6);
+    assert(spatial.bodies[0].fixed);
+    await page.locator('#load').setInputFiles({ name: 'experiment.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(spatial)) });
+    await page.waitForFunction(() => document.querySelector('#metrics').textContent.includes('5 elastic links'));
+    assert.equal(await page.locator('#error').textContent(), '');
+    await page.screenshot({ path: path.join(root, 'screenshots/reality-3d.png') });
+    assertCleanPageDiagnostics(diagnostics);
+
+    // Foundry validation & exports
+    await page.goto(base + '/foundry/index.html');
+    await page.waitForSelector('#assembly-view[data-ready=true]');
+    await page.locator('#assembly-view').screenshot({ path: path.join(root, 'screenshots/foundry-3d.png') });
+    assert.equal(await page.locator('#valid').textContent(), 'RULE CHECK PASSED');
+    assert((await download('#ino')).includes('Wire.begin(21, 22)'));
+    assert((await download('#scad')).includes('enclosure_base'));
+    assert((await page.locator('#mesh-check').textContent()).includes('Closed mesh edge checks passed'));
+    for (const id of ['#stl-base', '#stl-lid']) {
+      const bytes = await downloadBytes(id);
+      assert.equal(bytes.length, 84 + 50 * bytes.readUInt32LE(80));
+      assert(bytes.length > 84);
+    }
+    const mfBytes = await downloadBytes('#mf-package');
+    assert.equal(mfBytes.readUInt32LE(0), 0x04034b50);
+    assert((await download('#kicad')).includes('(kicad_pcb'));
+    const glbBytes = await downloadBytes('#glb');
+    assert.equal(glbBytes.readUInt32LE(0), 0x46546c67);
+    const couponBytes = await downloadBytes('#coupon');
+    assert.equal(couponBytes.length, 84 + 50 * couponBytes.readUInt32LE(80));
+    await page.locator('#mech-portBottom').fill('0');
+    await page.locator('#mech-portBottom').press('Tab');
+    assert(await page.locator('#stl-base').isDisabled());
+    await page.locator('#reset').click();
+    assert(!(await page.locator('#stl-base').isDisabled()));
+    await page.locator('#inside-led1').check();
+    await page.locator('#fit-led1-y').fill('4');
+    await page.locator('#fit-led1-y').press('Tab');
+    assert((await page.locator('#fit-findings').textContent()).includes('Envelope interference'));
+    await page.locator('#fit-led1-w').fill('3');
+    await page.locator('#fit-led1-w').press('Tab');
+    await page.locator('#pack').click();
+    const fit = JSON.parse(await download('#fit-export'));
+    assert(fit.pass);
+    assert.equal(fit.boxes.length, 2);
+    await page.screenshot({ path: path.join(root, 'screenshots/foundry-fit.png'), fullPage: true });
+    await page.selectOption('#type', 'i2c');
+    await page.click('#add');
+    assert.equal(await page.locator('#valid').textContent(), 'CHECK REQUIRED');
+    assert(await page.locator('#ino').isDisabled());
+    assert(await page.locator('#kicad').isDisabled());
+    assertCleanPageDiagnostics(diagnostics);
+    console.log('Foundry browser validation/export passed');
+
+    // Dimension WebGL/editor/GLB/material/real export.js path + example JSON reachability
+    await page.goto(base + '/dimension/index.html');
+    await page.waitForFunction(() => parseFloat(document.querySelector('#position').textContent) > 0.1);
+    assert.equal(await page.locator('#status').textContent(), '');
+    const dimExportLoaded = await page.evaluate(() => typeof globalThis.DimensionExport === 'object' && typeof globalThis.DimensionExport.exportHTML === 'function');
+    assert.equal(dimExportLoaded, true, 'dimension/export.js must be served and loaded (never silently fall back)');
+    const launchJsonStatus = await page.evaluate(async () => {
+      const r = await fetch('./examples/product-launch.json');
+      return r.status;
+    });
+    assert.equal(launchJsonStatus, 200, 'dimension/examples/product-launch.json must be served with HTTP 200');
+    assert(await page.locator('#view').evaluate(c => !!c.getContext('webgl')));
+    await page.locator('#timeline').fill('500');
+    await page.click('#key-add');
+    assert.equal(await page.locator('#key-editor h3').textContent(), 'orb / 50.0%');
+    await page.getByLabel('Key Y', { exact: true }).fill('2');
+    await page.getByLabel('Key Y', { exact: true }).press('Tab');
+    await page.selectOption('#key-easing', 'hold');
+    const keyed = JSON.parse(await download('#save'));
+    assert.equal(keyed.objects[0].keys[0].tick, 500);
+    assert.equal(keyed.objects[0].keys[0].pose[1], 2);
+    assert.equal(keyed.objects[0].keys[0].easing, 'hold');
+    await page.screenshot({ path: path.join(root, 'screenshots/dimension.png') });
+    await page.click('#key-delete');
+    assert.equal(JSON.parse(await download('#save')).objects[0].keys.length, 0);
+    await page.click('#key-add');
+    await page.click('#add');
+    assert.equal(JSON.parse(await download('#save')).objects.length, 3);
+    await page.selectOption('#mode', 'scroll');
+    const html = await download('#export');
+    assert(html.includes('240vh') && html.includes('requestAnimationFrame') && html.includes('"keys":[{"tick":500'));
+    assert.equal(await page.locator('#status').textContent(), 'Standalone HTML exported.');
+
+    const glb = (function fixture() {
+      const json = {
+        asset: { version: '2.0' },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [{ mesh: 0 }],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+        buffers: [{ byteLength: 44 }],
+        bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+        accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }],
+        materials: [{ pbrMetallicRoughness: { baseColorFactor: [1, 0.25, 0, 1], metallicFactor: 0.8, roughnessFactor: 0.2 } }]
+      };
+      const bytes = Array.from(JSON.stringify(json), c => c.charCodeAt(0));
+      const len = Math.ceil(bytes.length / 4) * 4;
+      const b = new ArrayBuffer(12 + 8 + len + 8 + 44);
+      const d = new DataView(b);
+      const u = new Uint8Array(b);
+      d.setUint32(0, 0x46546c67, true);
+      d.setUint32(4, 2, true);
+      d.setUint32(8, b.byteLength, true);
+      d.setUint32(12, len, true);
+      d.setUint32(16, 0x4e4f534a, true);
+      u.fill(32, 20, 20 + len);
+      u.set(bytes, 20);
+      let at = 20 + len;
+      d.setUint32(at, 44, true);
+      d.setUint32(at + 4, 0x004e4942, true);
+      at += 8;
+      [0, 0, 0, 2, 0, 0, 0, 2, 0].forEach((v, i) => d.setFloat32(at + i * 4, v, true));
+      [0, 1, 2].forEach((v, i) => d.setUint16(at + 36 + i * 2, v, true));
+      return b;
+    })();
+    await page.locator('#glb-import').setInputFiles({ name: 'triangle.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from(glb) });
+    await page.waitForFunction(() => document.querySelector('#status').textContent.includes('GLB imported'));
+    await page.getByRole('button', { name: 'Gold', exact: true }).click();
+    const imported = JSON.parse(await download('#save')).objects.find(o => o.shape === 'imported');
+    assert.equal(imported.mesh.indices.length, 3);
+    assert.equal(imported.metalness, 1);
+    assert.equal(imported.roughness, 0.23);
+    const exported = await download('#export');
+    assert(exported.includes('"shape":"imported"') && exported.includes('"metalness":1'));
+    await page.screenshot({ path: path.join(root, 'screenshots/dimension-materials.png') });
+    console.log('Dimension WebGL/editor/GLB/material/export passed');
+
+    assertCleanPageDiagnostics(diagnostics);
+    await page.close();
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+  }
+}
+
+module.exports = {
+  resolveSafeProductFile,
+  createProductServer,
+  assertCleanPageDiagnostics,
+  checkSinglePageForErrors,
+  runBrowserChecks
+};
+
+if (require.main === module) {
+  runBrowserChecks().catch(err => {
+    console.error(err);
+    process.exitCode = 1;
+  });
+}
