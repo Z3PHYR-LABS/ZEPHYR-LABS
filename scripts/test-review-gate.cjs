@@ -2047,10 +2047,19 @@ check('HD-2026-12-25-06 [R3 AUD-PR33-R3-001..005]: phase5Authorized consistency,
 
   // AUD-PR33-R3-001a / ARB-PR33-R3-001: phase5Authorized=true with containmentActive=true or openIssues>0 MUST fail closed
   const badAuthReg = JSON.parse(JSON.stringify(remediationRegister));
+  badAuthReg.containmentActive = true;
   badAuthReg.phase5Authorized = true;
   const baRes = validateAccounting({ ledger, dag, metrics, remediationRegister: badAuthReg, checkGitHistory: false });
   assert.equal(baRes.ok, false);
   assert(baRes.errors.some(e => e.includes('phase5Authorized=true') && (e.includes('containmentActive') || e.includes('open'))));
+
+  const badAuthOpenReg = JSON.parse(JSON.stringify(remediationRegister));
+  badAuthOpenReg.containmentActive = false;
+  badAuthOpenReg.phase5Authorized = true;
+  badAuthOpenReg.issues[0].status = 'OPEN';
+  const baoRes = validateAccounting({ ledger, dag, metrics, remediationRegister: badAuthOpenReg, checkGitHistory: false });
+  assert.equal(baoRes.ok, false);
+  assert(baoRes.errors.some(e => e.includes('phase5Authorized=true') && e.includes('open')));
 
   // AUD-PR33-R3-001b: phase5Authorized=true with open P0/P1 issues MUST still enforce reverifiedMilestoneIds
   const partialOpenReg = JSON.parse(JSON.stringify(remediationRegister));
