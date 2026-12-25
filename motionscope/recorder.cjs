@@ -32,8 +32,8 @@ function targetName(el) {
 function sanitizeScriptUrl(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl) return '';
   const noQuery = rawUrl.split('?')[0].split('#')[0];
-  const clean = noQuery.replace(/[\x00-\x1F\x7F]/g, '').trim();
-  if (/^(data|blob|javascript):/i.test(clean)) {
+  const clean = noQuery.replace(/[\x00-\x1F\x7F\u200B-\u200D\uFEFF]/g, '').trim();
+  if (/^(data|blob|javascript|vbscript):/i.test(clean)) {
     return 'inline-script';
   }
   return clean.slice(0, 512);
@@ -41,14 +41,14 @@ function sanitizeScriptUrl(rawUrl) {
 
 function sanitizeInvoker(rawInvoker) {
   if (typeof rawInvoker !== 'string' || !rawInvoker) return 'script';
-  let str = rawInvoker.replace(/[\x00-\x1F\x7F]/g, '').trim();
+  let str = rawInvoker.replace(/[\x00-\x1F\x7F\u200B-\u200D\uFEFF]/g, '').trim();
   if (!str) return 'script';
 
   // 1. Strip query parameters (?...)
   str = str.split('?')[0].trim();
 
   // 2. Inline / data / blob scripts
-  if (/^(data|blob|javascript):/i.test(str)) {
+  if (/^(data|blob|javascript|vbscript):/i.test(str)) {
     return 'inline-script';
   }
 
@@ -555,8 +555,8 @@ class MotionScopeRecorder {
     // 12. Main rAF loop with visible frame intervals and hidden tab protection
     const tick = ts => {
       if (!this.active) return;
-      const t0 = perf ? perf.now() : 0;
       if (!doc?.hidden) {
+        const t0 = perf ? perf.now() : 0;
         const t = ts - this.origin;
         if (this.last !== null && ts >= this.last && this.data.frames.length < this.maxFrames) {
           this.data.frames.push({
@@ -572,15 +572,15 @@ class MotionScopeRecorder {
           this.sampleAnimations(t);
           this.lastScan = t;
         }
+        if (perf) {
+          const workMs = Math.max(0, perf.now() - t0);
+          this.overheadTotalMs += workMs;
+          this.overheadSampleCount++;
+          if (workMs > this.overheadMaxMs) this.overheadMaxMs = workMs;
+          if (this.overheadSamples.length < this.maxFrames) this.overheadSamples.push(workMs);
+        }
       } else {
         this.last = null;
-      }
-      if (perf) {
-        const workMs = Math.max(0, perf.now() - t0);
-        this.overheadTotalMs += workMs;
-        this.overheadSampleCount++;
-        if (workMs > this.overheadMaxMs) this.overheadMaxMs = workMs;
-        if (this.overheadSamples.length < this.maxFrames) this.overheadSamples.push(workMs);
       }
       this.raf = win.requestAnimationFrame ? win.requestAnimationFrame(tick) : setTimeout(() => tick(perf ? perf.now() : Date.now()), 16);
     };

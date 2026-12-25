@@ -19,20 +19,22 @@
     return tag.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32) || 'element';
   };
 
+  const stripInvisible = str => str.replace(/[\x00-\x1F\x7F\u200B-\u200D\uFEFF]/g, '');
+
   const sanitizeScriptUrl = rawUrl => {
     if (typeof rawUrl !== 'string' || !rawUrl) return '';
     const noQuery = rawUrl.split('?')[0].split('#')[0];
-    const clean = noQuery.replace(/[\x00-\x1F\x7F]/g, '').trim();
-    if (/^(data|blob|javascript):/i.test(clean)) return 'inline-script';
+    const clean = stripInvisible(noQuery).trim();
+    if (/^(data|blob|javascript|vbscript):/i.test(clean)) return 'inline-script';
     return clean.slice(0, 512);
   };
 
   const sanitizeInvoker = rawInvoker => {
     if (typeof rawInvoker !== 'string' || !rawInvoker) return 'script';
-    let str = rawInvoker.replace(/[\x00-\x1F\x7F]/g, '').trim();
+    let str = stripInvisible(rawInvoker).trim();
     if (!str) return 'script';
     str = str.split('?')[0].trim();
-    if (/^(data|blob|javascript):/i.test(str)) return 'inline-script';
+    if (/^(data|blob|javascript|vbscript):/i.test(str)) return 'inline-script';
     if (str.includes('://') || /^\.?\//.test(str) || /\.(js|mjs|cjs|ts|wasm|html)($|\?|#)/i.test(str)) {
       str = str.split('#')[0].trim();
       return str.slice(0, 100) || 'script';
@@ -72,7 +74,7 @@
           invokerType: typeof s.invokerType === 'string' ? s.invokerType.replace(/[\x00-\x1F\x7F]/g, '').slice(0, 64) : 'user-callback',
           sourceURL: sanitizeScriptUrl(s.sourceURL),
           sourceFunctionName: typeof s.sourceFunctionName === 'string' ? s.sourceFunctionName.replace(/[\x00-\x1F\x7F]/g, '').slice(0, 100) : '',
-          duration: Number.isFinite(s.duration) && s.duration >= 0 ? round(s.duration) : 0
+          duration: Number.isFinite(s.duration) && s.duration >= 0 ? Math.min(MAX_MS, round(s.duration)) : 0
         };
         if (Number.isFinite(s.sourceCharPosition) && s.sourceCharPosition >= 0) {
           item.sourceCharPosition = Math.round(s.sourceCharPosition);
@@ -406,8 +408,8 @@
 
     function tick(ts) {
       if (!s.active) return;
-      const t0 = performance.now();
       if (!document.hidden) {
+        const t0 = performance.now();
         const t = ts - origin;
         if (s.last !== null && ts >= s.last && s.data.frames.length < MAX_FRAMES) {
           s.data.frames.push({ time: round(Math.max(0, t)), dt: round(ts - s.last) });
@@ -419,14 +421,14 @@
           sampleAnimations(t);
           s.lastScan = t;
         }
+        const workMs = Math.max(0, performance.now() - t0);
+        s.overheadTotalMs += workMs;
+        s.overheadSampleCount++;
+        if (workMs > s.overheadMaxMs) s.overheadMaxMs = workMs;
+        if (s.overheadSamples.length < MAX_FRAMES) s.overheadSamples.push(workMs);
       } else {
         s.last = null;
       }
-      const workMs = Math.max(0, performance.now() - t0);
-      s.overheadTotalMs += workMs;
-      s.overheadSampleCount++;
-      if (workMs > s.overheadMaxMs) s.overheadMaxMs = workMs;
-      if (s.overheadSamples.length < MAX_FRAMES) s.overheadSamples.push(workMs);
       s.raf = requestAnimationFrame(tick);
     }
 

@@ -282,7 +282,7 @@ export function calculateOverheadMetrics(overheadData, durationMs = 1) {
     ? overheadData
     : null;
   const hasInstrumentation = rawObj !== null && Number.isFinite(rawObj.instrumentationMs) && rawObj.instrumentationMs >= 0;
-  const hasSampleCount = rawObj !== null && Number.isFinite(rawObj.sampleCount) && rawObj.sampleCount > 0;
+  const hasSampleCount = rawObj !== null && Number.isInteger(rawObj.sampleCount) && rawObj.sampleCount >= 1;
   const hasAvgDirect = rawObj !== null && Number.isFinite(rawObj.avgFrameOverheadMs) && rawObj.avgFrameOverheadMs >= 0;
 
   if (!hasSampleCount || (!hasInstrumentation && !hasAvgDirect)) {
@@ -334,7 +334,7 @@ export function calculateOverheadMetrics(overheadData, durationMs = 1) {
     status,
     budgetPercentOf16ms: round((avgFrameOverheadMs / 16.667) * 100, 1),
     withinBudget,
-    disclaimer: 'MotionScope instruments its own rAF callbacks and observer processing using performance.now() to ensure the diagnostic harness does not introduce probe distortion.'
+    disclaimer: 'MotionScope instruments its own rAF callbacks using performance.now() to quantify main-thread probe overhead.'
   };
 }
 

@@ -310,51 +310,85 @@ export async function saveReport(rawReport, options = {}) {
   const sessionId = options.sessionId || generateSessionId();
   const manifestKey = `${MANIFEST_PREFIX}${sessionId}`;
 
-  // 3. Write-Ahead Journaling: recover any pending interrupted session first (frees orphaned chunks)
-  await recoverInterruptedSession(engine);
-
-  // 4. Pre-write quota pruning so incoming chunks fit within quota without double-storage spikes
+  // 3. Compute exact incoming byte budget including dynamic journal & active_session reserve
   const enc = new TextEncoder();
-  let incomingBytes = 512; // Reserve headroom for journal + active_session keys
+  const byteLen = str => enc.encode(str).length;
+  const writingJournal = {
+    status: 'writing',
+    sessionId,
+    totalChunks: chunks.length,
+    startedAt: Date.now()
+  };
+  const committedJournal = {
+    status: 'committed',
+    sessionId,
+    timestamp: Date.now()
+  };
+  const journalReserve = Math.max(
+    byteLen(JOURNAL_KEY) + byteLen(JSON.stringify(writingJournal)),
+    byteLen(JOURNAL_KEY) + byteLen(JSON.stringify(committedJournal))
+  );
+  const activeReserve = byteLen(ACTIVE_SESSION_KEY) + byteLen(JSON.stringify(sessionId));
+  let incomingBytes = journalReserve + activeReserve;
   for (const chunk of chunks) {
     const chunkKey = `${CHUNK_PREFIX}${sessionId}:${chunk.chunkIndex}`;
-    incomingBytes += enc.encode(chunkKey).length + enc.encode(JSON.stringify(chunk)).length;
+    incomingBytes += byteLen(chunkKey) + byteLen(JSON.stringify(chunk));
   }
-  incomingBytes += enc.encode(manifestKey).length + enc.encode(JSON.stringify(manifest)).length;
+  incomingBytes += byteLen(manifestKey) + byteLen(JSON.stringify(manifest));
 
+  // Fail fast BEFORE pruning any existing sessions or touching the journal
+  if (incomingBytes > quotaBytes) {
+    throw new Error(`Report exceeds storage quota: ${incomingBytes} bytes > ${quotaBytes} bytes.`);
+  }
+
+  // 4. Write-Ahead Journaling: recover any pending interrupted session first (frees orphaned chunks)
+  await recoverInterruptedSession(engine);
+
+  // 5. Pre-write quota pruning so incoming chunks fit within quota without double-storage spikes
   await pruneOldSessions(engine, Math.max(0, quotaBytes - incomingBytes), {
-    allowEvictActive: incomingBytes <= quotaBytes,
+    allowEvictActive: true,
     excludeSessionId: sessionId,
     maxSessions: Math.max(0, MAX_STORED_SESSIONS - 1)
   });
 
-  await engine.set({
-    [JOURNAL_KEY]: {
-      status: 'writing',
-      sessionId,
-      totalChunks: chunks.length,
-      startedAt: Date.now()
+  // 6. Transactional write with rollback on failure (single-store; never duplicate under LEGACY_REPORT_KEY)
+  const writtenKeys = [];
+  let prevActiveSessionId = null;
+  try {
+    const prevActive = await engine.get(ACTIVE_SESSION_KEY);
+    prevActiveSessionId = prevActive?.[ACTIVE_SESSION_KEY] ?? null;
+  } catch {}
+  try {
+    await engine.set({ [JOURNAL_KEY]: writingJournal });
+    const chunkPayload = {};
+    for (const chunk of chunks) {
+      const k = `${CHUNK_PREFIX}${sessionId}:${chunk.chunkIndex}`;
+      chunkPayload[k] = chunk;
+      writtenKeys.push(k);
     }
-  });
+    await engine.set(chunkPayload);
 
-  // 5. Write all partitioned chunks (single-store; never duplicate under LEGACY_REPORT_KEY)
-  const chunkPayload = {};
-  for (const chunk of chunks) {
-    chunkPayload[`${CHUNK_PREFIX}${sessionId}:${chunk.chunkIndex}`] = chunk;
+    const commitPayload = {
+      [manifestKey]: manifest,
+      [ACTIVE_SESSION_KEY]: sessionId,
+      [JOURNAL_KEY]: committedJournal
+    };
+    writtenKeys.push(manifestKey);
+    await engine.set(commitPayload);
+  } catch (err) {
+    try {
+      await engine.remove([...writtenKeys, JOURNAL_KEY]);
+      const curActive = await engine.get(ACTIVE_SESSION_KEY);
+      if (curActive?.[ACTIVE_SESSION_KEY] === sessionId) {
+        if (prevActiveSessionId) {
+          await engine.set({ [ACTIVE_SESSION_KEY]: prevActiveSessionId });
+        } else {
+          await engine.remove(ACTIVE_SESSION_KEY);
+        }
+      }
+    } catch {}
+    throw err;
   }
-  await engine.set(chunkPayload);
-
-  // 6. Write manifest and active pointer, committing the journal
-  const commitPayload = {
-    [manifestKey]: manifest,
-    [ACTIVE_SESSION_KEY]: sessionId,
-    [JOURNAL_KEY]: {
-      status: 'committed',
-      sessionId,
-      timestamp: Date.now()
-    }
-  };
-  await engine.set(commitPayload);
 
   // Remove any legacy duplicate blob left from older versions
   try {

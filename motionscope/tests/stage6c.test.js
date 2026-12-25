@@ -513,3 +513,182 @@ test('SYS-037 falsification: installed.test.cjs supports Windows UTF-16LE path h
   const fallback = await installed.discoverExtensionId(emptyCdp, winPath, { platform: 'win32' });
   assert.equal(fallback, expectedWinId);
 });
+
+test('AUD-PR39-001 falsification: migrate() must not fabricate 0ms overhead fields when omitted', () => {
+  // 1. avgFrameOverheadMs=5 with omitted instrumentationMs must NOT fabricate instrumentationMs=0
+  const m1 = migrate({
+    ...defaults(),
+    durationMs: 10000,
+    overhead: { avgFrameOverheadMs: 5, sampleCount: 10 }
+  });
+  assert.equal(m1.overhead.instrumentationMs, undefined, 'migrate() must not fabricate instrumentationMs: 0');
+  const calc1 = calculateOverheadMetrics(m1.overhead, m1.durationMs);
+  assert.equal(calc1.avgFrameOverheadMs, 5);
+  assert.equal(calc1.withinBudget, false);
+  assert.equal(calc1.status, 'excessive');
+
+  // 2. sampleCount-only overhead must stay unmeasured and never claim <0.2ms pass
+  const m2 = migrate({
+    ...defaults(),
+    durationMs: 10000,
+    overhead: { sampleCount: 10 }
+  });
+  const calc2 = calculateOverheadMetrics(m2.overhead, m2.durationMs);
+  assert.equal(calc2.status, 'unmeasured');
+  assert.equal(calc2.avgFrameOverheadMs, null);
+  assert.doesNotMatch(formatOverheadFinding(calc2), /Well within the <0\.2ms budget/i);
+});
+
+test('AUD-PR39-002 / ARB-PR39-002 falsification: fractional sampleCount fails validate() and returns unmeasured', () => {
+  assert.throws(
+    () => validate({ ...defaults(), durationMs: 1000, overhead: { instrumentationMs: 5, sampleCount: 0.4 } }),
+    /sampleCount/i
+  );
+  const res = calculateOverheadMetrics({ instrumentationMs: 5, sampleCount: 0.4 }, 1000);
+  assert.equal(res.status, 'unmeasured');
+  assert.equal(res.avgFrameOverheadMs, null);
+  assert.equal(res.measured, false);
+});
+
+test('AUD-PR39-003 / ARB-PR39-001 falsification: oversized report fails fast before pruning inactive sessions and write failure rolls back', async () => {
+  const storage = createQuotaStorage(5_000_000);
+  const small1 = {
+    ...defaults(),
+    recordedAt: '2026-12-25T10:00:00Z',
+    durationMs: 500,
+    frames: [{ time: 16.67, dt: 16.67 }, { time: 33.34, dt: 16.67 }]
+  };
+  const small2 = {
+    ...defaults(),
+    recordedAt: '2026-12-25T11:00:00Z',
+    durationMs: 500,
+    frames: [{ time: 16.67, dt: 16.67 }, { time: 33.34, dt: 16.67 }]
+  };
+  await saveReport(small1, { engine: storage, quotaBytes: 5_000_000, sessionId: 'keep_inactive' });
+  await saveReport(small2, { engine: storage, quotaBytes: 5_000_000, sessionId: 'keep_active' });
+
+  const hugeReport = createLargeValidReport(6_000_000);
+  await assert.rejects(
+    () => saveReport(hugeReport, { engine: storage, quotaBytes: 5_000_000, sessionId: 'too_big' }),
+    /quota/i
+  );
+
+  // Existing inactive session AND active session MUST survive untouched
+  const afterReject = storage._dump();
+  assert.ok(afterReject[`${MANIFEST_PREFIX}keep_inactive`], 'Inactive session must NOT be pruned when incoming report exceeds quota');
+  assert.ok(afterReject[`${MANIFEST_PREFIX}keep_active`], 'Active session must NOT be pruned when incoming report exceeds quota');
+  assert.equal(afterReject['motionscope:journal']?.status, 'committed', 'Journal must remain committed');
+
+  // Simulated chunk write failure must roll back written chunks and journal
+  const failStorage = createMemoryStorage();
+  await saveReport(small1, { engine: failStorage, quotaBytes: 5_000_000, sessionId: 'surviving_s1' });
+  const origSet = failStorage.set.bind(failStorage);
+  failStorage.set = async items => {
+    if (Object.keys(items).some(k => k.startsWith(`${CHUNK_PREFIX}failing_s2:`))) {
+      await origSet({ [`${CHUNK_PREFIX}failing_s2:0`]: { chunkIndex: 0, frames: [], events: [], animations: [] } });
+      throw new Error('Injected write failure');
+    }
+    return origSet(items);
+  };
+  await assert.rejects(
+    () => saveReport(small2, { engine: failStorage, quotaBytes: 5_000_000, sessionId: 'failing_s2' }),
+    /Injected write failure/
+  );
+  const afterFail = failStorage._dump();
+  assert.equal(afterFail[`${CHUNK_PREFIX}failing_s2:0`], undefined, 'Partial chunk must be rolled back on write failure');
+  assert.equal(afterFail['motionscope:journal'], undefined, 'Uncommitted journal must be cleared on write failure');
+  assert.ok(afterFail[`${MANIFEST_PREFIX}surviving_s1`], 'Prior session must remain intact on write failure');
+});
+
+test('AUD-PR39-004 / ARB-PR39-003 / ARB-PR39-004 falsification: control/zero-width/vbscript script URLs redacted & rejected, fallback durationMs clamped', () => {
+  const obfuscated = [
+    'da\tta:text/javascript;base64,SECRET_TAB',
+    '\u200bdata:text/javascript;base64,SECRET_ZWSP',
+    'vbscript:msgbox(1)'
+  ];
+  for (const badUrl of obfuscated) {
+    const raw = {
+      ...defaults(),
+      durationMs: 1000,
+      events: [{
+        kind: 'loaf',
+        time: 100,
+        duration: 60,
+        scripts: [
+          { invoker: badUrl, sourceURL: badUrl, duration: 10 },
+          badUrl
+        ]
+      }]
+    };
+    assert.throws(() => validate(raw), /unredacted|protocol|script/i, `validate() must reject obfuscated URL: ${JSON.stringify(badUrl)}`);
+    const migrated = migrate(raw);
+    assert.equal(migrated.events[0].scripts[0].sourceURL, 'inline-script', `migrate() must redact sourceURL for ${JSON.stringify(badUrl)}`);
+    assert.equal(migrated.events[0].scripts[0].invoker, 'inline-script', `migrate() must redact invoker for ${JSON.stringify(badUrl)}`);
+    assert.equal(migrated.events[0].scripts[1], 'inline-script', `migrate() must redact string script for ${JSON.stringify(badUrl)}`);
+  }
+
+  // Fallback durationMs from frames exceeding MAX_MS must clamp to MAX_MS
+  const clampedFallback = migrate({
+    ...defaults(),
+    durationMs: 0,
+    frames: [{ time: 125000, dt: 16.67 }]
+  });
+  assert.equal(clampedFallback.durationMs, MAX_MS);
+  assert.doesNotThrow(() => validate(clampedFallback));
+});
+
+test('AUD-PR39-005 / AUD-PR39-006 / ARB-PR39-005 falsification: honest disclaimer, hidden ticks skipped in overhead, win32 Preferences lookup, lazy playwright', async () => {
+  const res = calculateOverheadMetrics({ instrumentationMs: 1, sampleCount: 10 }, 1000);
+  assert.doesNotMatch(res.disclaimer, /observer processing/i, 'Disclaimer must not claim uninstrumented observer processing');
+
+  // Hidden ticks must not be counted in collector overhead samples
+  let nowMs = 1000;
+  let rafCallback = null;
+  const sandbox = {
+    console, Date, Math, Number, String, Boolean, Array, Object, Set, Map, WeakMap, RegExp, JSON, Infinity, NaN,
+    performance: { now: () => nowMs },
+    PerformanceObserver: Object.assign(class { observe() {} takeRecords() { return []; } disconnect() {} }, { supportedEntryTypes: [] }),
+    document: { hidden: true, visibilityState: 'hidden', timeline: {}, addEventListener() {}, removeEventListener() {}, getAnimations: () => [] },
+    window: null, location: { origin: 'https://example.com' }, innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1, scrollX: 0, scrollY: 0,
+    matchMedia: () => ({ addEventListener() {}, removeEventListener() {} }),
+    visualViewport: { width: 1440, height: 900, scale: 1, addEventListener() {}, removeEventListener() {} },
+    requestAnimationFrame: fn => { rafCallback = fn; return 1; },
+    cancelAnimationFrame: () => { rafCallback = null; },
+    setTimeout: () => 1,
+    clearTimeout: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(COLLECTOR_PATH, 'utf8'), sandbox, { filename: 'collector.js' });
+  sandbox.__motionScope.start();
+  nowMs += 100;
+  rafCallback(nowMs);
+  const hiddenReport = sandbox.__motionScope.stop().report;
+  assert.equal(hiddenReport.overhead.sampleCount, 0, 'Hidden rAF ticks must not be counted as overhead samples');
+
+  // installed.test.cjs must NOT eagerly require('playwright') on module load
+  const installedSrc = fs.readFileSync(path.resolve(__dirname, 'installed.test.cjs'), 'utf8');
+  const topLines = installedSrc.split('\n').slice(0, 15).join('\n');
+  assert.doesNotMatch(topLines, /require\(['"]playwright['"]\)/, 'installed.test.cjs must lazily require playwright inside main()');
+  assert.match(installedSrc, /\(https\?\|wss\?\|ftp\):/i, 'installed.test.cjs network monitor must check https/http/ws/wss/ftp');
+  assert.match(installedSrc, /path\.win32\.resolve/, 'discoverExtensionId must use path.win32.resolve on win32');
+
+  // Test win32 Preferences lookup matches case-insensitively with backslashes
+  const os = require('node:os');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-pref-test-'));
+  try {
+    const defDir = path.join(tmpDir, 'Default');
+    fs.mkdirSync(defDir, { recursive: true });
+    const prefId = 'ponmlkjihgfedcbaponmlkjihgfedcba';
+    fs.writeFileSync(path.join(defDir, 'Preferences'), JSON.stringify({
+      extensions: { settings: { [prefId]: { path: 'C:\\Users\\Runner\\Ext\\' } } }
+    }));
+    const installed = require('./installed.test.cjs');
+    const found = await installed.discoverExtensionId(null, 'c:\\users\\runner\\ext', { userDataDir: tmpDir, platform: 'win32' });
+    assert.equal(found, prefId, 'discoverExtensionId must match win32 Preferences path cleanly');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

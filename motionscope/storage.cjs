@@ -280,46 +280,79 @@ async function saveReport(rawReport, options = {}) {
   const sessionId = options.sessionId || generateSessionId();
   const manifestKey = `${MANIFEST_PREFIX}${sessionId}`;
 
-  await recoverInterruptedSession(engine);
-
-  let incomingBytes = 512;
+  const byteLen = str => Buffer.byteLength(str, 'utf8');
+  const writingJournal = {
+    status: 'writing',
+    sessionId,
+    totalChunks: chunks.length,
+    startedAt: Date.now()
+  };
+  const committedJournal = {
+    status: 'committed',
+    sessionId,
+    timestamp: Date.now()
+  };
+  const journalReserve = Math.max(
+    byteLen(JOURNAL_KEY) + byteLen(JSON.stringify(writingJournal)),
+    byteLen(JOURNAL_KEY) + byteLen(JSON.stringify(committedJournal))
+  );
+  const activeReserve = byteLen(ACTIVE_SESSION_KEY) + byteLen(JSON.stringify(sessionId));
+  let incomingBytes = journalReserve + activeReserve;
   for (const chunk of chunks) {
     const chunkKey = `${CHUNK_PREFIX}${sessionId}:${chunk.chunkIndex}`;
-    incomingBytes += Buffer.byteLength(chunkKey, 'utf8') + Buffer.byteLength(JSON.stringify(chunk), 'utf8');
+    incomingBytes += byteLen(chunkKey) + byteLen(JSON.stringify(chunk));
   }
-  incomingBytes += Buffer.byteLength(manifestKey, 'utf8') + Buffer.byteLength(JSON.stringify(manifest), 'utf8');
+  incomingBytes += byteLen(manifestKey) + byteLen(JSON.stringify(manifest));
+
+  if (incomingBytes > quotaBytes) {
+    throw new Error(`Report exceeds storage quota: ${incomingBytes} bytes > ${quotaBytes} bytes.`);
+  }
+
+  await recoverInterruptedSession(engine);
 
   await pruneOldSessions(engine, Math.max(0, quotaBytes - incomingBytes), {
-    allowEvictActive: incomingBytes <= quotaBytes,
+    allowEvictActive: true,
     excludeSessionId: sessionId,
     maxSessions: Math.max(0, MAX_STORED_SESSIONS - 1)
   });
 
-  await engine.set({
-    [JOURNAL_KEY]: {
-      status: 'writing',
-      sessionId,
-      totalChunks: chunks.length,
-      startedAt: Date.now()
+  const writtenKeys = [];
+  let prevActiveSessionId = null;
+  try {
+    const prevActive = await engine.get(ACTIVE_SESSION_KEY);
+    prevActiveSessionId = prevActive?.[ACTIVE_SESSION_KEY] ?? null;
+  } catch {}
+  try {
+    await engine.set({ [JOURNAL_KEY]: writingJournal });
+    const chunkPayload = {};
+    for (const chunk of chunks) {
+      const k = `${CHUNK_PREFIX}${sessionId}:${chunk.chunkIndex}`;
+      chunkPayload[k] = chunk;
+      writtenKeys.push(k);
     }
-  });
+    await engine.set(chunkPayload);
 
-  const chunkPayload = {};
-  for (const chunk of chunks) {
-    chunkPayload[`${CHUNK_PREFIX}${sessionId}:${chunk.chunkIndex}`] = chunk;
+    const commitPayload = {
+      [manifestKey]: manifest,
+      [ACTIVE_SESSION_KEY]: sessionId,
+      [JOURNAL_KEY]: committedJournal
+    };
+    writtenKeys.push(manifestKey);
+    await engine.set(commitPayload);
+  } catch (err) {
+    try {
+      await engine.remove([...writtenKeys, JOURNAL_KEY]);
+      const curActive = await engine.get(ACTIVE_SESSION_KEY);
+      if (curActive?.[ACTIVE_SESSION_KEY] === sessionId) {
+        if (prevActiveSessionId) {
+          await engine.set({ [ACTIVE_SESSION_KEY]: prevActiveSessionId });
+        } else {
+          await engine.remove(ACTIVE_SESSION_KEY);
+        }
+      }
+    } catch {}
+    throw err;
   }
-  await engine.set(chunkPayload);
-
-  const commitPayload = {
-    [manifestKey]: manifest,
-    [ACTIVE_SESSION_KEY]: sessionId,
-    [JOURNAL_KEY]: {
-      status: 'committed',
-      sessionId,
-      timestamp: Date.now()
-    }
-  };
-  await engine.set(commitPayload);
 
   try {
     const existingLegacy = await engine.get(LEGACY_REPORT_KEY);

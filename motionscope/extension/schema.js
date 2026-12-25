@@ -79,14 +79,15 @@ export function sanitizeUrl(urlStr) {
 }
 
 const UNSAFE_SCRIPT_URL_RE = /^(data|blob|javascript|vbscript):/i;
+const INVISIBLE_CTRL_RE = /[\x00-\x1F\x7F\u200B-\u200D\uFEFF]/g;
 
 /**
- * Strips query parameters, hash fragments, and redacts data:/blob:/javascript:/vbscript: URLs from LoAF script URLs.
+ * Strips query parameters, hash fragments, control/zero-width chars, and redacts data:/blob:/javascript:/vbscript: URLs from LoAF script URLs.
  */
 export function sanitizeScriptUrl(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl) return '';
   const noQuery = rawUrl.split('?')[0].split('#')[0];
-  const clean = noQuery.replace(/[\x00-\x1F\x7F]/g, '').trim();
+  const clean = noQuery.replace(INVISIBLE_CTRL_RE, '').trim();
   if (!clean) return '';
   if (UNSAFE_SCRIPT_URL_RE.test(clean)) {
     return 'inline-script';
@@ -95,11 +96,11 @@ export function sanitizeScriptUrl(rawUrl) {
 }
 
 /**
- * Strips query parameters, hash fragments, and sensitive DOM element IDs from LoAF script/callback invokers.
+ * Strips query parameters, hash fragments, control/zero-width chars, and sensitive DOM element IDs from LoAF script/callback invokers.
  */
 export function sanitizeInvoker(rawInvoker) {
   if (typeof rawInvoker !== 'string' || !rawInvoker) return 'script';
-  let str = rawInvoker.replace(/[\x00-\x1F\x7F]/g, '').trim();
+  let str = rawInvoker.replace(INVISIBLE_CTRL_RE, '').trim();
   if (!str) return 'script';
 
   // 1. Strip query parameters (?...)
@@ -281,15 +282,15 @@ export function validate(report) {
           for (const s of e.scripts) {
             if (typeof s === 'string') {
               if (s.length > 512) throw new Error(`Invalid script entry string length in loaf at index ${i}.`);
-              if (UNSAFE_SCRIPT_URL_RE.test(s.trim())) throw new Error(`Invalid script entry URL protocol in loaf at index ${i}: unredacted data:/blob:/javascript: URL.`);
+              if (UNSAFE_SCRIPT_URL_RE.test(s.replace(INVISIBLE_CTRL_RE, '').trim())) throw new Error(`Invalid script entry URL protocol in loaf at index ${i}: unredacted data:/blob:/javascript:/vbscript: URL.`);
             } else if (s && typeof s === 'object') {
               if (s.sourceURL != null) {
                 if (typeof s.sourceURL !== 'string') throw new Error(`Invalid script sourceURL in loaf at index ${i}.`);
-                if (UNSAFE_SCRIPT_URL_RE.test(s.sourceURL.trim())) throw new Error(`Invalid script sourceURL protocol in loaf at index ${i}: unredacted data:/blob:/javascript: URL.`);
+                if (UNSAFE_SCRIPT_URL_RE.test(s.sourceURL.replace(INVISIBLE_CTRL_RE, '').trim())) throw new Error(`Invalid script sourceURL protocol in loaf at index ${i}: unredacted data:/blob:/javascript:/vbscript: URL.`);
               }
               if (s.invoker != null) {
                 if (typeof s.invoker !== 'string') throw new Error(`Invalid script invoker in loaf at index ${i}.`);
-                if (UNSAFE_SCRIPT_URL_RE.test(s.invoker.trim())) throw new Error(`Invalid script invoker protocol in loaf at index ${i}: unredacted data:/blob:/javascript: URL.`);
+                if (UNSAFE_SCRIPT_URL_RE.test(s.invoker.replace(INVISIBLE_CTRL_RE, '').trim())) throw new Error(`Invalid script invoker protocol in loaf at index ${i}: unredacted data:/blob:/javascript:/vbscript: URL.`);
               }
               if (s.sourceCharPosition != null && (!Number.isFinite(s.sourceCharPosition) || s.sourceCharPosition < 0)) {
                 throw new Error(`Invalid script sourceCharPosition in loaf at index ${i}.`);
@@ -410,8 +411,8 @@ export function validate(report) {
     if (overheadPercent != null && (!Number.isFinite(overheadPercent) || overheadPercent < 0)) {
       throw new Error(`Invalid overhead overheadPercent: ${overheadPercent}.`);
     }
-    if (sampleCount != null && (!Number.isFinite(sampleCount) || sampleCount < 0)) {
-      throw new Error(`Invalid overhead sampleCount: ${sampleCount}.`);
+    if (sampleCount != null && (!Number.isInteger(sampleCount) || sampleCount < 0)) {
+      throw new Error(`Invalid overhead sampleCount: ${sampleCount}. Must be a non-negative integer.`);
     }
   }
 
@@ -593,22 +594,32 @@ export function migrate(raw) {
   }
 
   if (durationMs === 0 && frames.length > 0) {
-    durationMs = frames[frames.length - 1].time;
+    durationMs = Math.min(MAX_MS, frames[frames.length - 1].time);
   }
 
   let overhead = null;
-  if (clean.overhead && typeof clean.overhead === 'object') {
-    overhead = {
-      instrumentationMs: Number.isFinite(clean.overhead.instrumentationMs) && clean.overhead.instrumentationMs >= 0 ? Math.round(clean.overhead.instrumentationMs * 1000) / 1000 : 0,
-      avgFrameOverheadMs: Number.isFinite(clean.overhead.avgFrameOverheadMs) && clean.overhead.avgFrameOverheadMs >= 0 ? Math.round(clean.overhead.avgFrameOverheadMs * 1000) / 1000 : 0,
-      overheadPercent: Number.isFinite(clean.overhead.overheadPercent) && clean.overhead.overheadPercent >= 0 ? Math.round(clean.overhead.overheadPercent * 100) / 100 : 0,
-      sampleCount: Number.isFinite(clean.overhead.sampleCount) && clean.overhead.sampleCount >= 0 ? Math.round(clean.overhead.sampleCount) : 0
-    };
+  if (clean.overhead && typeof clean.overhead === 'object' && !Array.isArray(clean.overhead)) {
+    const o = {};
+    if (Number.isFinite(clean.overhead.instrumentationMs) && clean.overhead.instrumentationMs >= 0) {
+      o.instrumentationMs = Math.round(clean.overhead.instrumentationMs * 1000) / 1000;
+    }
+    if (Number.isFinite(clean.overhead.avgFrameOverheadMs) && clean.overhead.avgFrameOverheadMs >= 0) {
+      o.avgFrameOverheadMs = Math.round(clean.overhead.avgFrameOverheadMs * 1000) / 1000;
+    }
+    if (Number.isFinite(clean.overhead.overheadPercent) && clean.overhead.overheadPercent >= 0) {
+      o.overheadPercent = Math.round(clean.overhead.overheadPercent * 100) / 100;
+    }
+    if (Number.isInteger(clean.overhead.sampleCount) && clean.overhead.sampleCount >= 0) {
+      o.sampleCount = clean.overhead.sampleCount;
+    }
     if (Number.isFinite(clean.overhead.p95FrameOverheadMs) && clean.overhead.p95FrameOverheadMs >= 0) {
-      overhead.p95FrameOverheadMs = Math.round(clean.overhead.p95FrameOverheadMs * 1000) / 1000;
+      o.p95FrameOverheadMs = Math.round(clean.overhead.p95FrameOverheadMs * 1000) / 1000;
     }
     if (Number.isFinite(clean.overhead.maxFrameOverheadMs) && clean.overhead.maxFrameOverheadMs >= 0) {
-      overhead.maxFrameOverheadMs = Math.round(clean.overhead.maxFrameOverheadMs * 1000) / 1000;
+      o.maxFrameOverheadMs = Math.round(clean.overhead.maxFrameOverheadMs * 1000) / 1000;
+    }
+    if (Object.keys(o).length > 0) {
+      overhead = o;
     }
   }
 

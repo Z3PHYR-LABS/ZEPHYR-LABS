@@ -1,5 +1,4 @@
 'use strict';
-const { chromium } = require('playwright');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -43,8 +42,9 @@ async function discoverExtensionId(browserCdp, dirPath, options = {}) {
 
   // 2. Fallback: inspect Chromium Preferences / Secure Preferences if present
   if (userDataDir) {
+    const resolvePath = platform === 'win32' ? path.win32.resolve : path.resolve;
     const normalizePath = p => {
-      const cleaned = path.resolve(String(p || '')).replace(/[\\/]+$/, '');
+      const cleaned = resolvePath(String(p || '')).replace(/[\\/]+$/, '');
       return platform === 'win32' ? cleaned.toLowerCase() : cleaned;
     };
     const expected = normalizePath(dirPath);
@@ -158,6 +158,7 @@ async function waitForPopupCondition(evalInTarget, sessionId, expression, label,
 }
 
 async function main() {
+  const { chromium } = require('playwright');
   // Verify minimal MV3 permissions statically before launching browser
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3, 'MotionScope must remain Manifest V3');
@@ -201,7 +202,7 @@ async function main() {
   context.on('request', req => {
     const url = req.url();
     const frameUrl = req.frame()?.url() || '';
-    if (frameUrl.startsWith(`chrome-extension://${extId}`) && /^https?:/i.test(url)) {
+    if (frameUrl.startsWith(`chrome-extension://${extId}`) && /^(https?|wss?|ftp):/i.test(url)) {
       extensionNetworkRequests.push({ from: frameUrl, to: url });
     }
   });
