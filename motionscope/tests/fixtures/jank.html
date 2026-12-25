@@ -164,9 +164,9 @@
       log('status-thrash', 'Thrashing layout...');
       const target = document.getElementById('thrash-target');
       for (let i = 0; i < 50; i++) {
-        // Force reflow by reading offsetHeight inside write loop
-        const h = target.offsetHeight;
-        target.style.width = (h + 1) + 'px';
+        // Force reflow on every iteration by alternating width write and layout read
+        target.style.width = (10 + (i % 25)) + 'px';
+        void target.offsetWidth;
       }
       log('status-thrash', 'Layout thrashing complete (Forced reflows)');
     };

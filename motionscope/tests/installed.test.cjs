@@ -401,6 +401,31 @@ async function main() {
     assert.match(zipSummaryHtml, /connect-src 'none'/);
     assert.match(zipSummaryHtml, /script-src 'none'/);
 
+    // Verify A/B comparison ZIP export via #demo -> #compareDemo -> #exportZip (AUD-PR31-03)
+    await reportPage.click('#demo');
+    await reportPage.click('#compareDemo');
+    await reportPage.waitForFunction(() => !document.getElementById('compareWorkspace')?.classList.contains('hidden'));
+    const [abZipDownload] = await Promise.all([
+      reportPage.waitForEvent('download'),
+      reportPage.click('#exportZip')
+    ]);
+    assert.equal(abZipDownload.suggestedFilename(), 'motionscope-portable-report.zip');
+    const abZipBytes = new Uint8Array(await fsp.readFile(await abZipDownload.path()));
+    const parsedAbZip = readPortableZip(abZipBytes);
+    assert.deepEqual(
+      parsedAbZip.files,
+      [
+        'manifest.json',
+        'report.json',
+        'frames.csv',
+        'report.ndjson',
+        'baseline.json',
+        'comparison.json',
+        'comparison.csv',
+        'summary.html'
+      ]
+    );
+
     // Verify 1440x900 and 1280x720 screenshots and no horizontal clipping
     for (const vp of [{ width: 1440, height: 900 }, { width: 1280, height: 720 }]) {
       await reportPage.setViewportSize(vp);

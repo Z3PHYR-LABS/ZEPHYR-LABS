@@ -173,10 +173,20 @@ export function readPortableZip(bytes) {
     throw new Error('Invalid ZIP buffer: EOCD record not found');
   }
 
+  const diskNum = view.getUint16(eocdPos + 4, true);
+  const cdDisk = view.getUint16(eocdPos + 6, true);
+  const entriesOnDisk = view.getUint16(eocdPos + 8, true);
   const totalEntries = view.getUint16(eocdPos + 10, true);
   const cdSize = view.getUint32(eocdPos + 12, true);
   const cdOffset = view.getUint32(eocdPos + 16, true);
+  const eocdCommentLen = view.getUint16(eocdPos + 20, true);
 
+  if (diskNum !== 0 || cdDisk !== 0 || entriesOnDisk !== totalEntries) {
+    throw new Error('Unsupported multi-disk ZIP archive');
+  }
+  if (eocdPos + 22 + eocdCommentLen !== bytes.length) {
+    throw new Error('Invalid ZIP buffer: trailing bytes after EOCD record');
+  }
   if (totalEntries === 0 || totalEntries > MAX_ZIP_ENTRIES) {
     throw new Error(`Invalid ZIP entry count: ${totalEntries}`);
   }
@@ -191,6 +201,10 @@ export function readPortableZip(bytes) {
   for (let idx = 0; idx < totalEntries; idx++) {
     if (pos + 46 > cdOffset + cdSize || view.getUint32(pos, true) !== 0x02014b50) {
       throw new Error('Invalid ZIP central directory header');
+    }
+    const cdFlags = view.getUint16(pos + 8, true);
+    if ((cdFlags & ~0x0800) !== 0) {
+      throw new Error(`Unsupported ZIP general purpose flags: 0x${cdFlags.toString(16)}`);
     }
     const method = view.getUint16(pos + 10, true);
     if (method !== 0) {
@@ -219,6 +233,20 @@ export function readPortableZip(bytes) {
     if (localOffset + 30 > cdOffset || view.getUint32(localOffset, true) !== 0x04034b50) {
       throw new Error(`Invalid local file header for ${name}`);
     }
+    const lfhFlags = view.getUint16(localOffset + 6, true);
+    if ((lfhFlags & ~0x0800) !== 0 || lfhFlags !== cdFlags) {
+      throw new Error(`Unsupported or mismatched ZIP local header flags for ${name}: 0x${lfhFlags.toString(16)}`);
+    }
+    const lfhMethod = view.getUint16(localOffset + 8, true);
+    if (lfhMethod !== 0) {
+      throw new Error(`Unsupported ZIP local header compression method for ${name}: ${lfhMethod}`);
+    }
+    const lfhCrc = view.getUint32(localOffset + 14, true);
+    const lfhCompSize = view.getUint32(localOffset + 18, true);
+    const lfhUncompSize = view.getUint32(localOffset + 22, true);
+    if (lfhCrc !== expectedCrc || lfhCompSize !== compSize || lfhUncompSize !== uncompSize) {
+      throw new Error(`ZIP local header mismatch with central directory for ${name}`);
+    }
     const lfhNameLen = view.getUint16(localOffset + 26, true);
     const lfhExtraLen = view.getUint16(localOffset + 28, true);
     const dataStart = localOffset + 30 + lfhNameLen + lfhExtraLen;
@@ -243,6 +271,10 @@ export function readPortableZip(bytes) {
 
     entries.set(name, data);
     pos += 46 + nameLen + extraLen + commentLen;
+  }
+
+  if (pos !== cdOffset + cdSize) {
+    throw new Error('Invalid ZIP central directory: unconsumed trailing bytes');
   }
 
   return { entries, files: [...entries.keys()] };
@@ -327,7 +359,7 @@ export function buildPortableSummaryHtml(currentReport, comparison = null, optio
           <tr><td>Visible frames</td><td>${escapeHtml(sum.frames)}</td></tr>
           <tr><td>Visible rAF rate (Hz)</td><td>${escapeHtml(sum.fps ?? '—')}</td></tr>
           <tr><td>Median / p95 / p99 interval (ms)</td><td>${escapeHtml(sum.median ?? '—')} / ${escapeHtml(sum.p95 ?? '—')} / ${escapeHtml(sum.p99 ?? '—')}</td></tr>
-          <tr><td>Slow intervals (&gt;= ${escapeHtml(threshold)} ms)</td><td>${escapeHtml(sum.slow)}</td></tr>
+          <tr><td>Slow intervals (&gt; ${escapeHtml(threshold)} ms)</td><td>${escapeHtml(sum.slow)}</td></tr>
           <tr><td>Dropped frames (est.)</td><td>${escapeHtml(sum.droppedFrames ?? 0)}</td></tr>
           <tr><td>Hidden-tab gaps excluded</td><td>${escapeHtml(sum.hiddenGapsCount ?? 0)} (${escapeHtml(format(sum.hiddenDurationMs || 0, 1))} ms)</td></tr>
           <tr><td>Long tasks / CLS</td><td>${escapeHtml(sum.longTasks ?? 0)} / ${escapeHtml(sum.cls ?? 0)}</td></tr>
@@ -364,7 +396,7 @@ export function buildPortableReportZip(currentReport, options = {}) {
 
   const entries = [
     { name: 'report.json', data: JSON.stringify(currentReport, null, 2) },
-    { name: 'frames.csv', data: exportFramesCSV(currentReport) },
+    { name: 'frames.csv', data: exportFramesCSV(currentReport, { threshold }) },
     { name: 'report.ndjson', data: exportNDJSON(currentReport) }
   ];
 

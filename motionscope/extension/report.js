@@ -622,8 +622,14 @@ $('baseline').onchange = e => readFile(e.target, r => {
   renderComparison();
 });
 $('compareDemo').onclick = () => {
-  baseline = demoBaseline();
-  renderComparison();
+  try {
+    baseline = demoBaseline();
+    renderComparison();
+  } catch (err) {
+    baseline = null;
+    comparison = null;
+    $('notice').textContent = `Could not load demo baseline: ${err.message}`;
+  }
 };
 $('clearBaseline').onclick = () => {
   baseline = null;
@@ -780,16 +786,20 @@ if ($('exportNdjson')) {
 if ($('exportZip')) {
   $('exportZip').onclick = () => {
     if (!report) return;
-    const { bytes } = buildPortableReportZip(report, {
-      baselineReport: baseline || undefined,
-      threshold: Number($('threshold').value)
-    });
-    const u = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
-    const a = el('a');
-    a.href = u;
-    a.download = 'motionscope-portable-report.zip';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(u), 1000);
+    try {
+      const { bytes } = buildPortableReportZip(report, {
+        baselineReport: baseline || undefined,
+        threshold: Number($('threshold').value)
+      });
+      const u = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+      const a = el('a');
+      a.href = u;
+      a.download = 'motionscope-portable-report.zip';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(u), 1000);
+    } catch (err) {
+      $('notice').textContent = `ZIP export failed: ${err.message}`;
+    }
   };
 }
 

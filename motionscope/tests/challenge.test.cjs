@@ -262,3 +262,103 @@ test('MotionScope Portable ZIP ESM/CJS parity and report UI wiring', async () =>
   assert(reportHtml.includes('id="exportZip"'), 'report.html must expose #exportZip button');
   assert(reportJs.includes('buildPortableReportZip'), 'report.js must import and use buildPortableReportZip');
 });
+
+test('AUD-PR31-01 falsification: buildPortableReportZip passes custom threshold to frames.csv', () => {
+  const reportWith35ms = {
+    schemaVersion: 1,
+    page: 'http://127.0.0.1/jank.html',
+    recordedAt: '2026-12-25T12:00:00.000Z',
+    durationMs: 1000,
+    viewport: { width: 1440, height: 900, dpr: 1 },
+    frames: [
+      { time: 16.67, dt: 16.67 },
+      { time: 51.67, dt: 35.0 },
+      { time: 111.67, dt: 60.0 }
+    ],
+    events: [],
+    animations: []
+  };
+
+  const { bytes } = buildPortableReportZip(reportWith35ms, { threshold: 50 });
+  const parsed = readPortableZip(bytes);
+  const framesCsv = decoder.decode(parsed.entries.get('frames.csv'));
+  const lines = framesCsv.trim().split(/\r?\n/);
+  const rows = lines.slice(1).map(l => l.split(','));
+  // Columns: frame_index,timestamp_ms,interval_dt_ms,instant_fps,is_slow,has_long_task,is_hidden_gap
+  const row35 = rows.find(cols => Number(cols[2]) === 35);
+  assert(row35, `Expected 35ms row in frames.csv: ${framesCsv}`);
+  assert.equal(row35[4], 'false', `35ms frame must be marked is_slow=false at threshold=50, got: ${row35.join(',')}`);
+  const row60 = rows.find(cols => Number(cols[2]) === 60);
+  assert(row60, `Expected 60ms row in frames.csv: ${framesCsv}`);
+  assert.equal(row60[4], 'true', `60ms frame must be marked is_slow=true at threshold=50, got: ${row60.join(',')}`);
+});
+
+test('AUD-PR31-02 falsification: readPortableZip rejects trailing bytes, mutated LFH method/CRC/flags, and unconsumed CD', () => {
+  const { optimizedReport } = makeBeforeAfterReports();
+  const { bytes } = buildPortableReportZip(optimizedReport);
+
+  // (a) 16 trailing polyglot bytes appended to a valid ZIP -> must reject
+  const withTrailer = new Uint8Array(bytes.length + 16);
+  withTrailer.set(bytes, 0);
+  withTrailer.fill(0x41, bytes.length);
+  assert.throws(() => readPortableZip(withTrailer), /trailing|polyglot|comment|bounds/i);
+
+  // (b) LFH compression method mutated to 8 (Deflate) -> must reject
+  const badLfhMethod = new Uint8Array(bytes);
+  new DataView(badLfhMethod.buffer).setUint16(8, 8, true);
+  assert.throws(() => readPortableZip(badLfhMethod), /method|compression/i);
+
+  // (c) LFH CRC-32 mutated to 0xdeadbeef -> must reject
+  const badLfhCrc = new Uint8Array(bytes);
+  new DataView(badLfhCrc.buffer).setUint32(14, 0xdeadbeef, true);
+  assert.throws(() => readPortableZip(badLfhCrc), /CRC|header|mismatch/i);
+
+  // (d) LFH encryption bit (bit 0) or data-descriptor bit (bit 3) mutated -> must reject
+  const badLfhEncrypt = new Uint8Array(bytes);
+  new DataView(badLfhEncrypt.buffer).setUint16(6, 0x0801, true);
+  assert.throws(() => readPortableZip(badLfhEncrypt), /flag|encrypt|unsupported/i);
+
+  const badLfhDesc = new Uint8Array(bytes);
+  new DataView(badLfhDesc.buffer).setUint16(6, 0x0808, true);
+  assert.throws(() => readPortableZip(badLfhDesc), /flag|descriptor|unsupported/i);
+});
+
+test('AUD-PR31-03 falsification: schema allowlists Synthetic baseline label and A/B demo ZIP exports cleanly', () => {
+  const { jankyReport, optimizedReport } = makeBeforeAfterReports();
+  const syntheticBaseline = {
+    ...jankyReport,
+    synthetic: true,
+    page: 'Synthetic baseline · unoptimized build'
+  };
+  const syntheticDemo = {
+    ...optimizedReport,
+    synthetic: true,
+    page: 'Synthetic demo · not a measured website'
+  };
+
+  assert.doesNotThrow(() => validate(syntheticBaseline));
+  const bundle = buildPortableReportZip(syntheticDemo, { baselineReport: syntheticBaseline });
+  const parsed = readPortableZip(bundle.bytes);
+  assert.equal(parsed.files.length, 8, 'A/B synthetic demo ZIP must contain all 8 files');
+});
+
+test('AUD-PR31-04 falsification: summary.html slow-interval label uses strict > threshold (not >=)', () => {
+  const { optimizedReport } = makeBeforeAfterReports();
+  const { bytes } = buildPortableReportZip(optimizedReport, { threshold: 25 });
+  const parsed = readPortableZip(bytes);
+  const summaryHtml = decoder.decode(parsed.entries.get('summary.html'));
+  assert(summaryHtml.includes('(&gt; 25 ms)'), 'summary.html must label slow intervals as strictly > 25 ms');
+  assert(!summaryHtml.includes('&gt;= 25 ms'), 'summary.html must NOT label slow intervals as >= 25 ms');
+});
+
+test('AUD-PR31-05 falsification: jank.html #btn-thrash genuinely forces layout reflow on every iteration', () => {
+  const fixturePath = path.join(__dirname, 'fixtures', 'jank.html');
+  const content = fs.readFileSync(fixturePath, 'utf8');
+  const thrashIdx = content.indexOf("getElementById('btn-thrash').onclick");
+  const nextIdx = content.indexOf("getElementById('btn-thrash-optimized').onclick");
+  assert(thrashIdx > 0 && nextIdx > thrashIdx, 'btn-thrash handler must exist');
+  const handler = content.slice(thrashIdx, nextIdx);
+  // Must mutate width/style using loop variable `i` and read offsetWidth/offsetHeight to force a real reflow each iteration
+  assert.match(handler, /target\.style\.width\s*=\s*[^;]*\bi\b/, 'btn-thrash must vary target.style.width per iteration using loop index i');
+  assert.match(handler, /target\.offset(Width|Height)/, 'btn-thrash must read offsetWidth or offsetHeight inside loop to force reflow');
+});
