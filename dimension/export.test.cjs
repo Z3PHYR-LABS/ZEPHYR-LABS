@@ -390,3 +390,70 @@ test('DimensionExport (SYS-055): all HTML exporters emit exact SHA-256 script-sr
     );
   }
 });
+
+test('DimensionExport (AUD-PR38-056b2ffa-001): CRLF engine sources normalize to LF and emit identical SHA-256 CSP hash', () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const crypto = require('node:crypto');
+
+  const exportSrc = fs.readFileSync(path.join(__dirname, 'export.js'), 'utf8');
+  const makeSandbox = (useCrlf) => {
+    const eol = s => useCrlf ? s.replace(/\n/g, '\r\n') : s.replace(/\r\n?/g, '\n');
+    const sb = {
+      globalThis: {},
+      DimensionCurvesSource: eol('function c() {\n  return 1;\n}'),
+      DimensionStorySource: eol('function st() {\n  return 2;\n}'),
+      DimensionFactorySource: eol('function f() {\n  return { renderer: () => () => {} };\n}')
+    };
+    sb.globalThis = sb;
+    vm.runInNewContext(exportSrc, sb);
+    return sb.DimensionExport;
+  };
+
+  const minimalScene = {
+    schema: 1,
+    duration: 6,
+    mode: 'time',
+    background: '#10101d',
+    camera: { yaw: 0, pitch: 0, distance: 8 },
+    objects: []
+  };
+
+  const lfHtml = makeSandbox(false).exportHTML(minimalScene);
+  const crlfHtml = makeSandbox(true).exportHTML(minimalScene);
+
+  const extract = html => ({
+    csp: html.match(/script-src\s+([^;]+)/i)[1].trim(),
+    script: html.match(/<script>([\s\S]*?)<\/script>/i)[1]
+  });
+  const lf = extract(lfHtml);
+  const crlf = extract(crlfHtml);
+
+  assert.equal(crlf.script.includes('\r'), false, 'Exported script body must contain zero CR characters');
+  assert.equal(crlf.script, lf.script, 'CRLF sources must normalize identically to LF script output');
+  assert.equal(crlf.csp, lf.csp, 'CRLF sources must emit the exact same SHA-256 CSP hash as LF');
+  const expected = `'sha256-${crypto.createHash('sha256').update(lf.script, 'utf8').digest('base64')}'`;
+  assert.equal(crlf.csp, expected);
+});
+
+test('DimensionExport (AUD-PR38-056b2ffa-003): exportLaunchSite jumpToStage pauses rAF in time mode and scrolls to top:0 for stage 0', () => {
+  const base = DimensionCore.defaults();
+  const timeStoryScene = {
+    ...base,
+    mode: 'time',
+    story: {
+      chapters: [
+        { id: 'hero', progress: 0, title: 'Hero', camera: { yaw: 0, pitch: 0, distance: 8 } },
+        { id: 'end', progress: 1, title: 'End', camera: { yaw: 1, pitch: 0.2, distance: 8 } }
+      ]
+    }
+  };
+  const timeHtml = DimensionExport.exportLaunchSite(timeStoryScene);
+  const jumpMatch = timeHtml.match(/function jumpToStage\(idx\) \{[\s\S]*?\n\}/);
+  assert.ok(jumpMatch, 'exportLaunchSite must define jumpToStage(idx)');
+  const jumpSrc = jumpMatch[0];
+  assert.ok(jumpSrc.includes('running = false;'), 'jumpToStage must pause rAF loop in time mode');
+  assert.ok(jumpSrc.includes('cancelAnimationFrame(animId)'), 'jumpToStage must cancel pending rAF in time mode');
+  assert.ok(jumpSrc.includes('idx === 0 ? 0'), 'jumpToStage must scroll to top: 0 for stage 0 in scroll mode');
+});

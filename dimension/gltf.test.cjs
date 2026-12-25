@@ -710,4 +710,52 @@ assert.throws(() => {
   assert(Math.abs(n2[1] - (1 / Math.sqrt(5))) < 1e-5, `Expected +1/sqrt(5), got ${n2[1]}`);
 }
 
-console.log('Passed all 25 Dimension glTF 2.0 falsification checks cleanly.');
+// Check 26 (AUD-PR38-056b2ffa-002): Mirrored node reverses triangle index winding ([0,1,2] -> [0,2,1])
+{
+  const bin = Buffer.alloc(44);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => view.setFloat32(i * 4, v, true));
+  [0, 1, 2].forEach((idx, i) => view.setUint16(36 + i * 2, idx, true));
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ scale: [-1, 1, 1], mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: 44 }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 36 },
+      { buffer: 0, byteOffset: 36, byteLength: 6 }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+      { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }
+    ]
+  }, bin);
+
+  const res = parseGLB(glb);
+  assert.deepEqual(res.mesh.indices, [0, 2, 1], `Mirrored [-1,1,1] node must swap winding to [0,2,1], got ${JSON.stringify(res.mesh.indices)}`);
+}
+
+// Check 27 (AUD-PR38-056b2ffa-004): JPEG 0xFF fill bytes, standalone markers, and SOF0-SOF3 dimension enforcement
+{
+  const fillOversized = Buffer.from([0xff, 0xd8, 0xff, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x10, 0x00, 0x10, 0x00, 0x01, 0x01]);
+  const vFill = new DataView(fillOversized.buffer, fillOversized.byteOffset, fillOversized.byteLength);
+  assert.throws(() => ImageValidator.inspectImage(vFill, 0, fillOversized.byteLength), /exceed limit of 2048/);
+
+  // Standalone RST0 (0xFFD0) followed by SOF1 (0xFFC1) oversized 4096x256
+  const rstSof1 = Buffer.from([0xff, 0xd8, 0xff, 0xd0, 0xff, 0xc1, 0x00, 0x0b, 0x08, 0x01, 0x00, 0x10, 0x00, 0x01, 0x01, 0x11, 0x00]);
+  const vRst = new DataView(rstSof1.buffer, rstSof1.byteOffset, rstSof1.byteLength);
+  assert.throws(() => ImageValidator.inspectImage(vRst, 0, rstSof1.byteLength), /exceed limit of 2048/);
+
+  // Valid SOF3 (0xFFC3) 512x256 with 0xFF fill bytes
+  const sof3Valid = Buffer.from([0xff, 0xd8, 0xff, 0xff, 0xff, 0xc3, 0x00, 0x0b, 0x08, 0x01, 0x00, 0x02, 0x00, 0x01, 0x01, 0x11, 0x00]);
+  const vSof3 = new DataView(sof3Valid.buffer, sof3Valid.byteOffset, sof3Valid.byteLength);
+  const info3 = ImageValidator.inspectImage(vSof3, 0, sof3Valid.byteLength);
+  assert.equal(info3.mimeType, 'image/jpeg');
+  assert.equal(info3.width, 512);
+  assert.equal(info3.height, 256);
+}
+
+console.log('Passed all 27 Dimension glTF 2.0 falsification checks cleanly.');

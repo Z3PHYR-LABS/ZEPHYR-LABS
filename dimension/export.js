@@ -169,7 +169,8 @@ function createDimensionExport() {
   }
 
   function buildScriptCSP(scriptCode) {
-    return `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${sha256Base64(scriptCode)}'; img-src data: blob:; connect-src 'none'; object-src 'none';`;
+    const normalized = String(scriptCode).replace(/\r\n?/g, '\n');
+    return `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${sha256Base64(normalized)}'; img-src data: blob:; connect-src 'none'; object-src 'none';`;
   }
 
   function isSafeHexColor(value) {
@@ -420,7 +421,7 @@ function createDimensionExport() {
       `  const fn = document.querySelector('p.footnote');`,
       `  if (fn) fn.textContent = e.message;`,
       `}`
-    ].join('\n');
+    ].join('\n').replace(/\r\n?/g, '\n');
 
     const csp = buildScriptCSP(scriptBody);
     const html = [
@@ -641,7 +642,7 @@ function createDimensionExport() {
       'window.__createDimensionPlayer = createDimensionPlayer;',
       'window.__dimensionScene = scene;',
       'window.scene = scene;'
-    ].join('\n');
+    ].join('\n').replace(/\r\n?/g, '\n');
 
     const csp = buildScriptCSP(runner);
     const html = [
@@ -904,9 +905,15 @@ function createDimensionExport() {
       `    currentStage = idx;`,
       `    if (s.mode === 'scroll') {`,
       `      const m = getScrollMetrics();`,
-      `      window.scrollTo({ top: m.start + ch.progress * m.max, behavior: reduced ? 'auto' : 'smooth' });`,
+      `      const targetTop = idx === 0 ? 0 : (m.start + ch.progress * m.max);`,
+      `      window.scrollTo({ top: targetTop, behavior: reduced ? 'auto' : 'smooth' });`,
       `    } else {`,
+      `      running = false;`,
+      `      if (animId) { cancelAnimationFrame(animId); animId = null; }`,
       `      draw(s, ch.progress, { reducedMotion: reduced });`,
+      `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
+      `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, ch.progress, { reducedMotion: reduced });`,
+      `      }`,
       `    }`,
       `  }`,
       `  window.jumpToStage = jumpToStage;`,
@@ -948,7 +955,7 @@ function createDimensionExport() {
       `  const fallback = document.querySelector('.webgl-fallback');`,
       `  if (fallback) { fallback.hidden = false; fallback.textContent = 'WebGL Unavailable: ' + err.message; }`,
       `}`
-    ].join('\n');
+    ].join('\n').replace(/\r\n?/g, '\n');
 
     const csp = buildScriptCSP(scriptBody);
     const html = [
