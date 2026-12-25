@@ -945,13 +945,15 @@ test('DimensionStory: standalone HTML export script suppresses continuous object
   const story = DimensionStory.defaultStory(defaults);
   const scene = { ...defaults, mode: 'scroll', story };
 
-  // Load app.js export script template
+  // Load app.js and export.js template
   const fs = require('node:fs');
   const path = require('node:path');
   const appJs = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const exportJs = fs.readFileSync(path.join(__dirname, 'export.js'), 'utf8');
 
-  // Verify app.js contains the export logic
-  assert(appJs.includes('draw(s,t,{reducedMotion:reduced})'), 'Export script must pass reducedMotion: reduced to draw()');
+  // Verify app.js delegates to export.js and export.js propagates reducedMotion
+  assert(appJs.includes('C.export.exportHTML'), 'app.js must delegate HTML export to export.js');
+  assert(exportJs.includes('draw(s, t, { reducedMotion: reduced })'), 'Export script must pass reducedMotion: reduced to draw()');
 
   // Simulate execution of exported script in mock environment with prefers-reduced-motion: reduce
   function createSpyGL() {

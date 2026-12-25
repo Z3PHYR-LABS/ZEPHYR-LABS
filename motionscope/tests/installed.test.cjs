@@ -1,5 +1,4 @@
 'use strict';
-const { chromium } = require('playwright');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -12,10 +11,62 @@ const ROOT = path.resolve(__dirname, '..', '..');
 const EXT_DIR = path.resolve(__dirname, '..', 'extension');
 const DEMO_HTML_PATH = path.resolve(__dirname, 'demo.html');
 
-function computeUnpackedExtensionId(dirPath) {
-  const real = fs.realpathSync(dirPath);
-  const digest = crypto.createHash('sha256').update(real).digest('hex').slice(0, 32);
+function computeUnpackedExtensionId(dirPath, platform = process.platform) {
+  let real = dirPath;
+  if (platform === process.platform) {
+    real = typeof fs.realpathSync.native === 'function'
+      ? fs.realpathSync.native(dirPath)
+      : fs.realpathSync(dirPath);
+  }
+  const bytes = platform === 'win32'
+    ? Buffer.from(real, 'utf16le')
+    : Buffer.from(real, 'utf8');
+  const digest = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 32);
   return [...digest].map(ch => String.fromCharCode(97 + parseInt(ch, 16))).join('');
+}
+
+async function discoverExtensionId(browserCdp, dirPath, options = {}) {
+  const platform = options.platform || process.platform;
+  const userDataDir = options.userDataDir || null;
+
+  // 1. Prefer live Chromium extension target (service worker, background page, or extension page)
+  if (browserCdp && typeof browserCdp.send === 'function') {
+    try {
+      const { targetInfos = [] } = await browserCdp.send('Target.getTargets');
+      for (const t of targetInfos) {
+        const m = typeof t?.url === 'string' && t.url.match(/^chrome-extension:\/\/([a-p]{32})(?:\/|$)/);
+        if (m) return m[1];
+      }
+    } catch {}
+  }
+
+  // 2. Fallback: inspect Chromium Preferences / Secure Preferences if present
+  if (userDataDir) {
+    const resolvePath = platform === 'win32' ? path.win32.resolve : path.resolve;
+    const normalizePath = p => {
+      const cleaned = resolvePath(String(p || '')).replace(/[\\/]+$/, '');
+      return platform === 'win32' ? cleaned.toLowerCase() : cleaned;
+    };
+    const expected = normalizePath(dirPath);
+    for (const prefName of ['Preferences', 'Secure Preferences']) {
+      try {
+        const prefPath = path.join(userDataDir, 'Default', prefName);
+        if (!fs.existsSync(prefPath)) continue;
+        const prefs = JSON.parse(fs.readFileSync(prefPath, 'utf8'));
+        const settings = prefs?.extensions?.settings;
+        if (settings && typeof settings === 'object') {
+          for (const [id, entry] of Object.entries(settings)) {
+            if (/^[a-p]{32}$/.test(id) && entry?.path && normalizePath(entry.path) === expected) {
+              return id;
+            }
+          }
+        }
+      } catch {}
+    }
+  }
+
+  // 3. Fallback: platform-aware path hash (UTF-16LE on win32, UTF-8 on POSIX)
+  return computeUnpackedExtensionId(dirPath, platform);
 }
 
 function createPopupMessenger(browserCdp) {
@@ -107,6 +158,7 @@ async function waitForPopupCondition(evalInTarget, sessionId, expression, label,
 }
 
 async function main() {
+  const { chromium } = require('playwright');
   // Verify minimal MV3 permissions statically before launching browser
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3, 'MotionScope must remain Manifest V3');
@@ -116,6 +168,11 @@ async function main() {
     'MotionScope must retain strictly minimal MV3 permissions'
   );
   assert(!manifest.host_permissions || manifest.host_permissions.length === 0, 'MotionScope must not request host_permissions');
+  const extCsp = manifest.content_security_policy?.extension_pages || '';
+  assert.match(extCsp, /default-src 'self'/, 'MV3 extension_pages CSP must declare default-src self');
+  assert.match(extCsp, /script-src 'self'/, 'MV3 extension_pages CSP must declare script-src self');
+  assert.match(extCsp, /object-src 'none'/, 'MV3 extension_pages CSP must declare object-src none');
+  assert.match(extCsp, /connect-src 'none'/, 'MV3 extension_pages CSP must block network via connect-src none');
 
   // Serve demo page with an additional text input to test zero typed-value / PII capture
   const baseDemoHtml = fs.readFileSync(DEMO_HTML_PATH, 'utf8');
@@ -130,7 +187,6 @@ async function main() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const demoUrl = `http://127.0.0.1:${server.address().port}/demo.html`;
 
-  const extId = computeUnpackedExtensionId(EXT_DIR);
   const userDataDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zephyr-motionscope-mv3-'));
   await fsp.mkdir(path.join(ROOT, 'screenshots'), { recursive: true });
 
@@ -145,12 +201,13 @@ async function main() {
     ]
   });
 
+  let extId = computeUnpackedExtensionId(EXT_DIR);
   const extensionNetworkRequests = [];
   const pageErrors = [];
   context.on('request', req => {
     const url = req.url();
     const frameUrl = req.frame()?.url() || '';
-    if (frameUrl.startsWith(`chrome-extension://${extId}`) && /^https?:/i.test(url)) {
+    if (frameUrl.startsWith(`chrome-extension://${extId}`) && /^(https?|wss?|ftp):/i.test(url)) {
       extensionNetworkRequests.push({ from: frameUrl, to: url });
     }
   });
@@ -162,6 +219,7 @@ async function main() {
     await demoPage.bringToFront();
 
     const browserCdp = await context.browser().newBrowserCDPSession();
+    extId = await discoverExtensionId(browserCdp, EXT_DIR, { userDataDir });
     const { evalInTarget } = createPopupMessenger(browserCdp);
 
     const { targetInfos } = await browserCdp.send('Target.getTargets', { filter: [{ type: 'tab' }] });
@@ -208,7 +266,7 @@ async function main() {
     );
     await evalInTarget(popup2.sessionId, `document.getElementById('stop').click(); true`);
 
-    // 4. Verify real chrome-extension://<id>/report.html opens and loads latestReport from chrome.storage.local
+    // 4. Verify real chrome-extension://<id>/report.html opens and loads single-store chunked report from chrome.storage.local
     const reportPage = await reportPagePromise;
     reportPage.on('pageerror', e => pageErrors.push(`report: ${e}`));
     await reportPage.waitForLoadState('domcontentloaded');
@@ -221,13 +279,43 @@ async function main() {
     assert(noticeText.includes('Recording loaded'), `Expected real recording notice, got: ${noticeText}`);
     assert(!noticeText.includes('Synthetic'), `Report unexpectedly fell back to synthetic demo: ${noticeText}`);
 
-    // Inspect raw stored report from chrome.storage.local directly inside extension origin
-    const storedReport = await reportPage.evaluate(async () => {
-      const { latestReport } = await chrome.storage.local.get('latestReport');
-      return latestReport;
+    // Inspect raw stored report from chunked chrome.storage.local and verify no duplicate latestReport copy exists
+    const storageCheck = await reportPage.evaluate(async () => {
+      const all = await chrome.storage.local.get(null);
+      const activeSessionId = all['motionscope:active_session'];
+      const manifest = activeSessionId ? all[`motionscope:manifest:${activeSessionId}`] : null;
+      const frames = [];
+      const events = [];
+      const animations = [];
+      if (manifest && Number.isInteger(manifest.totalChunks)) {
+        for (let i = 0; i < manifest.totalChunks; i++) {
+          const c = all[`motionscope:chunk:${activeSessionId}:${i}`];
+          if (c) {
+            if (Array.isArray(c.frames)) frames.push(...c.frames);
+            if (Array.isArray(c.events)) events.push(...c.events);
+            if (Array.isArray(c.animations)) animations.push(...c.animations);
+          }
+        }
+      }
+      return {
+        hasLegacyDuplicate: Object.prototype.hasOwnProperty.call(all, 'latestReport'),
+        report: manifest ? {
+          schemaVersion: manifest.schemaVersion,
+          synthetic: Boolean(manifest.synthetic),
+          overhead: manifest.overhead,
+          frames,
+          events,
+          animations
+        } : null
+      };
     });
-    assert(storedReport && storedReport.schemaVersion === 1, 'Missing schemaVersion 1 latestReport in chrome.storage.local');
+    assert.equal(storageCheck.hasLegacyDuplicate, false, 'chrome.storage.local must NOT store duplicate latestReport copy');
+    const storedReport = storageCheck.report;
+    assert(storedReport && storedReport.schemaVersion === 1, 'Missing schemaVersion 1 chunked report in chrome.storage.local');
     assert(!storedReport.synthetic, 'Stored report must not be marked synthetic');
+    assert(storedReport.overhead && storedReport.overhead.sampleCount > 0, 'Live collector must emit measured overhead sampleCount > 0');
+    assert(Number.isFinite(storedReport.overhead.p95FrameOverheadMs), 'Live collector must emit finite p95FrameOverheadMs');
+    assert(Number.isFinite(storedReport.overhead.maxFrameOverheadMs), 'Live collector must emit finite maxFrameOverheadMs');
     assert(storedReport.frames.length >= 15, `Expected >= 15 real visible rAF frames, got ${storedReport.frames.length}`);
     const maxDtMs = Math.max(...storedReport.frames.map(f => f.dt));
     assert(maxDtMs >= 70, `Expected recorded stall spike >= 70 ms in frame intervals, got ${maxDtMs}`);
@@ -243,6 +331,9 @@ async function main() {
       storedReport.animations.some(a => a.name === 'rotate'),
       `Expected sampled CSS rotate animation: ${JSON.stringify(storedReport.animations)}`
     );
+    const findingsText = await reportPage.locator('#findings').textContent();
+    assert(findingsText.includes(`n=${storedReport.overhead.sampleCount}`), `Expected live overhead sample count in findings: ${findingsText}`);
+    assert(!/unmeasured/i.test(findingsText), `Live capture findings must not report unmeasured overhead: ${findingsText}`);
     assert(
       storedReport.events.some(e => e.kind === 'keyboard'),
       'Expected anonymized keyboard event marker without key values'
@@ -326,7 +417,14 @@ async function main() {
   }
 }
 
-main().catch(err => {
-  console.error(err);
-  process.exitCode = 1;
-});
+module.exports = {
+  computeUnpackedExtensionId,
+  discoverExtensionId
+};
+
+if (require.main === module) {
+  main().catch(err => {
+    console.error(err);
+    process.exitCode = 1;
+  });
+}

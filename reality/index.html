@@ -27,6 +27,16 @@
         </select>
       </label>
 
+      <label>Integrator
+        <select id="integrator">
+          <option value="semi-implicit">Semi-implicit Euler (240 Hz)</option>
+          <option value="verlet">Velocity Verlet (Order 2 symplectic)</option>
+          <option value="yoshida4">Yoshida 4th-order symplectic</option>
+          <option value="rk4">Classical RK4 (Order 4)</option>
+        </select>
+      </label>
+      <p id="integrator-status" class="hint">Active: Semi-implicit Euler (240 Hz)</p>
+
       <div class="buttons">
         <button id="play">Pause</button>
         <button id="step">Step</button>
@@ -107,6 +117,37 @@
         <p id="sweep-status" class="hint"></p>
       </fieldset>
 
+      <fieldset class="control-group">
+        <legend>VERIFICATION LAB</legend>
+        <p class="hint">Benchmark numerical integrators against analytical closed-form solutions and tolerances.</p>
+        <div class="buttons">
+          <button id="run-verification">Run verification</button>
+          <button id="export-verif-report">Export report</button>
+        </div>
+        <p id="verification-status" class="hint"></p>
+        <div id="verification-summary" class="hint"></div>
+      </fieldset>
+
+      <fieldset class="control-group">
+        <legend>3D CONTACTS &amp; ROTATION</legend>
+        <p class="hint">Run live RealityRotation (Yoshida-4) and RealityContacts (box-plane) diagnostics.</p>
+        <div class="buttons">
+          <button id="run-contacts-diag">Check 3D invariants</button>
+        </div>
+        <p id="contacts-diag-status" class="hint"></p>
+      </fieldset>
+
+      <fieldset class="control-group">
+        <legend>SI EXPRESSION AST</legend>
+        <label>Expression (eval-free)
+          <input id="expr-input" type="text" value="0.5 * 2[kg] * (3[m/s])^2">
+        </label>
+        <div class="buttons">
+          <button id="expr-eval">Evaluate SI AST</button>
+        </div>
+        <p id="expr-output" class="hint"></p>
+      </fieldset>
+
       <div class="buttons">
         <button id="save">Export scene</button>
         <label class="button">Import<input type="file" id="load" accept=".json"></label>
@@ -140,13 +181,17 @@
       </div>
 
       <canvas id="graph" width="900" height="120" aria-label="Energy history plot"></canvas>
-      <p class="hint">Rigorous two-dimensional Newtonian model · semi-implicit Euler 240 Hz substepped integration · Work-Energy theorem conservation balance: E(t) - W_diss(t) = E(0).</p>
+      <p id="model-caption" class="hint">Rigorous two-dimensional Newtonian model · Semi-implicit Euler (240 Hz) · Work-Energy theorem conservation balance: E(t) - W_diss(t) = E(0).</p>
     </section>
   </main>
 
+  <script src="integrators.js"></script>
+  <script src="rotation.js"></script>
+  <script src="contacts.js"></script>
   <script src="expressions.js"></script>
   <script src="ghost.js"></script>
   <script src="sweep.js"></script>
+  <script src="verification.js"></script>
   <script src="core.js"></script>
   <script src="app.js"></script>
 </body>

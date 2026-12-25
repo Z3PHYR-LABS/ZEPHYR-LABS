@@ -631,14 +631,15 @@
    * preserves ||q|| = 1 via Lie-group exponential map updates,
    * and conserves Hamiltonian energy to O(dt^2).
    */
-  function stepVerlet(body, dt, torqueFn = null, t = 0) {
+  function stepVerlet(body, dt, torqueFn = null, t = 0, options = {}) {
     if (!isFiniteNumber(dt) || Math.abs(dt) < 1e-15) throw new Error('Time step dt must be a non-zero finite number.');
 
+    const applyDamping = body.damping > 0 && (!options || options.damping !== false);
     const initialTorque = torqueFn ? torqueFn(body, t) : [0, 0, 0];
     let extTorque = initialTorque;
 
     // Optional viscous rotational damping: tau_damp = -damping * omega
-    if (body.damping > 0) {
+    if (applyDamping) {
       extTorque = Vec3.sub(extTorque, Vec3.scale(body.omega, body.damping));
     }
 
@@ -682,7 +683,7 @@
     // 4. Evaluate torque at new orientation and endpoint time t + dt
     const invI_world1 = Inertia.transformTensor(body.invI_body, q_new);
     let finalTorque = torqueFn ? torqueFn({ ...body, q: q_new }, t + dt) : [0, 0, 0];
-    if (body.damping > 0) {
+    if (applyDamping) {
       const predOmega = Inertia.transformVector(invI_world1, L_half);
       finalTorque = Vec3.sub(finalTorque, Vec3.scale(predOmega, body.damping));
     }
@@ -692,6 +693,10 @@
 
     // 6. Final angular velocity: omega_new = I_world(q_new)^-1 * L_new
     const omega_new = Inertia.transformVector(invI_world1, L_new);
+    const speedNew = Vec3.mag(omega_new);
+    if (!isFiniteVec3(omega_new) || !isFiniteVec3(L_new) || !isFiniteQuat(q_new) || speedNew > MAX_ANGULAR_SPEED) {
+      throw new Error(`Rotational instability: angular velocity ${Number.isFinite(speedNew) ? speedNew.toFixed(2) : String(speedNew)} rad/s exceeds limit of ${MAX_ANGULAR_SPEED}.`);
+    }
 
     body.q = q_new;
     body.L = L_new;
@@ -705,12 +710,12 @@
    * w1 = 1 / (2 - 2^(1/3)), w0 = 1 - 2*w1
    * Achieves O(dt^4) Hamiltonian rotational energy conservation.
    */
-  function stepYoshida4(body, dt, torqueFn = null, t = 0) {
+  function stepYoshida4(body, dt, torqueFn = null, t = 0, options = {}) {
     if (!isFiniteNumber(dt) || dt <= 0) throw new Error('Time step dt must be positive finite number.');
     let currT = t;
     for (const w of YOSHIDA_WEIGHTS) {
       const subDt = dt * w;
-      stepVerlet(body, subDt, torqueFn, currT);
+      stepVerlet(body, subDt, torqueFn, currT, options);
       currT += subDt;
     }
     return body;
@@ -721,15 +726,20 @@
    * Integrates quaternion kinematics dq/dt = 0.5 * [omega, 0] * q and torque dL/dt = tau
    * with genuine O(dt^4) accuracy for non-conservative, time-dependent, and dissipative systems.
    */
-  function stepRK4(body, dt, torqueFn = null, t = 0) {
+  function stepRK4(body, dt, torqueFn = null, t = 0, options = {}) {
     if (!isFiniteNumber(dt) || dt <= 0) throw new Error('Time step dt must be positive finite number.');
+    const applyDamping = body.damping > 0 && (!options || options.damping !== false);
 
     function evalDeriv(q, L, stageTime) {
       const normQ = Quaternion.normalize(q);
       const invI = Inertia.transformTensor(body.invI_body, normQ);
       const w = Inertia.transformVector(invI, L);
+      const wMag = Vec3.mag(w);
+      if (!isFiniteVec3(w) || wMag > MAX_ANGULAR_SPEED) {
+        throw new Error(`Rotational instability: angular velocity ${Number.isFinite(wMag) ? wMag.toFixed(2) : String(wMag)} rad/s exceeds limit of ${MAX_ANGULAR_SPEED}.`);
+      }
       let tau = torqueFn ? torqueFn({ ...body, q: normQ, L, omega: w }, stageTime) : [0, 0, 0];
-      if (body.damping > 0) {
+      if (applyDamping) {
         tau = Vec3.sub(tau, Vec3.scale(w, body.damping));
       }
       const dq = [
@@ -786,18 +796,30 @@
       body.L[2] + (dt / 6.0) * (k1.dL[2] + 2 * k2.dL[2] + 2 * k3.dL[2] + k4.dL[2])
     ];
 
-    body.q = Quaternion.normalize(newQ);
+    const finalQ = Quaternion.normalize(newQ);
+    const invI_final = Inertia.transformTensor(body.invI_body, finalQ);
+    const finalOmega = Inertia.transformVector(invI_final, newL);
+    const finalSpeed = Vec3.mag(finalOmega);
+    if (!isFiniteVec3(finalOmega) || !isFiniteVec3(newL) || !isFiniteQuat(finalQ) || finalSpeed > MAX_ANGULAR_SPEED) {
+      throw new Error(`Rotational instability: angular velocity ${Number.isFinite(finalSpeed) ? finalSpeed.toFixed(2) : String(finalSpeed)} rad/s exceeds limit of ${MAX_ANGULAR_SPEED}.`);
+    }
+
+    body.q = finalQ;
     body.L = newL;
-    const invI_final = Inertia.transformTensor(body.invI_body, body.q);
-    body.omega = Inertia.transformVector(invI_final, body.L);
+    body.omega = finalOmega;
 
     return body;
   }
 
   function resolveMethodAndOrder(body, options = {}) {
     const dampingPresent = (isFiniteNumber(body.damping) && body.damping > 0) && (options.damping !== false);
-    let method = options.method || (dampingPresent ? 'rk4' : 'yoshida4');
-    if (dampingPresent && options.routeDampedToRK4 !== false && (method === 'verlet' || method === 'yoshida' || method === 'yoshida4')) {
+    const hasExplicitMethod = typeof options.method === 'string' && options.method.length > 0;
+    const shouldRouteDamped = dampingPresent && (
+      options.routeDampedToRK4 === true ||
+      (options.routeDampedToRK4 !== false && !hasExplicitMethod)
+    );
+    let method = options.method || (shouldRouteDamped ? 'rk4' : 'yoshida4');
+    if (shouldRouteDamped && (method === 'verlet' || method === 'yoshida' || method === 'yoshida4')) {
       method = 'rk4';
     }
     let order;
@@ -833,9 +855,9 @@
     const { method, order, dampingPresent } = resolveMethodAndOrder(body, opts);
 
     const stepFn = (b, h, time) => {
-      if (method === 'rk4') return stepRK4(b, h, fn, time);
-      if (method === 'verlet') return stepVerlet(b, h, fn, time);
-      return stepYoshida4(b, h, fn, time);
+      if (method === 'rk4') return stepRK4(b, h, fn, time, opts);
+      if (method === 'verlet') return stepVerlet(b, h, fn, time, opts);
+      return stepYoshida4(b, h, fn, time, opts);
     };
 
     const coarseBody = safeClone(body);
@@ -906,26 +928,39 @@
     if (!state || !Array.isArray(state.bodies)) {
       throw new Error('Simulation state must have a bodies array.');
     }
+    if (!isFiniteNumber(dt) || dt <= 0) {
+      throw new Error('Time step dt must be positive finite number.');
+    }
     if (state.bodies.length > MAX_BODIES) {
       throw new Error(`Simulation body count ${state.bodies.length} exceeds maximum limit of ${MAX_BODIES}.`);
     }
 
-    const dampingPresent = state.bodies.some(b => isFiniteNumber(b.damping) && b.damping > 0);
-    let method = options.method || (dampingPresent ? 'rk4' : 'yoshida4');
-    if (dampingPresent && options.routeDampedToRK4 !== false && (method === 'verlet' || method === 'yoshida' || method === 'yoshida4')) {
+    const dampingPresent = options.damping !== false && state.bodies.some(b => isFiniteNumber(b.damping) && b.damping > 0);
+    const hasExplicitMethod = typeof options.method === 'string' && options.method.length > 0;
+    const shouldRouteDamped = dampingPresent && (
+      options.routeDampedToRK4 === true ||
+      (options.routeDampedToRK4 !== false && !hasExplicitMethod)
+    );
+    let method = options.method || (shouldRouteDamped ? 'rk4' : 'yoshida4');
+    if (shouldRouteDamped && (method === 'verlet' || method === 'yoshida' || method === 'yoshida4')) {
       method = 'rk4';
     }
     const torqueFn = options.torqueFn || null;
     let t = isFiniteNumber(state.time) ? state.time : 0;
 
-    // Detect maximum dynamic rate considering both angular speed and damping decay rate (damping * maxInvI)
+    // Detect maximum dynamic rate considering both angular speed and damping decay rate (damping * lambda_max(invI_body))
     let maxRate = 0;
     for (const b of state.bodies) {
       const w = Vec3.mag(b.omega);
       if (w > maxRate) maxRate = w;
-      if (isFiniteNumber(b.damping) && b.damping > 0 && Array.isArray(b.invI_body)) {
-        const maxInvDiag = Math.max(b.invI_body[0], b.invI_body[4], b.invI_body[8]);
-        const lambdaDamp = b.damping * maxInvDiag;
+      if (options.damping !== false && isFiniteNumber(b.damping) && b.damping > 0 && Array.isArray(b.invI_body) && b.invI_body.length === 9) {
+        const invI = b.invI_body;
+        const g0 = Math.abs(invI[0]) + Math.abs(invI[3]) + Math.abs(invI[6]);
+        const g1 = Math.abs(invI[1]) + Math.abs(invI[4]) + Math.abs(invI[7]);
+        const g2 = Math.abs(invI[2]) + Math.abs(invI[5]) + Math.abs(invI[8]);
+        const trace = Math.max(0, invI[0]) + Math.max(0, invI[4]) + Math.max(0, invI[8]);
+        const maxInvEigBound = Math.min(trace, Math.max(g0, g1, g2));
+        const lambdaDamp = b.damping * maxInvEigBound;
         if (lambdaDamp > maxRate) maxRate = lambdaDamp;
       }
     }
@@ -947,7 +982,7 @@
     for (let s = 0; s < substeps; s++) {
       const curSubT = t + s * subDt;
       for (const b of state.bodies) {
-        stepFn(b, subDt, torqueFn, curSubT);
+        stepFn(b, subDt, torqueFn, curSubT, options);
       }
     }
 

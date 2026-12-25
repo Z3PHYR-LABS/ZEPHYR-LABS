@@ -13,7 +13,9 @@ const validateReport = validate;
 export function round(n, decimals = 2) {
   if (typeof n !== 'number' || !Number.isFinite(n)) return 0;
   const factor = Math.pow(10, decimals);
-  return Math.round(n * factor) / factor;
+  const scaled = n * factor;
+  if (!Number.isFinite(scaled)) return Math.sign(n) * Math.min(Math.abs(n), 1e12);
+  return Math.round(scaled) / factor;
 }
 
 export function clamp(n, min, max) {
@@ -277,29 +279,85 @@ export function exportComparisonCSV(compResult, options = {}) {
 /**
  * Calculates instrumentation overhead statistics from recorder counters.
  */
-export function calculateOverheadMetrics(overheadData = {}, durationMs = 1) {
-  const instrumentationMs = Number.isFinite(overheadData.instrumentationMs) && overheadData.instrumentationMs >= 0
-    ? round(overheadData.instrumentationMs, 3)
-    : 0;
-  const sampleCount = Number.isFinite(overheadData.sampleCount) && overheadData.sampleCount > 0
-    ? Math.round(overheadData.sampleCount)
-    : 0;
+export function calculateOverheadMetrics(overheadData, durationMs = 1) {
+  const rawObj = overheadData && typeof overheadData === 'object' && !Array.isArray(overheadData)
+    ? overheadData
+    : null;
+  const hasInstrumentation = rawObj !== null && Number.isFinite(rawObj.instrumentationMs) && rawObj.instrumentationMs >= 0;
+  const hasSampleCount = rawObj !== null && Number.isInteger(rawObj.sampleCount) && rawObj.sampleCount >= 1;
+  const hasAvgDirect = rawObj !== null && Number.isFinite(rawObj.avgFrameOverheadMs) && rawObj.avgFrameOverheadMs >= 0;
 
+  if (!hasSampleCount || (!hasInstrumentation && !hasAvgDirect)) {
+    return {
+      measured: false,
+      totalInstrumentationMs: null,
+      sampleCount: hasSampleCount ? Math.round(rawObj.sampleCount) : 0,
+      avgFrameOverheadMs: null,
+      p95FrameOverheadMs: null,
+      maxFrameOverheadMs: null,
+      overheadPercent: null,
+      status: 'unmeasured',
+      budgetPercentOf16ms: null,
+      withinBudget: null,
+      disclaimer: 'MotionScope probe overhead was not measured for this recording (missing overhead telemetry or zero sampled callbacks). No <0.2ms budget claim can be made.'
+    };
+  }
+
+  const sampleCount = Math.round(rawObj.sampleCount);
+  const instrumentationMs = hasInstrumentation
+    ? round(rawObj.instrumentationMs, 3)
+    : round(rawObj.avgFrameOverheadMs * sampleCount, 3);
   const avgFrameOverheadMs = sampleCount > 0 ? round(instrumentationMs / sampleCount, 3) : 0;
-  const dur = Math.max(1, durationMs);
-  const overheadPercent = round((instrumentationMs / dur) * 100, 2);
+  const p95FrameOverheadMs = Number.isFinite(rawObj.p95FrameOverheadMs) && rawObj.p95FrameOverheadMs >= 0
+    ? round(rawObj.p95FrameOverheadMs, 3)
+    : null;
+  const maxFrameOverheadMs = Number.isFinite(rawObj.maxFrameOverheadMs) && rawObj.maxFrameOverheadMs >= 0
+    ? round(rawObj.maxFrameOverheadMs, 3)
+    : null;
 
-  const status = overheadPercent < 1.0 ? 'negligible' : overheadPercent < 3.0 ? 'moderate' : 'excessive';
+  const dur = Math.max(1, Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 1);
+  const overheadPercent = round((instrumentationMs / dur) * 100, 2);
+  const withinBudget = avgFrameOverheadMs < 0.2;
+
+  const status = (overheadPercent >= 3.0 || avgFrameOverheadMs >= 1.0)
+    ? 'excessive'
+    : (overheadPercent >= 1.0 || avgFrameOverheadMs >= 0.2)
+      ? 'moderate'
+      : 'negligible';
 
   return {
+    measured: true,
     totalInstrumentationMs: instrumentationMs,
     sampleCount,
     avgFrameOverheadMs,
+    p95FrameOverheadMs,
+    maxFrameOverheadMs,
     overheadPercent,
     status,
     budgetPercentOf16ms: round((avgFrameOverheadMs / 16.667) * 100, 1),
-    disclaimer: 'MotionScope instruments its own rAF callbacks and observer processing using performance.now() to ensure the diagnostic harness does not introduce probe distortion.'
+    withinBudget,
+    disclaimer: 'MotionScope instruments its own rAF callbacks using performance.now() to quantify main-thread probe overhead.'
   };
+}
+
+/**
+ * Formats an honest, threshold-branched instrumentation overhead finding string.
+ */
+export function formatOverheadFinding(overhead) {
+  if (!overhead || overhead.status === 'unmeasured' || overhead.measured === false || overhead.avgFrameOverheadMs == null) {
+    return 'MotionScope recorder overhead: unmeasured (no per-frame probe telemetry recorded). Budget compliance (<0.2ms) cannot be verified.';
+  }
+  const avgText = `${overhead.avgFrameOverheadMs.toFixed(3)} ms/frame`;
+  const p95Text = overhead.p95FrameOverheadMs != null ? `, p95 ${overhead.p95FrameOverheadMs.toFixed(3)} ms` : '';
+  const maxText = overhead.maxFrameOverheadMs != null ? `, max ${overhead.maxFrameOverheadMs.toFixed(3)} ms` : '';
+  const meta = `(${overhead.overheadPercent}% of duration, n=${overhead.sampleCount})`;
+  if (overhead.withinBudget && overhead.status === 'negligible') {
+    return `MotionScope recorder overhead: ${avgText}${p95Text}${maxText} ${meta}. Well within the <0.2ms budget; probe distortion is ${overhead.status}.`;
+  }
+  if (!overhead.withinBudget) {
+    return `Elevated MotionScope recorder overhead: ${avgText}${p95Text}${maxText} ${meta}. Exceeds the <0.2ms per-frame budget; probe distortion is ${overhead.status}.`;
+  }
+  return `Elevated MotionScope recorder overhead: ${avgText}${p95Text}${maxText} ${meta}. Exceeds the <1.0% duration budget; probe distortion is ${overhead.status}.`;
 }
 
 /**
@@ -337,5 +395,6 @@ export default {
   compareReports,
   exportComparisonCSV,
   calculateOverheadMetrics,
+  formatOverheadFinding,
   benchmarkRecorderOverhead
 };

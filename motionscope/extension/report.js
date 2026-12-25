@@ -1,6 +1,6 @@
 import { summarize, validateReport, format, migrate, exportFramesCSV, exportNDJSON } from './metrics.js';
 import { loadLatestReport } from './storage.js';
-import { compareReports, exportComparisonCSV, calculateOverheadMetrics } from './compare.js';
+import { compareReports, exportComparisonCSV, calculateOverheadMetrics, formatOverheadFinding } from './compare.js';
 
 const $ = id => document.getElementById(id);
 let report = null;
@@ -107,7 +107,10 @@ function setReport(r) {
   if ($('exportNdjson')) $('exportNdjson').disabled = false;
 
   const overhead = calculateOverheadMetrics(r.overhead, r.durationMs);
-  $('subtitle').textContent = `${r.page || 'Imported recording'} · ${format(r.durationMs / 1000, 2)} s · ${r.viewport?.width || '—'} × ${r.viewport?.height || '—'} · Probe overhead: ${format(overhead.avgFrameOverheadMs, 3)} ms/frame`;
+  const overheadLabel = overhead.status === 'unmeasured'
+    ? 'unmeasured'
+    : `${format(overhead.avgFrameOverheadMs, 3)} ms/frame`;
+  $('subtitle').textContent = `${r.page || 'Imported recording'} · ${format(r.durationMs / 1000, 2)} s · ${r.viewport?.width || '—'} × ${r.viewport?.height || '—'} · Probe overhead: ${overheadLabel}`;
   $('notice').textContent = r.synthetic
     ? 'Synthetic example. These measurements are illustrative, not a real audit.'
     : `Recording loaded. ${r.truncated ? 'Some measurements were capped. ' : ''}${r.endReason === 'time-limit' ? 'Stopped at the recording limit. ' : ''}All processing stays local.`;
@@ -248,7 +251,7 @@ function renderFindings() {
   const overhead = calculateOverheadMetrics(report.overhead, report.durationMs);
   list.push([
     'Instrumentation overhead',
-    `MotionScope recorder overhead: ${format(overhead.avgFrameOverheadMs, 3)} ms/frame (${overhead.overheadPercent}% of duration). Well within the <0.2ms budget; probe distortion is ${overhead.status}.`
+    formatOverheadFinding(overhead)
   ]);
 
   list.push(['Capture limits', 'Browser-managed animations sampled every ~100 ms. GSAP and custom rendering are not directly enumerated.']);
@@ -287,7 +290,23 @@ function renderEvents() {
   $('events').replaceChildren(...events.slice(0, 500).map(e => {
     const row = el('div', undefined, 'event');
     const detail = el('div', e.kind);
-    detail.append(el('small', e.kind === 'loaf' ? `${format(e.duration)} ms${e.blockingDuration ? ' · block ' + format(e.blockingDuration) + 'ms' : ''}` : e.kind === 'dpr' ? `DPR ${format(e.dpr, 2)}${e.scale ? ' (scale ' + format(e.scale, 2) + ')' : ''}` : e.duration != null ? `${format(e.duration)} ms` : e.value != null ? `Shift ${format(e.value, 4)}${e.hadRecentInput ? ' · recent input' : ''}` : e.name || e.state || e.target || ''));
+    detail.append(el('small', e.kind === 'loaf' ? `${format(e.duration)} ms${e.blockingDuration ? ' · block ' + format(e.blockingDuration) + 'ms' : ''}${e.renderStart != null ? ' · render ' + format(e.renderStart) + 'ms' : ''}${e.styleAndLayoutStart != null ? ' · layout ' + format(e.styleAndLayoutStart) + 'ms' : ''}` : e.kind === 'dpr' ? `DPR ${format(e.dpr, 2)}${e.scale ? ' (scale ' + format(e.scale, 2) + ')' : ''}` : e.duration != null ? `${format(e.duration)} ms` : e.value != null ? `Shift ${format(e.value, 4)}${e.hadRecentInput ? ' · recent input' : ''}` : e.name || e.state || e.target || ''));
+    if (e.kind === 'loaf' && Array.isArray(e.scripts) && e.scripts.length > 0) {
+      for (const s of e.scripts.slice(0, 5)) {
+        if (typeof s !== 'string' && (!s || typeof s !== 'object')) continue;
+        const label = typeof s === 'string'
+          ? s
+          : [
+              s.invoker || 'script',
+              s.sourceFunctionName ? `fn:${s.sourceFunctionName}` : '',
+              s.sourceURL || '',
+              s.duration != null ? `${format(s.duration)}ms` : '',
+              s.forcedStyleAndLayoutDuration ? `layout:${format(s.forcedStyleAndLayoutDuration)}ms` : '',
+              s.pauseDuration ? `pause:${format(s.pauseDuration)}ms` : ''
+            ].filter(Boolean).join(' · ');
+        detail.append(el('small', `↳ ${label}`, 'loaf-script'));
+      }
+    }
     row.append(el('time', format(e.time / 1000, 2) + ' s'), detail);
     return row;
   }));
@@ -686,17 +705,20 @@ $('compareCursor').onkeydown = e => {
   else if (e.key === 'PageDown') step = -50;
   else if (e.key === 'PageUp') step = 50;
   else if (e.key === 'Home') {
+    e.preventDefault();
     compareCursorProgress = 0;
     $('compareCursor').value = 0;
     drawComparisonTrace();
     return;
   } else if (e.key === 'End') {
+    e.preventDefault();
     compareCursorProgress = 1;
     $('compareCursor').value = 1000;
     drawComparisonTrace();
     return;
   }
   if (step !== 0) {
+    e.preventDefault();
     const val = clamp(Number($('compareCursor').value) + step, 0, 1000);
     $('compareCursor').value = val;
     compareCursorProgress = val / 1000;
@@ -772,8 +794,11 @@ if ($('exportCompareCsv')) {
 $('copy').onclick = async () => {
   try {
     const overhead = calculateOverheadMetrics(report.overhead, report.durationMs);
+    const overheadCopy = overhead.status === 'unmeasured'
+      ? 'unmeasured'
+      : `${format(overhead.avgFrameOverheadMs, 3)} ms/frame (${overhead.overheadPercent}%, ${overhead.status})`;
     await navigator.clipboard.writeText(
-      `MotionScope ${report.synthetic ? 'SYNTHETIC DEMO' : 'recording'}\nPage: ${report.page}\nCapture: ${format(report.durationMs / 1000)}s\nCadence: ${summary.detectedCadenceHz || '—'}Hz (Dropped: ${summary.droppedFrames || 0})\nProbe Overhead: ${format(overhead.avgFrameOverheadMs, 3)} ms/frame (${overhead.overheadPercent}%)\n${JSON.stringify(summary, null, 2)}\nThreshold: ${$('threshold').value}ms\nInvestigate slow intervals and correlate with browser Performance traces. Measurements do not identify exact call stacks.`
+      `MotionScope ${report.synthetic ? 'SYNTHETIC DEMO' : 'recording'}\nPage: ${report.page}\nCapture: ${format(report.durationMs / 1000)}s\nCadence: ${summary.detectedCadenceHz || '—'}Hz (Dropped: ${summary.droppedFrames || 0})\nProbe Overhead: ${overheadCopy}\n${JSON.stringify(summary, null, 2)}\nThreshold: ${$('threshold').value}ms\nInvestigate slow intervals and correlate with browser Performance traces. Measurements do not identify exact call stacks.`
     );
     $('notice').textContent = 'Diagnostic summary copied.';
   } catch {

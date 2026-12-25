@@ -146,7 +146,13 @@ export async function getStorageUsage(engine = getStorageEngine()) {
  * Prunes historical sessions when total storage exceeds quota limit.
  * Keeps the most recent sessions, never deletes the active session or uncommitted journal.
  */
-export async function pruneOldSessions(engine = getStorageEngine(), quotaBytes = DEFAULT_QUOTA_BYTES) {
+export async function pruneOldSessions(engine = getStorageEngine(), quotaBytes = DEFAULT_QUOTA_BYTES, options = {}) {
+  const allowEvictActive = Boolean(options.allowEvictActive);
+  const excludeSessionId = options.excludeSessionId || null;
+  const maxSessions = Number.isInteger(options.maxSessions) && options.maxSessions >= 0
+    ? options.maxSessions
+    : MAX_STORED_SESSIONS;
+
   const all = await engine.get(null);
   const activeSessionId = all[ACTIVE_SESSION_KEY];
 
@@ -155,37 +161,69 @@ export async function pruneOldSessions(engine = getStorageEngine(), quotaBytes =
   for (const [key, val] of Object.entries(all)) {
     if (key.startsWith(MANIFEST_PREFIX) && val && typeof val === 'object') {
       const sessionId = key.slice(MANIFEST_PREFIX.length);
+      if (excludeSessionId && sessionId === excludeSessionId) continue;
       manifests.push({
         sessionId,
         key,
         manifest: val,
-        recordedAt: val.recordedAt ? Date.parse(val.recordedAt) : 0
+        recordedAt: val.recordedAt ? (Date.parse(val.recordedAt) || 0) : 0
       });
     }
   }
 
-  // Sort manifests oldest first
-  manifests.sort((a, b) => a.recordedAt - b.recordedAt);
+  // Sort manifests oldest first (deterministic tie-break on sessionId)
+  manifests.sort((a, b) => a.recordedAt - b.recordedAt || a.sessionId.localeCompare(b.sessionId));
 
   let currentBytes = await getStorageUsage(engine);
   const prunedSessionIds = [];
+  let remainingCount = manifests.length;
 
+  const buildSessionKeys = entry => {
+    const keysToRemove = new Set([entry.key]);
+    const rawTotal = entry.manifest.totalChunks || 0;
+    const totalChunks = Number.isInteger(rawTotal) && rawTotal > 0 ? Math.min(rawTotal, MAX_CHUNKS_PER_SESSION) : 0;
+    for (let c = 0; c < totalChunks; c++) {
+      keysToRemove.add(`${CHUNK_PREFIX}${entry.sessionId}:${c}`);
+    }
+    const prefix = `${CHUNK_PREFIX}${entry.sessionId}:`;
+    for (const k of Object.keys(all)) {
+      if (k.startsWith(prefix)) keysToRemove.add(k);
+    }
+    return [...keysToRemove];
+  };
+
+  // Pass 1: Evict inactive historical sessions oldest-first
   for (const entry of manifests) {
-    // Never prune the active session or exceed max sessions if within quota
     if (entry.sessionId === activeSessionId) continue;
-    if (currentBytes <= quotaBytes && manifests.length - prunedSessionIds.length <= MAX_STORED_SESSIONS) {
+    if (currentBytes <= quotaBytes && remainingCount <= maxSessions) {
       break;
     }
-
-    const keysToRemove = [entry.key];
-    const totalChunks = entry.manifest.totalChunks || 0;
-    for (let c = 0; c < totalChunks; c++) {
-      keysToRemove.push(`${CHUNK_PREFIX}${entry.sessionId}:${c}`);
-    }
-
-    await engine.remove(keysToRemove);
+    await engine.remove(buildSessionKeys(entry));
     prunedSessionIds.push(entry.sessionId);
+    remainingCount--;
     currentBytes = await getStorageUsage(engine);
+  }
+
+  // Reclaim stale legacy blob if over quota and either chunked active session exists or eviction is permitted
+  if (currentBytes > quotaBytes && Object.prototype.hasOwnProperty.call(all, LEGACY_REPORT_KEY) && (activeSessionId || allowEvictActive)) {
+    await engine.remove(LEGACY_REPORT_KEY);
+    currentBytes = await getStorageUsage(engine);
+  }
+
+  // Pass 2: Only when explicitly permitted (pre-write pruning for a validated incoming session that fits in quota)
+  if (allowEvictActive) {
+    for (const entry of manifests) {
+      if (entry.sessionId !== activeSessionId) continue;
+      if (currentBytes <= quotaBytes && remainingCount <= maxSessions) {
+        break;
+      }
+      const keysToRemove = buildSessionKeys(entry);
+      keysToRemove.push(ACTIVE_SESSION_KEY);
+      await engine.remove(keysToRemove);
+      prunedSessionIds.push(entry.sessionId);
+      remainingCount--;
+      currentBytes = await getStorageUsage(engine);
+    }
   }
 
   return { prunedCount: prunedSessionIds.length, prunedSessionIds };
@@ -208,8 +246,8 @@ export async function recoverInterruptedSession(engine = getStorageEngine()) {
 
   if (journal.status === 'writing') {
     const { sessionId, totalChunks } = journal;
-    if (!sessionId || !Number.isInteger(totalChunks) || totalChunks <= 0) {
-      // Corrupt journal, clear it
+    if (typeof sessionId !== 'string' || !sessionId || !Number.isInteger(totalChunks) || totalChunks <= 0 || totalChunks > MAX_CHUNKS_PER_SESSION) {
+      // Corrupt journal, clear it without unbounded key allocation
       await engine.remove(JOURNAL_KEY);
       return { recovered: false, action: 'cleared_invalid', reason: 'Invalid journal payload' };
     }
@@ -242,12 +280,18 @@ export async function recoverInterruptedSession(engine = getStorageEngine()) {
 
 /**
  * Saves a full MotionScope report into partitioned bounded chunks with journaled crash resilience.
- * Maintains full backward compatibility with chrome.storage.local.latestReport.
+ * Uses single-store chunk persistence (no duplicate latestReport copy) and prunes before writing.
  */
 export async function saveReport(rawReport, options = {}) {
   const engine = getStorageEngine(options.engine);
-  const maxChunkBytes = options.maxChunkBytes || DEFAULT_CHUNK_SIZE_BYTES;
-  const quotaBytes = options.quotaBytes || DEFAULT_QUOTA_BYTES;
+  const maxChunkBytes = options.maxChunkBytes ?? DEFAULT_CHUNK_SIZE_BYTES;
+  const quotaBytes = options.quotaBytes ?? DEFAULT_QUOTA_BYTES;
+  if (!Number.isFinite(maxChunkBytes) || maxChunkBytes <= 0) {
+    throw new Error(`Invalid maxChunkBytes: ${maxChunkBytes}. Must be a positive finite number.`);
+  }
+  if (!Number.isFinite(quotaBytes) || quotaBytes <= 0) {
+    throw new Error(`Invalid quotaBytes: ${quotaBytes}. Must be a positive finite number.`);
+  }
 
   if (!rawReport || typeof rawReport !== 'object') {
     throw new Error('Report must be a non-null object');
@@ -271,42 +315,97 @@ export async function saveReport(rawReport, options = {}) {
   }
 
   const sessionId = options.sessionId || generateSessionId();
+  const manifestKey = `${MANIFEST_PREFIX}${sessionId}`;
 
-  // 3. Write-Ahead Journaling: recover any pending interrupted session before acquiring journal
+  // 3. Compute exact incoming byte budget including dynamic journal & active_session reserve
+  const enc = new TextEncoder();
+  const byteLen = str => enc.encode(str).length;
+  const writingJournal = {
+    status: 'writing',
+    sessionId,
+    totalChunks: chunks.length,
+    startedAt: Date.now()
+  };
+  const committedJournal = {
+    status: 'committed',
+    sessionId,
+    timestamp: Date.now()
+  };
+  const journalReserve = Math.max(
+    byteLen(JOURNAL_KEY) + byteLen(JSON.stringify(writingJournal)),
+    byteLen(JOURNAL_KEY) + byteLen(JSON.stringify(committedJournal))
+  );
+  const activeReserve = byteLen(ACTIVE_SESSION_KEY) + byteLen(JSON.stringify(sessionId));
+  let incomingBytes = journalReserve + activeReserve;
+  for (const chunk of chunks) {
+    const chunkKey = `${CHUNK_PREFIX}${sessionId}:${chunk.chunkIndex}`;
+    incomingBytes += byteLen(chunkKey) + byteLen(JSON.stringify(chunk));
+  }
+  incomingBytes += byteLen(manifestKey) + byteLen(JSON.stringify(manifest));
+
+  // Fail fast BEFORE pruning any existing sessions or touching the journal
+  if (incomingBytes > quotaBytes) {
+    throw new Error(`Report exceeds storage quota: ${incomingBytes} bytes > ${quotaBytes} bytes.`);
+  }
+
+  // 4. Write-Ahead Journaling: recover any pending interrupted session first (frees orphaned chunks)
   await recoverInterruptedSession(engine);
 
-  await engine.set({
-    [JOURNAL_KEY]: {
-      status: 'writing',
-      sessionId,
-      totalChunks: chunks.length,
-      startedAt: Date.now()
-    }
+  // 5. Pre-write quota pruning so incoming chunks fit within quota without double-storage spikes
+  await pruneOldSessions(engine, Math.max(0, quotaBytes - incomingBytes), {
+    allowEvictActive: true,
+    excludeSessionId: sessionId,
+    maxSessions: Math.max(0, MAX_STORED_SESSIONS - 1)
   });
 
-  // 4. Write all partitioned chunks
-  const chunkPayload = {};
-  for (const chunk of chunks) {
-    chunkPayload[`${CHUNK_PREFIX}${sessionId}:${chunk.chunkIndex}`] = chunk;
-  }
-  await engine.set(chunkPayload);
-
-  // 5. Write manifest and active pointer
-  const manifestKey = `${MANIFEST_PREFIX}${sessionId}`;
-  const commitPayload = {
-    [manifestKey]: manifest,
-    [ACTIVE_SESSION_KEY]: sessionId,
-    // Maintain backward compatibility for external consumers and installed test
-    [LEGACY_REPORT_KEY]: cleanReport,
-    [JOURNAL_KEY]: {
-      status: 'committed',
-      sessionId,
-      timestamp: Date.now()
+  // 6. Transactional write with rollback on failure (single-store; never duplicate under LEGACY_REPORT_KEY)
+  const writtenKeys = [];
+  let prevActiveSessionId = null;
+  try {
+    const prevActive = await engine.get(ACTIVE_SESSION_KEY);
+    prevActiveSessionId = prevActive?.[ACTIVE_SESSION_KEY] ?? null;
+  } catch {}
+  try {
+    await engine.set({ [JOURNAL_KEY]: writingJournal });
+    const chunkPayload = {};
+    for (const chunk of chunks) {
+      const k = `${CHUNK_PREFIX}${sessionId}:${chunk.chunkIndex}`;
+      chunkPayload[k] = chunk;
+      writtenKeys.push(k);
     }
-  };
-  await engine.set(commitPayload);
+    await engine.set(chunkPayload);
 
-  // 6. Enforce quota limits via LRU session pruning
+    const commitPayload = {
+      [manifestKey]: manifest,
+      [ACTIVE_SESSION_KEY]: sessionId,
+      [JOURNAL_KEY]: committedJournal
+    };
+    writtenKeys.push(manifestKey);
+    await engine.set(commitPayload);
+  } catch (err) {
+    try {
+      await engine.remove([...writtenKeys, JOURNAL_KEY]);
+      const curActive = await engine.get(ACTIVE_SESSION_KEY);
+      if (curActive?.[ACTIVE_SESSION_KEY] === sessionId) {
+        if (prevActiveSessionId) {
+          await engine.set({ [ACTIVE_SESSION_KEY]: prevActiveSessionId });
+        } else {
+          await engine.remove(ACTIVE_SESSION_KEY);
+        }
+      }
+    } catch {}
+    throw err;
+  }
+
+  // Remove any legacy duplicate blob left from older versions
+  try {
+    const existingLegacy = await engine.get(LEGACY_REPORT_KEY);
+    if (existingLegacy && Object.prototype.hasOwnProperty.call(existingLegacy, LEGACY_REPORT_KEY)) {
+      await engine.remove(LEGACY_REPORT_KEY);
+    }
+  } catch {}
+
+  // 7. Post-write quota safety pass (never evicts the newly committed active session)
   await pruneOldSessions(engine, quotaBytes);
 
   return {
@@ -335,7 +434,7 @@ export async function loadReport(sessionId, options = {}) {
   }
 
   const totalChunks = manifest.totalChunks;
-  if (!Number.isInteger(totalChunks) || totalChunks <= 0) {
+  if (!Number.isInteger(totalChunks) || totalChunks <= 0 || totalChunks > MAX_CHUNKS_PER_SESSION) {
     throw new Error(`Invalid totalChunks in manifest: ${totalChunks}`);
   }
 

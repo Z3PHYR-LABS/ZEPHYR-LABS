@@ -442,7 +442,7 @@ test('Deterministic Rapier Comparison: PGS sequential impulses vs Rapier LCP inv
   const dt = 1 / 120;
   stepRigidScene(scene, dt, { iterations: 25 });
 
-  const warm = scene._warmMap.get('plane_rapier_A_0');
+  const warm = scene._warmMap.get('plane_0_rapier_A_0');
   assert.ok(warm !== undefined, 'Warm start cache must store contact');
   assert.ok(warm.normal >= 0, `Normal impulse ${warm.normal} must be >= 0 (unilateral constraint)`);
 
@@ -469,7 +469,7 @@ test('Coulomb Friction Cone: Diagonal sliding projects combined tangent impulse 
   };
 
   stepRigidScene(scene, 1 / 120, { iterations: 25 });
-  const warm = scene._warmMap.get('plane_diag_sphere_0');
+  const warm = scene._warmMap.get('plane_0_diag_sphere_0');
   assert.ok(warm !== undefined, 'Warm start cache must store contact');
 
   const tangentMag = Math.hypot(warm.tangent1, warm.tangent2);
@@ -526,20 +526,20 @@ test('Joint Constraint Stability: Off-center spherical and revolute anchors with
       scene: {
         bodies: [box, fixedBody],
         joints: [joint],
-        gravity: [0, 0, 0],
-        solverIterations: iters
+        gravity: [0, 0, 0]
       },
+      iters,
       box,
       fixedBody
     };
   };
 
   // Test 10 iterations
-  const { scene: scene10, box: box10, fixedBody: fixed10 } = makeScene(10);
+  const { scene: scene10, box: box10, fixedBody: fixed10, iters: iters10 } = makeScene(10);
   const initialE = auditSceneEnergyAndMomentum(scene10).totalEnergy;
   assert.ok(Math.abs(initialE - 7.0) < 1e-10, `Initial kinetic energy must be 7 J, got ${initialE}`);
 
-  stepRigidScene(scene10, 1 / 120);
+  stepRigidScene(scene10, 1 / 120, { iterations: iters10 });
   const energy10 = auditSceneEnergyAndMomentum(scene10).totalEnergy;
   assert.ok(energy10 <= initialE + 1e-9, `10-iteration energy ${energy10} must not exceed initial energy ${initialE}`);
 
@@ -549,8 +549,8 @@ test('Joint Constraint Stability: Off-center spherical and revolute anchors with
   assert.ok(sep10 < 1e-3, `Anchor separation ${sep10} must remain < 1mm`);
 
   // Test 30 iterations: must remain bounded and not diverge
-  const { scene: scene30, box: box30, fixedBody: fixed30 } = makeScene(30);
-  stepRigidScene(scene30, 1 / 120);
+  const { scene: scene30, box: box30, fixedBody: fixed30, iters: iters30 } = makeScene(30);
+  stepRigidScene(scene30, 1 / 120, { iterations: iters30 });
   const energy30 = auditSceneEnergyAndMomentum(scene30).totalEnergy;
   assert.ok(energy30 <= initialE + 1e-9, `30-iteration energy ${energy30} must not exceed initial energy ${initialE}`);
 
@@ -561,7 +561,7 @@ test('Joint Constraint Stability: Off-center spherical and revolute anchors with
   assert.ok(Math.abs(energy30 - energy10) < 1e-6, `Energy must be consistent across iteration counts without divergence`);
 
   // Analogous Revolute Joint test with off-center anchor
-  const { scene: revScene, box: revBox, fixedBody: revFixed } = makeScene(10);
+  const { scene: revScene, box: revBox, fixedBody: revFixed, iters: revIters } = makeScene(10);
   revScene.joints = [
     createRevoluteJoint(revFixed, revBox, {
       localAnchorA: [0, 0, 0],
@@ -569,7 +569,7 @@ test('Joint Constraint Stability: Off-center spherical and revolute anchors with
       localAxisA: [0, 0, 1]
     })
   ];
-  stepRigidScene(revScene, 1 / 120);
+  stepRigidScene(revScene, 1 / 120, { iterations: revIters });
   const revEnergy = auditSceneEnergyAndMomentum(revScene).totalEnergy;
   assert.ok(revEnergy <= initialE + 1e-9, `Revolute off-center energy ${revEnergy} must not exceed initial energy ${initialE}`);
   const pARev = revFixed.p;
@@ -675,7 +675,7 @@ test('Edge-Edge Collision Manifold: Closest points on supporting edges impart an
     gravity: [0, 0, 0]
   };
 
-  stepRigidScene(scene, 1 / 120, { velocityIterations: 10, positionIterations: 5 });
+  stepRigidScene(scene, 1 / 120, { iterations: 10 });
 
   const omegaMag = Vec3.mag(boxA.omega);
   assert.ok(omegaMag > 0.5, `Off-center impact must impart angular velocity to boxA, got omega = ${omegaMag}`);
@@ -754,7 +754,103 @@ test('Timestep Validation: Non-positive and non-finite dt cannot corrupt simulat
   assert.ok(sphere.v.every(Number.isFinite), 'Post-recovery velocity must be finite');
 });
 
+test('SYS-023: collideBoxBox keeps bodyA/bodyB unswapped and normal pointing A->B when isFlipped=true', () => {
+  // Box A rotated 45 deg around Z at y=0 (max Y = sqrt(2) ~= 1.4142)
+  // Axis-aligned Box B at y=2.2 (min Y = 1.2) -> reference face on B's Y axis (isFlipped=true)
+  const bA = createColliderBody({
+    id: 'boxA_rot',
+    m: 1.0,
+    p: [0, 0, 0],
+    q: Quaternion.fromAxisAngle([0, 0, 1], Math.PI * 0.25),
+    shape: { type: 'box', halfExtents: [1, 1, 1] },
+    restitution: 0.0,
+    friction: 0.0
+  });
+  const bB = createColliderBody({
+    id: 'boxB_aligned',
+    m: 1.0,
+    p: [0, 2.2, 0],
+    q: [0, 0, 0, 1],
+    shape: { type: 'box', halfExtents: [1, 1, 1] },
+    restitution: 0.0,
+    friction: 0.0
+  });
 
+  const contacts = collideBoxBox(bA, bB);
+  assert.ok(Array.isArray(contacts) && contacts.length > 0, 'Rotated box A vs axis-aligned box B must generate contact manifold');
+  for (const c of contacts) {
+    assert.equal(c.bodyA, bA, 'c.bodyA must remain unswapped bA even when isFlipped=true');
+    assert.equal(c.bodyB, bB, 'c.bodyB must remain unswapped bB even when isFlipped=true');
+    assert.ok(c.normal[1] > 0.9, `c.normal must point +Y (from bA to bB), got [${c.normal.join(', ')}]`);
+  }
 
+  const scene = {
+    gravity: [0, 0, 0],
+    bodies: [bA, bB],
+    planes: [],
+    joints: []
+  };
+  const yA0 = bA.p[1];
+  const yB0 = bB.p[1];
+  stepRigidScene(scene, 1 / 120, { iterations: 15 });
+  assert.ok(bA.v[1] < 0 && bA.p[1] < yA0, `bA must separate downward (-Y), got v_y=${bA.v[1]}, p_y=${bA.p[1]}`);
+  assert.ok(bB.v[1] > 0 && bB.p[1] > yB0, `bB must separate upward (+Y), got v_y=${bB.v[1]}, p_y=${bB.p[1]}`);
+});
 
+test('SYS-024: stepRigidScene conserves torque-free anisotropic angular momentum L to < 1e-12 over 100 steps', () => {
+  const box = createColliderBody({
+    id: 'aniso_free',
+    m: 1.0,
+    p: [0, 0, 0],
+    v: [0, 0, 0],
+    omega: [1, 2, 0],
+    shape: { type: 'box', halfExtents: [1, 0.1, 0.1] },
+    restitution: 0.0,
+    friction: 0.0
+  });
+  const L0 = box.L.slice();
+  const L0Mag = Vec3.mag(L0);
+  assert.ok(L0Mag > 0, 'Initial angular momentum must be non-zero');
 
+  const scene = {
+    gravity: [0, 0, 0],
+    bodies: [box],
+    planes: [],
+    joints: []
+  };
+
+  const dt = 1 / 120;
+  let maxRelDrift = 0;
+  let maxQErr = 0;
+  for (let i = 0; i < 100; i++) {
+    stepRigidScene(scene, dt);
+    const dL = Vec3.mag(Vec3.sub(box.L, L0)) / L0Mag;
+    if (dL > maxRelDrift) maxRelDrift = dL;
+    const qErr = Math.abs(Quaternion.norm(box.q) - 1.0);
+    if (qErr > maxQErr) maxQErr = qErr;
+  }
+
+  assert.ok(maxRelDrift < 1e-12, `Torque-free anisotropic relative |dL|/|L0| must be < 1e-12, got ${maxRelDrift.toExponential(4)}`);
+  assert.ok(maxQErr < 1e-12, `Quaternion norm error must be < 1e-12, got ${maxQErr.toExponential(4)}`);
+
+  // Verify L remains consistent with I_world * omega on a revolute-jointed anisotropic body
+  const anchor = createColliderBody({ id: 'rev_anchor', fixed: true, p: [0, 0, 0] });
+  const link = createColliderBody({
+    id: 'rev_aniso',
+    m: 1.0,
+    p: [0, 0, 0],
+    omega: [1.5, 2.0, 3.0],
+    shape: { type: 'box', halfExtents: [1, 0.2, 0.1] }
+  });
+  const joint = createRevoluteJoint(anchor, link, {
+    localAnchorA: [0, 0, 0],
+    localAnchorB: [0, 0, 0],
+    localAxisA: [0, 1, 0]
+  });
+  const revScene = { gravity: [0, 0, 0], bodies: [anchor, link], planes: [], joints: [joint] };
+  stepRigidScene(revScene, 1 / 120, { iterations: 20 });
+  const I_world = Inertia.transformTensor(link.I_body, link.q);
+  const expectedL = Inertia.transformVector(I_world, link.omega);
+  const lMismatch = Vec3.mag(Vec3.sub(link.L, expectedL));
+  assert.ok(lMismatch < 1e-10, `After revolute joint angular impulses, link.L must match I_world*omega (mismatch=${lMismatch.toExponential(4)})`);
+});

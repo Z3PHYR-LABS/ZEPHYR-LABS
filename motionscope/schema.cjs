@@ -69,16 +69,30 @@ function sanitizeUrl(urlStr) {
   return sanitizeString(trimmed, 512);
 }
 
+const UNSAFE_SCRIPT_URL_RE = /^(data|blob|javascript|vbscript):/i;
+const INVISIBLE_CTRL_RE = /[\x00-\x1F\x7F\u200B-\u200D\uFEFF]/g;
+
+function sanitizeScriptUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl) return '';
+  const noQuery = rawUrl.split('?')[0].split('#')[0];
+  const clean = noQuery.replace(INVISIBLE_CTRL_RE, '').trim();
+  if (!clean) return '';
+  if (UNSAFE_SCRIPT_URL_RE.test(clean)) {
+    return 'inline-script';
+  }
+  return clean.slice(0, 512);
+}
+
 function sanitizeInvoker(rawInvoker) {
   if (typeof rawInvoker !== 'string' || !rawInvoker) return 'script';
-  let str = rawInvoker.replace(/[\x00-\x1F\x7F]/g, '').trim();
+  let str = rawInvoker.replace(INVISIBLE_CTRL_RE, '').trim();
   if (!str) return 'script';
 
   // 1. Strip query parameters (?...)
   str = str.split('?')[0].trim();
 
   // 2. Inline / data / blob scripts
-  if (/^(data|blob|javascript):/i.test(str)) {
+  if (UNSAFE_SCRIPT_URL_RE.test(str)) {
     return 'inline-script';
   }
 
@@ -231,6 +245,9 @@ function validate(report) {
         if (e.styleAndLayoutStart != null && (!Number.isFinite(e.styleAndLayoutStart) || e.styleAndLayoutStart < 0 || e.styleAndLayoutStart > MAX_MS)) {
           throw new Error(`Invalid loaf styleAndLayoutStart at index ${i}: ${e.styleAndLayoutStart}.`);
         }
+        if (e.firstUIEventTimestamp != null && (!Number.isFinite(e.firstUIEventTimestamp) || e.firstUIEventTimestamp < 0 || e.firstUIEventTimestamp > MAX_MS)) {
+          throw new Error(`Invalid loaf firstUIEventTimestamp at index ${i}: ${e.firstUIEventTimestamp}.`);
+        }
         if (e.scripts != null) {
           if (!Array.isArray(e.scripts) || e.scripts.length > 20) {
             throw new Error(`Invalid loaf scripts at index ${i}: must be an array <= 20.`);
@@ -238,9 +255,31 @@ function validate(report) {
           for (const s of e.scripts) {
             if (typeof s === 'string') {
               if (s.length > 512) throw new Error(`Invalid script entry string length in loaf at index ${i}.`);
-            } else if (s && typeof s === 'object') {
-              if (s.sourceURL != null && typeof s.sourceURL !== 'string') throw new Error(`Invalid script sourceURL in loaf at index ${i}.`);
+              if (UNSAFE_SCRIPT_URL_RE.test(s.replace(INVISIBLE_CTRL_RE, '').trim())) throw new Error(`Invalid script entry URL protocol in loaf at index ${i}: unredacted data:/blob:/javascript:/vbscript: URL.`);
+            } else if (s && typeof s === 'object' && !Array.isArray(s)) {
+              if (s.sourceURL != null) {
+                if (typeof s.sourceURL !== 'string') throw new Error(`Invalid script sourceURL in loaf at index ${i}.`);
+                if (UNSAFE_SCRIPT_URL_RE.test(s.sourceURL.replace(INVISIBLE_CTRL_RE, '').trim())) throw new Error(`Invalid script sourceURL protocol in loaf at index ${i}: unredacted data:/blob:/javascript:/vbscript: URL.`);
+              }
+              if (s.invoker != null) {
+                if (typeof s.invoker !== 'string') throw new Error(`Invalid script invoker in loaf at index ${i}.`);
+                if (UNSAFE_SCRIPT_URL_RE.test(s.invoker.replace(INVISIBLE_CTRL_RE, '').trim())) throw new Error(`Invalid script invoker protocol in loaf at index ${i}: unredacted data:/blob:/javascript:/vbscript: URL.`);
+              }
+              if (s.sourceCharPosition != null && (!Number.isFinite(s.sourceCharPosition) || s.sourceCharPosition < 0)) {
+                throw new Error(`Invalid script sourceCharPosition in loaf at index ${i}.`);
+              }
               if (s.duration != null && (!Number.isFinite(s.duration) || s.duration < 0)) throw new Error(`Invalid script duration in loaf at index ${i}.`);
+              if (s.executionStart != null && (!Number.isFinite(s.executionStart) || s.executionStart < 0 || s.executionStart > MAX_MS)) {
+                throw new Error(`Invalid script executionStart in loaf at index ${i}.`);
+              }
+              if (s.forcedStyleAndLayoutDuration != null && (!Number.isFinite(s.forcedStyleAndLayoutDuration) || s.forcedStyleAndLayoutDuration < 0 || s.forcedStyleAndLayoutDuration > MAX_MS)) {
+                throw new Error(`Invalid script forcedStyleAndLayoutDuration in loaf at index ${i}.`);
+              }
+              if (s.pauseDuration != null && (!Number.isFinite(s.pauseDuration) || s.pauseDuration < 0 || s.pauseDuration > MAX_MS)) {
+                throw new Error(`Invalid script pauseDuration in loaf at index ${i}.`);
+              }
+            } else {
+              throw new Error(`Invalid script entry in loaf at index ${i}: expected string or object.`);
             }
           }
         }
@@ -329,18 +368,24 @@ function validate(report) {
     if (report.overhead === null || typeof report.overhead !== 'object' || Array.isArray(report.overhead)) {
       throw new Error('Invalid overhead: must be an object.');
     }
-    const { instrumentationMs, avgFrameOverheadMs, overheadPercent, sampleCount } = report.overhead;
+    const { instrumentationMs, avgFrameOverheadMs, p95FrameOverheadMs, maxFrameOverheadMs, overheadPercent, sampleCount } = report.overhead;
     if (instrumentationMs != null && (!Number.isFinite(instrumentationMs) || instrumentationMs < 0)) {
       throw new Error(`Invalid overhead instrumentationMs: ${instrumentationMs}.`);
     }
     if (avgFrameOverheadMs != null && (!Number.isFinite(avgFrameOverheadMs) || avgFrameOverheadMs < 0)) {
       throw new Error(`Invalid overhead avgFrameOverheadMs: ${avgFrameOverheadMs}.`);
     }
+    if (p95FrameOverheadMs != null && (!Number.isFinite(p95FrameOverheadMs) || p95FrameOverheadMs < 0)) {
+      throw new Error(`Invalid overhead p95FrameOverheadMs: ${p95FrameOverheadMs}.`);
+    }
+    if (maxFrameOverheadMs != null && (!Number.isFinite(maxFrameOverheadMs) || maxFrameOverheadMs < 0)) {
+      throw new Error(`Invalid overhead maxFrameOverheadMs: ${maxFrameOverheadMs}.`);
+    }
     if (overheadPercent != null && (!Number.isFinite(overheadPercent) || overheadPercent < 0)) {
       throw new Error(`Invalid overhead overheadPercent: ${overheadPercent}.`);
     }
-    if (sampleCount != null && (!Number.isFinite(sampleCount) || sampleCount < 0)) {
-      throw new Error(`Invalid overhead sampleCount: ${sampleCount}.`);
+    if (sampleCount != null && (!Number.isInteger(sampleCount) || sampleCount < 0)) {
+      throw new Error(`Invalid overhead sampleCount: ${sampleCount}. Must be a non-negative integer.`);
     }
   }
 
@@ -424,19 +469,24 @@ function migrate(raw) {
       } else if (e.kind === 'longtask' || e.kind === 'loaf') {
         normEvent.duration = Number.isFinite(e.duration) && e.duration >= 0 ? Math.min(MAX_MS, Math.round(e.duration * 100) / 100) : 50;
         if (e.kind === 'loaf') {
-          if (Number.isFinite(e.blockingDuration) && e.blockingDuration >= 0) normEvent.blockingDuration = Math.round(e.blockingDuration * 100) / 100;
-          if (Number.isFinite(e.renderStart) && e.renderStart >= 0) normEvent.renderStart = Math.round(e.renderStart * 100) / 100;
-          if (Number.isFinite(e.styleAndLayoutStart) && e.styleAndLayoutStart >= 0) normEvent.styleAndLayoutStart = Math.round(e.styleAndLayoutStart * 100) / 100;
+          if (Number.isFinite(e.blockingDuration) && e.blockingDuration >= 0) normEvent.blockingDuration = Math.min(MAX_MS, Math.round(e.blockingDuration * 100) / 100);
+          if (Number.isFinite(e.renderStart) && e.renderStart >= 0) normEvent.renderStart = Math.min(MAX_MS, Math.round(e.renderStart * 100) / 100);
+          if (Number.isFinite(e.styleAndLayoutStart) && e.styleAndLayoutStart >= 0) normEvent.styleAndLayoutStart = Math.min(MAX_MS, Math.round(e.styleAndLayoutStart * 100) / 100);
+          if (Number.isFinite(e.firstUIEventTimestamp) && e.firstUIEventTimestamp >= 0) normEvent.firstUIEventTimestamp = Math.min(MAX_MS, Math.round(e.firstUIEventTimestamp * 100) / 100);
           if (Array.isArray(e.scripts)) {
             normEvent.scripts = e.scripts.slice(0, 10).map(s => {
-              if (typeof s === 'string') return sanitizeString(s.split('?')[0].split('#')[0], 512);
-              if (s && typeof s === 'object') {
+              if (typeof s === 'string') return sanitizeScriptUrl(s);
+              if (s && typeof s === 'object' && !Array.isArray(s)) {
                 const cleanS = {};
-                if (s.invoker) cleanS.invoker = sanitizeInvoker(s.invoker);
-                if (s.invokerType) cleanS.invokerType = sanitizeString(s.invokerType, 64);
-                if (s.sourceURL) cleanS.sourceURL = sanitizeString(String(s.sourceURL).split('?')[0].split('#')[0], 512);
-                if (s.sourceFunctionName) cleanS.sourceFunctionName = sanitizeString(s.sourceFunctionName, 100);
-                if (Number.isFinite(s.duration) && s.duration >= 0) cleanS.duration = Math.round(s.duration * 100) / 100;
+                if (typeof s.invoker === 'string' && s.invoker.length > 0) cleanS.invoker = sanitizeInvoker(s.invoker);
+                if (typeof s.invokerType === 'string' && s.invokerType.length > 0) cleanS.invokerType = sanitizeString(s.invokerType, 64);
+                if (typeof s.sourceURL === 'string' && s.sourceURL.length > 0) cleanS.sourceURL = sanitizeScriptUrl(s.sourceURL);
+                if (typeof s.sourceFunctionName === 'string' && s.sourceFunctionName.length > 0) cleanS.sourceFunctionName = sanitizeString(s.sourceFunctionName, 100);
+                if (Number.isFinite(s.sourceCharPosition) && s.sourceCharPosition >= 0) cleanS.sourceCharPosition = Math.round(s.sourceCharPosition);
+                if (Number.isFinite(s.duration) && s.duration >= 0) cleanS.duration = Math.min(MAX_MS, Math.round(s.duration * 100) / 100);
+                if (Number.isFinite(s.executionStart) && s.executionStart >= 0) cleanS.executionStart = Math.min(MAX_MS, Math.round(s.executionStart * 100) / 100);
+                if (Number.isFinite(s.forcedStyleAndLayoutDuration) && s.forcedStyleAndLayoutDuration >= 0) cleanS.forcedStyleAndLayoutDuration = Math.min(MAX_MS, Math.round(s.forcedStyleAndLayoutDuration * 100) / 100);
+                if (Number.isFinite(s.pauseDuration) && s.pauseDuration >= 0) cleanS.pauseDuration = Math.min(MAX_MS, Math.round(s.pauseDuration * 100) / 100);
                 return cleanS;
               }
               return 'script';
@@ -512,17 +562,33 @@ function migrate(raw) {
   }
 
   if (durationMs === 0 && frames.length > 0) {
-    durationMs = frames[frames.length - 1].time;
+    durationMs = Math.min(MAX_MS, frames[frames.length - 1].time);
   }
 
   let overhead = null;
-  if (clean.overhead && typeof clean.overhead === 'object') {
-    overhead = {
-      instrumentationMs: Number.isFinite(clean.overhead.instrumentationMs) && clean.overhead.instrumentationMs >= 0 ? Math.round(clean.overhead.instrumentationMs * 1000) / 1000 : 0,
-      avgFrameOverheadMs: Number.isFinite(clean.overhead.avgFrameOverheadMs) && clean.overhead.avgFrameOverheadMs >= 0 ? Math.round(clean.overhead.avgFrameOverheadMs * 1000) / 1000 : 0,
-      overheadPercent: Number.isFinite(clean.overhead.overheadPercent) && clean.overhead.overheadPercent >= 0 ? Math.round(clean.overhead.overheadPercent * 100) / 100 : 0,
-      sampleCount: Number.isFinite(clean.overhead.sampleCount) && clean.overhead.sampleCount >= 0 ? Math.round(clean.overhead.sampleCount) : 0
-    };
+  if (clean.overhead && typeof clean.overhead === 'object' && !Array.isArray(clean.overhead)) {
+    const o = {};
+    if (Number.isFinite(clean.overhead.instrumentationMs) && clean.overhead.instrumentationMs >= 0) {
+      o.instrumentationMs = Math.round(clean.overhead.instrumentationMs * 1000) / 1000;
+    }
+    if (Number.isFinite(clean.overhead.avgFrameOverheadMs) && clean.overhead.avgFrameOverheadMs >= 0) {
+      o.avgFrameOverheadMs = Math.round(clean.overhead.avgFrameOverheadMs * 1000) / 1000;
+    }
+    if (Number.isFinite(clean.overhead.overheadPercent) && clean.overhead.overheadPercent >= 0) {
+      o.overheadPercent = Math.round(clean.overhead.overheadPercent * 100) / 100;
+    }
+    if (Number.isInteger(clean.overhead.sampleCount) && clean.overhead.sampleCount >= 0) {
+      o.sampleCount = clean.overhead.sampleCount;
+    }
+    if (Number.isFinite(clean.overhead.p95FrameOverheadMs) && clean.overhead.p95FrameOverheadMs >= 0) {
+      o.p95FrameOverheadMs = Math.round(clean.overhead.p95FrameOverheadMs * 1000) / 1000;
+    }
+    if (Number.isFinite(clean.overhead.maxFrameOverheadMs) && clean.overhead.maxFrameOverheadMs >= 0) {
+      o.maxFrameOverheadMs = Math.round(clean.overhead.maxFrameOverheadMs * 1000) / 1000;
+    }
+    if (Object.keys(o).length > 0) {
+      overhead = o;
+    }
   }
 
   const result = {
@@ -672,6 +738,7 @@ module.exports = {
   safeClone,
   sanitizeString,
   sanitizeUrl,
+  sanitizeScriptUrl,
   sanitizeInvoker,
   defaults,
   validate,

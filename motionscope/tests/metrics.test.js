@@ -110,6 +110,7 @@ test('Falsification: hidden tab interval must not depress visible rAF rate or in
 
   const segments = segmentVisibleIntervals(r);
   assert.equal(segments.hiddenGaps.length, 1, 'Must identify exactly 1 hidden gap');
+  assert.equal(segments.hiddenGaps[0].reason, 'visibility-event', 'Explicit visibility gap must not be duplicated as inactivity-gap');
   assert.ok(segments.hiddenGaps[0].durationMs >= 7900, 'Hidden gap duration should be ~8000ms');
   assert.equal(segments.visibleSegments.length, 2, 'Must isolate two contiguous visible segments');
 

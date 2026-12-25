@@ -28,9 +28,29 @@
   // -------------------------------------------------------------
 
   const EPSILON = 1e-5;
+  const MAX_ZIP_ENTRY_BYTES = 16 * 1024 * 1024;
+  const MAX_ZIP_TOTAL_BYTES = 32 * 1024 * 1024;
+  const MIN_CALIPER_SCALE = 0.8;
+  const MAX_CALIPER_SCALE = 1.2;
 
   function isFiniteNumber(x) {
     return typeof x === 'number' && Number.isFinite(x);
+  }
+
+  function resolveCaliperScale(rawScale) {
+    if (!rawScale) return { x: 1, y: 1, z: 1 };
+    const out = {};
+    for (const axis of ['x', 'y', 'z']) {
+      const v = rawScale[axis];
+      if (v === undefined) {
+        out[axis] = 1;
+      } else if (!isFiniteNumber(v) || v < MIN_CALIPER_SCALE || v > MAX_CALIPER_SCALE) {
+        throw new Error(`Invalid caliperScale.${axis}: ${v}. Must be a finite number within [${MIN_CALIPER_SCALE}, ${MAX_CALIPER_SCALE}].`);
+      } else {
+        out[axis] = v;
+      }
+    }
+    return out;
   }
 
   function sub(a, b) {
@@ -51,6 +71,27 @@
 
   function qKey(p, eps = EPSILON) {
     return `${Math.round(p[0] / eps)},${Math.round(p[1] / eps)},${Math.round(p[2] / eps)}`;
+  }
+
+  const SAFE_IDENTIFIER_RE = /^[a-zA-Z0-9 _.-]{1,64}$/;
+
+  function sanitizeIdentifier(value, fallback = 'Classic ESP32 DevKit', invalidFallback = 'CustomBoard') {
+    if (typeof value !== 'string') return fallback;
+    const trimmed = value.trim();
+    if (!trimmed) return fallback;
+    if (!SAFE_IDENTIFIER_RE.test(trimmed)) return invalidFallback;
+    return trimmed;
+  }
+
+  function escapeXml(value, fallback = '') {
+    const s = (typeof value === 'string' && value.length > 0) ? value : fallback;
+    return s
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
   }
 
   // -------------------------------------------------------------
@@ -222,15 +263,25 @@
     }
 
     const files = new Map();
+    let totalExtractedBytes = 0;
 
     if (eocdOffset !== -1) {
       const totalEntries = view.getUint16(eocdOffset + 10, true);
       const cdOffset = view.getUint32(eocdOffset + 16, true);
+      if (cdOffset > eocdOffset) {
+        throw new Error(`Invalid 3MF ZIP central directory offset ${cdOffset} exceeds EOCD offset ${eocdOffset}`);
+      }
 
       let p = cdOffset;
-      for (let i = 0; i < totalEntries && p < eocdOffset; i++) {
-        if (view.getUint32(p, true) !== 0x02014b50) break;
+      for (let i = 0; i < totalEntries; i++) {
+        if (p + 46 > eocdOffset) {
+          throw new Error(`Invalid 3MF ZIP central directory truncated at entry ${i} of ${totalEntries}`);
+        }
+        if (view.getUint32(p, true) !== 0x02014b50) {
+          throw new Error(`Invalid 3MF ZIP central directory entry signature at offset ${p}`);
+        }
         const method = view.getUint16(p + 10, true);
+        const expectedCrc = view.getUint32(p + 16, true);
         const compSize = view.getUint32(p + 20, true);
         const uncompSize = view.getUint32(p + 24, true);
         const nameLen = view.getUint16(p + 28, true);
@@ -238,33 +289,61 @@
         const commentLen = view.getUint16(p + 32, true);
         const localHeaderOffset = view.getUint32(p + 42, true);
 
+        if (p + 46 + nameLen + extraLen + commentLen > eocdOffset) {
+          throw new Error('Invalid 3MF ZIP central directory entry bounds');
+        }
+        if (uncompSize > MAX_ZIP_ENTRY_BYTES || compSize > MAX_ZIP_ENTRY_BYTES) {
+          throw new Error(`3MF ZIP entry exceeds maximum allowed size (${MAX_ZIP_ENTRY_BYTES} bytes)`);
+        }
+
         const nameBytes = buf.subarray(p + 46, p + 46 + nameLen);
         const name = decodeUTF8(nameBytes);
 
         // Read data from local header
-        if (localHeaderOffset + 30 <= buf.length && view.getUint32(localHeaderOffset, true) === 0x04034b50) {
-          const locNameLen = view.getUint16(localHeaderOffset + 26, true);
-          const locExtraLen = view.getUint16(localHeaderOffset + 28, true);
-          const dataStart = localHeaderOffset + 30 + locNameLen + locExtraLen;
-          const rawData = buf.subarray(dataStart, dataStart + compSize);
-
-          let uncompressedData;
-          if (method === 0) {
-            uncompressedData = rawData;
-          } else if (method === 8) {
-            // Deflated - handle in Node or modern JS
-            if (typeof require === 'function') {
-              const zlib = require('node:zlib');
-              uncompressedData = new Uint8Array(zlib.inflateRawSync(rawData));
-            } else {
-              throw new Error('Deflated 3MF requires zlib support');
-            }
-          } else {
-            throw new Error(`Unsupported ZIP compression method: ${method}`);
-          }
-
-          files.set(name, uncompressedData);
+        if (localHeaderOffset + 30 > buf.length || view.getUint32(localHeaderOffset, true) !== 0x04034b50) {
+          throw new Error(`Invalid 3MF ZIP local header offset or signature for ${name}`);
         }
+        const locNameLen = view.getUint16(localHeaderOffset + 26, true);
+        const locExtraLen = view.getUint16(localHeaderOffset + 28, true);
+        const dataStart = localHeaderOffset + 30 + locNameLen + locExtraLen;
+        if (dataStart + compSize > buf.length) {
+          throw new Error(`Truncated 3MF ZIP entry data for ${name}`);
+        }
+        const rawData = buf.subarray(dataStart, dataStart + compSize);
+        const remainingBudget = MAX_ZIP_TOTAL_BYTES - totalExtractedBytes;
+        if (remainingBudget <= 0) {
+          throw new Error(`3MF ZIP archive exceeds total extracted size limit (${MAX_ZIP_TOTAL_BYTES} bytes)`);
+        }
+        const entryCap = Math.min(MAX_ZIP_ENTRY_BYTES, remainingBudget);
+
+        let uncompressedData;
+        if (method === 0) {
+          uncompressedData = rawData;
+        } else if (method === 8) {
+          // Deflated - enforce strict remaining-budget output cap against zip-bombs
+          if (typeof require === 'function') {
+            const zlib = require('node:zlib');
+            uncompressedData = new Uint8Array(zlib.inflateRawSync(rawData, { maxOutputLength: entryCap }));
+          } else {
+            throw new Error('Deflated 3MF requires zlib support');
+          }
+        } else {
+          throw new Error(`Unsupported ZIP compression method: ${method}`);
+        }
+
+        if (uncompressedData.length > entryCap) {
+          throw new Error(`3MF ZIP entry ${name} exceeds remaining extracted size limit (${entryCap} bytes)`);
+        }
+        totalExtractedBytes += uncompressedData.length;
+        if (uncompressedData.length !== uncompSize) {
+          throw new Error(`3MF ZIP size mismatch for ${name}: expected ${uncompSize}, got ${uncompressedData.length}`);
+        }
+        const actualCrc = crc32(uncompressedData);
+        if (actualCrc !== expectedCrc) {
+          throw new Error(`3MF ZIP CRC32 mismatch for ${name}: expected 0x${expectedCrc.toString(16)}, got 0x${actualCrc.toString(16)}`);
+        }
+
+        files.set(name, uncompressedData);
 
         p += 46 + nameLen + extraLen + commentLen;
       }
@@ -276,19 +355,47 @@
       }
 
       while (p + 30 <= buf.length && view.getUint32(p, true) === 0x04034b50) {
+        const flags = view.getUint16(p + 6, true);
         const method = view.getUint16(p + 8, true);
+        const expectedCrc = view.getUint32(p + 14, true);
         const compSize = view.getUint32(p + 18, true);
+        const uncompSize = view.getUint32(p + 22, true);
         const nameLen = view.getUint16(p + 26, true);
         const extraLen = view.getUint16(p + 28, true);
         const nameBytes = buf.subarray(p + 30, p + 30 + nameLen);
         const name = decodeUTF8(nameBytes);
         const dataStart = p + 30 + nameLen + extraLen;
+        if (uncompSize > MAX_ZIP_ENTRY_BYTES || compSize > MAX_ZIP_ENTRY_BYTES || dataStart + compSize > buf.length) {
+          throw new Error(`3MF ZIP entry ${name} exceeds size or buffer bounds`);
+        }
+        const remainingBudget = MAX_ZIP_TOTAL_BYTES - totalExtractedBytes;
+        if (remainingBudget <= 0) {
+          throw new Error(`3MF ZIP archive exceeds total extracted size limit (${MAX_ZIP_TOTAL_BYTES} bytes)`);
+        }
+        const entryCap = Math.min(MAX_ZIP_ENTRY_BYTES, remainingBudget);
         const rawData = buf.subarray(dataStart, dataStart + compSize);
 
         let uncompressedData = rawData;
-        if (method === 8 && typeof require === 'function') {
-          const zlib = require('node:zlib');
-          uncompressedData = new Uint8Array(zlib.inflateRawSync(rawData));
+        if (method === 8) {
+          if (typeof require === 'function') {
+            const zlib = require('node:zlib');
+            uncompressedData = new Uint8Array(zlib.inflateRawSync(rawData, { maxOutputLength: entryCap }));
+          } else {
+            throw new Error('Deflated 3MF requires zlib support');
+          }
+        } else if (method !== 0) {
+          throw new Error(`Unsupported ZIP compression method: ${method}`);
+        }
+        if (uncompressedData.length > entryCap) {
+          throw new Error(`3MF ZIP entry ${name} exceeds remaining extracted size limit (${entryCap} bytes)`);
+        }
+        totalExtractedBytes += uncompressedData.length;
+        if ((flags & 0x08) === 0 && uncompressedData.length !== uncompSize) {
+          throw new Error(`3MF ZIP size mismatch for ${name}: expected ${uncompSize}, got ${uncompressedData.length}`);
+        }
+        const actualCrc = crc32(uncompressedData);
+        if (actualCrc !== expectedCrc) {
+          throw new Error(`3MF ZIP CRC32 mismatch for ${name}: expected 0x${expectedCrc.toString(16)}, got 0x${actualCrc.toString(16)}`);
         }
         files.set(name, uncompressedData);
         p = dataStart + compSize;
@@ -306,19 +413,16 @@
    * Helper to build 3MF XML for an array of meshes: [{ id, name, tris }]
    */
   function build3MFPackage(objects, options = {}) {
-    const packageName = options.name || 'ZephyrFoundry';
-    const scale = options.caliperScale || { x: 1, y: 1, z: 1 };
-    const sx = isFiniteNumber(scale.x) ? scale.x : 1;
-    const sy = isFiniteNumber(scale.y) ? scale.y : 1;
-    const sz = isFiniteNumber(scale.z) ? scale.z : 1;
+    const packageName = escapeXml(options.name, 'ZephyrFoundry');
+    const { x: sx, y: sy, z: sz } = resolveCaliperScale(options.caliperScale);
 
     let objectsXml = '';
     let buildXml = '';
 
     for (let objIdx = 0; objIdx < objects.length; objIdx++) {
       const obj = objects[objIdx];
-      const objId = obj.id || (objIdx + 1);
-      const objName = obj.name || `Object_${objId}`;
+      const objId = Number.isInteger(obj.id) && obj.id > 0 ? obj.id : (objIdx + 1);
+      const objName = escapeXml(obj.name, `Object_${objId}`);
       const tris = obj.tris || [];
 
       const vertices = [];
@@ -329,7 +433,8 @@
         const triIdxs = [];
         for (const p of [a, b, c]) {
           const scaled = [p[0] * sx, p[1] * sy, p[2] * sz];
-          const key = qKey(scaled);
+          // Quantize at 1e-4 to match serialized toFixed(4) precision in 3MF XML
+          const key = qKey(scaled, 1e-4);
           let idx = vertMap.get(key);
           if (idx === undefined) {
             idx = vertices.length;
@@ -678,10 +783,7 @@ ${buildXml}  </build>
     if (!Array.isArray(tris)) {
       throw new Error('Invalid triangles array: expected array of triangles');
     }
-    const scale = options.caliperScale || { x: 1, y: 1, z: 1 };
-    const sx = isFiniteNumber(scale.x) ? scale.x : 1;
-    const sy = isFiniteNumber(scale.y) ? scale.y : 1;
-    const sz = isFiniteNumber(scale.z) ? scale.z : 1;
+    const { x: sx, y: sy, z: sz } = resolveCaliperScale(options.caliperScale);
 
     let scaledTris = tris;
     if (sx !== 1 || sy !== 1 || sz !== 1) {
@@ -746,14 +848,12 @@ ${buildXml}  </build>
     const po = isFiniteNumber(mech.portOffset) ? mech.portOffset : 0;
     const fit = isFiniteNumber(mech.fit) ? mech.fit : 0.35;
 
-    const scale = options.caliperScale || { x: 1, y: 1, z: 1 };
-    const sx = isFiniteNumber(scale.x) ? scale.x : 1;
-    const sy = isFiniteNumber(scale.y) ? scale.y : 1;
-    const sz = isFiniteNumber(scale.z) ? scale.z : 1;
+    const bossEnabled = mech.mountingBosses === true;
+    const { x: sx, y: sy, z: sz } = resolveCaliperScale(options.caliperScale || project.caliperScale);
 
     return `// =====================================================================
 // Zephyr Foundry — Parametric Enclosure Specification (OpenSCAD)
-// Device: ${project.board || 'Classic ESP32 DevKit'}
+// Device: ${sanitizeIdentifier(project.board, 'Classic ESP32 DevKit')}
 // Exported with independent Caliper Shrinkage Compensation
 // Units: millimeters (mm)
 // =====================================================================
@@ -790,7 +890,8 @@ caliper_scale_x = ${sx};
 caliper_scale_y = ${sy};
 caliper_scale_z = ${sz};
 
-// --- 5. Mounting Boss Standoffs ---
+// --- 5. Mounting Boss Standoffs (opt-in to match STL/3MF base mesh by default) ---
+boss_enabled = ${bossEnabled};
 boss_diameter = 6.0;
 boss_hole = 2.8;
 boss_height = 4.0;
@@ -836,16 +937,18 @@ module enclosure_base() {
     port_cutout();
   }
   
-  // Standoff bosses in 4 corners
-  bx1 = wall_thickness + clearance + boss_diameter / 2;
-  bx2 = outer_width - wall_thickness - clearance - boss_diameter / 2;
-  by1 = wall_thickness + clearance + boss_diameter / 2;
-  by2 = outer_length - wall_thickness - clearance - boss_diameter / 2;
-  
-  mounting_boss(bx1, by1);
-  mounting_boss(bx2, by1);
-  mounting_boss(bx1, by2);
-  mounting_boss(bx2, by2);
+  // Standoff bosses in 4 corners (opt-in)
+  if (boss_enabled) {
+    bx1 = wall_thickness + clearance + boss_diameter / 2;
+    bx2 = outer_width - wall_thickness - clearance - boss_diameter / 2;
+    by1 = wall_thickness + clearance + boss_diameter / 2;
+    by2 = outer_length - wall_thickness - clearance - boss_diameter / 2;
+
+    mounting_boss(bx1, by1);
+    mounting_boss(bx2, by1);
+    mounting_boss(bx1, by2);
+    mounting_boss(bx2, by2);
+  }
 }
 
 module enclosure_lid() {
@@ -889,11 +992,16 @@ scale([caliper_scale_x, caliper_scale_y, caliper_scale_z]) {
     if (!project || typeof project !== 'object') {
       throw new Error('Invalid project: expected valid project object');
     }
-    const bw = project.boardWidth || 28;
-    const bl = project.boardLength || 52;
-    const cl = project.clearance || 6;
-    const wt = project.wall || 2;
-    const h = project.height || 22;
+    const bw = project.boardWidth;
+    const bl = project.boardLength;
+    const cl = project.clearance;
+    const wt = project.wall;
+    const h = project.height;
+
+    if (!isFiniteNumber(bw) || bw <= 0 || !isFiniteNumber(bl) || bl <= 0 ||
+        !isFiniteNumber(cl) || cl < 0 || !isFiniteNumber(wt) || wt <= 0 || !isFiniteNumber(h) || h <= 0) {
+      throw new Error('Invalid enclosure dimensions for CadQuery export');
+    }
 
     const mech = project.mechanical || {};
     const portEnable = mech.port !== false;
@@ -903,15 +1011,13 @@ scale([caliper_scale_x, caliper_scale_y, caliper_scale_z]) {
     const po = isFiniteNumber(mech.portOffset) ? mech.portOffset : 0;
     const fit = isFiniteNumber(mech.fit) ? mech.fit : 0.35;
 
-    const scale = options.caliperScale || project.caliperScale || { x: 1, y: 1, z: 1 };
-    const sx = isFiniteNumber(scale.x) ? scale.x : 1;
-    const sy = isFiniteNumber(scale.y) ? scale.y : 1;
-    const sz = isFiniteNumber(scale.z) ? scale.z : 1;
+    const bossEnabled = mech.mountingBosses === true;
+    const { x: sx, y: sy, z: sz } = resolveCaliperScale(options.caliperScale || project.caliperScale);
 
     return `#!/usr/bin/env python3
 """
 Zephyr Foundry — Parametric Enclosure Modeling Script (CadQuery)
-Device: ${project.board || 'Classic ESP32 DevKit'}
+Device: ${sanitizeIdentifier(project.board, 'Classic ESP32 DevKit')}
 License: MIT
 """
 
@@ -942,6 +1048,11 @@ LIP_DEPTH = 2.0
 LIP_THICKNESS = min(1.5, WALL_THICKNESS)
 
 CALIPER_SCALE = (${sx}, ${sy}, ${sz})
+
+BOSS_ENABLED = ${bossEnabled ? 'True' : 'False'}
+BOSS_DIAMETER = 6.0
+BOSS_HOLE = 2.8
+BOSS_HEIGHT = 4.0
 
 def apply_caliper_scale(solid):
     if not solid or not cq:
@@ -988,6 +1099,24 @@ def build_base():
             .box(PORT_WIDTH, PORT_HEIGHT, WALL_THICKNESS * 3, centered=(True, True, True))
         )
         base = base.cut(cutout)
+    # Opt-in standoff bosses aligned with OpenSCAD geometry
+    if BOSS_ENABLED:
+        bx1 = WALL_THICKNESS + CLEARANCE + BOSS_DIAMETER / 2
+        bx2 = OUTER_WIDTH - WALL_THICKNESS - CLEARANCE - BOSS_DIAMETER / 2
+        by1 = WALL_THICKNESS + CLEARANCE + BOSS_DIAMETER / 2
+        by2 = OUTER_LENGTH - WALL_THICKNESS - CLEARANCE - BOSS_DIAMETER / 2
+        for (bx, by) in [(bx1, by1), (bx2, by1), (bx1, by2), (bx2, by2)]:
+            boss = (
+                cq.Workplane("XY", origin=(bx, by, WALL_THICKNESS))
+                .circle(BOSS_DIAMETER / 2)
+                .extrude(BOSS_HEIGHT)
+            )
+            hole = (
+                cq.Workplane("XY", origin=(bx, by, WALL_THICKNESS - 0.5))
+                .circle(BOSS_HOLE / 2)
+                .extrude(BOSS_HEIGHT + 1.0)
+            )
+            base = base.union(boss.cut(hole))
     return base
 
 def build_lid():
@@ -997,12 +1126,18 @@ def build_lid():
     a = WALL_THICKNESS + LIP_FIT
     w_lip = OUTER_WIDTH - 2 * a
     l_lip = OUTER_LENGTH - 2 * a
-    lip = (
-        cq.Workplane("XY", origin=(a, a, WALL_THICKNESS))
-        .box(w_lip, l_lip, LIP_DEPTH, centered=(False, False, False))
-        .faces(">Z")
-        .shell(-LIP_THICKNESS)
+    inner_w = w_lip - 2 * LIP_THICKNESS
+    inner_l = l_lip - 2 * LIP_THICKNESS
+    lip_outer = cq.Workplane("XY", origin=(a, a, WALL_THICKNESS)).box(
+        w_lip, l_lip, LIP_DEPTH, centered=(False, False, False)
     )
+    if inner_w > 0 and inner_l > 0:
+        lip_inner = cq.Workplane("XY", origin=(a + LIP_THICKNESS, a + LIP_THICKNESS, WALL_THICKNESS - 0.1)).box(
+            inner_w, inner_l, LIP_DEPTH + 0.2, centered=(False, False, False)
+        )
+        lip = lip_outer.cut(lip_inner)
+    else:
+        lip = lip_outer
     return lid.union(lip)
 
 if __name__ == "__main__":
@@ -1059,10 +1194,19 @@ if __name__ == "__main__":
         throw new Error('Electrical validation failed: ' + inspectResult.errors.join(' '));
       }
     } else if (Array.isArray(project.parts)) {
+      const SAFE_PART_ID_RE = /^[a-z][a-z0-9_]{0,23}$/i;
       for (const p of project.parts) {
-        if (p && p.type === 'led') {
+        if (!p || typeof p.id !== 'string' || !SAFE_PART_ID_RE.test(p.id)) {
+          throw new Error('Electrical validation failed: invalid part identifier.');
+        }
+        if (p.type === 'led' || p.type === 'button') {
+          if (!Number.isInteger(p.pin) || p.pin < 0 || p.pin > 39) {
+            throw new Error(`Electrical validation failed: ${p.id}: invalid GPIO pin.`);
+          }
+        }
+        if (p.type === 'led') {
           if (!Number.isInteger(p.resistance) || p.resistance < 220 || p.resistance > 10000) {
-            throw new Error(`Electrical validation failed: ${p.id || 'LED'}: choose a 220–10000 Ω series resistor.`);
+            throw new Error(`Electrical validation failed: ${p.id}: choose a 220–10000 Ω series resistor.`);
           }
         }
       }
@@ -1100,7 +1244,14 @@ if __name__ == "__main__":
     const buttonInfoList = [];
     const i2cInfoList = [];
 
+    const SAFE_PART_ID_RE = /^[a-z][a-z0-9_]{0,23}$/i;
     for (const p of parts) {
+      if (!p || typeof p.id !== 'string' || !SAFE_PART_ID_RE.test(p.id)) {
+        throw new Error('Electrical validation failed: invalid part identifier.');
+      }
+      if ((p.type === 'led' || p.type === 'button') && (!Number.isInteger(p.pin) || p.pin < 0 || p.pin > 39)) {
+        throw new Error(`Electrical validation failed: ${p.id}: invalid GPIO pin.`);
+      }
       if (p.type === 'led') {
         const pin = p.pin;
         const mcuNetName = `GPIO${pin}_${p.id.toUpperCase()}`;
@@ -1241,7 +1392,9 @@ ${mcuPads.join('\n')}
 
     const peripheralCount = peripheralItems.length;
     const minY = 14.0;
-    const maxY = bl - 5.0; // Stay clear of bottom edge and mounting holes
+    const lastHalfHeight = peripheralCount > 0 ? peripheralItems[peripheralCount - 1].halfHeight : 0;
+    // Keep all peripheral pads clear of Connector_Keepout (y >= bl - 6.0) by at least 0.55 mm
+    const maxY = bl - 6.0 - lastHalfHeight - 0.55;
     if (maxY <= minY && peripheralCount > 0) {
       throw new Error(`PCB layout exceeds board dimensions: board length ${bl}mm cannot accommodate peripheral components.`);
     }
@@ -1407,21 +1560,24 @@ ${mcuPads.join('\n')}
   (gr_line (start ${bw} ${bl}) (end 0 ${bl}) (layer "Edge.Cuts") (width 0.15))
   (gr_line (start 0 ${bl}) (end 0 0) (layer "Edge.Cuts") (width 0.15))`;
 
-    // RF Antenna Keepout Zone (prevent copper pours directly under 2.4 GHz antenna)
+    // RF Antenna Keepout Zone (under 2.4 GHz PCB meander antenna, clear of U1 pads 1/16 and corner mounting holes)
+    const rfMinX = Math.min(bw / 2 - 2, 5.0);
+    const rfMaxX = Math.max(bw / 2 + 2, bw - 5.0);
+    const rfMaxY = Math.max(1.5, Math.min(9, (bl / 2 - 17.78 - 0.85) - 0.55));
     const rfKeepout = `
   (zone (net 0) (net_name "RF_Antenna_Keepout") (layer "F.Cu") (hatch edge 0.5)
     (connect_pads (clearance 0.5))
     (min_thickness 0.25)
     (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))
     (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))
-    (polygon (pts (xy 2 1) (xy ${bw - 2} 1) (xy ${bw - 2} 9) (xy 2 9)))
+    (polygon (pts (xy ${rfMinX.toFixed(2)} 1) (xy ${rfMaxX.toFixed(2)} 1) (xy ${rfMaxX.toFixed(2)} ${rfMaxY.toFixed(2)}) (xy ${rfMinX.toFixed(2)} ${rfMaxY.toFixed(2)})))
   )
   (zone (net 0) (net_name "RF_Antenna_Keepout_B") (layer "B.Cu") (hatch edge 0.5)
     (connect_pads (clearance 0.5))
     (min_thickness 0.25)
     (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))
     (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))
-    (polygon (pts (xy 2 1) (xy ${bw - 2} 1) (xy ${bw - 2} 9) (xy 2 9)))
+    (polygon (pts (xy ${rfMinX.toFixed(2)} 1) (xy ${rfMaxX.toFixed(2)} 1) (xy ${rfMaxX.toFixed(2)} ${rfMaxY.toFixed(2)}) (xy ${rfMinX.toFixed(2)} ${rfMaxY.toFixed(2)})))
   )`;
 
     // Connector Keepout Zone (near USB edge)
@@ -1434,7 +1590,7 @@ ${mcuPads.join('\n')}
     (polygon (pts (xy ${bw / 2 - 7} ${bl - 6}) (xy ${bw / 2 + 7} ${bl - 6}) (xy ${bw / 2 + 7} ${bl}) (xy ${bw / 2 - 7} ${bl})))
   )`;
 
-    return `(kicad_pcb (version 20211014) (generator "Zephyr Foundry")
+    const pcbText = `(kicad_pcb (version 20211014) (generator "Zephyr Foundry")
   (general (thickness 1.6))
   (layers
     (0 "F.Cu" signal)
@@ -1463,6 +1619,275 @@ ${mcuPads.join('\n')}
   ${footprints.join('\n')}
 )
 `;
+    // Invariant 3 (SYS-030): Internal DRC enforcing zero plated pad overlap with any pads-not-allowed keepout zone
+    checkKiCadKeepoutDrc(pcbText);
+    return pcbText;
+  }
+
+  function parseSExpr(text) {
+    const tokens = [];
+    let i = 0;
+    const len = text.length;
+    while (i < len) {
+      const ch = text[i];
+      if (ch === '(') {
+        tokens.push({ type: 'lparen', value: '(' });
+        i++;
+      } else if (ch === ')') {
+        tokens.push({ type: 'rparen', value: ')' });
+        i++;
+      } else if (ch === '"') {
+        let s = '';
+        i++;
+        let closed = false;
+        while (i < len) {
+          if (text[i] === '"') {
+            closed = true;
+            i++;
+            break;
+          }
+          if (text[i] === '\\' && i + 1 < len) {
+            i++;
+          }
+          s += text[i++];
+        }
+        if (!closed) {
+          throw new Error('Unbalanced KiCad S-expression: unclosed quoted string');
+        }
+        tokens.push({ type: 'atom', value: s });
+      } else if (/\s/.test(ch)) {
+        i++;
+      } else {
+        let s = '';
+        while (i < len && !/\s/.test(text[i]) && text[i] !== '(' && text[i] !== ')') {
+          s += text[i++];
+        }
+        tokens.push({ type: 'atom', value: s });
+      }
+    }
+    let pos = 0;
+    function readList() {
+      const list = [];
+      pos++; // skip lparen
+      while (pos < tokens.length && tokens[pos].type !== 'rparen') {
+        if (tokens[pos].type === 'lparen') list.push(readList());
+        else list.push(tokens[pos++].value);
+      }
+      if (pos >= tokens.length || tokens[pos].type !== 'rparen') {
+        throw new Error('Unbalanced KiCad S-expression: missing closing parenthesis');
+      }
+      pos++; // skip rparen
+      return list;
+    }
+    const roots = [];
+    while (pos < tokens.length) {
+      if (tokens[pos].type === 'lparen') {
+        roots.push(readList());
+      } else if (tokens[pos].type === 'rparen') {
+        throw new Error('Unbalanced KiCad S-expression: unexpected closing parenthesis');
+      } else {
+        pos++;
+      }
+    }
+    return roots;
+  }
+
+  function pointInPolygon(px, py, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0], yi = poly[i][1];
+      const xj = poly[j][0], yj = poly[j][1];
+      const intersect = ((yi > py) !== (yj > py)) &&
+        (px < ((xj - xi) * (py - yi)) / (yj - yi) + xi);
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
+  function pointToSegmentDist(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq <= 1e-12) return Math.hypot(px - ax, py - ay);
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  }
+
+  function clipPolygonHalfPlane(poly, isInside, intersect) {
+    const out = [];
+    if (poly.length === 0) return out;
+    let prev = poly[poly.length - 1];
+    let prevIn = isInside(prev);
+    for (let i = 0; i < poly.length; i++) {
+      const curr = poly[i];
+      const currIn = isInside(curr);
+      if (currIn) {
+        if (!prevIn) out.push(intersect(prev, curr));
+        out.push(curr);
+      } else if (prevIn) {
+        out.push(intersect(prev, curr));
+      }
+      prev = curr;
+      prevIn = currIn;
+    }
+    return out;
+  }
+
+  function polygonSignedArea(poly) {
+    let area2 = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const p1 = poly[i];
+      const p2 = poly[(i + 1) % poly.length];
+      area2 += p1[0] * p2[1] - p2[0] * p1[1];
+    }
+    return 0.5 * area2;
+  }
+
+  function clipPolygonToRect(poly, minX, maxX, minY, maxY) {
+    let res = poly;
+    res = clipPolygonHalfPlane(
+      res,
+      p => p[0] >= minX,
+      (a, b) => {
+        const t = (minX - a[0]) / (b[0] - a[0]);
+        return [minX, a[1] + t * (b[1] - a[1])];
+      }
+    );
+    res = clipPolygonHalfPlane(
+      res,
+      p => p[0] <= maxX,
+      (a, b) => {
+        const t = (maxX - a[0]) / (b[0] - a[0]);
+        return [maxX, a[1] + t * (b[1] - a[1])];
+      }
+    );
+    res = clipPolygonHalfPlane(
+      res,
+      p => p[1] >= minY,
+      (a, b) => {
+        const t = (minY - a[1]) / (b[1] - a[1]);
+        return [a[0] + t * (b[0] - a[0]), minY];
+      }
+    );
+    res = clipPolygonHalfPlane(
+      res,
+      p => p[1] <= maxY,
+      (a, b) => {
+        const t = (maxY - a[1]) / (b[1] - a[1]);
+        return [a[0] + t * (b[0] - a[0]), maxY];
+      }
+    );
+    return res;
+  }
+
+  function checkKiCadKeepoutDrc(kicadText) {
+    if (typeof kicadText !== 'string') {
+      throw new Error('KiCad DRC check requires S-expression string');
+    }
+    const roots = parseSExpr(kicadText);
+    const pcb = roots.find(n => Array.isArray(n) && n[0] === 'kicad_pcb');
+    if (!pcb) {
+      throw new Error('KiCad DRC check requires a (kicad_pcb ...) root node');
+    }
+    const findChild = (node, tag) => node.find(c => Array.isArray(c) && c[0] === tag);
+    const findChildren = (node, tag) => node.filter(c => Array.isArray(c) && c[0] === tag);
+
+    const zones = [];
+    for (const zNode of findChildren(pcb, 'zone')) {
+      const keepoutNode = findChild(zNode, 'keepout');
+      if (!keepoutNode) continue;
+      const padsNotAllowed = findChildren(keepoutNode, 'pads').some(p => p[1] === 'not_allowed');
+      if (!padsNotAllowed) continue;
+      const polyNode = findChild(zNode, 'polygon');
+      const ptsNode = polyNode ? findChild(polyNode, 'pts') : null;
+      if (!ptsNode) continue;
+      const pts = findChildren(ptsNode, 'xy')
+        .map(p => [Number(p[1]), Number(p[2])])
+        .filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
+      if (pts.length < 3) continue;
+      const netNameNode = findChild(zNode, 'net_name');
+      const nameNode = findChild(zNode, 'name');
+      zones.push({
+        name: (netNameNode && netNameNode[1]) || (nameNode && nameNode[1]) || 'keepout',
+        pts
+      });
+    }
+
+    const PLATED_PAD_TYPES = new Set(['thru_hole', 'smd', 'connect']);
+    const violations = [];
+    for (const fp of findChildren(pcb, 'footprint')) {
+      const fpAt = findChild(fp, 'at');
+      if (!fpAt) continue;
+      const fx = Number(fpAt[1]), fy = Number(fpAt[2]);
+      const fAngleDeg = fpAt[3] !== undefined ? Number(fpAt[3]) : 0;
+      if (!Number.isFinite(fx) || !Number.isFinite(fy) || !Number.isFinite(fAngleDeg)) continue;
+      const fRad = (fAngleDeg * Math.PI) / 180;
+      const cosF = Math.cos(fRad), sinF = Math.sin(fRad);
+
+      let ref = 'FP';
+      const fpRefText = findChildren(fp, 'fp_text').find(n => n[1] === 'reference');
+      const fpRefProp = findChildren(fp, 'property').find(n => n[1] === 'Reference');
+      if (fpRefText && fpRefText[2]) ref = fpRefText[2];
+      else if (fpRefProp && fpRefProp[2]) ref = fpRefProp[2];
+
+      for (const pad of findChildren(fp, 'pad')) {
+        const padNum = pad[1] || '';
+        const padType = pad[2] || '';
+        const padShape = pad[3] || 'rect';
+        if (!PLATED_PAD_TYPES.has(padType)) continue;
+        const pAt = findChild(pad, 'at');
+        const pSize = findChild(pad, 'size');
+        if (!pAt || !pSize) continue;
+        const px = Number(pAt[1]), py = Number(pAt[2]);
+        const pAngleDeg = pAt[3] !== undefined ? Number(pAt[3]) : fAngleDeg;
+        const sx = Number(pSize[1]), sy = Number(pSize[2]);
+        if (![px, py, pAngleDeg, sx, sy].every(Number.isFinite)) continue;
+
+        // KiCad Y-down CCW footprint transform
+        const ax = fx + px * cosF + py * sinF;
+        const ay = fy - px * sinF + py * cosF;
+        const hw = sx / 2, hh = sy / 2;
+
+        for (const z of zones) {
+          let overlaps = false;
+          if (padShape === 'circle') {
+            const r = Math.max(hw, hh);
+            if (pointInPolygon(ax, ay, z.pts)) {
+              overlaps = true;
+            } else {
+              for (let i = 0, j = z.pts.length - 1; i < z.pts.length; j = i++) {
+                if (pointToSegmentDist(ax, ay, z.pts[j][0], z.pts[j][1], z.pts[i][0], z.pts[i][1]) < r - 1e-4) {
+                  overlaps = true;
+                  break;
+                }
+              }
+            }
+          } else {
+            // Exact Sutherland-Hodgman polygon clipping in pad-local frame against shrunk pad interior
+            const pRad = (pAngleDeg * Math.PI) / 180;
+            const u0x = Math.cos(pRad), u0y = -Math.sin(pRad);
+            const u1x = Math.sin(pRad), u1y = Math.cos(pRad);
+            const localPoly = z.pts.map(([zx, zy]) => {
+              const dx = zx - ax, dy = zy - ay;
+              return [dx * u0x + dy * u0y, dx * u1x + dy * u1y];
+            });
+            const eps = 1e-4;
+            if (hw > eps && hh > eps) {
+              const clipped = clipPolygonToRect(localPoly, -hw + eps, hw - eps, -hh + eps, hh - eps);
+              if (clipped.length >= 3 && Math.abs(polygonSignedArea(clipped)) > 1e-8) {
+                overlaps = true;
+              }
+            }
+          }
+          if (overlaps) {
+            violations.push(`Keepout DRC violation: pad ${ref}.${padNum} (${padType}/${padShape}) at (${ax.toFixed(2)}, ${ay.toFixed(2)}) overlaps ${z.name}`);
+          }
+        }
+      }
+    }
+    if (violations.length > 0) {
+      throw new Error(violations.join('; '));
+    }
+    return { pass: true, zonesChecked: zones.length, violations: [] };
   }
 
   // -------------------------------------------------------------
@@ -1476,14 +1901,28 @@ ${mcuPads.join('\n')}
 
     const baseTris = model.base.tris || [];
     const lidTris = model.lid.tris || [];
+    const { x: sx, y: sy, z: sz } = resolveCaliperScale(options.caliperScale || project?.caliperScale);
+
+    // Proper right-handed rotation from Foundry Z-up (x, y, z) to glTF 2.0 Y-up (x, z, -y) (det = +1)
+    // Round via Math.fround() and normalize -0 -> 0 before min/max computation so accessor extrema match packed Float32Array bit-for-bit.
+    const toScaledYUp = p => [
+      Math.fround(p[0] * sx) || 0,
+      Math.fround(p[2] * sz) || 0,
+      Math.fround(-(p[1] * sy)) || 0
+    ];
 
     function processMesh(tris) {
       const vertices = [];
       const normals = [];
       const indices = [];
       const vertMap = new Map();
+      const min = [Infinity, Infinity, Infinity];
+      const max = [-Infinity, -Infinity, -Infinity];
 
-      for (const [a, b, c] of tris) {
+      for (const [ra, rb, rc] of tris) {
+        const a = toScaledYUp(ra);
+        const b = toScaledYUp(rb);
+        const c = toScaledYUp(rc);
         const ab = sub(b, a);
         const ac = sub(c, a);
         let n = cross(ab, ac);
@@ -1491,39 +1930,37 @@ ${mcuPads.join('\n')}
         if (len > 1e-9) {
           n = [n[0] / len, n[1] / len, n[2] / len];
         } else {
-          n = [0, 0, 1];
+          n = [0, 1, 0];
         }
 
+        // Split vertices by (position, normal) so perpendicular sharp edges keep crisp flat normals
+        const nKey = qKey(n, 1e-4);
         for (const p of [a, b, c]) {
-          const key = qKey(p);
+          const key = `${qKey(p)}|${nKey}`;
           let idx = vertMap.get(key);
           if (idx === undefined) {
             idx = vertices.length / 3;
             vertMap.set(key, idx);
             vertices.push(p[0], p[1], p[2]);
             normals.push(n[0], n[1], n[2]);
+            if (p[0] < min[0]) min[0] = p[0];
+            if (p[1] < min[1]) min[1] = p[1];
+            if (p[2] < min[2]) min[2] = p[2];
+            if (p[0] > max[0]) max[0] = p[0];
+            if (p[1] > max[1]) max[1] = p[1];
+            if (p[2] > max[2]) max[2] = p[2];
           }
           indices.push(idx);
         }
       }
-      return { vertices, normals, indices };
+      if (vertices.length === 0) {
+        return { vertices, normals, indices, min: [0, 0, 0], max: [0, 0, 0] };
+      }
+      return { vertices, normals, indices, min, max };
     }
 
     const baseData = processMesh(baseTris);
     const lidData = processMesh(lidTris);
-
-    // Compute bounding box
-    let minX = Infinity, minY = Infinity, minZ = Infinity;
-    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-
-    for (let i = 0; i < baseData.vertices.length; i += 3) {
-      minX = Math.min(minX, baseData.vertices[i]);
-      minY = Math.min(minY, baseData.vertices[i + 1]);
-      minZ = Math.min(minZ, baseData.vertices[i + 2]);
-      maxX = Math.max(maxX, baseData.vertices[i]);
-      maxY = Math.max(maxY, baseData.vertices[i + 1]);
-      maxZ = Math.max(maxZ, baseData.vertices[i + 2]);
-    }
 
     // Binary buffers packing
     // Buffer layout:
@@ -1545,8 +1982,6 @@ ${mcuPads.join('\n')}
     const totalBinLength = basePosBytes + baseNormBytes + baseIdxBytes + lidPosBytes + lidNormBytes + lidIdxBytes;
     const binBuf = new ArrayBuffer(totalBinLength);
     const binView = new DataView(binBuf);
-    const binF32 = new Float32Array(binBuf);
-    const binU16 = new Uint16Array(binBuf);
 
     let offset = 0;
 
@@ -1598,7 +2033,7 @@ ${mcuPads.join('\n')}
       scenes: [{ nodes: [0, 1] }],
       nodes: [
         { name: 'EnclosureBase', mesh: 0 },
-        { name: 'EnclosureLid', mesh: 1, translation: [0, 0, (project.height || 22) + 5] }
+        { name: 'EnclosureLid', mesh: 1, translation: [0, ((project?.height || 22) + 5) * sz, 0] }
       ],
       meshes: [
         {
@@ -1629,6 +2064,7 @@ ${mcuPads.join('\n')}
         },
         {
           name: 'CasingLid',
+          alphaMode: 'BLEND',
           pbrMetallicRoughness: {
             baseColorFactor: [0.85, 0.69, 0.55, 0.9],
             metallicFactor: 0.2,
@@ -1646,10 +2082,10 @@ ${mcuPads.join('\n')}
         { buffer: 0, byteOffset: oLidIdx, byteLength: lidData.indices.length * 2, target: 34963 }
       ],
       accessors: [
-        { bufferView: 0, componentType: 5126, count: baseData.vertices.length / 3, type: 'VEC3', min: [minX, minY, minZ], max: [maxX, maxY, maxZ] },
+        { bufferView: 0, componentType: 5126, count: baseData.vertices.length / 3, type: 'VEC3', min: baseData.min, max: baseData.max },
         { bufferView: 1, componentType: 5126, count: baseData.normals.length / 3, type: 'VEC3' },
         { bufferView: 2, componentType: 5123, count: baseData.indices.length, type: 'SCALAR' },
-        { bufferView: 3, componentType: 5126, count: lidData.vertices.length / 3, type: 'VEC3' },
+        { bufferView: 3, componentType: 5126, count: lidData.vertices.length / 3, type: 'VEC3', min: lidData.min, max: lidData.max },
         { bufferView: 4, componentType: 5126, count: lidData.normals.length / 3, type: 'VEC3' },
         { bufferView: 5, componentType: 5123, count: lidData.indices.length, type: 'SCALAR' }
       ]
@@ -1745,40 +2181,153 @@ ${mcuPads.join('\n')}
   }
 
   /**
-   * Generates a 20mm stepped calibration coupon for caliper measurement:
-   * - 20x20x20 mm outer box
-   * - 10 mm diameter internal through-bore
-   * - 1.2 mm, 2.0 mm, 3.0 mm stepped wall thickness test gauges
-   * - 5 mm height x 8 mm diameter cylindrical boss
+   * Generates a conformal 2-manifold genus-1 stepped calibration coupon:
+   * - 20x20x15 mm base box with a real 10 mm diameter cylindrical through-bore at (6, 6)
+   * - 1.2 mm, 2.0 mm, 3.0 mm stepped wall thickness test gauges (Z in [15, 20], Y in [2, 8])
+   * - 5 mm height x 8 mm diameter cylindrical boss at (15.5, 15.5) (Z in [15, 20])
    */
   function calibrationCoupon(options = {}) {
-    const w = 20, l = 20, h = 20;
+    const w = 20, l = 20, baseH = 15, h = 20;
+    const sx = 11.25, sy = 11.25;
+    const boreCx = 6, boreCy = 6, boreR = 5;
+    const bossCx = 15.5, bossCy = 15.5, bossR = 4;
+    const segsPerEdge = Number.isInteger(options.segmentsPerEdge) && options.segmentsPerEdge >= 8
+      ? options.segmentsPerEdge
+      : 24;
 
-    const xs = range(0, 2, 3.2, 6, 8, 11, 14, 15, 19, w);
-    const ys = range(0, 2, 10, l);
-    const zs = range(0, 15, h);
+    const linspace = (a, b, n) => {
+      const out = [];
+      for (let i = 0; i <= n; i++) out.push(a + ((b - a) * i) / n);
+      return out;
+    };
 
-    const tris = meshGrid(xs, ys, zs, (X, Y, Z) => {
-      if (Z < 15) {
-        // Base block: 20x20x15
-        return true;
-      }
-      // Stepped walls and boss on top (Z in [15, 20])
-      const step1 = X >= 2 && X <= 3.2 && Y >= 2 && Y <= 10;
-      const step2 = X >= 6 && X <= 8 && Y >= 2 && Y <= 10;
-      const step3 = X >= 11 && X <= 14 && Y >= 2 && Y <= 10;
-      const boss = X >= 15 && X <= 19 && Y >= 2 && Y <= 10;
-      return step1 || step2 || step3 || boss;
+    const xs0 = linspace(0, sx, segsPerEdge);
+    const xs1 = range(linspace(sx, w, segsPerEdge), 12.0, 13.2, 14.2, 16.2, 16.8, 19.8);
+    const ys0 = range(linspace(0, sy, segsPerEdge), 2.0, 8.0);
+    const ys1 = linspace(sy, l, segsPerEdge);
+
+    const buildRing = (xs, ys) => {
+      const ring = [];
+      const x0 = xs[0], x1 = xs[xs.length - 1];
+      const y0 = ys[0], y1 = ys[ys.length - 1];
+      for (let i = 0; i < xs.length - 1; i++) ring.push([xs[i], y0]);
+      for (let i = 0; i < ys.length - 1; i++) ring.push([x1, ys[i]]);
+      for (let i = xs.length - 1; i > 0; i--) ring.push([xs[i], y1]);
+      for (let i = ys.length - 1; i > 0; i--) ring.push([x0, ys[i]]);
+      return ring;
+    };
+
+    const tris = [];
+    const quad = (a, b, c, d) => { tris.push([a, b, c], [a, c, d]); };
+
+    // Cell C0: [0, sx] x [0, sy] with 10 mm cylindrical through-bore
+    const ring0 = buildRing(xs0, ys0);
+    const borePts = ring0.map(([px, py]) => {
+      const ang = Math.atan2(py - boreCy, px - boreCx);
+      return [boreCx + boreR * Math.cos(ang), boreCy + boreR * Math.sin(ang)];
     });
+    for (let i = 0; i < ring0.length; i++) {
+      const j = (i + 1) % ring0.length;
+      const p0 = ring0[i], p1 = ring0[j], q0 = borePts[i], q1 = borePts[j];
+      // Bottom Z=0 annulus (normal -Z)
+      quad([p0[0], p0[1], 0], [q0[0], q0[1], 0], [q1[0], q1[1], 0], [p1[0], p1[1], 0]);
+      // Top Z=baseH annulus (normal +Z)
+      quad([p0[0], p0[1], baseH], [p1[0], p1[1], baseH], [q1[0], q1[1], baseH], [q0[0], q0[1], baseH]);
+      // Bore inner cylinder wall (normal inward toward bore center)
+      quad([q0[0], q0[1], 0], [q0[0], q0[1], baseH], [q1[0], q1[1], baseH], [q1[0], q1[1], 0]);
+    }
+
+    // Cell C1: [sx, w] x [sy, l] with 8 mm cylindrical boss (Z in [baseH, h])
+    const ring1 = buildRing(xs1, ys1);
+    const bossPts = ring1.map(([px, py]) => {
+      const ang = Math.atan2(py - bossCy, px - bossCx);
+      return [bossCx + bossR * Math.cos(ang), bossCy + bossR * Math.sin(ang)];
+    });
+    for (let i = 0; i < ring1.length; i++) {
+      const j = (i + 1) % ring1.length;
+      const p0 = ring1[i], p1 = ring1[j], q0 = bossPts[i], q1 = bossPts[j];
+      // Bottom Z=0 fan (normal -Z)
+      tris.push([[bossCx, bossCy, 0], [p1[0], p1[1], 0], [p0[0], p0[1], 0]]);
+      // Top Z=baseH annulus outside boss (normal +Z)
+      quad([p0[0], p0[1], baseH], [p1[0], p1[1], baseH], [q1[0], q1[1], baseH], [q0[0], q0[1], baseH]);
+      // Boss outer cylinder wall (normal outward away from boss center)
+      quad([q0[0], q0[1], baseH], [q1[0], q1[1], baseH], [q1[0], q1[1], h], [q0[0], q0[1], h]);
+      // Boss top cap fan Z=h (normal +Z)
+      tris.push([[bossCx, bossCy, h], [q0[0], q0[1], h], [q1[0], q1[1], h]]);
+    }
+
+    // Cell C2: [sx, w] x [0, sy] with 1.2 mm, 2.0 mm, 3.0 mm stepped wall thickness gauges
+    const isStep = (X, Y) => {
+      if (Y < 2.0 || Y > 8.0) return false;
+      return (X >= 12.0 && X <= 13.2) || (X >= 14.2 && X <= 16.2) || (X >= 16.8 && X <= 19.8);
+    };
+    const nx2 = xs1.length - 1, ny2 = ys0.length - 1;
+    const stepAt = (i, j) => i >= 0 && i < nx2 && j >= 0 && j < ny2 &&
+      isStep((xs1[i] + xs1[i + 1]) / 2, (ys0[j] + ys0[j + 1]) / 2);
+    for (let i = 0; i < nx2; i++) {
+      for (let j = 0; j < ny2; j++) {
+        const a = xs1[i], b = xs1[i + 1], c = ys0[j], d = ys0[j + 1];
+        // Bottom Z=0 face (normal -Z)
+        quad([a, c, 0], [a, d, 0], [b, d, 0], [b, c, 0]);
+        if (stepAt(i, j)) {
+          // Step top face Z=h (normal +Z)
+          quad([a, c, h], [b, c, h], [b, d, h], [a, d, h]);
+          if (!stepAt(i - 1, j)) quad([a, d, baseH], [a, c, baseH], [a, c, h], [a, d, h]);
+          if (!stepAt(i + 1, j)) quad([b, c, baseH], [b, d, baseH], [b, d, h], [b, c, h]);
+          if (!stepAt(i, j - 1)) quad([a, c, baseH], [b, c, baseH], [b, c, h], [a, c, h]);
+          if (!stepAt(i, j + 1)) quad([b, d, baseH], [a, d, baseH], [a, d, h], [b, d, h]);
+        } else {
+          // Flat Z=baseH face (normal +Z)
+          quad([a, c, baseH], [b, c, baseH], [b, d, baseH], [a, d, baseH]);
+        }
+      }
+    }
+
+    // Cell C3: [0, sx] x [sy, l] flat region
+    for (let i = 0; i < xs0.length - 1; i++) {
+      for (let j = 0; j < ys1.length - 1; j++) {
+        const a = xs0[i], b = xs0[i + 1], c = ys1[j], d = ys1[j + 1];
+        quad([a, c, 0], [a, d, 0], [b, d, 0], [b, c, 0]);
+        quad([a, c, baseH], [b, c, baseH], [b, d, baseH], [a, d, baseH]);
+      }
+    }
+
+    // Outer perimeter vertical walls (Z=0 to Z=baseH) using exact shared ticks
+    const xsAll = [...xs0, ...xs1.slice(1)];
+    const ysAll = [...ys0, ...ys1.slice(1)];
+    for (let i = 0; i < xsAll.length - 1; i++) {
+      const a = xsAll[i], b = xsAll[i + 1];
+      // South wall Y=0 (normal -Y)
+      quad([a, 0, 0], [b, 0, 0], [b, 0, baseH], [a, 0, baseH]);
+      // North wall Y=l (normal +Y)
+      quad([b, l, 0], [a, l, 0], [a, l, baseH], [b, l, baseH]);
+    }
+    for (let j = 0; j < ysAll.length - 1; j++) {
+      const c = ysAll[j], d = ysAll[j + 1];
+      // East wall X=w (normal +X)
+      quad([w, c, 0], [w, d, 0], [w, d, baseH], [w, c, baseH]);
+      // West wall X=0 (normal -X)
+      quad([0, d, 0], [0, c, 0], [0, c, baseH], [0, d, baseH]);
+    }
+
+    const expectedVolumeMm3 =
+      (w * l * baseH) -
+      (Math.PI * boreR * boreR * baseH) +
+      (Math.PI * bossR * bossR * (h - baseH)) +
+      ((1.2 + 2.0 + 3.0) * 6.0 * (h - baseH));
 
     return {
       tris,
       features: {
         outerBox: [w, l, h],
+        baseHeight: baseH,
         boreDiameter: 10,
+        boreCenter: [boreCx, boreCy],
         wallSteps: [1.2, 2.0, 3.0],
         bossHeight: 5,
-        bossDiameter: 8
+        bossDiameter: 8,
+        bossCenter: [bossCx, bossCy],
+        expectedVolumeMm3
       }
     };
   }
@@ -1796,6 +2345,7 @@ ${mcuPads.join('\n')}
     exportOpenSCAD,
     exportCadQuery,
     exportKiCad,
+    checkKiCadKeepoutDrc,
     exportGLB,
     exportSTL,
     caliperScale,

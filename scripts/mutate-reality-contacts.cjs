@@ -55,7 +55,7 @@ const mutations = [
   },
   {
     name: 'Wipe body orientation to identity during kinematic integration',
-    find: 'b.q = Quaternion.normalize(Quaternion.multiply(dq, b.q));',
+    find: 'RealityRotation.stepVerlet(b, dt);',
     replace: 'b.q = [0, 0, 0, 1];'
   },
   {
@@ -70,8 +70,8 @@ const mutations = [
   },
   {
     name: 'Bypass timestep non-positive and non-finite validation in stepRigidScene',
-    find: 'if (!isFiniteNumber(dt) || dt < 0) {',
-    replace: 'if (false && (!isFiniteNumber(dt) || dt < 0)) {'
+    find: 'if (!isFiniteNumber(dt) || dt < 0 || dt > 0.1) {',
+    replace: 'if (false && (!isFiniteNumber(dt) || dt < 0 || dt > 0.1)) {'
   }
 ];
 

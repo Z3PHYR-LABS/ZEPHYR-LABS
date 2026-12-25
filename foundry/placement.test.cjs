@@ -497,5 +497,75 @@ test("Security: Prototype pollution and invalid non-finite geometry rejection", 
   assert.strictEqual(({}).polluted, undefined, "Must not pollute Object.prototype after test");
 });
 
+// 13. SYS-028 falsification: turn:true, yaw, and composed keepout orientation R_component * R_keepout
+test("SYS-028 falsification: turn:true and yaw update rotation and keepout OBBs compose parent rotation", () => {
+  const turned = FoundryLayout.component({
+    id: "rect-turn",
+    type: "i2c",
+    placement: { inside: true, x: 0, z: 0, y: 1, w: 12, l: 4, h: 4, turn: true }
+  });
+  assert.deepStrictEqual(turned.rotation, [0, 90, 0], "turn:true must produce rotation [0, 90, 0] (not shadowed by default [0,0,0])");
+  assert.ok(Math.abs(turned.axes[0][2] - (-1)) < 1e-6 && Math.abs(turned.axes[2][0] - 1) < 1e-6, "turn:true axes must rotate 90° around Y");
+
+  const yawed = FoundryLayout.component({
+    id: "rect-yaw",
+    type: "i2c",
+    placement: { inside: true, x: 0, z: 0, y: 1, w: 12, l: 4, h: 4, yaw: 45 }
+  });
+  assert.deepStrictEqual(yawed.rotation, [0, 45, 0], "yaw:45 must produce rotation [0, 45, 0]");
+
+  // Keepout attached to a component rotated by 90° around Y with local keepout rotation [0, 30, 0]
+  // Composed world rotation must be 120° around Y (not unrotated 30°).
+  const item = {
+    id: "mod-rot",
+    type: "i2c",
+    placement: {
+      inside: true, x: 0, z: 0, y: 1, w: 6, l: 6, h: 4, turn: true,
+      keepouts: [{ id: "k1", type: "plug", size: [10, 4, 2], offset: [0, 0, 8], rotation: [0, 30, 0] }]
+    }
+  };
+  const compOBB = FoundryLayout.component(item);
+  const kos = FoundryLayout.getKeepouts(item, compOBB, { w: 40, l: 64, top: 20, gap: 1, wall: 2 });
+  assert.strictEqual(kos.length, 1);
+  const ko = kos[0];
+  const expectedRad = (120 * Math.PI) / 180;
+  // R_y(120°) column 0 is [cos(120°), 0, -sin(120°)]
+  assert.ok(
+    Math.abs(ko.axes[0][0] - Math.cos(expectedRad)) < 1e-5 &&
+    Math.abs(ko.axes[0][2] - (-Math.sin(expectedRad))) < 1e-5,
+    `Keepout axis u0 (${ko.axes[0]}) must match composed R_comp(90°)*R_ko(30°)=120°`
+  );
+
+  // Verify rotated blocker is detected using the composed keepout frame (not unrotated frame)
+  // Component at (0,0,0), yaw=90°, keepout offset [0,0,8] -> world center (8, 3, 0), composed yaw=120°.
+  // Long axis (half-extent 5) points along [cos120, 0, -sin120] = [-0.5, 0, -0.866].
+  // Point (8 + 4*(-0.5), 3, 0 + 4*(-0.866)) = (6, 3, -3.464) lies INSIDE the rotated 120° keepout
+  // but OUTSIDE the unrotated 30° keepout (which goes along [+0.866, 0, -0.5]!).
+  const rotProject = {
+    boardWidth: 40, boardLength: 60, clearance: 12, wall: 2, height: 24,
+    mechanical: { port: false },
+    parts: [
+      {
+        id: "parent-rot",
+        type: "i2c",
+        placement: {
+          inside: true, x: 0, z: 0, y: 1, w: 6, l: 6, h: 4, turn: true,
+          keepouts: [{ id: "k-rot", type: "plug", size: [10, 4, 2], offset: [0, 0, 8], rotation: [0, 30, 0] }]
+        }
+      },
+      {
+        id: "rotated-blocker",
+        type: "led",
+        placement: { inside: true, x: 6, z: -3.5, y: 1, w: 2, l: 2, h: 4 }
+      }
+    ]
+  };
+  const report = FoundryLayout.inspect(rotProject);
+  assert.ok(
+    report.findings.some(f => f.severity === "error" && f.a === "parent-rot" && f.b === "rotated-blocker"),
+    "Must detect rotated-blocker intersecting composed 120° rotated keepout OBB"
+  );
+});
+
 console.log(`\nAll ${testCount} Foundry 3D OBB & Keep-Out falsification tests passed!`);
 

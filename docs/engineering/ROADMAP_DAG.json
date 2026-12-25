@@ -12,8 +12,8 @@
         4
       ],
       "totalMilestones": 28,
-      "completedMilestones": 24,
-      "completionPercent": 85.7,
+      "completedMilestones": 26,
+      "completionPercent": 92.9,
       "note": "Tracked independently from deferred cross-platform release readiness; never reset or diluted by Phase 5 tasks."
     },
     "crossPlatformReleaseReadiness": {
@@ -29,6 +29,14 @@
       "completedMilestones": 0,
       "completionPercent": 0,
       "zeroCostPolicy": "Free public-repository GitHub Actions, GitHub Releases, and GitHub Pages only; no paid Apple Developer memberships, certificates, hosting, subscriptions, or commercial services."
+    },
+    "honestProgressBreakdown": {
+      "mergedCoreMilestones": 26,
+      "historicallyAcceptedMilestones": 24,
+      "currentlyReverifiedMilestones": 0,
+      "mergedWithOpenDefects": 2,
+      "releaseMilestonesCompleted": 0,
+      "governanceMergesExcluded": 13
     }
   },
   "tasks": [
@@ -464,7 +472,7 @@
         "Editable launch site with actual screenshots and no manual edits",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "reality-7",
@@ -481,7 +489,7 @@
         "Analytical, constrained and contact lab with tolerances",
         "Applicable regression, offline, security and license checks"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "motionscope-7",

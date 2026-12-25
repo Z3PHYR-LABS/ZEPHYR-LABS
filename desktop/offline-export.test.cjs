@@ -12,7 +12,7 @@ const ALLOWED_DIRS = new Set(['reality', 'foundry', 'dimension']);
 const ALLOWED_FILES = new Set([
   'index.html', 'core.js', 'app.js', 'style.css',
   'spatial.html', 'spatial.js', 'spatial-renderer.js', 'spatial-core.js', 'integrators.js', 'rotation.js', 'contacts.js', 'expressions.js',
-  'ghost.js', 'sweep.js', 'sweep-worker.js',
+  'ghost.js', 'sweep.js', 'sweep-worker.js', 'verification.js',
   'assembly.js', 'assembly-renderer.js', 'enclosure-mesh.js', 'layout.js', 'csg.js', 'board-rules.js', 'fabrication.js', 'renderer.js', 'gltf.js', 'curves.js', 'story.js', 'export.js'
 ]);
 const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
@@ -21,7 +21,8 @@ function createStaticServer() {
   return http.createServer(async (req, res) => {
     try {
       const parts = (req.url || '/').split('?')[0].split('/').filter(Boolean);
-      if (parts.length !== 2 || !ALLOWED_DIRS.has(parts[0]) || !ALLOWED_FILES.has(parts[1])) {
+      const isExample = parts.length === 3 && parts[0] === 'dimension' && parts[1] === 'examples' && parts[2] === 'product-launch.json';
+      if (!isExample && (parts.length !== 2 || !ALLOWED_DIRS.has(parts[0]) || !ALLOWED_FILES.has(parts[1]))) {
         res.writeHead(404);
         return res.end();
       }
@@ -204,11 +205,25 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
   const scrollFile = path.join(tmpDir, 'dimension-scroll-export.html');
   const offOriginFile = path.join(tmpDir, 'dimension-off-origin-export.html');
   const esmFile = path.join(tmpDir, 'dimension-esm-export.html');
+  const launchFile = path.join(tmpDir, 'dimension-launch-export.html');
   const esmHtml = DimensionExport.exportESMHTML(offOriginScene, { title: 'ESM Offline Test' });
+  const productLaunchScene = JSON.parse(await fs.readFile(path.join(ROOT, 'dimension', 'examples', 'product-launch.json'), 'utf8'));
+  const launchHtml = DimensionExport.exportLaunchSite(productLaunchScene);
+
+  // SYS-055: every exported HTML must use hash-based script-src CSP with zero 'unsafe-inline'
+  for (const [label, doc] of [['timeHtml', timeHtml], ['scrollHtml', scrollHtml], ['offOriginHtml', offOriginHtml], ['esmHtml', esmHtml], ['launchHtml', launchHtml]]) {
+    const cspMatch = doc.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i);
+    assert(cspMatch, `${label} must include CSP meta tag`);
+    const scriptSrc = (cspMatch[1].match(/script-src\s+([^;]+)/i) || [])[1] || '';
+    assert(scriptSrc.includes("'sha256-"), `${label} script-src must use SHA-256 hash: ${scriptSrc}`);
+    assert(!scriptSrc.includes("'unsafe-inline'"), `${label} script-src must NOT contain 'unsafe-inline': ${scriptSrc}`);
+  }
+
   await fs.writeFile(timeFile, timeHtml, 'utf8');
   await fs.writeFile(scrollFile, scrollHtml, 'utf8');
   await fs.writeFile(offOriginFile, offOriginHtml, 'utf8');
   await fs.writeFile(esmFile, esmHtml, 'utf8');
+  await fs.writeFile(launchFile, launchHtml, 'utf8');
 
   const offlineCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   await offlineCtx.setOffline(true);
@@ -323,14 +338,54 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
   assert.deepEqual(reducedPoses.orbPose01, reducedPoses.orbPose02, 'Exported orb transform must stay stage-snapped at 0.1 and 0.2');
   assert.deepEqual(reducedPoses.corePose01, reducedPoses.corePose02, 'Exported sphere transform must stay stage-snapped at 0.1 and 0.2');
 
-  // Verify offline exported ESM HTML renders and runs cleanly
+  // SYS-055: Verify offline exported launch site keeps sticky canvas visible at stage 04
   await offlinePage.emulateMedia({ reducedMotion: 'no-preference' });
+  await offlinePage.goto(pathToFileURL(launchFile).href, { waitUntil: 'load' });
+  await offlinePage.waitForTimeout(250);
+  const launchStageInfo = await offlinePage.evaluate(() => {
+    const btns = Array.from(document.querySelectorAll('[data-stage-idx]'));
+    const fallback = document.querySelector('.webgl-fallback');
+    const mainEl = document.getElementById('main') || document.querySelector('main');
+    if (mainEl) {
+      const start = window.scrollY + mainEl.getBoundingClientRect().top;
+      const max = Math.max(1, mainEl.offsetHeight - window.innerHeight);
+      window.scrollTo({ top: start + max, behavior: 'auto' });
+    } else {
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'auto' });
+    }
+    window.dispatchEvent(new Event('scroll'));
+    const c = document.querySelector('canvas');
+    const rect = c ? c.getBoundingClientRect() : null;
+    const gl = c ? (c.getContext('webgl') || c.getContext('experimental-webgl')) : null;
+    return {
+      buttonCount: btns.length,
+      hasFallback: Boolean(fallback),
+      rect: rect ? { top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height } : null,
+      innerHeight: window.innerHeight,
+      drawingBufferWidth: gl ? gl.drawingBufferWidth : 0,
+      drawingBufferHeight: gl ? gl.drawingBufferHeight : 0,
+      hasIP67: document.body.textContent.includes('IP67')
+    };
+  });
+  await offlinePage.waitForTimeout(150);
+  assert.equal(launchStageInfo.buttonCount, 4, `Launch site must render 4 dynamic stage buttons, got ${launchStageInfo.buttonCount}`);
+  assert.equal(launchStageInfo.hasFallback, true, 'Launch site must contain real .webgl-fallback element');
+  assert.equal(launchStageInfo.hasIP67, false, 'Launch site must not contain unverified IP67 claim');
+  assert(launchStageInfo.rect && launchStageInfo.rect.top >= -1 && launchStageInfo.rect.bottom <= launchStageInfo.innerHeight + 1 && launchStageInfo.rect.height >= 300,
+    `Stage 04 sticky canvas must stay visible in viewport: ${JSON.stringify(launchStageInfo)}`);
+  assert(launchStageInfo.drawingBufferWidth >= 320 && launchStageInfo.drawingBufferHeight >= 240,
+    `Launch site canvas drawing buffer too small at stage 04: ${JSON.stringify(launchStageInfo)}`);
+  const launchVisual = await sampleCanvasColorVariance(offlinePage, 'canvas');
+  assert(launchVisual.ok, `Offline launch site stage 04 rendered blank canvas: ${JSON.stringify(launchVisual)}`);
+  await offlinePage.screenshot({ path: path.join(ROOT, 'screenshots', 'dimension-launch-stage04.png') });
+
+  // Verify offline exported ESM HTML renders and runs cleanly
   await offlinePage.goto(pathToFileURL(esmFile).href, { waitUntil: 'load' });
   await offlinePage.waitForTimeout(250);
   const esmFrame = await sampleCanvasColorVariance(offlinePage, 'canvas');
   assert(esmFrame.ok, `Offline exported ESM HTML rendered blank canvas: ${JSON.stringify(esmFrame)}`);
 
-  // Verify 25 actual load/render/destroy cycles in offline browser context
+  // Verify 25 actual load/render/destroy cycles in offline browser context with canvas kept in layout (>= 320x240)
   const cyclePerf = await offlinePage.evaluate(() => {
     // Teardown initial page player instance
     if (window.__dimensionPlayer && typeof window.__dimensionPlayer.destroy === 'function') {
@@ -346,17 +401,31 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
     const testScene = window.scene || window.__dimensionScene;
 
     const initialHeap = (performance.memory && performance.memory.usedJSHeapSize) || 0;
+    let minDrawingBufferWidth = Infinity;
+    let minDrawingBufferHeight = Infinity;
 
     for (let i = 0; i < 25; i++) {
       const t0 = performance.now();
       const canvas = document.createElement('canvas');
       canvas.width = 320;
       canvas.height = 240;
-      canvas.style.display = 'none';
+      canvas.style.width = '320px';
+      canvas.style.height = '240px';
+      canvas.style.position = 'fixed';
+      canvas.style.left = '0';
+      canvas.style.top = '0';
+      canvas.style.visibility = 'hidden';
+      canvas.style.pointerEvents = 'none';
       document.body.appendChild(canvas);
 
       const player = playerFactory(canvas, { scene: testScene, autoPlay: false });
       player.draw(0.5);
+
+      const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+      if (gl) {
+        if (gl.drawingBufferWidth < minDrawingBufferWidth) minDrawingBufferWidth = gl.drawingBufferWidth;
+        if (gl.drawingBufferHeight < minDrawingBufferHeight) minDrawingBufferHeight = gl.drawingBufferHeight;
+      }
 
       player.destroy();
       canvas.remove();
@@ -369,10 +438,14 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
     return {
       maxDuration: Math.max(...durations),
       cycleCount: durations.length,
-      heapGrowthMB
+      heapGrowthMB,
+      minDrawingBufferWidth,
+      minDrawingBufferHeight
     };
   });
   assert.equal(cyclePerf.cycleCount, 25, 'Must complete exactly 25 lifecycle iterations');
+  assert(cyclePerf.minDrawingBufferWidth >= 320 && cyclePerf.minDrawingBufferHeight >= 240,
+    `25-cycle canvas must remain in layout (>= 320x240): got ${cyclePerf.minDrawingBufferWidth}x${cyclePerf.minDrawingBufferHeight}`);
   assert(cyclePerf.maxDuration <= 150, `Cycle creation, render, and teardown must be <= 150ms: got ${cyclePerf.maxDuration}ms`);
   assert(cyclePerf.heapGrowthMB <= 10.0, `Browser heap growth over 25 cycles must be <= 10MB: got ${cyclePerf.heapGrowthMB}MB`);
 

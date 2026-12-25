@@ -1,0 +1,189 @@
+{
+  "$schema": "https://zephyr-labs.dev/schemas/dimension-scene.v1.json",
+  "schema": 1,
+  "name": "Zephyr Sentinel-1 IoT Sensor Node Launch",
+  "description": "Interactive 3D product launch experience for the Zephyr Sentinel-1 IoT environmental sensor node with scrollytelling chapter choreography, exploded component inspection, PBR studio lighting, and zero external network dependencies.",
+  "duration": 12,
+  "mode": "scroll",
+  "background": "#0a0b14",
+  "camera": {
+    "yaw": 0.45,
+    "pitch": 0.28,
+    "distance": 9.5
+  },
+  "objects": [
+    {
+      "id": "base_enclosure",
+      "shape": "cube",
+      "color": "#1e2230",
+      "scale": [2.8, 0.8, 1.8],
+      "metalness": 0.15,
+      "roughness": 0.45,
+      "emission": 0,
+      "from": [0, -0.6, 0, 0, 0, 0],
+      "to": [0, -0.6, 0, 0, 0, 0],
+      "easing": "smooth",
+      "keys": [
+        { "tick": 330, "pose": [0, -1.8, 0, 0, 0.4, 0], "easing": "smooth" },
+        { "tick": 660, "pose": [0, -1.2, 0, 0, 0.2, 0], "easing": "smooth" }
+      ]
+    },
+    {
+      "id": "pcb_board",
+      "shape": "cube",
+      "color": "#105a36",
+      "scale": [2.4, 0.1, 1.4],
+      "metalness": 0.35,
+      "roughness": 0.3,
+      "emission": 0,
+      "from": [0, -0.1, 0, 0, 0, 0],
+      "to": [0, -0.1, 0, 0, 0, 0],
+      "easing": "smooth",
+      "keys": [
+        { "tick": 330, "pose": [0, -0.5, 0, 0, 0.2, 0], "easing": "smooth" },
+        { "tick": 660, "pose": [0, -0.2, 0, 0, 0.1, 0], "easing": "smooth" }
+      ]
+    },
+    {
+      "id": "mcu_shield",
+      "shape": "cube",
+      "color": "#dbe5f0",
+      "scale": [0.9, 0.22, 0.9],
+      "metalness": 0.95,
+      "roughness": 0.12,
+      "emission": 0,
+      "from": [-0.6, 0.08, 0, 0, 0, 0],
+      "to": [-0.6, 0.08, 0, 0, 0, 0],
+      "easing": "smooth",
+      "keys": [
+        { "tick": 330, "pose": [-0.8, 0.3, 0, 0, 0.3, 0], "easing": "smooth" },
+        { "tick": 660, "pose": [-0.7, 0.15, 0, 0, 0.1, 0], "easing": "smooth" }
+      ]
+    },
+    {
+      "id": "bme280_sensor",
+      "shape": "cube",
+      "color": "#e7b45b",
+      "scale": [0.35, 0.15, 0.35],
+      "metalness": 0.85,
+      "roughness": 0.2,
+      "emission": 0,
+      "from": [0.6, 0.08, 0.3, 0, 0, 0],
+      "to": [0.6, 0.08, 0.3, 0, 0, 0],
+      "easing": "smooth",
+      "keys": [
+        { "tick": 330, "pose": [0.9, 0.45, 0.4, 0, 0.5, 0], "easing": "smooth" },
+        { "tick": 660, "pose": [0.75, 0.25, 0.35, 0, 0.2, 0], "easing": "smooth" }
+      ]
+    },
+    {
+      "id": "status_ring",
+      "shape": "torus",
+      "scale": [0.55, 0.2, 0.55],
+      "color": "#58d9ff",
+      "metalness": 0.1,
+      "roughness": 0.2,
+      "emission": 1.8,
+      "from": [0.6, 0.27, -0.3, 0, 0, 0],
+      "to": [0.6, 0.27, -0.3, 0, 0, 0],
+      "easing": "smooth",
+      "keys": [
+        { "tick": 330, "pose": [0.8, 0.8, -0.3, 0, 1.57, 0], "easing": "smooth" },
+        { "tick": 660, "pose": [0.7, 0.45, -0.3, 0, 0.78, 0], "easing": "smooth" }
+      ]
+    },
+    {
+      "id": "tactile_button",
+      "shape": "sphere",
+      "scale": [0.22, 0.22, 0.22],
+      "color": "#ff6b4a",
+      "metalness": 0.2,
+      "roughness": 0.5,
+      "emission": 0,
+      "from": [0.6, 0.12, -0.3, 0, 0, 0],
+      "to": [0.6, 0.12, -0.3, 0, 0, 0],
+      "easing": "smooth",
+      "keys": [
+        { "tick": 330, "pose": [0.8, 0.58, -0.3, 0, 0, 0], "easing": "smooth" },
+        { "tick": 660, "pose": [0.7, 0.3, -0.3, 0, 0, 0], "easing": "smooth" }
+      ]
+    },
+    {
+      "id": "transparent_lid",
+      "shape": "cube",
+      "color": "#8ca8d8",
+      "scale": [2.8, 0.22, 1.8],
+      "metalness": 0.4,
+      "roughness": 0.15,
+      "emission": 0,
+      "opacity": 0.35,
+      "from": [0, 0.56, 0, 0, 0, 0],
+      "to": [0, 0.56, 0, 0, 0, 0],
+      "easing": "smooth",
+      "keys": [
+        { "tick": 330, "pose": [0, 2.0, 0, 0, -0.4, 0], "easing": "smooth" },
+        { "tick": 660, "pose": [0, 1.05, 0, 0, -0.2, 0], "easing": "smooth" }
+      ]
+    }
+  ],
+  "story": {
+    "chapters": [
+      {
+        "id": "hero",
+        "progress": 0.0,
+        "title": "Zephyr Sentinel-1 IoT Sensor Node",
+        "badge": "STAGE 01 · 0%",
+        "description": "Next-generation offline parametric environmental telemetry in a precision-engineered enclosure.",
+        "camera": {
+          "yaw": 0.45,
+          "pitch": 0.28,
+          "distance": 9.0,
+          "target": [0, 0, 0],
+          "fov": 45
+        }
+      },
+      {
+        "id": "exploded",
+        "progress": 0.33,
+        "title": "Precision Modular Architecture",
+        "badge": "STAGE 02 · 33%",
+        "description": "Exploded inspection revealing ESP32 MCU, BME280 microclimate sensor, and snap-fit enclosure prototype (unrated).",
+        "camera": {
+          "yaw": 1.25,
+          "pitch": 0.42,
+          "distance": 11.5,
+          "target": [0, 0, 0],
+          "fov": 50
+        }
+      },
+      {
+        "id": "telemetry",
+        "progress": 0.66,
+        "title": "Environmental Sensing & Fast Wake",
+        "badge": "STAGE 03 · 66%",
+        "description": "Calibrated 4.0 mm atmospheric aperture and tactile wake interface delivering microampere sleep consumption.",
+        "camera": {
+          "yaw": 2.1,
+          "pitch": 0.2,
+          "distance": 7.2,
+          "target": [0.6, 0.2, 0],
+          "fov": 40
+        }
+      },
+      {
+        "id": "deploy",
+        "progress": 1.0,
+        "title": "Zero-Cloud Field Deployment",
+        "badge": "STAGE 04 · 100%",
+        "description": "100% offline edge computation with local SQLite storage, Zero-PII compliance, and instant pairing.",
+        "camera": {
+          "yaw": 3.14,
+          "pitch": 0.35,
+          "distance": 8.5,
+          "target": [0, 0, 0],
+          "fov": 45
+        }
+      }
+    ]
+  }
+}

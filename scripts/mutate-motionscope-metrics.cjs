@@ -19,8 +19,8 @@ const mutations = [
   },
   {
     name: 'Disable hidden gap segregation between frames',
-    find: 'const insideKnownGap = hiddenGaps.some(g => prev.time <= g.start + 2 && f.time >= g.end - 2);',
-    replace: 'const insideKnownGap = false;'
+    find: 'const fullyCoveredByKnownGap = hiddenGaps.some(g => g.start <= prev.time + 20 && g.end >= f.time - 20);',
+    replace: 'const fullyCoveredByKnownGap = false;'
   },
   {
     name: 'Disable formula injection protection in CSV export',
@@ -46,6 +46,11 @@ const mutations = [
     name: 'Disable Variable Refresh Rate (VRR) detection heuristic',
     find: 'const isLikelyVRR = count >= 30 && avgDev > 0.16 && avgVariance > 1.0;',
     replace: 'const isLikelyVRR = false;'
+  },
+  {
+    name: 'Disable overlapping hidden gap merge (SYS-057)',
+    find: 'if (prevGap && g.start <= prevGap.end) {',
+    replace: 'if (false) {'
   }
 ];
 
@@ -61,7 +66,7 @@ for (const m of mutations) {
 
     let testFailed = false;
     try {
-      execSync('node --test motionscope/tests/metrics.test.js', { stdio: 'pipe' });
+      execSync('node --test motionscope/tests/metrics.test.js motionscope/tests/stage7a.test.js', { stdio: 'pipe' });
     } catch {
       testFailed = true;
     }

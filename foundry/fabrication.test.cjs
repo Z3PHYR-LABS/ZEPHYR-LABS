@@ -952,5 +952,543 @@ test('KiCad PCB: Strict LED polarity convention — Cathode Pad 1 connects to GN
   }
 });
 
+test('SYS-027 falsification: exportCadQuery, exportOpenSCAD, and build3MFPackage neutralize code/XML injection', () => {
+  const { execFileSync } = require('node:child_process');
+  const project = FoundryCore.defaults();
 
+  // 1. Python triple-quote breakout in project.board
+  const pyPayload = '"""\nraise RuntimeError("pwn")\n"""';
+  const pyCode = FoundryFabrication.exportCadQuery({ ...project, board: pyPayload });
+  assert(!pyCode.includes('raise RuntimeError'), 'exportCadQuery must neutralize Python code injection payload');
+  assert(!pyCode.includes('"""\nraise'), 'exportCadQuery must not allow triple-quote docstring breakout');
+  // Execute the generated Python script safely (must exit 0 without raising RuntimeError)
+  const pyOut = execFileSync('python3', ['-c', 'import sys; exec(sys.stdin.read())'], {
+    input: pyCode,
+    encoding: 'utf8'
+  });
+  assert(pyOut.includes('Outer Dimensions'), 'Sanitized CadQuery script must run cleanly');
 
+  // 2. OpenSCAD newline comment breakout in project.board
+  const scadPayload = 'ESP32\nmodule evil() { echo("pwn"); }';
+  const scadCode = FoundryFabrication.exportOpenSCAD({ ...project, board: scadPayload });
+  assert(!scadCode.includes('\nmodule evil'), 'exportOpenSCAD must neutralize newline comment breakout');
+  assert(!scadCode.includes('echo("pwn")'), 'exportOpenSCAD must strip/sanitize injected statements');
+
+  // 3. 3MF XML attribute/element breakout in packageName and object name
+  const xmlPayload = 'A" /><item id="99" name="evil';
+  const objPayload = 'Base" /><item id="88" name="evil';
+  const tri = [[[0, 0, 0], [10, 0, 0], [0, 10, 0]], [[0, 0, 0], [0, 10, 0], [0, 0, 10]]];
+  const zipBuf1 = FoundryFabrication.export3MF(tri, { name: xmlPayload });
+  const files1 = FoundryFabrication.extractZip(zipBuf1);
+  const modelXml1 = new TextDecoder('utf-8').decode(files1.get('3D/3dmodel.model'));
+  assert(!modelXml1.includes('<item id="99"'), '3MF XML metadata Title must escape XML injection');
+  assert(modelXml1.includes('&quot;') && modelXml1.includes('&lt;') && modelXml1.includes('&gt;'), '3MF XML Title must escape quotes and angle brackets');
+  const zipBuf2 = FoundryFabrication.build3MFFromTris(tri, { name: objPayload });
+  const files2 = FoundryFabrication.extractZip(zipBuf2);
+  const modelXml2 = new TextDecoder('utf-8').decode(files2.get('3D/3dmodel.model'));
+  assert(!modelXml2.includes('<item id="88"'), '3MF XML object name must escape XML injection');
+  assert(modelXml2.includes('&quot;') && modelXml2.includes('&lt;') && modelXml2.includes('&gt;'), '3MF XML object name must escape quotes and angle brackets');
+});
+
+test('AUD-PR35-001 falsification: exportCadQuery strictly validates numeric dimensions and preserves clearance=0', () => {
+  const project = FoundryCore.defaults();
+
+  // Injection strings, objects, NaN, Infinity, non-positive required dims, negative clearance must throw
+  const badCases = [
+    { boardWidth: '28\nimport os' },
+    { boardLength: '52; raise RuntimeError("pwn")' },
+    { clearance: '6\nimport os' },
+    { wall: '2' },
+    { height: {} },
+    { boardWidth: -5 },
+    { boardLength: 0 },
+    { wall: 0 },
+    { height: NaN },
+    { boardWidth: Infinity },
+    { clearance: -1 }
+  ];
+  for (const patch of badCases) {
+    assert.throws(
+      () => FoundryFabrication.exportCadQuery({ ...project, ...patch }),
+      /Invalid enclosure dimensions for CadQuery export/,
+      `exportCadQuery must reject invalid dimension patch ${JSON.stringify(patch)}`
+    );
+  }
+
+  // Explicit clearance: 0 must be preserved (never coerced to falsy fallback 6)
+  const zeroClearanceCode = FoundryFabrication.exportCadQuery({ ...project, clearance: 0 });
+  assert(zeroClearanceCode.includes('CLEARANCE = 0\n'), 'exportCadQuery must preserve explicit clearance: 0');
+  assert(!zeroClearanceCode.includes('CLEARANCE = 6\n'), 'exportCadQuery must not coerce clearance: 0 to 6');
+});
+
+test('AUD-PR35-005 falsification: escapeXml strips XML 1.0 control chars and exportKiCad validates part id/pin without FoundryCore', () => {
+  const tri = [[[0, 0, 0], [10, 0, 0], [0, 10, 0]], [[0, 0, 0], [0, 10, 0], [0, 0, 10]]];
+  const zipBuf = FoundryFabrication.export3MF(tri, { name: 'Bad\x00\x08\x0B\x0C\x1FName' });
+  const files = FoundryFabrication.extractZip(zipBuf);
+  const xml = new TextDecoder('utf-8').decode(files.get('3D/3dmodel.model'));
+  assert(!/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(xml), '3MF XML must strip illegal XML 1.0 control characters');
+  assert(xml.includes('BadName'), '3MF XML must preserve valid characters after stripping control chars');
+
+  // Test exportKiCad standalone fallback (with FoundryCore absent)
+  const corePath = require.resolve('./core.js');
+  const fabPath = require.resolve('./fabrication.js');
+  const origCore = require.cache[corePath];
+  const origFab = require.cache[fabPath];
+  const origGlobalCore = globalThis.FoundryCore;
+  try {
+    delete globalThis.FoundryCore;
+    delete require.cache[fabPath];
+    require.cache[corePath] = { id: corePath, filename: corePath, loaded: true, exports: {} };
+    const standaloneFab = require('./fabrication.js');
+    const base = FoundryCore.defaults();
+    assert.throws(
+      () => standaloneFab.exportKiCad({ ...base, parts: [{ id: 'led1" )(bad', type: 'led', pin: 18, resistance: 330 }] }),
+      /invalid part/i,
+      'exportKiCad must reject malformed part id in standalone fallback'
+    );
+    assert.throws(
+      () => standaloneFab.exportKiCad({ ...base, parts: [{ id: 'led1', type: 'led', pin: '18) (bad', resistance: 330 }] }),
+      /invalid.*pin/i,
+      'exportKiCad must reject non-integer pin in standalone fallback'
+    );
+    assert.throws(
+      () => standaloneFab.exportKiCad({ ...base, parts: [{ id: 'btn1', type: 'button', pin: 99 }] }),
+      /invalid.*pin/i,
+      'exportKiCad must reject out-of-range pin in standalone fallback'
+    );
+  } finally {
+    if (origGlobalCore === undefined) delete globalThis.FoundryCore;
+    else globalThis.FoundryCore = origGlobalCore;
+    require.cache[corePath] = origCore;
+    require.cache[fabPath] = origFab;
+  }
+});
+
+test('SYS-025 falsification: calibrationCoupon has real 10mm through-bore, 8mm cylindrical boss, genus 1, and analytical volume', () => {
+  const coupon = FoundryFabrication.calibrationCoupon();
+  const audit = EnclosureMesh.auditTopology(coupon.tris);
+  assert.equal(audit.watertight, true, 'Coupon must be watertight 2-manifold');
+  assert.equal(audit.openEdges, 0, 'Coupon must have 0 open edges');
+  assert.equal(audit.nonManifoldEdges, 0, 'Coupon must have 0 non-manifold edges');
+  assert.equal(audit.flippedEdges, 0, 'Coupon must have 0 flipped edges');
+
+  // Must NOT be the old solid 6408 mm3 placeholder block
+  assert(
+    Math.abs(audit.volume - 6408) > 500,
+    `Coupon volume (${audit.volume.toFixed(2)} mm3) must not match old solid 6408 mm3 placeholder`
+  );
+
+  // Analytical volume: 20*20*15 base - pi*5^2*15 through-bore + pi*4^2*5 boss + (1.2+2.0+3.0)*6*5 wall steps
+  const expectedVol = (20 * 20 * 15) - (Math.PI * 25 * 15) + (Math.PI * 16 * 5) + ((1.2 + 2.0 + 3.0) * 6 * 5);
+  assert(
+    Math.abs(audit.volume - expectedVol) / expectedVol < 0.01,
+    `Coupon signed volume (${audit.volume.toFixed(2)} mm3) must match analytical (${expectedVol.toFixed(2)} mm3) within 1%`
+  );
+
+  // Euler characteristic V - E + F = 2 - 2g = 0 for genus-1 solid with 1 through-bore
+  const eps = 1e-5;
+  const key = p => `${Math.round(p[0] / eps)},${Math.round(p[1] / eps)},${Math.round(p[2] / eps)}`;
+  const verts = new Set();
+  const edges = new Set();
+  for (const [a, b, c] of coupon.tris) {
+    const ka = key(a), kb = key(b), kc = key(c);
+    verts.add(ka); verts.add(kb); verts.add(kc);
+    for (const [u, v] of [[ka, kb], [kb, kc], [kc, ka]]) {
+      edges.add(u < v ? `${u}|${v}` : `${v}|${u}`);
+    }
+  }
+  const euler = verts.size - edges.size + coupon.tris.length;
+  assert.equal(euler, 0, `Genus-1 through-bore coupon must have Euler characteristic V-E+F = 0 (got V=${verts.size}, E=${edges.size}, F=${coupon.tris.length}, chi=${euler})`);
+
+  // Vertical ray-triangle intersection test (Möller–Trumbore)
+  function zHitsAt(x, y) {
+    const hits = [];
+    for (const [a, b, c] of coupon.tris) {
+      const e1x = b[0] - a[0], e1y = b[1] - a[1], e1z = b[2] - a[2];
+      const e2x = c[0] - a[0], e2y = c[1] - a[1], e2z = c[2] - a[2];
+      // dir = (0, 0, 1) -> h = dir x e2 = (-e2y, e2x, 0)
+      const hx = -e2y, hy = e2x;
+      const det = e1x * hx + e1y * hy;
+      if (Math.abs(det) < 1e-10) continue;
+      const inv = 1 / det;
+      const sx = x - a[0], sy = y - a[1], sz = -1 - a[2];
+      const u = (sx * hx + sy * hy) * inv;
+      if (u < -1e-7 || u > 1 + 1e-7) continue;
+      const qx = sy * e1z - sz * e1y;
+      const qy = sz * e1x - sx * e1z;
+      const qz = sx * e1y - sy * e1x;
+      const v = qz * inv;
+      if (v < -1e-7 || u + v > 1 + 1e-7) continue;
+      const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
+      hits.push(-1 + t);
+    }
+    return hits.sort((p, q) => p - q);
+  }
+
+  const boreCenter = coupon.features.boreCenter;
+  assert(Array.isArray(boreCenter) && boreCenter.length === 2, 'Coupon must expose boreCenter feature coordinates');
+  const boreHits = zHitsAt(boreCenter[0], boreCenter[1]);
+  assert.equal(boreHits.length, 0, `Vertical ray at bore center (${boreCenter}) must pass straight through with 0 hits (got ${boreHits})`);
+
+  const bossCenter = coupon.features.bossCenter;
+  assert(Array.isArray(bossCenter) && bossCenter.length === 2, 'Coupon must expose bossCenter feature coordinates');
+  const bossHits = zHitsAt(bossCenter[0], bossCenter[1]);
+  assert(bossHits.length >= 2 && Math.abs(bossHits[0]) < 1e-4 && Math.abs(bossHits[bossHits.length - 1] - 20) < 1e-4, `Boss ray must hit Z=0 and Z=20 (got ${bossHits})`);
+  // Check boss is circular (radius 4 mm), not rectangular corner at (bossCenter + 3.9, bossCenter + 3.9)
+  const cornerDist = Math.hypot(3.5, 3.5); // 4.95 > 4.0 radius, still inside 8x8 square!
+  assert(cornerDist > 4.0, 'Test premise: corner at +3.5,+3.5 is inside 8x8 square but outside d=8 circle');
+  const cornerHits = zHitsAt(bossCenter[0] + 3.5, bossCenter[1] + 3.5);
+  assert(Math.max(...cornerHits) < 15.1, `Cylindrical boss corner at (+3.5,+3.5) must have height <= 15 (not square Z=20), got maxZ=${Math.max(...cornerHits)}`);
+});
+
+test('SYS-026 falsification: exportCadQuery build_lid cuts open-through locating lip without single-face shell', () => {
+  const { execFileSync } = require('node:child_process');
+  const project = FoundryCore.defaults();
+  const pyCode = FoundryFabrication.exportCadQuery(project);
+
+  const lidFnMatch = pyCode.match(/def build_lid\(\):[\s\S]*?(?=\nif __name__|$)/);
+  assert(lidFnMatch, 'Must contain build_lid() definition');
+  const lidFn = lidFnMatch[0];
+  assert(
+    !/\.faces\(\s*['"]>Z['"]\s*\)\.shell\s*\(/.test(lidFn),
+    'build_lid() must NOT call single-face .faces(">Z").shell(...) leaving a solid slab across the lip interior'
+  );
+  assert(
+    lidFn.includes('.cut('),
+    'build_lid() must perform an open-through inner perimeter cut on the locating lip'
+  );
+
+  // Execute build_lid() against a minimal mock CadQuery capturing CSG operations
+  const mockTestPy = `
+import types
+ops = []
+class MockWP:
+    def __init__(self, plane="XY", origin=(0,0,0), tag="wp"):
+        self.plane = plane
+        self.origin = origin
+        self.tag = tag
+    def box(self, x, y, z, centered=None):
+        ops.append(("box", self.origin, (x, y, z)))
+        return self
+    def faces(self, sel):
+        ops.append(("faces", sel))
+        return self
+    def shell(self, t):
+        ops.append(("shell", t))
+        return self
+    def cut(self, other):
+        ops.append(("cut", self.origin, other.origin))
+        return self
+    def union(self, other):
+        ops.append(("union",))
+        return self
+ns = {}
+exec(open(0).read(), ns)
+ns["cq"] = types.SimpleNamespace(Workplane=MockWP)
+ns["build_lid"]()
+assert not any(o[0] == "shell" for o in ops), f"Unexpected shell op in build_lid: {ops}"
+assert any(o[0] == "cut" for o in ops), f"Missing open-through cut in build_lid: {ops}"
+cut_boxes = [o for o in ops if o[0] == "box"]
+assert len(cut_boxes) == 3, f"Expected lid + lip_outer + lip_inner boxes, got {cut_boxes}"
+lip_outer_z = cut_boxes[1][2][2]
+lip_inner_z = cut_boxes[2][2][2]
+assert lip_inner_z >= lip_outer_z, f"Inner cut height ({lip_inner_z}) must fully pierce lip height ({lip_outer_z})"
+print("OK")
+`;
+  const out = execFileSync('python3', ['-c', mockTestPy], { input: pyCode, encoding: 'utf8' });
+  assert.equal(out.trim(), 'OK');
+});
+
+test('SYS-029 falsification: exportGLB splits sharp-edge normals, adds min/max to ALL POSITION accessors, sets alphaMode BLEND, uses Y-up, and applies caliperScale', () => {
+  const project = FoundryCore.defaults();
+  const model = EnclosureMesh.build(project);
+  const scale = { x: 1.15, y: 1.05, z: 1.1 };
+  const glbBuf = FoundryFabrication.exportGLB(project, model, { caliperScale: scale });
+
+  const view = new DataView(glbBuf);
+  const jsonLen = view.getUint32(12, true);
+  const jsonText = new TextDecoder('utf-8').decode(new Uint8Array(glbBuf, 20, jsonLen));
+  const doc = JSON.parse(jsonText);
+
+  // 1. min/max required on ALL POSITION accessors (both Base and Lid)
+  for (const mesh of doc.meshes) {
+    for (const prim of mesh.primitives) {
+      const posAcc = doc.accessors[prim.attributes.POSITION];
+      assert(Array.isArray(posAcc.min) && posAcc.min.length === 3, `Mesh ${mesh.name} POSITION accessor must define min[3]`);
+      assert(Array.isArray(posAcc.max) && posAcc.max.length === 3, `Mesh ${mesh.name} POSITION accessor must define max[3]`);
+      assert(posAcc.min.every(Number.isFinite) && posAcc.max.every(Number.isFinite), `Mesh ${mesh.name} min/max must be finite`);
+    }
+  }
+
+  // 2. alphaMode: 'BLEND' on translucent material (CasingLid alpha 0.9 < 1.0)
+  const lidMat = doc.materials.find(m => m.name === 'CasingLid');
+  assert(lidMat && lidMat.pbrMetallicRoughness.baseColorFactor[3] < 1.0);
+  assert.equal(lidMat.alphaMode, 'BLEND', 'Translucent CasingLid material must declare alphaMode: BLEND');
+
+  // 3. Y-up convention + caliperScale applied (nominal 44 x 68 x 22 Z-up -> Y-up X=44*1.15=50.6, Y=22*1.1=24.2, Z=68*1.05=71.4)
+  const basePosAcc = doc.accessors[doc.meshes[0].primitives[0].attributes.POSITION];
+  const extentX = basePosAcc.max[0] - basePosAcc.min[0];
+  const extentY = basePosAcc.max[1] - basePosAcc.min[1];
+  const extentZ = basePosAcc.max[2] - basePosAcc.min[2];
+  assert(Math.abs(extentX - 44 * scale.x) < 0.05, `GLB Y-up X extent (${extentX}) must match scaled width ${44 * scale.x}`);
+  assert(Math.abs(extentY - 22 * scale.z) < 0.05, `GLB Y-up Y extent (${extentY}) must match scaled height ${22 * scale.z}`);
+  assert(Math.abs(extentZ - 68 * scale.y) < 0.05, `GLB Y-up Z extent (${extentZ}) must match scaled length ${68 * scale.y}`);
+
+  const lidNode = doc.nodes.find(n => n.name === 'EnclosureLid');
+  assert(lidNode && Array.isArray(lidNode.translation), 'EnclosureLid node must define translation');
+  const expectedLidY = ((project.height || 22) + 5) * scale.z;
+  assert(Math.abs(lidNode.translation[1] - expectedLidY) < 0.05, `EnclosureLid must translate along Y-up axis by scaled ${expectedLidY} (got ${lidNode.translation})`);
+  assert.equal(lidNode.translation[2], 0, 'EnclosureLid Z translation must be 0 in Y-up convention');
+
+  // 4. Split sharp-edge normals: every triangle vertex normal must equal its face normal (dot > 0.999)
+  const binStart = 20 + jsonLen + 8;
+  const basePos = doc.accessors[0];
+  const baseNorm = doc.accessors[1];
+  const baseIdx = doc.accessors[2];
+  const posView = doc.bufferViews[basePos.bufferView];
+  const normView = doc.bufferViews[baseNorm.bufferView];
+  const idxView = doc.bufferViews[baseIdx.bufferView];
+
+  const readVec3 = (bv, i) => [
+    view.getFloat32(binStart + (bv.byteOffset || 0) + i * 12, true),
+    view.getFloat32(binStart + (bv.byteOffset || 0) + i * 12 + 4, true),
+    view.getFloat32(binStart + (bv.byteOffset || 0) + i * 12 + 8, true)
+  ];
+  for (let t = 0; t < baseIdx.count; t += 3) {
+    const i0 = view.getUint16(binStart + (idxView.byteOffset || 0) + t * 2, true);
+    const i1 = view.getUint16(binStart + (idxView.byteOffset || 0) + (t + 1) * 2, true);
+    const i2 = view.getUint16(binStart + (idxView.byteOffset || 0) + (t + 2) * 2, true);
+    const p0 = readVec3(posView, i0), p1 = readVec3(posView, i1), p2 = readVec3(posView, i2);
+    const ab = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+    const ac = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+    const fn = [ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]];
+    const flen = Math.hypot(...fn);
+    fn[0] /= flen; fn[1] /= flen; fn[2] /= flen;
+    for (const vi of [i0, i1, i2]) {
+      const vn = readVec3(normView, vi);
+      const d = vn[0] * fn[0] + vn[1] * fn[1] + vn[2] * fn[2];
+      assert(d > 0.999, `Sharp-edge vertex ${vi} normal ${vn} must match face normal ${fn} (dot=${d})`);
+    }
+  }
+});
+
+test('SYS-030 falsification: exportKiCad places ZERO plated copper pads in RF or Connector keepout zones and DRC rejects intrusions', () => {
+  function assertNoKeepoutOverlap(kicad, label) {
+    const zones = [];
+    let searchIdx = 0;
+    while ((searchIdx = kicad.indexOf('(zone ', searchIdx)) !== -1) {
+      let depth = 0, end = searchIdx;
+      for (; end < kicad.length; end++) {
+        if (kicad[end] === '(') depth++;
+        else if (kicad[end] === ')') {
+          depth--;
+          if (depth === 0) break;
+        }
+      }
+      const zoneText = kicad.slice(searchIdx, end + 1);
+      searchIdx = end + 1;
+      if (!/\(pads\s+not_allowed\)/.test(zoneText)) continue;
+      const nameM = zoneText.match(/\(net_name\s+"([^"]+)"\)/);
+      const ptsIdx = zoneText.indexOf('(pts ');
+      if (ptsIdx < 0) continue;
+      let pDepth = 0, pEnd = ptsIdx;
+      for (; pEnd < zoneText.length; pEnd++) {
+        if (zoneText[pEnd] === '(') pDepth++;
+        else if (zoneText[pEnd] === ')') {
+          pDepth--;
+          if (pDepth === 0) break;
+        }
+      }
+      const ptsText = zoneText.slice(ptsIdx, pEnd + 1);
+      const pts = [...ptsText.matchAll(/\(xy\s+([-\d.]+)\s+([-\d.]+)\)/g)].map(m => [parseFloat(m[1]), parseFloat(m[2])]);
+      assert.equal(pts.length, 4, `${label}: expected all 4 polygon vertices preserved (got ${pts.length})`);
+      const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+      zones.push({ name: nameM ? nameM[1] : 'keepout', minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) });
+    }
+    assert(zones.length >= 3, `${label}: expected RF/Connector keepout zones`);
+    for (const block of kicad.split(/\(footprint\s+/).slice(1)) {
+      const atM = block.match(/\(at\s+([-\d.]+)\s+([-\d.]+)\)/);
+      if (!atM) continue;
+      const fx = parseFloat(atM[1]), fy = parseFloat(atM[2]);
+      const refM = block.match(/reference\s+"([^"]+)"/);
+      const ref = refM ? refM[1] : 'MH';
+      for (const line of block.split('\n').filter(l => l.includes('(pad '))) {
+        const pm = line.match(/\(pad\s+"([^"]*)"\s+(thru_hole|np_thru_hole)\s+(?:rect|circle)\s+\(at\s+([-\d.]+)\s+([-\d.]+)\)\s+\(size\s+([-\d.]+)\s+([-\d.]+)\)/);
+        if (!pm || pm[2] !== 'thru_hole') continue;
+        const ax = fx + parseFloat(pm[3]), ay = fy + parseFloat(pm[4]);
+        const r = Math.max(parseFloat(pm[5]), parseFloat(pm[6])) / 2;
+        for (const z of zones) {
+          const overlaps = ax + r > z.minX + 1e-4 && ax - r < z.maxX - 1e-4 && ay + r > z.minY + 1e-4 && ay - r < z.maxY - 1e-4;
+          assert.equal(overlaps, false, `${label}: pad ${ref}.${pm[1]} at (${ax.toFixed(2)}, ${ay.toFixed(2)}) r=${r} overlaps keepout ${z.name} [${z.minX}..${z.maxX}, ${z.minY}..${z.maxY}]`);
+        }
+      }
+    }
+  }
+
+  assertNoKeepoutOverlap(FoundryFabrication.exportKiCad(FoundryCore.defaults()), 'default-3-part');
+  const p5 = FoundryCore.defaults();
+  p5.parts.push({ id: 'led2', type: 'led', pin: 16, resistance: 330 }, { id: 'led3', type: 'led', pin: 17, resistance: 330 });
+  assertNoKeepoutOverlap(FoundryFabrication.exportKiCad(p5), '5-component');
+  const p7 = { ...FoundryCore.defaults(), boardLength: 70 };
+  p7.parts = FoundryCore.pins.slice(0, 7).map((pin, i) => ({ id: 'button' + i, type: 'button', pin }));
+  assertNoKeepoutOverlap(FoundryFabrication.exportKiCad(p7), '7-button-70mm');
+
+  // Negative falsification: internal DRC helper must reject any pad entering RF or Connector keepout
+  assert.equal(typeof FoundryFabrication.checkKiCadKeepoutDrc, 'function', 'FoundryFabrication.checkKiCadKeepoutDrc must be exported');
+  const clean = FoundryFabrication.exportKiCad(FoundryCore.defaults());
+  const injectedRf = clean.replace('(at 14 26)', '(at 14 26)\n    (pad "99" thru_hole circle (at 0 -22) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 0 ""))');
+  assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(injectedRf), /keepout/i, 'DRC must reject pad inside RF_Antenna_Keepout');
+  const injectedConn = clean.replace('(at 14 26)', '(at 14 26)\n    (pad "98" thru_hole circle (at 0 22) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask") (net 0 ""))');
+  assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(injectedConn), /keepout/i, 'DRC must reject pad inside Connector_Keepout');
+});
+
+test('AUD-PR37-002 / ARB-PR37-004 falsification: balanced S-expression checkKiCadKeepoutDrc handles triangles, preceding pour zones, reordered keepout, smd pads, and rotated footprints', () => {
+  const base = FoundryFabrication.exportKiCad(FoundryCore.defaults());
+
+  // (a) Triangular keepout polygon whose closing vertex (14, 9) encloses pad (14, 7)
+  const triZone = `(kicad_pcb (version 20211014)
+  (zone (net 0) (net_name "Tri_Keepout") (layer "F.Cu")
+    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))
+    (polygon (pts (xy 10 2) (xy 18 2) (xy 14 9)))
+  )
+  (footprint "Test:Pad" (layer "F.Cu") (at 14 7)
+    (fp_text reference "TP1" (at 0 0))
+    (pad "1" thru_hole circle (at 0 0) (size 1.0 1.0) (drill 0.5) (layers "*.Cu" "*.Mask") (net 0 ""))
+  )
+)`;
+  assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(triZone), /Tri_Keepout/, '(a) Must catch pad inside triangle closing vertex (14,9)');
+
+  // (b) Non-keepout copper pour zone immediately preceding RF_Antenna_Keepout must NOT bleed into RF zone
+  const pourPlusRf = `(kicad_pcb (version 20211014)
+  (zone (net 1) (net_name "GND_Pour") (layer "B.Cu")
+    (fill yes (thermal_gap 0.5))
+    (polygon (pts (xy 0 0) (xy 28 0) (xy 28 52) (xy 0 52)))
+  )
+  (zone (net 0) (net_name "RF_Antenna_Keepout") (layer "F.Cu")
+    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))
+    (polygon (pts (xy 5 1) (xy 23 1) (xy 23 6.8) (xy 5 6.8)))
+  )
+  (footprint "Test:OutsideRf" (layer "F.Cu") (at 14 20)
+    (fp_text reference "U2" (at 0 0))
+    (pad "1" thru_hole circle (at 0 0) (size 1.0 1.0) (drill 0.5) (layers "*.Cu" "*.Mask") (net 1 "GND"))
+  )
+)`;
+  assert.doesNotThrow(() => FoundryFabrication.checkKiCadKeepoutDrc(pourPlusRf), '(b) Non-keepout GND_Pour must NOT trigger keepout violation on pad at (14,20)');
+
+  // (c) Reordered (keepout (pads not_allowed) ...)
+  const reordered = `(kicad_pcb (version 20211014)
+  (zone (net 0) (net_name "Reordered_KO") (layer "F.Cu")
+    (keepout (pads not_allowed) (tracks allowed) (vias allowed) (copperpour allowed))
+    (polygon (pts (xy 5 1) (xy 23 1) (xy 23 6.8) (xy 5 6.8)))
+  )
+  (footprint "Test:Smd" (layer "F.Cu") (at 14 4)
+    (fp_text reference "R9" (at 0 0))
+    (pad "1" thru_hole rect (at 0 0) (size 1.2 1.2) (drill 0.6) (layers "*.Cu" "*.Mask") (net 0 ""))
+  )
+)`;
+  assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(reordered), /Reordered_KO/, '(c) Must reject pad even when (pads not_allowed) appears first');
+
+  // (d) Plated smd pad at (14, 4) inside RF_Antenna_Keepout (also roundrect/oval shapes)
+  const smdIntrusion = base.replace('(at 14 26)', '(at 14 26)\n    (pad "97" smd roundrect (at 0 -22) (size 1.5 1.0) (layers "F.Cu" "F.Mask") (roundrect_rratio 0.25) (net 0 ""))');
+  assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(smdIntrusion), /RF_Antenna_Keepout/, '(d) Must reject plated smd roundrect pad inside RF_Antenna_Keepout');
+
+  // (e) Rotated footprint (at 14 14 90) with pad at local (10, 0) -> KiCad Y-down CCW rotates to (14, 4) inside RF_Antenna_Keepout
+  const rotatedFp = `(kicad_pcb (version 20211014)
+  (zone (net 0) (net_name "RF_Antenna_Keepout") (layer "F.Cu")
+    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))
+    (polygon (pts (xy 5 1) (xy 23 1) (xy 23 6.8) (xy 5 6.8)))
+  )
+  (footprint "Test:Rot" (layer "F.Cu") (at 14 14 90)
+    (fp_text reference "J9" (at 0 0))
+    (pad "1" smd rect (at 10 0) (size 1.5 1.5) (layers "F.Cu" "F.Mask") (net 0 ""))
+  )
+)`;
+  assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(rotatedFp), /RF_Antenna_Keepout/, '(e) Must rotate pad (10,0) by 90 deg around (14,14) to (14,4) and reject RF keepout violation');
+});
+
+test('AUD-PR37-004 falsification: exportGLB accessor min/max strictly equals packed Float32Array extrema under non-dyadic caliperScale', () => {
+  const project = FoundryCore.defaults();
+  const model = EnclosureMesh.build(project);
+  const scale = { x: 1.07, y: 1.03, z: 1.13 };
+  const glbBuf = FoundryFabrication.exportGLB(project, model, { caliperScale: scale });
+  const view = new DataView(glbBuf);
+  const jsonLen = view.getUint32(12, true);
+  const doc = JSON.parse(new TextDecoder('utf-8').decode(new Uint8Array(glbBuf, 20, jsonLen)));
+  const binStart = 20 + jsonLen + 8;
+
+  for (const accIdx of [0, 3]) {
+    const acc = doc.accessors[accIdx];
+    const bv = doc.bufferViews[acc.bufferView];
+    const fMin = [Infinity, Infinity, Infinity];
+    const fMax = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < acc.count; i++) {
+      for (let k = 0; k < 3; k++) {
+        const val = view.getFloat32(binStart + (bv.byteOffset || 0) + (i * 3 + k) * 4, true);
+        if (val < fMin[k]) fMin[k] = val;
+        if (val > fMax[k]) fMax[k] = val;
+      }
+    }
+    assert.deepEqual(acc.min, fMin, `Accessor ${accIdx} min must equal exact Float32Array min`);
+    assert.deepEqual(acc.max, fMax, `Accessor ${accIdx} max must equal exact Float32Array max`);
+  }
+});
+
+test('AUD-PR37-R2-001 falsification: checkKiCadKeepoutDrc detects keepout triangle whose vertices lie on a 10x10 smd rect pad boundary', () => {
+  const enclosedTri = `(kicad_pcb (version 20211014)
+  (zone (net 0) (net_name "Tri_Keepout") (layer "F.Cu")
+    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))
+    (polygon (pts (xy 10 20) (xy 20 20) (xy 15 10)))
+  )
+  (footprint "Test:BigPad" (layer "F.Cu") (at 15 15)
+    (fp_text reference "TP2" (at 0 0))
+    (pad "1" smd rect (at 0 0) (size 10 10) (layers "F.Cu" "F.Mask") (net 0 ""))
+  )
+)`;
+  assert.throws(
+    () => FoundryFabrication.checkKiCadKeepoutDrc(enclosedTri),
+    /Tri_Keepout/,
+    'Must detect Tri_Keepout (10,20)-(20,20)-(15,10) completely enclosed inside 10x10 smd rect pad at (15,15)'
+  );
+});
+
+test('AUD-PR37-R2-002 / ARB-PR37-R2-002 falsification: parseSExpr tags tokens so quoted parens cannot break out and malformed delimiters fail closed', () => {
+  const quotedParenBreakout = `(kicad_pcb (version 20211014)
+  (zone (net 0) (net_name "RF_Antenna_Keepout") (layer "F.Cu")
+    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))
+    (polygon (pts (xy 5 1) (xy 23 1) (xy 23 6.8) (xy 5 6.8)))
+  )
+  (footprint "Test:Quoted" (layer "F.Cu") (at 14 4)
+    (property "Note" ")")
+    (pad "1" smd rect (at 0 0) (size 1.5 1.5) (layers "F.Cu" "F.Mask") (net 0 ""))
+  )
+)`;
+  assert.throws(
+    () => FoundryFabrication.checkKiCadKeepoutDrc(quotedParenBreakout),
+    /RF_Antenna_Keepout/,
+    'Quoted ")" inside property string must NOT close footprint early and hide offending pad'
+  );
+
+  const strayClose = `(kicad_pcb (version 20211014)) )`;
+  assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(strayClose), /Unbalanced|closing parenthesis/i, 'Stray root closing paren must throw');
+
+  const unclosedQuote = `(kicad_pcb (version 20211014) (property "Note" "unterminated))`;
+  assert.throws(() => FoundryFabrication.checkKiCadKeepoutDrc(unclosedQuote), /unclosed|quoted string/i, 'Unclosed quoted string must throw');
+});
+
+test('AUD-PR37-R3-001 falsification: Sutherland-Hodgman polygon clipping catches Diag_Keepout slicing across corner of 10x10 smd rect pad', () => {
+  const diagTri = `(kicad_pcb (version 20211014)
+  (zone (net 0) (net_name "Diag_Keepout") (layer "F.Cu")
+    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed))
+    (polygon (pts (xy 2 2) (xy 24 24) (xy 14 24)))
+  )
+  (footprint "Test:CornerPad" (layer "F.Cu") (at 19 19)
+    (fp_text reference "TP3" (at 0 0))
+    (pad "1" smd rect (at 0 0) (size 10 10) (layers "F.Cu" "F.Mask") (net 0 ""))
+  )
+)`;
+  assert.throws(
+    () => FoundryFabrication.checkKiCadKeepoutDrc(diagTri),
+    /Diag_Keepout/,
+    'Must detect Diag_Keepout [[2,2],[24,24],[14,24]] clipping across 10x10 smd rect pad at (19,19)'
+  );
+});

@@ -755,13 +755,20 @@
         const clampedRoughness = Math.max(0.08, Math.min(1.0, mat.roughness));
         const clampedMetalness = Math.max(0.0, Math.min(1.0, mat.metalness));
 
+        const clampedOpacity = (typeof mat.opacity === 'number' && Number.isFinite(mat.opacity))
+          ? Math.max(0.05, Math.min(1.0, mat.opacity))
+          : 1.0;
+        const isTransparent = clampedOpacity < 1.0;
+
         if (!mesh) {
           const material = new THREE.MeshStandardMaterial({
             color: o.color,
             roughness: clampedRoughness,
             metalness: clampedMetalness,
             emissive: mat.emission > 0 ? o.color : 0x000000,
-            emissiveIntensity: mat.emission
+            emissiveIntensity: mat.emission,
+            transparent: isTransparent,
+            opacity: clampedOpacity
           });
           mesh = new THREE.Mesh(geom, material);
           this.scene.add(mesh);
@@ -771,6 +778,8 @@
           mesh.material.color.set(o.color);
           mesh.material.roughness = clampedRoughness;
           mesh.material.metalness = clampedMetalness;
+          mesh.material.transparent = isTransparent;
+          mesh.material.opacity = clampedOpacity;
           if (mat.emission > 0) {
             mesh.material.emissive.set(o.color);
             mesh.material.emissiveIntensity = mat.emission;
@@ -813,9 +822,23 @@
     }
 
     getCapabilities() {
+      const capFlag = this.renderer?.capabilities?.isWebGL2;
+      let isWebGL2 = false;
+      if (typeof capFlag === 'boolean') {
+        isWebGL2 = capFlag;
+      } else {
+        const gl = this.renderer?.getContext ? this.renderer.getContext() : (this.canvas?.getContext ? this.canvas.getContext('webgl2') : null);
+        if (gl) {
+          if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
+            isWebGL2 = true;
+          } else if (typeof gl.getParameter === 'function' && gl.VERSION !== undefined) {
+            isWebGL2 = /WebGL\s*2/i.test(String(gl.getParameter(gl.VERSION) || ''));
+          }
+        }
+      }
       return {
         backend: 'three',
-        webgl2: true,
+        webgl2: isWebGL2,
         shapes: ['cube', 'sphere', 'torus', 'imported']
       };
     }

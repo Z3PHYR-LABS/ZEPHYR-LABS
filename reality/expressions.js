@@ -182,6 +182,7 @@
     'A': { scale: 1.0, dimensions: DIM_CURRENT },
     'mA': { scale: 0.001, dimensions: DIM_CURRENT },
     'uA': { scale: 1e-6, dimensions: DIM_CURRENT },
+    'µA': { scale: 1e-6, dimensions: DIM_CURRENT },
 
     // Temperature (K)
     'K': { scale: 1.0, dimensions: DIM_TEMPERATURE },
@@ -235,12 +236,19 @@
     }
 
     function parseFactors(factorStr) {
-      if (!factorStr || !factorStr.trim()) return { scale: 1.0, dimensions: DIM_NONE };
-      const terms = factorStr.split('*').map(t => t.trim()).filter(Boolean);
+      if (typeof factorStr !== 'string' || !factorStr.trim()) {
+        throw new Error(`Invalid unit expression: empty factor in unit "${str}"`);
+      }
+      const rawTerms = factorStr.split('*');
       let totalScale = 1.0;
       let totalDims = DIM_NONE;
 
-      for (const term of terms) {
+      for (const rawTerm of rawTerms) {
+        const term = rawTerm.trim();
+        if (!term) {
+          throw new Error(`Invalid unit expression: empty multiplication term in unit "${str}"`);
+        }
+        if (term === '1') continue;
         // Match unit and optional exponent: e.g. "m^2" or "s^3" or "s"
         const m = term.match(/^([a-zA-Zµ_][a-zA-Z0-9µ_]*)(?:\^([+-]?[0-9]+(?:\.[0-9]+)?))?$/);
         if (!m) {
@@ -405,6 +413,9 @@
         const unitContent = input.slice(pos, end).trim();
         pos = end + 1;
         tokens.push({ type: 'UNIT', value: unitContent, pos: start });
+        if (tokens.length > MAX_TOKENS) {
+          throw new Error(`Expression exceeds maximum token count of ${MAX_TOKENS}`);
+        }
         continue;
       }
 
@@ -435,6 +446,9 @@
       const two = input.slice(pos, pos + 2);
       if (two === '==' || two === '!=' || two === '<=' || two === '>=' || two === '**') {
         tokens.push({ type: 'OPERATOR', value: two, pos });
+        if (tokens.length > MAX_TOKENS) {
+          throw new Error(`Expression exceeds maximum token count of ${MAX_TOKENS}`);
+        }
         pos += 2;
         continue;
       }
@@ -442,6 +456,9 @@
       // Single-character punctuation and operators
       if ('+-*/%^(),?:<>'.includes(ch)) {
         tokens.push({ type: ch === '(' ? 'LPAREN' : ch === ')' ? 'RPAREN' : ch === ',' ? 'COMMA' : 'OPERATOR', value: ch, pos });
+        if (tokens.length > MAX_TOKENS) {
+          throw new Error(`Expression exceeds maximum token count of ${MAX_TOKENS}`);
+        }
         pos++;
         continue;
       }
@@ -862,10 +879,10 @@
                 constValue: arg.isConstant ? Math.sqrt(arg.constValue) : undefined
               };
             }
-            // Dimensions must have even exponents for square root
+            // Dimensions must have even integer exponents for square root
             for (let i = 0; i < DIM_COUNT; i++) {
               const exp = arg.dimensions[i];
-              if (Math.abs(exp % 2) > EPSILON && Math.abs(Math.round(exp) - exp) < EPSILON) {
+              if (Math.abs(Math.round(exp) - exp) > EPSILON || Math.abs(Math.round(exp) % 2) !== 0) {
                 throw new Error(`Dimensional mismatch: sqrt requires even dimension exponents, got ${formatDimensions(arg.dimensions)}`);
               }
             }
