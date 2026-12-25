@@ -125,6 +125,12 @@ function validateRemediationRegister(register, { canCheckGit = false, repoDir = 
   if (typeof register.decisionRef !== 'string' || register.decisionRef.trim().length === 0) {
     errors.push('REMEDIATION_REGISTER_HD06.json missing non-empty decisionRef');
   }
+  if (typeof register.phase5Authorized !== 'boolean') {
+    errors.push(`REMEDIATION_REGISTER_HD06.json phase5Authorized must be a boolean (found ${typeof register.phase5Authorized})`);
+  }
+  if (typeof register.containmentActive !== 'boolean') {
+    errors.push(`REMEDIATION_REGISTER_HD06.json containmentActive must be a boolean (found ${typeof register.containmentActive})`);
+  }
   if (!SHA40_RE.test(register.baselineSha || '')) {
     errors.push(`REMEDIATION_REGISTER_HD06.json invalid 40-char baselineSha: ${register.baselineSha}`);
   } else if (canCheckGit && !gitCheckFn(register.baselineSha, repoDir)) {
@@ -177,6 +183,27 @@ function validateRemediationRegister(register, { canCheckGit = false, repoDir = 
           openP0P1ByProduct[issue.product] = (openP0P1ByProduct[issue.product] || 0) + 1;
         }
       }
+    } else {
+      if (!Number.isInteger(issue.correctivePr) || issue.correctivePr <= 0) {
+        errors.push(`REMEDIATION_REGISTER_HD06.json ${issue.id} marked ${issue.status} requires positive integer correctivePr`);
+      }
+      if (!SHA40_RE.test(issue.correctiveCommit || '')) {
+        errors.push(`REMEDIATION_REGISTER_HD06.json ${issue.id} marked ${issue.status} requires 40-char correctiveCommit`);
+      }
+      if (
+        typeof issue.auditorBResult !== 'string' ||
+        issue.auditorBResult.trim().length === 0 ||
+        issue.auditorBResult.trim().toUpperCase() === 'PENDING'
+      ) {
+        errors.push(`REMEDIATION_REGISTER_HD06.json ${issue.id} marked ${issue.status} requires non-PENDING auditorBResult`);
+      }
+      if (
+        typeof issue.auditorCResult !== 'string' ||
+        issue.auditorCResult.trim().length === 0 ||
+        issue.auditorCResult.trim().toUpperCase() === 'PENDING'
+      ) {
+        errors.push(`REMEDIATION_REGISTER_HD06.json ${issue.id} marked ${issue.status} requires non-PENDING auditorCResult`);
+      }
     }
   }
 
@@ -202,6 +229,38 @@ function validateRemediationRegister(register, { canCheckGit = false, repoDir = 
       } else if (Number.isInteger(dep.stage) && Number.isInteger(issue.stage) && dep.stage > issue.stage) {
         errors.push(`REMEDIATION_REGISTER_HD06.json ${issue.id} (stage ${issue.stage}) depends on later-stage ${depId} (stage ${dep.stage})`);
       }
+    }
+  }
+
+  // DFS topological cycle detection (catches same-stage cycles such as SYS-001 <-> SYS-003)
+  const visitState = new Map(); // absent/0=unvisited, 1=visiting, 2=visited
+  const detectCycle = id => {
+    const state = visitState.get(id) || 0;
+    if (state === 1) return [id];
+    if (state === 2) return null;
+    visitState.set(id, 1);
+    const node = byId.get(id);
+    if (node && Array.isArray(node.dependencies)) {
+      for (const depId of node.dependencies) {
+        if (!byId.has(depId)) continue;
+        const cycle = detectCycle(depId);
+        if (cycle) {
+          if (cycle.length === 1 || cycle[0] !== cycle[cycle.length - 1]) {
+            cycle.push(id);
+          }
+          return cycle;
+        }
+      }
+    }
+    visitState.set(id, 2);
+    return null;
+  };
+  for (const issue of issues) {
+    if (!issue || !byId.has(issue.id) || (visitState.get(issue.id) || 0) !== 0) continue;
+    const cycle = detectCycle(issue.id);
+    if (cycle) {
+      errors.push(`REMEDIATION_REGISTER_HD06.json contains dependency cycle: ${cycle.reverse().join(' -> ')}`);
+      break;
     }
   }
 
@@ -296,7 +355,9 @@ function validateAccounting({
     if (r.mergeCommitResolution !== undefined) {
       errors.push(`Round ${r.round} (${r.taskId}) cannot use mergeCommitResolution; product milestones require full 40-char headSha and mergeCommit`);
     }
-    if (Number.isInteger(r.prNumber) && r.prNumber > 0) {
+    if (!Number.isInteger(r.prNumber) || r.prNumber <= 0) {
+      errors.push(`Round ${r.round} (${r.taskId}) missing valid positive integer prNumber (found ${r.prNumber})`);
+    } else {
       if (seenRoundPrNumbers.has(r.prNumber)) {
         errors.push(`Duplicate PR number in LEDGER.json rounds: PR #${r.prNumber} (round ${r.round})`);
       }
@@ -432,8 +493,8 @@ function validateAccounting({
     errors.push(`METRICS.json summary.featureRoundsCompleted (${metrics.summary?.featureRoundsCompleted}) != unique completed core milestones (${uniqueCompletedCoreIds.size})`);
   }
   for (const prod of PRODUCTS) {
-    if (metrics.summary?.roundsPerProduct?.[prod] !== undefined && metrics.summary.roundsPerProduct[prod] !== productCountsFromRounds[prod]) {
-      errors.push(`METRICS.json roundsPerProduct.${prod} (${metrics.summary.roundsPerProduct[prod]}) != actual (${productCountsFromRounds[prod]})`);
+    if (metrics.summary?.roundsPerProduct?.[prod] !== productCountsFromRounds[prod]) {
+      errors.push(`METRICS.json roundsPerProduct.${prod} (${metrics.summary?.roundsPerProduct?.[prod]}) != actual (${productCountsFromRounds[prod]})`);
     }
   }
 
@@ -597,10 +658,15 @@ function validateAccounting({
     }
   }
   let registerCheck = null;
+  const registerRequired =
+    String(ledger.currentState?.deferredReleasePhaseStatus || '').includes('HD06') ||
+    metrics.summary?.openRegisterP0P1Issues !== undefined;
   if (activeRegister !== null) {
     registerCheck = validateRemediationRegister(activeRegister, { canCheckGit, repoDir, gitCheckFn });
     if (registerCheck.gitFailed) gitHistoryVerification = 'FAILED';
     errors.push(...registerCheck.errors);
+  } else if (registerRequired) {
+    errors.push('Missing mandatory docs/engineering/REMEDIATION_REGISTER_HD06.json');
   }
 
   // Honest milestone & review-provenance counts
@@ -632,8 +698,8 @@ function validateAccounting({
   if (
     uniqueCompletedPhase5Ids.size > 0 &&
     activeRegister !== null &&
-    (activeRegister.phase5Authorized !== true ||
-      activeRegister.containmentActive === true ||
+    (activeRegister.containmentActive !== false ||
+      activeRegister.phase5Authorized !== true ||
       (registerCheck && registerCheck.openIssuesCount > 0))
   ) {
     errors.push(
@@ -641,14 +707,19 @@ function validateAccounting({
     );
   }
 
-  // Validate optional honestProgressBreakdown blocks stay synchronized when present
+  // Validate honestProgressBreakdown blocks (mandatory across all 3 JSONs when activeRegister !== null)
   const reverifiedValues = [];
   for (const [label, breakdown] of [
     ['LEDGER.json progressAccounting.honestProgressBreakdown', ledger.progressAccounting?.honestProgressBreakdown],
     ['ROADMAP_DAG.json progressAccounting.honestProgressBreakdown', dag.progressAccounting?.honestProgressBreakdown],
     ['METRICS.json honestProgressBreakdown', metrics.honestProgressBreakdown]
   ]) {
-    if (!breakdown || typeof breakdown !== 'object') continue;
+    if (!breakdown || typeof breakdown !== 'object' || Array.isArray(breakdown)) {
+      if (activeRegister !== null) {
+        errors.push(`${label} is missing or invalid`);
+      }
+      continue;
+    }
     if (breakdown.mergedCoreMilestones !== mergedCoreMilestones) {
       errors.push(`${label}.mergedCoreMilestones (${breakdown.mergedCoreMilestones}) != actual (${mergedCoreMilestones})`);
     }
@@ -686,17 +757,19 @@ function validateAccounting({
       const allProductsHaveOpenP0P1 = PRODUCTS.every(p => (registerCheck.openP0P1ByProduct[p] || 0) > 0);
       if (allProductsHaveOpenP0P1) {
         errors.push(`currentlyReverifiedMilestones (${currentlyReverifiedMilestones}) cannot be > 0 while open P0/P1 issues exist across all 4 products`);
-      } else if (activeRegister.phase5Authorized === false) {
+      } else if (activeRegister.phase5Authorized !== true) {
         const revIds = Array.isArray(ledger.reverifiedMilestoneIds) ? ledger.reverifiedMilestoneIds : null;
         const revIdSet = revIds ? new Set(revIds) : new Set();
         const taskById = new Map(coreTasks.map(t => [t.id, t]));
+        const hasOpenDefectMember = revIds ? revIds.some(id => openDefectCoreIds.has(id)) : false;
         const hasValidEvidence =
           revIds !== null &&
           revIdSet.size === revIds.length &&
           revIds.length === currentlyReverifiedMilestones &&
+          !hasOpenDefectMember &&
           revIds.every(id => uniqueCompletedCoreIds.has(id) && !(registerCheck.openP0P1ByProduct[taskById.get(id)?.product] > 0));
         if (!hasValidEvidence) {
-          errors.push(`currentlyReverifiedMilestones (${currentlyReverifiedMilestones}) requires matching per-milestone ledger.reverifiedMilestoneIds with zero open P0/P1 register issues in those products while phase5Authorized=false`);
+          errors.push(`currentlyReverifiedMilestones (${currentlyReverifiedMilestones}) requires matching per-milestone ledger.reverifiedMilestoneIds with zero open defect core milestones and zero open P0/P1 register issues in those products while phase5Authorized !== true`);
         }
       }
     }
@@ -704,7 +777,7 @@ function validateAccounting({
 
   // Separate Codex vs independent ChatGPT vs triad verification tracking and original failures vs remediation
   const codexVerifiedRounds = rounds.filter(
-    r => r.reviewer === 'chatgpt-codex-connector[bot]' && (r.auditedVerdict || r.verdict) === 'VERIFIED'
+    r => r.reviewer === 'chatgpt-codex-connector[bot]' && (r.auditedVerdict || r.verdict) === 'VERIFIED' && r.ciVerifiedAtMerge !== false
   ).length;
   const chatgptAuditedRounds = rounds.filter(
     r => r.independentChatGptAudit?.verdict === 'VERIFIED' || r.reviewer === 'chatgpt-principal-auditor'
@@ -725,12 +798,29 @@ function validateAccounting({
       r.verdict === 'MERGED_WITH_STALE_AUDIT_AND_FAILED_CI'
   ).length;
 
-  // Unconditional validation of derived METRICS.json fields (SYS-041 / AUD-PR33-005 / ARB-PR33-003 / ARB-PR33-008)
-  const verifiedRoundsCount = rounds.filter(r => (r.auditedVerdict || r.verdict) === 'VERIFIED').length;
+  // Unconditional validation of derived METRICS.json fields (SYS-041 / AUD-PR33-005 / ARB-PR33-003 / ARB-PR33-008 / AUD-PR33-R2-004 / R2-006)
+  const verifiedRoundsCount = rounds.filter(
+    r => (r.auditedVerdict || r.verdict) === 'VERIFIED' && r.ciVerifiedAtMerge !== false
+  ).length;
   const expectedVerificationRate =
     rounds.length > 0 ? `${(Math.round((verifiedRoundsCount / rounds.length) * 1000) / 10).toFixed(1)}%` : '0.0%';
   if (!Array.isArray(metrics.rounds) || metrics.rounds.length !== rounds.length) {
     errors.push(`METRICS.json rounds.length (${Array.isArray(metrics.rounds) ? metrics.rounds.length : 'missing'}) != LEDGER.json rounds.length (${rounds.length})`);
+  } else {
+    for (let i = 0; i < rounds.length; i++) {
+      const lr = rounds[i];
+      const mr = metrics.rounds[i];
+      const expectedVerdict = lr.auditedVerdict || lr.verdict;
+      if (!mr || typeof mr !== 'object') {
+        errors.push(`METRICS.json rounds[${i}] must be an object`);
+        continue;
+      }
+      if (mr.round !== lr.round || mr.taskId !== lr.taskId || mr.product !== lr.product || mr.verdict !== expectedVerdict) {
+        errors.push(
+          `METRICS.json rounds[${i}] mismatch vs LEDGER.json rounds[${i}] (expected round=${lr.round}, taskId=${lr.taskId}, product=${lr.product}, verdict=${expectedVerdict}; found round=${mr.round}, taskId=${mr.taskId}, product=${mr.product}, verdict=${mr.verdict})`
+        );
+      }
+    }
   }
   if (metrics.summary?.triadVerifiedRounds !== triadVerifiedRounds) {
     errors.push(`METRICS.json summary.triadVerifiedRounds (${metrics.summary?.triadVerifiedRounds}) != actual (${triadVerifiedRounds})`);
