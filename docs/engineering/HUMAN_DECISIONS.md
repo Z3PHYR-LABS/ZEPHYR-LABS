@@ -163,8 +163,13 @@ Authoritative owner decision authorizing an exact, **package-pinned**, build-tim
 4. **Transparency & Re-Review:** `THIRD_PARTY_NOTICES.md`, `SBOM.spdx.json`, and `desktop/README.md` must cite `HD-2026-12-25-07` explicitly with verified provenance chains (never inventing unapproved citations such as `HD-2026-12-25-06 §9`). Any future upgrade, replacement, or bundling of these packages requires fresh owner review.
 5. **Hard Floors Preserved:** Strict runtime license allowlist, integrity hash enforcement (`sha512`/`sha256` only; `sha1` rejected), SPDX `WITH` exception fail-closed review, security boundaries, and exact-head dual-auditor merge gates remain strictly unchanged.
 
+## HD-2026-12-25-08 — Autonomous Execution Recovery (Owner Decision — AUTHORIZED, 2026-12-25)
+Durable owner directive governing recovery of unattended autonomous execution while preserving all Level 1 hard security, license, CI, and review-gate floors (`HD-2026-12-25-07` > `06` > `05` > `04` > `03` > `02` > `01`):
 
-
-
-
-
+1. **Evidence-Based Root-Cause Diagnosis:** Diagnose scheduled trigger dispatch, authentication, permissions, and quota exhaustion strictly from verifiable logs and API responses — never record unproven platform claims.
+2. **Free Officially Supported Alternatives:** If the existing trigger mechanism (`a9fa2f09-ddf4-508c-902a-ca8e55dbc978`) proves unrepairable, investigate zero-cost, officially supported alternatives (e.g., GitHub Actions scheduled workflows or supported webhook dispatchers) before changing infrastructure.
+3. **Architecture & Gate Preservation:** Strictly preserve the 3-agent architecture (`zephyr-principal-builder`, `zephyr-adversarial-auditor`, `zephyr-final-arbiter`), independent read-only dual reviews (`ZEPHYR_AUDIT_REPORT_V1` + `ZEPHYR_AI_VERDICT_V3`), the exact-SHA merge gate (`node scripts/orchestrator.cjs merge --pr <n> --allow-triad`), and `HD-2026-12-25-06` containment.
+4. **Zero-Cost, Single-Trigger & Secret Hygiene:** Zero paid services or credits, zero duplicate active triggers, and zero insecure or plaintext secrets.
+5. **Consecutive Unattended Execution Proof:** Autonomous recovery may only be declared complete after demonstrating **3 consecutive unattended executions** backed by durable GitHub evidence (`zephyr-state` `executionLog`, check runs, or PR records).
+6. **Continuous In-Session Remediation:** Continue executing HD-06 remediation Stages 7–9 in the current session without waiting idle for scheduler repairs.
+7. **No Premature Phase 5 Authorization:** Never authorize Phase 5 cross-platform release work prematurely; `phase5Authorized` must remain `false` until Stages 1–7 close under dual-auditor verification and explicit owner authorization is recorded.

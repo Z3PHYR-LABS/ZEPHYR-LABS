@@ -168,6 +168,11 @@ async function main() {
     'MotionScope must retain strictly minimal MV3 permissions'
   );
   assert(!manifest.host_permissions || manifest.host_permissions.length === 0, 'MotionScope must not request host_permissions');
+  const extCsp = manifest.content_security_policy?.extension_pages || '';
+  assert.match(extCsp, /default-src 'self'/, 'MV3 extension_pages CSP must declare default-src self');
+  assert.match(extCsp, /script-src 'self'/, 'MV3 extension_pages CSP must declare script-src self');
+  assert.match(extCsp, /object-src 'none'/, 'MV3 extension_pages CSP must declare object-src none');
+  assert.match(extCsp, /connect-src 'none'/, 'MV3 extension_pages CSP must block network via connect-src none');
 
   // Serve demo page with an additional text input to test zero typed-value / PII capture
   const baseDemoHtml = fs.readFileSync(DEMO_HTML_PATH, 'utf8');

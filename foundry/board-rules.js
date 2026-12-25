@@ -173,7 +173,7 @@
 
       if (part.type === 'led') {
         const color = part.color || 'default';
-        const vf = LIMITS.LED_FORWARD_VOLTAGES[color] || LIMITS.LED_FORWARD_VOLTAGES.default;
+        const vf = Object.hasOwn(LIMITS.LED_FORWARD_VOLTAGES, color) ? LIMITS.LED_FORWARD_VOLTAGES[color] : LIMITS.LED_FORWARD_VOLTAGES.default;
         const currentMa = calculateLedCurrent(part.resistance, vf, LIMITS.SUPPLY_VOLTAGE);
 
         if (currentMa !== null) {

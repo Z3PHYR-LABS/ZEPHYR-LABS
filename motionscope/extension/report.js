@@ -290,7 +290,23 @@ function renderEvents() {
   $('events').replaceChildren(...events.slice(0, 500).map(e => {
     const row = el('div', undefined, 'event');
     const detail = el('div', e.kind);
-    detail.append(el('small', e.kind === 'loaf' ? `${format(e.duration)} ms${e.blockingDuration ? ' · block ' + format(e.blockingDuration) + 'ms' : ''}` : e.kind === 'dpr' ? `DPR ${format(e.dpr, 2)}${e.scale ? ' (scale ' + format(e.scale, 2) + ')' : ''}` : e.duration != null ? `${format(e.duration)} ms` : e.value != null ? `Shift ${format(e.value, 4)}${e.hadRecentInput ? ' · recent input' : ''}` : e.name || e.state || e.target || ''));
+    detail.append(el('small', e.kind === 'loaf' ? `${format(e.duration)} ms${e.blockingDuration ? ' · block ' + format(e.blockingDuration) + 'ms' : ''}${e.renderStart != null ? ' · render ' + format(e.renderStart) + 'ms' : ''}${e.styleAndLayoutStart != null ? ' · layout ' + format(e.styleAndLayoutStart) + 'ms' : ''}` : e.kind === 'dpr' ? `DPR ${format(e.dpr, 2)}${e.scale ? ' (scale ' + format(e.scale, 2) + ')' : ''}` : e.duration != null ? `${format(e.duration)} ms` : e.value != null ? `Shift ${format(e.value, 4)}${e.hadRecentInput ? ' · recent input' : ''}` : e.name || e.state || e.target || ''));
+    if (e.kind === 'loaf' && Array.isArray(e.scripts) && e.scripts.length > 0) {
+      for (const s of e.scripts.slice(0, 5)) {
+        if (typeof s !== 'string' && (!s || typeof s !== 'object')) continue;
+        const label = typeof s === 'string'
+          ? s
+          : [
+              s.invoker || 'script',
+              s.sourceFunctionName ? `fn:${s.sourceFunctionName}` : '',
+              s.sourceURL || '',
+              s.duration != null ? `${format(s.duration)}ms` : '',
+              s.forcedStyleAndLayoutDuration ? `layout:${format(s.forcedStyleAndLayoutDuration)}ms` : '',
+              s.pauseDuration ? `pause:${format(s.pauseDuration)}ms` : ''
+            ].filter(Boolean).join(' · ');
+        detail.append(el('small', `↳ ${label}`, 'loaf-script'));
+      }
+    }
     row.append(el('time', format(e.time / 1000, 2) + ' s'), detail);
     return row;
   }));
@@ -689,17 +705,20 @@ $('compareCursor').onkeydown = e => {
   else if (e.key === 'PageDown') step = -50;
   else if (e.key === 'PageUp') step = 50;
   else if (e.key === 'Home') {
+    e.preventDefault();
     compareCursorProgress = 0;
     $('compareCursor').value = 0;
     drawComparisonTrace();
     return;
   } else if (e.key === 'End') {
+    e.preventDefault();
     compareCursorProgress = 1;
     $('compareCursor').value = 1000;
     drawComparisonTrace();
     return;
   }
   if (step !== 0) {
+    e.preventDefault();
     const val = clamp(Number($('compareCursor').value) + step, 0, 1000);
     $('compareCursor').value = val;
     compareCursorProgress = val / 1000;

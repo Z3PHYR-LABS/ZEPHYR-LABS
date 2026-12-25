@@ -10,7 +10,9 @@ const validateReport = validate;
 function round(n, decimals = 2) {
   if (typeof n !== 'number' || !Number.isFinite(n)) return 0;
   const factor = Math.pow(10, decimals);
-  return Math.round(n * factor) / factor;
+  const scaled = n * factor;
+  if (!Number.isFinite(scaled)) return Math.sign(n) * Math.min(Math.abs(n), 1e12);
+  return Math.round(scaled) / factor;
 }
 
 function clamp(n, min, max) {

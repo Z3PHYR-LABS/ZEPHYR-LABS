@@ -79,17 +79,17 @@
     {
       "id": "status_ring",
       "shape": "torus",
-      "scale": [0.55, 0.55, 0.55],
+      "scale": [0.55, 0.2, 0.55],
       "color": "#58d9ff",
       "metalness": 0.1,
       "roughness": 0.2,
       "emission": 1.8,
-      "from": [0.6, 0.15, -0.3, 1.57, 0, 0],
-      "to": [0.6, 0.15, -0.3, 1.57, 0, 0],
+      "from": [0.6, 0.27, -0.3, 0, 0, 0],
+      "to": [0.6, 0.27, -0.3, 0, 0, 0],
       "easing": "smooth",
       "keys": [
-        { "tick": 330, "pose": [0.8, 0.65, -0.3, 1.57, 1.57, 0], "easing": "smooth" },
-        { "tick": 660, "pose": [0.7, 0.35, -0.3, 1.57, 0.78, 0], "easing": "smooth" }
+        { "tick": 330, "pose": [0.8, 0.8, -0.3, 0, 1.57, 0], "easing": "smooth" },
+        { "tick": 660, "pose": [0.7, 0.45, -0.3, 0, 0.78, 0], "easing": "smooth" }
       ]
     },
     {
@@ -112,16 +112,17 @@
       "id": "transparent_lid",
       "shape": "cube",
       "color": "#8ca8d8",
-      "scale": [2.8, 0.6, 1.8],
+      "scale": [2.8, 0.22, 1.8],
       "metalness": 0.4,
       "roughness": 0.15,
       "emission": 0,
-      "from": [0, 0.35, 0, 0, 0, 0],
-      "to": [0, 0.35, 0, 0, 0, 0],
+      "opacity": 0.35,
+      "from": [0, 0.56, 0, 0, 0, 0],
+      "to": [0, 0.56, 0, 0, 0, 0],
       "easing": "smooth",
       "keys": [
-        { "tick": 330, "pose": [0, 1.85, 0, 0, -0.4, 0], "easing": "smooth" },
-        { "tick": 660, "pose": [0, 0.95, 0, 0, -0.2, 0], "easing": "smooth" }
+        { "tick": 330, "pose": [0, 2.0, 0, 0, -0.4, 0], "easing": "smooth" },
+        { "tick": 660, "pose": [0, 1.05, 0, 0, -0.2, 0], "easing": "smooth" }
       ]
     }
   ],

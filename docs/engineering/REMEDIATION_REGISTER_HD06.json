@@ -761,13 +761,13 @@
       "rootCause": "collector.js drifted from recorder.js and report.js hardcoded success copy.",
       "dependencies": [],
       "correctivePr": 39,
-      "correctiveCommit": null,
+      "correctiveCommit": "0fa9fd1661a4591576ad43b8e8303ce3643707a2",
       "acceptanceTest": "Measure real rAF overhead in collector.js; return status:'unmeasured' when absent; branch report copy on measured threshold.",
       "negativeFalsificationTest": "5ms/frame overhead report does NOT print 'Well within the <0.2ms budget'.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #39; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #39 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/39#issuecomment-8067591908, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/39#issuecomment-8067592302)."
     },
     {
       "id": "SYS-037",
@@ -781,13 +781,13 @@
       "rootCause": "Legacy full-copy key, divergent migrate() whitelist, unclamped timer, POSIX-only ID hash.",
       "dependencies": [],
       "correctivePr": 39,
-      "correctiveCommit": null,
+      "correctiveCommit": "0fa9fd1661a4591576ad43b8e8303ce3643707a2",
       "acceptanceTest": "Prune before write without full duplication, preserve LoAF attribution & redact data:/blob:, clamp time-limit durationMs, cross-platform CDP/UTF-16LE ID discovery.",
       "negativeFalsificationTest": "5.1MB report saves under 10MB quota; LoAF forcedStyleAndLayoutDuration survives migrate(); data: URL redacted.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #39; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #39 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/39#issuecomment-8067591908, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/39#issuecomment-8067592302)."
     },
     {
       "id": "SYS-038",
@@ -980,14 +980,14 @@
         "SYS-025",
         "SYS-027"
       ],
-      "correctivePr": null,
+      "correctivePr": 40,
       "correctiveCommit": null,
       "acceptanceTest": "Enforce maxOutputLength, CRC32, matched precision, caliperScale in [0.8,1.2], and unified boss geometry.",
       "negativeFalsificationTest": "caliperScale:-1 and bad CRC32 3MF throw errors.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-047",
@@ -1002,14 +1002,14 @@
       "dependencies": [
         "SYS-031"
       ],
-      "correctivePr": null,
+      "correctivePr": 40,
       "correctiveCommit": null,
       "acceptanceTest": "Single source-of-truth modules, safe mixed-operand handling, sliver guard, cooperative inner-loop cancel.",
       "negativeFalsificationTest": "Mixed OrthogonalCSG + cylinder subtraction succeeds cleanly.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C). Module parity preserved across CJS/ESM wrappers (board-rules.js, board-rules.cjs, core/board-rules.js, csg.cjs, core/csg.js) tested by rules.test.cjs and stage7a.test.cjs."
     },
     {
       "id": "SYS-048",
@@ -1024,14 +1024,14 @@
       "dependencies": [
         "SYS-028"
       ],
-      "correctivePr": null,
+      "correctivePr": 40,
       "correctiveCommit": null,
       "acceptanceTest": "SAT test against 4 perimeter lip OBBs; OBB assembly rendering; migrate() called on import.",
       "negativeFalsificationTest": "Schema 0 JSON imports cleanly; tilted edge colliding with lip is detected.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-049",
@@ -1195,14 +1195,14 @@
         "SYS-032",
         "SYS-033"
       ],
-      "correctivePr": null,
+      "correctivePr": 40,
       "correctiveCommit": null,
       "acceptanceTest": "Dynamic webgl2 capability check, alpha/non-overlapping lid, SLERP rotation in cubic mode, sorted/deduped keys in migrate().",
       "negativeFalsificationTest": "WebGL1 mock returns webgl2:false; unsorted keys survive migrate()->validate().",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-057",
@@ -1218,14 +1218,14 @@
         "SYS-036",
         "SYS-037"
       ],
-      "correctivePr": null,
+      "correctivePr": 40,
       "correctiveCommit": null,
       "acceptanceTest": "Explicit MV3 CSP with connect-src 'none', merged hidden gaps, ??50, LoAF UI + clean slider a11y, expanded installed.test.cjs, Node >=22.12.0.",
       "negativeFalsificationTest": "Overlapping hidden gap is merged; 0ms task stays 0ms; manifest CSP present.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #40 (including PR #39 P2 notes AUD-PR39-R2-001..004); awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-058",
@@ -1262,14 +1262,14 @@
       "dependencies": [
         "SYS-001"
       ],
-      "correctivePr": null,
+      "correctivePr": 40,
       "correctiveCommit": null,
       "acceptanceTest": "Match markers at line start outside code/JSON strings; require prState==='OPEN' strictly.",
       "negativeFalsificationTest": "Quoted marker in summary passes; prState:undefined fails closed.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-060",
@@ -1305,14 +1305,14 @@
       "baselineEvidence": "LIMITS.LED_FORWARD_VOLTAGES[color] hits prototype; index.html:1 says 'two orientations' while pack() uses four.",
       "rootCause": "Minor edge-case and copy drift.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 40,
       "correctiveCommit": null,
       "acceptanceTest": "Object.hasOwn guard, accurate SAT JSDoc, 'four orthogonal orientations' copy.",
       "negativeFalsificationTest": "color:'toString' safely falls back to default Vf.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-062",
@@ -1347,14 +1347,14 @@
       "dependencies": [
         "SYS-033"
       ],
-      "correctivePr": null,
+      "correctivePr": 40,
       "correctiveCommit": null,
       "acceptanceTest": "Use padStart(2,'0') and render preview stage buttons dynamically from scene.story.chapters.",
       "negativeFalsificationTest": "10-chapter story displays 'STAGE 10'.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-064",
@@ -1367,14 +1367,14 @@
       "baselineEvidence": "motionscope/package.json:1 runs 'python -m http.server 8080 --directory extension'.",
       "rootCause": "Non-portable binary name.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 40,
       "correctiveCommit": null,
       "acceptanceTest": "Use portable node or python3-compatible static server script.",
       "negativeFalsificationTest": "Demo server command runs without requiring legacy 'python' binary.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 7 remediation."
+      "remainingLimitations": "Implemented in PR #40; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     }
   ]
 }

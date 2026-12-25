@@ -355,8 +355,8 @@ function gate(x) {
     const c = allComments[idx];
     if (!isTrustedAuditorComment(c, x)) continue;
     const body = typeof c.body === 'string' ? c.body : '';
-    const auditMarkerCount = (body.match(/<!-- ZEPHYR_AUDIT_REPORT_V1 -->/g) || []).length;
-    const verdictMarkerCount = (body.match(/<!-- ZEPHYR_AI_VERDICT_V3 -->/g) || []).length;
+    const auditMarkerCount = countStandaloneMarkers(body, '<!-- ZEPHYR_AUDIT_REPORT_V1 -->');
+    const verdictMarkerCount = countStandaloneMarkers(body, '<!-- ZEPHYR_AI_VERDICT_V3 -->');
     if (auditMarkerCount === 0 && verdictMarkerCount === 0) continue;
 
     // Anti-stuffing / separation rule: fail closed on multi-marker comments or mixed markers
@@ -372,11 +372,11 @@ function gate(x) {
     const ts = extractTimestamp(c);
 
     if (auditMarkerCount === 1) {
-      const m = body.match(/<!-- ZEPHYR_AUDIT_REPORT_V1 -->\s*```json\s*([\s\S]*?)```/);
-      if (!m) return false; // Malformed audit report marker from trusted auditor/owner fails closed
+      const rawJson = extractMarkerJson(body, '<!-- ZEPHYR_AUDIT_REPORT_V1 -->');
+      if (rawJson === null) return false; // Malformed audit report marker from trusted auditor/owner fails closed
       let r;
       try {
-        r = JSON.parse(m[1]);
+        r = JSON.parse(rawJson);
       } catch {
         return false; // Malformed audit report JSON fails closed
       }
@@ -419,12 +419,12 @@ function gate(x) {
     }
 
     // ZEPHYR_AI_VERDICT_V3 handling
-    const m = body.match(/<!-- ZEPHYR_AI_VERDICT_V3 -->\s*```json\s*([\s\S]*?)```/);
-    if (!m) return false; // Malformed verdict marker from trusted auditor/owner fails closed
+    const rawJson = extractMarkerJson(body, '<!-- ZEPHYR_AI_VERDICT_V3 -->');
+    if (rawJson === null) return false; // Malformed verdict marker from trusted auditor/owner fails closed
 
     let v;
     try {
-      v = JSON.parse(m[1]);
+      v = JSON.parse(rawJson);
     } catch {
       return false; // Malformed verdict JSON fails closed
     }
@@ -751,6 +751,76 @@ function gate(x) {
   return false;
 }
 
+function stepFenceState(line, state) {
+  const m = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+  if (!m) return false;
+  const tok = m[1];
+  const rest = m[2];
+  if (!state.inFence) {
+    // CommonMark §4.5: backtick fence info strings MUST NOT contain backticks.
+    // Inline code spans like ```note``` at line start do NOT open a fenced code block.
+    if (tok[0] === '`' && rest.includes('`')) return false;
+    state.inFence = true;
+    state.fenceChar = tok[0];
+    state.fenceLen = tok.length;
+    return true;
+  }
+  if (tok[0] === state.fenceChar && tok.length >= state.fenceLen && rest.trim() === '') {
+    state.inFence = false;
+    state.fenceChar = null;
+    state.fenceLen = 0;
+    return true;
+  }
+  return false;
+}
+
+function countStandaloneMarkers(body, marker) {
+  if (typeof body !== 'string' || !body) return 0;
+  const lines = body.split(/\r?\n/);
+  const escaped = marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const startRe = new RegExp(`^[ \\t]*(?:<!-- ZEPHYR_(?:AUDIT_REPORT_V1|AI_VERDICT_V3) -->)`);
+  const globalRe = new RegExp(escaped, 'g');
+  let count = 0;
+  const state = { inFence: false, fenceChar: null, fenceLen: 0 };
+  for (const line of lines) {
+    if (stepFenceState(line, state)) continue;
+    if (state.inFence) continue;
+    if (startRe.test(line)) {
+      const matches = line.match(globalRe);
+      if (matches) count += matches.length;
+    }
+  }
+  return count;
+}
+
+function extractMarkerJson(body, marker) {
+  if (typeof body !== 'string' || !body) return null;
+  const lines = body.split(/\r?\n/);
+  const state = { inFence: false, fenceChar: null, fenceLen: 0 };
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (stepFenceState(line, state)) continue;
+    if (state.inFence) continue;
+    if (line.trim() !== marker) continue;
+    let j = i + 1;
+    while (j < lines.length && lines[j].trim() === '') j += 1;
+    if (j >= lines.length || !/^[ \t]*```json[ \t]*$/i.test(lines[j])) return null;
+    const jsonLines = [];
+    let k = j + 1;
+    let closed = false;
+    while (k < lines.length) {
+      if (/^ {0,3}```[ \t]*$/.test(lines[k])) {
+        closed = true;
+        break;
+      }
+      jsonLines.push(lines[k]);
+      k += 1;
+    }
+    return closed ? jsonLines.join('\n') : null;
+  }
+  return null;
+}
+
 gate.TRUSTED_BOT_LOGINS = TRUSTED_BOT_LOGINS;
 gate.isTrustedBot = isTrustedBot;
 gate.isTrustedOwner = isTrustedOwner;
@@ -758,6 +828,8 @@ gate.isTrustedAuditorComment = isTrustedAuditorComment;
 gate.isPinnedAuditor = isPinnedAuditor;
 gate.isEditedComment = isEditedComment;
 gate.isBlockingFindingSeverity = isBlockingFindingSeverity;
+gate.countStandaloneMarkers = countStandaloneMarkers;
+gate.extractMarkerJson = extractMarkerJson;
 
 module.exports = gate;
 

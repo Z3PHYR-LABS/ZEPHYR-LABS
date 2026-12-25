@@ -256,7 +256,7 @@ function validate(report) {
             if (typeof s === 'string') {
               if (s.length > 512) throw new Error(`Invalid script entry string length in loaf at index ${i}.`);
               if (UNSAFE_SCRIPT_URL_RE.test(s.replace(INVISIBLE_CTRL_RE, '').trim())) throw new Error(`Invalid script entry URL protocol in loaf at index ${i}: unredacted data:/blob:/javascript:/vbscript: URL.`);
-            } else if (s && typeof s === 'object') {
+            } else if (s && typeof s === 'object' && !Array.isArray(s)) {
               if (s.sourceURL != null) {
                 if (typeof s.sourceURL !== 'string') throw new Error(`Invalid script sourceURL in loaf at index ${i}.`);
                 if (UNSAFE_SCRIPT_URL_RE.test(s.sourceURL.replace(INVISIBLE_CTRL_RE, '').trim())) throw new Error(`Invalid script sourceURL protocol in loaf at index ${i}: unredacted data:/blob:/javascript:/vbscript: URL.`);
@@ -278,6 +278,8 @@ function validate(report) {
               if (s.pauseDuration != null && (!Number.isFinite(s.pauseDuration) || s.pauseDuration < 0 || s.pauseDuration > MAX_MS)) {
                 throw new Error(`Invalid script pauseDuration in loaf at index ${i}.`);
               }
+            } else {
+              throw new Error(`Invalid script entry in loaf at index ${i}: expected string or object.`);
             }
           }
         }

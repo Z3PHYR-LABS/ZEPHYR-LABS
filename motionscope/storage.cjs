@@ -166,7 +166,8 @@ async function pruneOldSessions(engine = getStorageEngine(), quotaBytes = DEFAUL
 
   const buildSessionKeys = entry => {
     const keysToRemove = new Set([entry.key]);
-    const totalChunks = entry.manifest.totalChunks || 0;
+    const rawTotal = entry.manifest.totalChunks || 0;
+    const totalChunks = Number.isInteger(rawTotal) && rawTotal > 0 ? Math.min(rawTotal, MAX_CHUNKS_PER_SESSION) : 0;
     for (let c = 0; c < totalChunks; c++) {
       keysToRemove.add(`${CHUNK_PREFIX}${entry.sessionId}:${c}`);
     }
@@ -225,7 +226,7 @@ async function recoverInterruptedSession(engine = getStorageEngine()) {
 
   if (journal.status === 'writing') {
     const { sessionId, totalChunks } = journal;
-    if (!sessionId || !Number.isInteger(totalChunks) || totalChunks <= 0) {
+    if (typeof sessionId !== 'string' || !sessionId || !Number.isInteger(totalChunks) || totalChunks <= 0 || totalChunks > MAX_CHUNKS_PER_SESSION) {
       await engine.remove(JOURNAL_KEY);
       return { recovered: false, action: 'cleared_invalid', reason: 'Invalid journal payload' };
     }
@@ -256,8 +257,14 @@ async function recoverInterruptedSession(engine = getStorageEngine()) {
 
 async function saveReport(rawReport, options = {}) {
   const engine = getStorageEngine(options.engine);
-  const maxChunkBytes = options.maxChunkBytes || DEFAULT_CHUNK_SIZE_BYTES;
-  const quotaBytes = options.quotaBytes || DEFAULT_QUOTA_BYTES;
+  const maxChunkBytes = options.maxChunkBytes ?? DEFAULT_CHUNK_SIZE_BYTES;
+  const quotaBytes = options.quotaBytes ?? DEFAULT_QUOTA_BYTES;
+  if (!Number.isFinite(maxChunkBytes) || maxChunkBytes <= 0) {
+    throw new Error(`Invalid maxChunkBytes: ${maxChunkBytes}. Must be a positive finite number.`);
+  }
+  if (!Number.isFinite(quotaBytes) || quotaBytes <= 0) {
+    throw new Error(`Invalid quotaBytes: ${quotaBytes}. Must be a positive finite number.`);
+  }
 
   if (!rawReport || typeof rawReport !== 'object') {
     throw new Error('Report must be a non-null object');
@@ -386,7 +393,7 @@ async function loadReport(sessionId, options = {}) {
   }
 
   const totalChunks = manifest.totalChunks;
-  if (!Number.isInteger(totalChunks) || totalChunks <= 0) {
+  if (!Number.isInteger(totalChunks) || totalChunks <= 0 || totalChunks > MAX_CHUNKS_PER_SESSION) {
     throw new Error(`Invalid totalChunks in manifest: ${totalChunks}`);
   }
 
