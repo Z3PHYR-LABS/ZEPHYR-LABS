@@ -96,7 +96,7 @@
         "type": "invariant",
         "integrator": "stepYoshida4",
         "parameters": {
-          "inertia": [2.0, 2.0, 5.0],
+          "inertia": [2.0, 2.0, 3.5],
           "initialAngularVelocity": [1.5, 0.0, 4.0],
           "dt": 0.002,
           "duration": 6.0

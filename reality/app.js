@@ -708,7 +708,7 @@
       if (latestVerifReport) {
         const blob = new Blob([latestVerifReport], { type: 'text/markdown' });
         const url = URL.createObjectURL(blob);
-        const a = doc.createElement('a');
+        const a = document.createElement('a');
         a.href = url;
         a.download = 'reality-verification-report.md';
         a.click();

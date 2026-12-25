@@ -66,7 +66,46 @@ const RealityIntegrators = (function makeIntegrators() {
         throw Error('Numerical instability: invalid or non-finite body parameters');
       }
       // Gravity points downwards along Y-axis in spatial coordinates
-      forces.push([0, -gravity * b.m, 0]);
+      const fx = 0;
+      const fy = -gravity * b.m;
+      const fz = 0;
+      const kDrag = isFiniteNumber(b.drag) && b.drag > 0 ? b.drag : 0;
+      if (includeDamping && kDrag > 0) {
+        const speed = Math.hypot(b.v[0], b.v[1], b.v[2]);
+        forces.push([
+          fx - kDrag * speed * b.v[0],
+          fy - kDrag * speed * b.v[1],
+          fz - kDrag * speed * b.v[2]
+        ]);
+      } else {
+        forces.push([fx, fy, fz]);
+      }
+    }
+
+    const gravG = isFiniteNumber(state.G) && state.G > 0 ? state.G : 0;
+    if (gravG > 0) {
+      for (let i = 0; i < n; i++) {
+        for (let j = i + 1; j < n; j++) {
+          const a = bs[i];
+          const b = bs[j];
+          const dx = b.p[0] - a.p[0];
+          const dy = b.p[1] - a.p[1];
+          const dz = b.p[2] - a.p[2];
+          const distSq = dx * dx + dy * dy + dz * dz;
+          const dist = Math.sqrt(distSq);
+          if (dist < 1e-9) continue;
+          const fMag = (gravG * a.m * b.m) / (distSq * dist);
+          if (!Number.isFinite(fMag)) {
+            throw Error('Numerical instability: non-finite gravitational force');
+          }
+          forces[i][0] += fMag * dx;
+          forces[i][1] += fMag * dy;
+          forces[i][2] += fMag * dz;
+          forces[j][0] -= fMag * dx;
+          forces[j][1] -= fMag * dy;
+          forces[j][2] -= fMag * dz;
+        }
+      }
     }
 
     for (const j of state.springs ?? []) {
@@ -356,11 +395,13 @@ const RealityIntegrators = (function makeIntegrators() {
     function evalState(positions, velocities) {
       const tempState = {
         gravity: state.gravity,
+        G: state.G,
         springs: state.springs,
         bodies: bs.map((b, i) => ({
           p: [...positions[i]],
           v: [...velocities[i]],
           m: b.m,
+          drag: b.drag,
           fixed: b.fixed
         }))
       };

@@ -754,7 +754,103 @@ test('Timestep Validation: Non-positive and non-finite dt cannot corrupt simulat
   assert.ok(sphere.v.every(Number.isFinite), 'Post-recovery velocity must be finite');
 });
 
+test('SYS-023: collideBoxBox keeps bodyA/bodyB unswapped and normal pointing A->B when isFlipped=true', () => {
+  // Box A rotated 45 deg around Z at y=0 (max Y = sqrt(2) ~= 1.4142)
+  // Axis-aligned Box B at y=2.2 (min Y = 1.2) -> reference face on B's Y axis (isFlipped=true)
+  const bA = createColliderBody({
+    id: 'boxA_rot',
+    m: 1.0,
+    p: [0, 0, 0],
+    q: Quaternion.fromAxisAngle([0, 0, 1], Math.PI * 0.25),
+    shape: { type: 'box', halfExtents: [1, 1, 1] },
+    restitution: 0.0,
+    friction: 0.0
+  });
+  const bB = createColliderBody({
+    id: 'boxB_aligned',
+    m: 1.0,
+    p: [0, 2.2, 0],
+    q: [0, 0, 0, 1],
+    shape: { type: 'box', halfExtents: [1, 1, 1] },
+    restitution: 0.0,
+    friction: 0.0
+  });
 
+  const contacts = collideBoxBox(bA, bB);
+  assert.ok(Array.isArray(contacts) && contacts.length > 0, 'Rotated box A vs axis-aligned box B must generate contact manifold');
+  for (const c of contacts) {
+    assert.equal(c.bodyA, bA, 'c.bodyA must remain unswapped bA even when isFlipped=true');
+    assert.equal(c.bodyB, bB, 'c.bodyB must remain unswapped bB even when isFlipped=true');
+    assert.ok(c.normal[1] > 0.9, `c.normal must point +Y (from bA to bB), got [${c.normal.join(', ')}]`);
+  }
 
+  const scene = {
+    gravity: [0, 0, 0],
+    bodies: [bA, bB],
+    planes: [],
+    joints: []
+  };
+  const yA0 = bA.p[1];
+  const yB0 = bB.p[1];
+  stepRigidScene(scene, 1 / 120, { iterations: 15 });
+  assert.ok(bA.v[1] < 0 && bA.p[1] < yA0, `bA must separate downward (-Y), got v_y=${bA.v[1]}, p_y=${bA.p[1]}`);
+  assert.ok(bB.v[1] > 0 && bB.p[1] > yB0, `bB must separate upward (+Y), got v_y=${bB.v[1]}, p_y=${bB.p[1]}`);
+});
 
+test('SYS-024: stepRigidScene conserves torque-free anisotropic angular momentum L to < 1e-12 over 100 steps', () => {
+  const box = createColliderBody({
+    id: 'aniso_free',
+    m: 1.0,
+    p: [0, 0, 0],
+    v: [0, 0, 0],
+    omega: [1, 2, 0],
+    shape: { type: 'box', halfExtents: [1, 0.1, 0.1] },
+    restitution: 0.0,
+    friction: 0.0
+  });
+  const L0 = box.L.slice();
+  const L0Mag = Vec3.mag(L0);
+  assert.ok(L0Mag > 0, 'Initial angular momentum must be non-zero');
 
+  const scene = {
+    gravity: [0, 0, 0],
+    bodies: [box],
+    planes: [],
+    joints: []
+  };
+
+  const dt = 1 / 120;
+  let maxRelDrift = 0;
+  let maxQErr = 0;
+  for (let i = 0; i < 100; i++) {
+    stepRigidScene(scene, dt);
+    const dL = Vec3.mag(Vec3.sub(box.L, L0)) / L0Mag;
+    if (dL > maxRelDrift) maxRelDrift = dL;
+    const qErr = Math.abs(Quaternion.norm(box.q) - 1.0);
+    if (qErr > maxQErr) maxQErr = qErr;
+  }
+
+  assert.ok(maxRelDrift < 1e-12, `Torque-free anisotropic relative |dL|/|L0| must be < 1e-12, got ${maxRelDrift.toExponential(4)}`);
+  assert.ok(maxQErr < 1e-12, `Quaternion norm error must be < 1e-12, got ${maxQErr.toExponential(4)}`);
+
+  // Verify L remains consistent with I_world * omega on a revolute-jointed anisotropic body
+  const anchor = createColliderBody({ id: 'rev_anchor', fixed: true, p: [0, 0, 0] });
+  const link = createColliderBody({
+    id: 'rev_aniso',
+    m: 1.0,
+    p: [0, 0, 0],
+    omega: [1.5, 2.0, 3.0],
+    shape: { type: 'box', halfExtents: [1, 0.2, 0.1] }
+  });
+  const joint = createRevoluteJoint(anchor, link, {
+    localAnchorA: [0, 0, 0],
+    localAnchorB: [0, 0, 0],
+    localAxisA: [0, 1, 0]
+  });
+  const revScene = { gravity: [0, 0, 0], bodies: [anchor, link], planes: [], joints: [joint] };
+  stepRigidScene(revScene, 1 / 120, { iterations: 20 });
+  const I_world = Inertia.transformTensor(link.I_body, link.q);
+  const expectedL = Inertia.transformVector(I_world, link.omega);
+  const lMismatch = Vec3.mag(Vec3.sub(link.L, expectedL));
+  assert.ok(lMismatch < 1e-10, `After revolute joint angular impulses, link.L must match I_world*omega (mismatch=${lMismatch.toExponential(4)})`);
+});

@@ -952,5 +952,40 @@ test('KiCad PCB: Strict LED polarity convention — Cathode Pad 1 connects to GN
   }
 });
 
+test('SYS-027 falsification: exportCadQuery, exportOpenSCAD, and build3MFPackage neutralize code/XML injection', () => {
+  const { execFileSync } = require('node:child_process');
+  const project = FoundryCore.defaults();
 
+  // 1. Python triple-quote breakout in project.board
+  const pyPayload = '"""\nraise RuntimeError("pwn")\n"""';
+  const pyCode = FoundryFabrication.exportCadQuery({ ...project, board: pyPayload });
+  assert(!pyCode.includes('raise RuntimeError'), 'exportCadQuery must neutralize Python code injection payload');
+  assert(!pyCode.includes('"""\nraise'), 'exportCadQuery must not allow triple-quote docstring breakout');
+  // Execute the generated Python script safely (must exit 0 without raising RuntimeError)
+  const pyOut = execFileSync('python3', ['-c', 'import sys; exec(sys.stdin.read())'], {
+    input: pyCode,
+    encoding: 'utf8'
+  });
+  assert(pyOut.includes('Outer Dimensions'), 'Sanitized CadQuery script must run cleanly');
 
+  // 2. OpenSCAD newline comment breakout in project.board
+  const scadPayload = 'ESP32\nmodule evil() { echo("pwn"); }';
+  const scadCode = FoundryFabrication.exportOpenSCAD({ ...project, board: scadPayload });
+  assert(!scadCode.includes('\nmodule evil'), 'exportOpenSCAD must neutralize newline comment breakout');
+  assert(!scadCode.includes('echo("pwn")'), 'exportOpenSCAD must strip/sanitize injected statements');
+
+  // 3. 3MF XML attribute/element breakout in packageName and object name
+  const xmlPayload = 'A" /><item id="99" name="evil';
+  const objPayload = 'Base" /><item id="88" name="evil';
+  const tri = [[[0, 0, 0], [10, 0, 0], [0, 10, 0]], [[0, 0, 0], [0, 10, 0], [0, 0, 10]]];
+  const zipBuf1 = FoundryFabrication.export3MF(tri, { name: xmlPayload });
+  const files1 = FoundryFabrication.extractZip(zipBuf1);
+  const modelXml1 = new TextDecoder('utf-8').decode(files1.get('3D/3dmodel.model'));
+  assert(!modelXml1.includes('<item id="99"'), '3MF XML metadata Title must escape XML injection');
+  assert(modelXml1.includes('&quot;') && modelXml1.includes('&lt;') && modelXml1.includes('&gt;'), '3MF XML Title must escape quotes and angle brackets');
+  const zipBuf2 = FoundryFabrication.build3MFFromTris(tri, { name: objPayload });
+  const files2 = FoundryFabrication.extractZip(zipBuf2);
+  const modelXml2 = new TextDecoder('utf-8').decode(files2.get('3D/3dmodel.model'));
+  assert(!modelXml2.includes('<item id="88"'), '3MF XML object name must escape XML injection');
+  assert(modelXml2.includes('&quot;') && modelXml2.includes('&lt;') && modelXml2.includes('&gt;'), '3MF XML object name must escape quotes and angle brackets');
+});

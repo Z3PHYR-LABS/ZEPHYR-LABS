@@ -55,7 +55,7 @@ const mutations = [
   },
   {
     name: 'Wipe body orientation to identity during kinematic integration',
-    find: 'b.q = Quaternion.normalize(Quaternion.multiply(dq, b.q));',
+    find: 'RealityRotation.stepVerlet(b, dt);',
     replace: 'b.q = [0, 0, 0, 1];'
   },
   {

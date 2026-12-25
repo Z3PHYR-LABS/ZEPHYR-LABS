@@ -544,10 +544,10 @@
         const pen = -dist;
         const pt = Vec3.add(v, Vec3.scale(refNormal, 0.5 * pen));
         contacts.push({
-          bodyA: isFlipped ? bodyB : bodyA,
-          bodyB: isFlipped ? bodyA : bodyB,
+          bodyA,
+          bodyB,
           point: pt,
-          normal: isFlipped ? Vec3.scale(refNormal, -1) : refNormal,
+          normal: bestAxis,
           penetration: pen,
           id: `${bodyA.id}_${bodyB.id}_c${i}`
         });
@@ -684,6 +684,12 @@
     // Update angular momentum L = I_world * omega
     const I_world = Inertia.transformTensor(body.I_body, body.q);
     body.L = Inertia.transformVector(I_world, body.omega);
+  }
+
+  function applyAngularImpulse(body, tau) {
+    if (!body || body.fixed) return;
+    body.omega = Vec3.add(body.omega, Inertia.transformVector(body.invI_world, tau));
+    body.L = Vec3.add(body.L, tau);
   }
 
   function computeEffectiveMass(bodyA, bodyB, rA, rB, u) {
@@ -1061,8 +1067,8 @@
               Vec3.scale(j.lockedAxes[0], j.accumAngularImpulse[0]),
               Vec3.scale(j.lockedAxes[1], j.accumAngularImpulse[1])
             );
-            if (!bB.fixed) bB.omega = Vec3.add(bB.omega, Inertia.transformVector(bB.invI_world, tau_warm));
-            if (!bA.fixed) bA.omega = Vec3.sub(bA.omega, Inertia.transformVector(bA.invI_world, tau_warm));
+            applyAngularImpulse(bB, tau_warm);
+            applyAngularImpulse(bA, Vec3.scale(tau_warm, -1));
           }
         }
       }
@@ -1147,12 +1153,8 @@
               Vec3.scale(j.lockedAxes[0], deltaLambda0),
               Vec3.scale(j.lockedAxes[1], deltaLambda1)
             );
-            if (!bB.fixed) {
-              bB.omega = Vec3.add(bB.omega, Inertia.transformVector(bB.invI_world, tau));
-            }
-            if (!bA.fixed) {
-              bA.omega = Vec3.sub(bA.omega, Inertia.transformVector(bA.invI_world, tau));
-            }
+            applyAngularImpulse(bB, tau);
+            applyAngularImpulse(bA, Vec3.scale(tau, -1));
           } else {
             for (let k = 0; k < 2; k++) {
               const axis = j.lockedAxes[k];
@@ -1162,12 +1164,8 @@
               j.accumAngularImpulse[k] += deltaLambdaAng;
 
               const tau = Vec3.scale(axis, deltaLambdaAng);
-              if (!bB.fixed) {
-                bB.omega = Vec3.add(bB.omega, Inertia.transformVector(bB.invI_world, tau));
-              }
-              if (!bA.fixed) {
-                bA.omega = Vec3.sub(bA.omega, Inertia.transformVector(bA.invI_world, tau));
-              }
+              applyAngularImpulse(bB, tau);
+              applyAngularImpulse(bA, Vec3.scale(tau, -1));
             }
           }
         }
@@ -1234,25 +1232,15 @@
       // Position update: x(t + dt) = x(t) + v * dt
       b.p = Vec3.add(b.p, Vec3.scale(b.v, dt));
 
-      // Orientation update via exact Lie-group exponential map:
-      // q(t + dt) = exp(0.5 * omega * dt) * q(t)
-      const omegaMag = Vec3.mag(b.omega);
-      if (omegaMag > EPSILON) {
-        const halfAngle = 0.5 * omegaMag * dt;
-        const s = Math.sin(halfAngle) / omegaMag;
-        const dq = [b.omega[0] * s, b.omega[1] * s, b.omega[2] * s, Math.cos(halfAngle)];
-        b.q = Quaternion.normalize(Quaternion.multiply(dq, b.q));
-      }
+      // Symplectic Lie-group rotational integration conserving angular momentum L_world
+      // and updating omega = I_world(q)^-1 * L_world via converged midpoint solve.
+      RealityRotation.stepVerlet(b, dt);
 
-      // Recompute world inverse inertia
+      // Recompute world inverse inertia cache for next step
       b.invI_world = Inertia.transformTensor(b.invI_body, b.q);
-
-      // Re-align angular momentum L = I_world * omega
-      const I_world = Inertia.transformTensor(b.I_body, b.q);
-      b.L = Inertia.transformVector(I_world, b.omega);
     }
 
-    // 6. Cache Warm-Starting Data
+    // 6. Cache Warm-Starting Data & expose real per-step contact manifolds
     scene._warmMap.clear();
     for (const c of contacts) {
       scene._warmMap.set(c.id, {
@@ -1261,6 +1249,7 @@
         tangent2: c.accumTangent2
       });
     }
+    scene._lastContacts = contacts;
 
     scene.time = (isFiniteNumber(scene.time) ? scene.time : 0) + dt;
     return scene;

@@ -53,6 +53,26 @@
     return `${Math.round(p[0] / eps)},${Math.round(p[1] / eps)},${Math.round(p[2] / eps)}`;
   }
 
+  const SAFE_IDENTIFIER_RE = /^[a-zA-Z0-9 _.-]{1,64}$/;
+
+  function sanitizeIdentifier(value, fallback = 'Classic ESP32 DevKit', invalidFallback = 'CustomBoard') {
+    if (typeof value !== 'string') return fallback;
+    const trimmed = value.trim();
+    if (!trimmed) return fallback;
+    if (!SAFE_IDENTIFIER_RE.test(trimmed)) return invalidFallback;
+    return trimmed;
+  }
+
+  function escapeXml(value, fallback = '') {
+    const s = (typeof value === 'string' && value.length > 0) ? value : fallback;
+    return s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  }
+
   // -------------------------------------------------------------
   // 2. Pure JavaScript CRC32 & ZIP Packaging
   // -------------------------------------------------------------
@@ -306,7 +326,7 @@
    * Helper to build 3MF XML for an array of meshes: [{ id, name, tris }]
    */
   function build3MFPackage(objects, options = {}) {
-    const packageName = options.name || 'ZephyrFoundry';
+    const packageName = escapeXml(options.name, 'ZephyrFoundry');
     const scale = options.caliperScale || { x: 1, y: 1, z: 1 };
     const sx = isFiniteNumber(scale.x) ? scale.x : 1;
     const sy = isFiniteNumber(scale.y) ? scale.y : 1;
@@ -317,8 +337,8 @@
 
     for (let objIdx = 0; objIdx < objects.length; objIdx++) {
       const obj = objects[objIdx];
-      const objId = obj.id || (objIdx + 1);
-      const objName = obj.name || `Object_${objId}`;
+      const objId = Number.isInteger(obj.id) && obj.id > 0 ? obj.id : (objIdx + 1);
+      const objName = escapeXml(obj.name, `Object_${objId}`);
       const tris = obj.tris || [];
 
       const vertices = [];
@@ -753,7 +773,7 @@ ${buildXml}  </build>
 
     return `// =====================================================================
 // Zephyr Foundry — Parametric Enclosure Specification (OpenSCAD)
-// Device: ${project.board || 'Classic ESP32 DevKit'}
+// Device: ${sanitizeIdentifier(project.board, 'Classic ESP32 DevKit')}
 // Exported with independent Caliper Shrinkage Compensation
 // Units: millimeters (mm)
 // =====================================================================
@@ -911,7 +931,7 @@ scale([caliper_scale_x, caliper_scale_y, caliper_scale_z]) {
     return `#!/usr/bin/env python3
 """
 Zephyr Foundry — Parametric Enclosure Modeling Script (CadQuery)
-Device: ${project.board || 'Classic ESP32 DevKit'}
+Device: ${sanitizeIdentifier(project.board, 'Classic ESP32 DevKit')}
 License: MIT
 """
 

@@ -58,9 +58,9 @@ const mutations = [
     replace: 'const criticalAngleRad = Math.asin(muS);'
   },
   {
-    name: 'Disable post-step Baumgarte position stabilization in double pendulum',
-    find: 'p1[0] = (p1[0] / d1) * l1;\n        p1[1] = (p1[1] / d1) * l1;',
-    replace: '/* disabled position stabilization */'
+    name: 'Disable Baumgarte distance joint solving in double pendulum verification',
+    find: 'RealityContacts.stepRigidScene(scene, subDt, { iterations: 25, baumgarte: beta });',
+    replace: 'scene.bodies.forEach(b => { if (!b.fixed) b.p[1] -= 0.01; });'
   },
   {
     name: 'Invert harmonic oscillator tolerance pass check',
@@ -68,9 +68,9 @@ const mutations = [
     replace: 'const passed = (maxPosError > tol.atol) && (maxEnergyDrift <= tol.energyDriftMax);'
   },
   {
-    name: 'Disable transverse axis locking in revolute joint verification',
-    find: 'w[0] = 0.0;\n      w[2] = 0.0;',
-    replace: '/* no transverse locking */'
+    name: 'Disable revolute joint constraint solve in revolute joint verification',
+    find: 'RealityContacts.stepRigidScene(scene, dt, { iterations: 20 });',
+    replace: '/* disabled revolute joint solver */'
   },
   {
     name: 'Corrupt simple pendulum elliptic period formula factor (2 instead of 4)',
