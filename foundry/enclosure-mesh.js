@@ -1,11 +1,11 @@
 const EnclosureMesh=(function makeEnclosure(){
- const settings=p=>({port:true,portWidth:12,portHeight:8,portBottom:4,portOffset:0,fit:.35,...p.mechanical});
+ const settings=p=>({port:true,portWidth:12,portHeight:8,portBottom:4,portOffset:0,fit:.35,...(p&&typeof p.mechanical==="object"?p.mechanical:{})});
  const finite=(x,a,b)=>typeof x==="number"&&Number.isFinite(x)&&x>=a&&x<=b;
+ function validateMechanical(p){const errors=[];if(!p||typeof p!=="object")return {ok:false,errors:["Invalid enclosure dimensions"]};const m=settings(p);if(typeof m.port!=="boolean")errors.push("mechanical.port must be boolean.");for(const [k,a,b] of [["portWidth",4,30],["portHeight",3,20],["portBottom",0,60],["portOffset",-40,40],["fit",.15,1]]){if(!finite(m[k],a,b))errors.push("Invalid mechanical."+k+": expected finite number between "+a+" and "+b+" mm.");}const dimsOk=[["boardWidth",15,100],["boardLength",20,150],["clearance",3,30],["wall",1.2,5],["height",12,70]].every(([k,a,b])=>finite(p[k],a,b));if(m.port&&dimsOk&&errors.length===0){const t=p.wall,w=p.boardWidth+2*(p.clearance+t),h=p.height,x=w/2+m.portOffset-m.portWidth/2,z=m.portBottom;if(x<t+1||x+m.portWidth>w-t-1||z<t+1||z+m.portHeight>h-1)errors.push("Port opening must leave at least 1 mm of material beyond the floor, side walls and rim (check mechanical.portBottom, portHeight, portWidth, portOffset).");}return {ok:errors.length===0,errors,m};}
  function dimensions(p){if(!p||![["boardWidth",15,100],["boardLength",20,150],["clearance",3,30],["wall",1.2,5],["height",12,70]].every(([k,a,b])=>finite(p[k],a,b)))throw Error("Invalid enclosure dimensions");
- const m=settings(p),t=p.wall,w=p.boardWidth+2*(p.clearance+t),l=p.boardLength+2*(p.clearance+t),h=p.height;
- if(typeof m.port!=="boolean"||!finite(m.portWidth,4,30)||!finite(m.portHeight,3,20)||!finite(m.portBottom,0,60)||!finite(m.portOffset,-40,40)||!finite(m.fit,.15,1))throw Error("Invalid mechanical settings");
+ const mechCheck=validateMechanical(p);if(!mechCheck.ok)throw Error(mechCheck.errors.join(" "));
+ const m=mechCheck.m,t=p.wall,w=p.boardWidth+2*(p.clearance+t),l=p.boardLength+2*(p.clearance+t),h=p.height;
  const x=w/2+m.portOffset-m.portWidth/2, z=m.portBottom, lip= Math.min(1.5,t),depth=2;
- if(m.port&&(x<t+1||x+m.portWidth>w-t-1||z<t+1||z+m.portHeight>h-1))throw Error("Port opening must leave at least 1 mm of material beyond the floor, side walls and rim.");
  return {w,l,h,t,m,x,z,lip,depth};}
  const range=(...a)=>[...new Set(a)].sort((a,b)=>a-b);
  // Coordinate-compressed orthogonal solid: emit only faces between occupied and empty cells.
@@ -212,5 +212,5 @@ const EnclosureMesh=(function makeEnclosure(){
     };
   }
 
- return {settings,dimensions,build,audit,stl,scad,parseSTL,auditTopology};
+ return {settings,validateMechanical,dimensions,build,audit,stl,scad,parseSTL,auditTopology};
 })();if(typeof module==="object")module.exports=EnclosureMesh;else globalThis.EnclosureMesh=EnclosureMesh;

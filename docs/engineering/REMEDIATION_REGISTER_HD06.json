@@ -154,13 +154,13 @@
       "rootCause": "Hand-maintained copy allowlist drifted without automated asset-completeness check.",
       "dependencies": [],
       "correctivePr": 36,
-      "correctiveCommit": null,
+      "correctiveCommit": "899c53d351367be98035be9f6aef2623437b979e",
       "acceptanceTest": "All referenced HTML/Worker/example assets copied and verified automatically in prepare.cjs.",
       "negativeFalsificationTest": "Omitting any <script src> from prepare.cjs fails asset-manifest check.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #36; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #36 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/36#issuecomment-8062445083, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/36#issuecomment-8062445460)."
     },
     {
       "id": "SYS-008",
@@ -391,13 +391,13 @@
       "rootCause": "Placeholder script skips v.dev and omits desktop/package-lock.json, SPDX parsing, SBOM, and Chromium notices.",
       "dependencies": [],
       "correctivePr": 36,
-      "correctiveCommit": null,
+      "correctiveCommit": "899c53d351367be98035be9f6aef2623437b979e",
       "acceptanceTest": "Audit all lockfiles (root + desktop), parse SPDX, generate SBOM & THIRD_PARTY_NOTICES, resolve/escalate non-allowlisted deps.",
       "negativeFalsificationTest": "Injecting GPL-3.0 dev dep into desktop/package-lock.json causes audit-compliance.cjs to exit 1.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #36; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #36 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/36#issuecomment-8062445083, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/36#issuecomment-8062445460)."
     },
     {
       "id": "SYS-019",
@@ -411,13 +411,13 @@
       "rootCause": "Allowlist drifted after dimension-6; insecure inline fallback in dimension/app.js masked 404.",
       "dependencies": [],
       "correctivePr": 36,
-      "correctiveCommit": null,
+      "correctiveCommit": "899c53d351367be98035be9f6aef2623437b979e",
       "acceptanceTest": "Add export.js & examples/product-launch.json to browser-check.cjs, fail on any HTTP>=400 or console error, remove insecure fallback.",
       "negativeFalsificationTest": "Missing script returns 404 and fails browser-check.cjs.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #36; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #36 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/36#issuecomment-8062445083, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/36#issuecomment-8062445460)."
     },
     {
       "id": "SYS-020",
@@ -433,13 +433,13 @@
         "SYS-007"
       ],
       "correctivePr": 36,
-      "correctiveCommit": null,
+      "correctiveCommit": "899c53d351367be98035be9f6aef2623437b979e",
       "acceptanceTest": "Verify real renderer launch, 0 console/page/404 errors, UI ready token, and offline blocking.",
       "negativeFalsificationTest": "Removing verification.js from desktop/work/reality causes packaged-smoke.cjs to fail.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #36; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #36 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/36#issuecomment-8062445083, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/36#issuecomment-8062445460)."
     },
     {
       "id": "SYS-021",
@@ -535,14 +535,14 @@
       "baselineEvidence": "Reproduced: actualVolumeMm3=6408 (solid 20x20x15 + steps/cuboid), zero bore.",
       "rootCause": "Placeholder orthogonal grid shipped with aspirational cylindrical metadata.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 37,
       "correctiveCommit": null,
       "acceptanceTest": "Actual 10mm through-bore and 8mm cylindrical boss with verified topology/volume/genus.",
       "negativeFalsificationTest": "Volume and cross-section test fails if interior bore is solid.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 6 remediation."
+      "remainingLimitations": "Implemented in PR #37; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-026",
@@ -555,14 +555,14 @@
       "baselineEvidence": "L1000-1005 calls .faces('>Z').shell(-LIP_THICKNESS) leaving solid bottom face across Z in [t, t+1.5].",
       "rootCause": "5-wall shell instead of open-through perimeter cut.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 37,
       "correctiveCommit": null,
       "acceptanceTest": "build_lid() cuts through both >Z and <Z (or explicit inner box cut) matching STL/OpenSCAD.",
       "negativeFalsificationTest": "Test asserts generated Python does not use single-face .faces('>Z').shell on lip.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 6 remediation."
+      "remainingLimitations": "Implemented in PR #37; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-027",
@@ -595,14 +595,14 @@
       "baselineEvidence": "Reproduced: FoundryLayout.component({..., turn:true}).rotation === [0,0,0]; getKeepouts() passes unrotated local rot.",
       "rootCause": "get() defaults rotation:[0,0,0] shadowing turn/yaw; keepout orientation composition omitted.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 37,
       "correctiveCommit": null,
       "acceptanceTest": "turn/yaw/Rotate 90 update orientation properly; keepout OBBs compose R_component * R_keepout.",
       "negativeFalsificationTest": "Rotated component keepout axes match rotated frame and detect rotated blocker.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 6 remediation."
+      "remainingLimitations": "Implemented in PR #37; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-029",
@@ -615,14 +615,14 @@
       "baselineEvidence": "Position-only vertex dedup shares first face normal across perpendicular corners; accessor 3 lacks min/max; options.caliperScale ignored.",
       "rootCause": "Minimal hand-rolled GLB serializer omitted split normals, spec bounds, Y-up, and scale.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 37,
       "correctiveCommit": null,
       "acceptanceTest": "Split (pos,normal) vertices, min/max on all POSITION accessors, alphaMode BLEND, Y-up, caliperScale applied.",
       "negativeFalsificationTest": "GLB validator test fails if Lid min/max missing or caliperScale ignored.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 6 remediation."
+      "remainingLimitations": "Implemented in PR #37; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-030",
@@ -635,14 +635,14 @@
       "baselineEvidence": "U1 pads at y=8.22 overlap RF keepout y=[1,9]; J1 at y=47.0 overlaps Connector keepout y=[46,52].",
       "rootCause": "Fixed keepout polygons not cross-checked in DRC loop.",
       "dependencies": [],
-      "correctivePr": null,
+      "correctivePr": 37,
       "correctiveCommit": null,
       "acceptanceTest": "Zero pads overlap any keepout zone; internal DRC asserts pad-vs-keepout clearance.",
       "negativeFalsificationTest": "DRC test rejects any pad intersecting RF or Connector keepout.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 6 remediation."
+      "remainingLimitations": "Implemented in PR #37; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-031",
@@ -658,14 +658,14 @@
         "SYS-022",
         "SYS-028"
       ],
-      "correctivePr": null,
+      "correctivePr": 37,
       "correctiveCommit": null,
       "acceptanceTest": "Unify Foundry port/externalPull validation; wire browser UI controls for key Foundry & Reality capabilities.",
       "negativeFalsificationTest": "Browser E2E tests exercise wired controls and unified validation.",
       "auditorBResult": "PENDING",
       "auditorCResult": "PENDING",
       "status": "OPEN",
-      "remainingLimitations": "Not started in Stage 1; scheduled for Stage 6 remediation."
+      "remainingLimitations": "Implemented in PR #37; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
     },
     {
       "id": "SYS-032",
@@ -1286,13 +1286,13 @@
         "SYS-020"
       ],
       "correctivePr": 36,
-      "correctiveCommit": null,
+      "correctiveCommit": "899c53d351367be98035be9f6aef2623437b979e",
       "acceptanceTest": "Configure hardened Electron Fuses post-pack and include clear unsigned-binary documentation.",
       "negativeFalsificationTest": "Fuse verification confirms RunAsNode disabled.",
-      "auditorBResult": "PENDING",
-      "auditorCResult": "PENDING",
-      "status": "OPEN",
-      "remainingLimitations": "Implemented in PR #36; awaiting exact-head CI and independent dual audit (Agent B + Agent C)."
+      "auditorBResult": "CLEAN",
+      "auditorCResult": "VERIFIED",
+      "status": "VERIFIED_CLOSED",
+      "remainingLimitations": "Verified via PR #36 (https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/36#issuecomment-8062445083, https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/36#issuecomment-8062445460)."
     },
     {
       "id": "SYS-061",

@@ -92,6 +92,7 @@ function createInitialState() {
     auditedShas: {},
     activeRounds: {},
     handoffs: [],
+    executionLog: [],
     metrics: {
       totalPolls: 0,
       noopPollsSkipped: 0,
@@ -115,6 +116,7 @@ function loadState(stateFile = DEFAULT_STATE_FILE) {
       auditedShas: parsed.auditedShas || {},
       activeRounds: parsed.activeRounds || {},
       handoffs: Array.isArray(parsed.handoffs) ? parsed.handoffs : [],
+      executionLog: Array.isArray(parsed.executionLog) ? parsed.executionLog : [],
       metrics: { ...base.metrics, ...(parsed.metrics || {}) }
     };
   } catch {
@@ -1293,6 +1295,36 @@ function applyPlanStateUpdate(state, plan) {
   return state;
 }
 
+const MAX_EXECUTION_LOG_ENTRIES = 30;
+
+function recordExecutionLog(state, { owner = null, snapshot = {}, plan = {}, timestamp = new Date().toISOString() } = {}) {
+  state.mainSha = snapshot.mainSha || null;
+  state.updatedAt = timestamp;
+  state.openPrSummary = (Array.isArray(snapshot.openPrs) ? snapshot.openPrs : []).map(p => ({
+    number: p.number,
+    headSha: p.headSha || p.headRefOid || null,
+    ciState: p.ciState || 'unknown',
+    auditorStatus: p.auditorStatus || 'none',
+    arbiterVerdict: p.arbiterVerdict || 'none'
+  }));
+  const log = Array.isArray(state.executionLog) ? state.executionLog : [];
+  log.push({
+    timestamp,
+    owner: owner || null,
+    mainSha: snapshot.mainSha || null,
+    mainCiState: snapshot.mainCiState || 'unknown',
+    action: plan.action || null,
+    stage: plan.remediationStage?.stage ?? null,
+    prNumber: plan.prNumber ?? null,
+    taskId: plan.taskId ?? null,
+    digest: plan.digest ?? null
+  });
+  state.executionLog = log.length > MAX_EXECUTION_LOG_ENTRIES
+    ? log.slice(-MAX_EXECUTION_LOG_ENTRIES)
+    : log;
+  return state;
+}
+
 function fetchLiveSnapshot() {
   const mainSha = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
   let mainCiState = 'unknown';
@@ -1663,6 +1695,7 @@ function main() {
             auditedShas: distLock.state.auditedShas || localBaseline.auditedShas || {},
             activeRounds: distLock.state.activeRounds || localBaseline.activeRounds || {},
             handoffs: Array.isArray(distLock.state.handoffs) ? distLock.state.handoffs : (Array.isArray(localBaseline.handoffs) ? localBaseline.handoffs : []),
+            executionLog: Array.isArray(distLock.state.executionLog) ? distLock.state.executionLog : (Array.isArray(localBaseline.executionLog) ? localBaseline.executionLog : []),
             metrics: { ...base.metrics, ...(localBaseline.metrics || {}), ...(distLock.state.metrics || {}) }
           }
         : localBaseline;
@@ -1722,6 +1755,7 @@ function main() {
           auditedShas: remoteSnap.state.auditedShas || {},
           activeRounds: remoteSnap.state.activeRounds || {},
           handoffs: Array.isArray(remoteSnap.state.handoffs) ? remoteSnap.state.handoffs : [],
+          executionLog: Array.isArray(remoteSnap.state.executionLog) ? remoteSnap.state.executionLog : [],
           metrics: { ...base.metrics, ...(remoteSnap.state.metrics || {}) }
         };
       }
@@ -1787,6 +1821,7 @@ function main() {
             auditedShas: distLock.state.auditedShas || {},
             activeRounds: distLock.state.activeRounds || {},
             handoffs: Array.isArray(distLock.state.handoffs) ? distLock.state.handoffs : [],
+            executionLog: Array.isArray(distLock.state.executionLog) ? distLock.state.executionLog : [],
             metrics: { ...base.metrics, ...(distLock.state.metrics || {}) }
           }
         : loadRuntimeState();
@@ -1805,6 +1840,7 @@ function main() {
         });
 
         applyPlanStateUpdate(state, plan);
+        recordExecutionLog(state, { owner, snapshot, plan });
         saveState(state, DEFAULT_RUNTIME_STATE_FILE);
 
         console.log(JSON.stringify({ cmd, stateBackend: DEFAULT_STATE_BRANCH, snapshot, plan, metrics: state.metrics }, null, 2));
@@ -1854,6 +1890,7 @@ function main() {
       });
 
       applyPlanStateUpdate(state, plan);
+      recordExecutionLog(state, { owner: lock.holder.owner, snapshot, plan });
       saveState(state, DEFAULT_RUNTIME_STATE_FILE);
 
       console.log(JSON.stringify({ cmd, stateBackend: 'local-only', snapshot, plan, metrics: state.metrics }, null, 2));
@@ -1897,6 +1934,7 @@ module.exports = {
   parsePrCommentsSnapshot,
   extractCiState,
   applyPlanStateUpdate,
+  recordExecutionLog,
   checkGateForPr,
   executeGatedMerge,
   syncCoordinationState

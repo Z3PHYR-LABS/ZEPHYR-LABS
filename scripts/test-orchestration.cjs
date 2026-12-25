@@ -1860,6 +1860,99 @@ test('Falsification (AUD-PR34-R3-004..006/ARB-PR34-R3-003): round branch rejecti
   assert.equal(orch.parsePrCommentsSnapshot([fakeIdB], 27, HEAD_SHA).auditorStatus, 'conflict');
 });
 
+// 65. Stage 6A: Durable executionLog, mainSha, updatedAt, and openPrSummary persist across spawned plan runs on bare remote zephyr-state
+test('Stage 6A: spawned orchestrator.cjs plan persists executionLog (capped at 30), mainSha, updatedAt, and openPrSummary on remote zephyr-state', () => {
+  const { execFileSync } = require('node:child_process');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'zephyr-execlog-'));
+  try {
+    const bareDir = path.join(tmpRoot, 'remote.git');
+    const cloneA = path.join(tmpRoot, 'clone-a');
+    const cloneB = path.join(tmpRoot, 'clone-b');
+    const binDir = path.join(tmpRoot, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const stubGh = path.join(binDir, 'gh');
+    fs.writeFileSync(
+      stubGh,
+      [
+        '#!/bin/sh',
+        'case "$1" in',
+        '  pr) echo \'[{"number":37,"title":"fix(foundry): stage 6a","headRefName":"zephyr/hd06-stage6a","headRefOid":"' + HEAD_SHA + '","baseRefName":"main","isDraft":false,"statusCheckRollup":[]}]\' ;;',
+        '  *) echo "[]" ;;',
+        'esac',
+        ''
+      ].join('\n'),
+      { mode: 0o755 }
+    );
+    const envWithStub = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
+
+    execFileSync('git', ['init', '--bare', '-b', 'main', bareDir]);
+    execFileSync('git', ['init', '-b', 'main', cloneA]);
+    for (const rel of [
+      'scripts/orchestrator.cjs',
+      'scripts/verify-review-gate.cjs',
+      'docs/engineering/ROADMAP_DAG.json',
+      'docs/engineering/LEDGER.json',
+      'docs/engineering/ORCHESTRATION_STATE.json'
+    ]) {
+      const dst = path.join(cloneA, rel);
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(path.resolve(__dirname, '..', rel), dst);
+    }
+    fs.writeFileSync(path.join(cloneA, 'docs/engineering/REMEDIATION_REGISTER_HD06.json'), JSON.stringify({ containmentActive: true, issues: [{ id: 'SYS-025', stage: 6, status: 'OPEN' }] }), 'utf8');
+    fs.writeFileSync(path.join(cloneA, '.gitignore'), '.zephyr-cache/\n', 'utf8');
+    execFileSync('git', ['add', '-A'], { cwd: cloneA });
+    execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@zephyr-labs.local', 'commit', '-m', 'seed'], { cwd: cloneA });
+    const mainSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: cloneA, encoding: 'utf8' }).trim();
+    execFileSync('git', ['remote', 'add', 'origin', bareDir], { cwd: cloneA });
+    execFileSync('git', ['push', '-u', 'origin', 'main'], { cwd: cloneA });
+    execFileSync('git', ['clone', '-b', 'main', bareDir, cloneB]);
+
+    // Seed 29 prior executionLog entries so two fresh plan runs prove cap at 30
+    const seeded = orch.createInitialState();
+    seeded.executionLog = Array.from({ length: 29 }, (_, idx) => ({
+      timestamp: `2026-12-25T00:${String(idx).padStart(2, '0')}:00.000Z`,
+      owner: `seed-${idx}`,
+      mainSha: PRIOR_SHA,
+      mainCiState: 'unknown',
+      action: 'NOOP',
+      stage: null,
+      prNumber: null,
+      taskId: null,
+      digest: `digest-${idx}`
+    }));
+    orch.syncRemoteStateBranch({ repoDir: cloneA, state: seeded, lease: null });
+
+    // Run 1 from cloneA -> entry 30
+    const out1 = JSON.parse(execFileSync('node', ['scripts/orchestrator.cjs', 'plan', '--allow-triad'], { cwd: cloneA, env: envWithStub, encoding: 'utf8' }));
+    assert.equal(out1.plan.action, 'REMEDIATE_STAGE');
+    const after1 = orch.loadRemoteStateBranch({ repoDir: cloneB }).state;
+    assert.equal(after1.mainSha, mainSha, 'Remote state.mainSha must match live origin/main SHA');
+    assert.equal(typeof after1.updatedAt, 'string', 'Remote state.updatedAt must be populated');
+    assert.ok(Number.isFinite(Date.parse(after1.updatedAt)), 'Remote state.updatedAt must be valid ISO timestamp');
+    assert.equal(after1.openPrSummary.length, 1, 'Remote state.openPrSummary must record live open PRs');
+    assert.equal(after1.openPrSummary[0].number, 37);
+    assert.equal(after1.openPrSummary[0].headSha, HEAD_SHA);
+    assert.equal(Array.isArray(after1.executionLog), true, 'Remote state.executionLog must be an array');
+    assert.equal(after1.executionLog.length, 30, 'executionLog must append run 1 (29 + 1 = 30)');
+    const last1 = after1.executionLog[after1.executionLog.length - 1];
+    assert.equal(last1.mainSha, mainSha);
+    assert.equal(last1.action, 'REMEDIATE_STAGE');
+    assert.equal(last1.stage, 6);
+    assert.equal(last1.digest, out1.plan.digest);
+
+    // Run 2 from cloneB -> drops seed-0, keeps exactly 30 entries
+    execFileSync('node', ['scripts/orchestrator.cjs', 'plan', '--allow-triad'], { cwd: cloneB, env: envWithStub, encoding: 'utf8' });
+    const after2 = orch.loadRemoteStateBranch({ repoDir: cloneA }).state;
+    assert.equal(after2.executionLog.length, 30, 'executionLog must stay capped at last 30 entries');
+    assert.equal(after2.executionLog[0].owner, 'seed-1', 'Oldest entry must be evicted once cap of 30 is exceeded');
+    assert.equal(after2.executionLog[29].mainSha, mainSha);
+    assert.equal(after2.executionLog[29].action, 'REMEDIATE_STAGE');
+    assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: cloneB, encoding: 'utf8' }).trim(), '');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
 console.log(`\nOrchestration validation summary: ${passed} passed, ${process.exitCode ? 'FAILURES DETECTED' : '0 failed'}.`);
 
 

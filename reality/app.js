@@ -28,6 +28,10 @@
   const G = RealityGhost || (root && root.RealityGhost);
   const S = RealitySweeps || (root && root.RealitySweeps);
   const V = RealityVerification || (root && root.RealityVerification) || (C && C.Verification);
+  const INT = (root && root.RealityIntegrators) || (typeof require === 'function' ? (() => { try { return require('./integrators.js'); } catch { return null; } })() : null);
+  const ROT = (root && root.RealityRotation) || (typeof require === 'function' ? (() => { try { return require('./rotation.js'); } catch { return null; } })() : null);
+  const CON = (root && root.RealityContacts) || (typeof require === 'function' ? (() => { try { return require('./contacts.js'); } catch { return null; } })() : null);
+  const EXP = (root && root.RealityExpressions) || (C && C.Expressions) || (typeof require === 'function' ? (() => { try { return require('./expressions.js'); } catch { return null; } })() : null);
 
   function getSweepParamDefaults(param) {
     if (S && typeof S.getDefaultParamBounds === 'function') {
@@ -241,6 +245,7 @@
   let drag = null;
   let serial = 0;
   let graphMode = 'work-energy'; // 'work-energy' or 'classic'
+  let integratorMethod = 'semi-implicit';
 
   const dt = 1 / 240;
 
@@ -323,6 +328,28 @@
   const presetSelect = $('preset');
   if (presetSelect) {
     presetSelect.onchange = () => resetScene(C.preset(presetSelect.value));
+  }
+
+  const INTEGRATOR_LABELS = {
+    'semi-implicit': 'Semi-implicit Euler (240 Hz)',
+    verlet: 'Velocity Verlet (Order 2 symplectic)',
+    yoshida4: 'Yoshida 4th-order symplectic',
+    rk4: 'Classical RK4 (Order 4)'
+  };
+  const integratorSelect = $('integrator');
+  const integratorStatusEl = $('integrator-status');
+  const modelCaptionEl = $('model-caption');
+  if (integratorSelect) {
+    integratorSelect.onchange = () => {
+      const next = integratorSelect.value;
+      integratorMethod = Object.hasOwn(INTEGRATOR_LABELS, next) ? next : 'semi-implicit';
+      const label = INTEGRATOR_LABELS[integratorMethod];
+      if (integratorStatusEl) integratorStatusEl.textContent = `Active: ${label}`;
+      if (modelCaptionEl) {
+        modelCaptionEl.textContent = `Rigorous two-dimensional Newtonian model · ${label} · Work-Energy theorem conservation balance: E(t) - W_diss(t) = E(0).`;
+      }
+      setStatus(`Integrator set to ${label}.`);
+    };
   }
 
   const playBtn = $('play');
@@ -489,16 +516,103 @@
 
   let accumulatedStepWork = 0;
 
+  function stepWithSelectedIntegrator(sc, h) {
+    if (integratorMethod === 'semi-implicit' || !INT || typeof INT.step !== 'function') {
+      if (G && G.stepWithWorkEnergy) {
+        return G.stepWithWorkEnergy(sc, h).stepDissipatedWork;
+      }
+      C.step(sc, h);
+      return 0;
+    }
+    const idToIdx = new Map(sc.bodies.map((b, i) => [b.id, i]));
+    const state3d = {
+      gravity: sc.gravity,
+      G: sc.G,
+      bodies: sc.bodies.map(b => ({
+        id: b.id,
+        p: [b.x, 8 - b.y, 0],
+        v: [b.vx, -b.vy, 0],
+        m: b.m,
+        fixed: Boolean(b.fixed)
+      })),
+      springs: (sc.springs || [])
+        .map(s => ({ a: idToIdx.get(s.a), b: idToIdx.get(s.b), length: s.length, k: s.k, damping: s.damping }))
+        .filter(s => Number.isInteger(s.a) && Number.isInteger(s.b) && s.a !== s.b)
+    };
+    let dissWork = 0;
+    for (const s of (sc.springs || [])) {
+      if (!(s.damping > 0)) continue;
+      const a = sc.bodies[idToIdx.get(s.a)];
+      const b = sc.bodies[idToIdx.get(s.b)];
+      if (!a || !b) continue;
+      const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy);
+      if (dist < 1e-8) continue;
+      const vRel = ((b.vx - a.vx) * dx + (b.vy - a.vy) * dy) / dist;
+      dissWork -= s.damping * vRel * vRel * h;
+    }
+    const next3d = INT.step(state3d, h, { method: integratorMethod });
+    for (let i = 0; i < sc.bodies.length; i++) {
+      const b = sc.bodies[i];
+      if (b.fixed) continue;
+      const nb = next3d.bodies[i];
+      b.x = nb.p[0];
+      b.y = 8 - nb.p[1];
+      b.vx = nb.v[0];
+      b.vy = -nb.v[1];
+    }
+    // Resolve 2D pair collisions and wall reflections consistent with RealityCore
+    const bs = sc.bodies;
+    for (let i = 0; i < bs.length; i++) {
+      for (let j = i + 1; j < bs.length; j++) {
+        const a = bs[i], b = bs[j];
+        const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), rr = a.r + b.r;
+        if (d >= rr) continue;
+        const nx = d > 1e-8 ? dx / d : 1, ny = d > 1e-8 ? dy / d : 0;
+        const ia = a.fixed ? 0 : 1 / a.m, ib = b.fixed ? 0 : 1 / b.m, sum = ia + ib;
+        if (!sum) continue;
+        const overlap = rr - d;
+        a.x -= nx * overlap * ia / sum;
+        a.y -= ny * overlap * ia / sum;
+        b.x += nx * overlap * ib / sum;
+        b.y += ny * overlap * ib / sum;
+        const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+        if (rel < 0) {
+          const impulse = -(1 + sc.bounce) * rel / sum;
+          dissWork -= 0.5 * ((1 - sc.bounce * sc.bounce) / sum) * rel * rel;
+          a.vx -= impulse * nx * ia;
+          a.vy -= impulse * ny * ia;
+          b.vx += impulse * nx * ib;
+          b.vy += impulse * ny * ib;
+        }
+      }
+    }
+    if (sc.wall) {
+      for (const b of bs) {
+        if (b.fixed) continue;
+        if (b.x < b.r || b.x > 12 - b.r) {
+          const vn = b.vx;
+          b.x = Math.max(b.r, Math.min(12 - b.r, b.x));
+          b.vx = -b.vx * sc.bounce;
+          dissWork -= 0.5 * b.m * vn * vn * (1 - sc.bounce * sc.bounce);
+        }
+        if (b.y < b.r || b.y > 8 - b.r) {
+          const vn = b.vy;
+          b.y = Math.max(b.r, Math.min(8 - b.r, b.y));
+          b.vy = -b.vy * sc.bounce;
+          dissWork -= 0.5 * b.m * vn * vn * (1 - sc.bounce * sc.bounce);
+        }
+      }
+    }
+    if (bs.some(b => ![b.x, b.y, b.vx, b.vy].every(Number.isFinite))) {
+      throw Error('Simulation became unstable; reset or lower stiffness.');
+    }
+    return dissWork;
+  }
+
   // --- Physics Advance & Energy Record ---
   function advance() {
     try {
-      let stepWork = 0;
-      if (G && G.stepWithWorkEnergy) {
-        const res = G.stepWithWorkEnergy(scene, dt);
-        stepWork = res.stepDissipatedWork;
-      } else {
-        C.step(scene, dt);
-      }
+      const stepWork = stepWithSelectedIntegrator(scene, dt);
 
       t += dt;
       stepCount++;
@@ -673,6 +787,7 @@
 
   const runVerifBtn = $('run-verification');
   const verifStatusEl = $('verification-status');
+  const verifSummaryEl = $('verification-summary');
   let latestVerifReport = null;
 
   if (runVerifBtn) {
@@ -689,6 +804,20 @@
         latestVerifReport = verifEngine.generateReport(res, 'markdown');
         if (verifStatusEl) {
           verifStatusEl.textContent = `Verification ${res.allPassed ? 'PASSED' : 'FAILED'}: ${res.passedCount}/${res.totalCount} benchmarks compliant.`;
+        }
+        if (verifSummaryEl) {
+          const allRows = [
+            ...(Array.isArray(res.analytical) ? res.analytical : []),
+            ...(Array.isArray(res.constrained) ? res.constrained : []),
+            ...(Array.isArray(res.contact) ? res.contact : [])
+          ];
+          verifSummaryEl.replaceChildren(
+            ...allRows.map(r => {
+              const row = document.createElement('div');
+              row.textContent = `${r.passed ? 'PASS' : 'FAIL'} · ${r.id || r.name}`;
+              return row;
+            })
+          );
         }
       } catch (err) {
         if (verifStatusEl) verifStatusEl.textContent = 'Verification error: ' + err.message;
@@ -713,6 +842,66 @@
         a.download = 'reality-verification-report.md';
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 500);
+      }
+    };
+  }
+
+  const contactsDiagBtn = $('run-contacts-diag');
+  const contactsDiagStatusEl = $('contacts-diag-status');
+  if (contactsDiagBtn && contactsDiagStatusEl) {
+    contactsDiagBtn.onclick = () => {
+      if (!ROT || !CON) {
+        contactsDiagStatusEl.textContent = 'Rotation/Contacts modules unavailable.';
+        return;
+      }
+      try {
+        const rb0 = ROT.createRigidBody({
+          inertia: ROT.Inertia.fromBox(2, 1, 2, 3),
+          orientation: [1, 0, 0, 0],
+          omega: [1, 2, 0.5]
+        });
+        let rb = ROT.safeClone(rb0);
+        for (let i = 0; i < 100; i++) rb = ROT.stepYoshida4(rb, 1 / 120);
+        const rotAudit = ROT.auditRotationalInvariants(rb0, rb);
+        const boxBody = CON.createColliderBody({
+          id: 'diag-box',
+          shape: { type: 'box', halfExtents: [0.5, 0.5, 0.5] },
+          p: [0, 0.49, 0],
+          v: [0, 0, 0],
+          m: 1,
+          restitution: 0
+        });
+        const sc3d = { gravity: [0, -9.81, 0], bodies: [boxBody], planes: [{ normal: [0, 1, 0], distance: 0 }], joints: [] };
+        const stepped = CON.stepRigidScene(sc3d, 1 / 120);
+        const contactCount = Array.isArray(stepped._lastContacts) ? stepped._lastContacts.length : 0;
+        const ok = rotAudit.L_drift < 1e-12 && rotAudit.q_norm_err < 1e-12 && contactCount > 0;
+        contactsDiagStatusEl.textContent = `${ok ? 'OK' : 'CHECK'} · |dL|/|L0|=${rotAudit.L_drift.toExponential(2)} · |dq|=${rotAudit.q_norm_err.toExponential(2)} · contacts=${contactCount}`;
+      } catch (err) {
+        contactsDiagStatusEl.textContent = '3D diagnostic error: ' + err.message;
+      }
+    };
+  }
+
+  const exprInputEl = $('expr-input');
+  const exprEvalBtn = $('expr-eval');
+  const exprOutputEl = $('expr-output');
+  if (exprEvalBtn && exprInputEl && exprOutputEl) {
+    exprEvalBtn.onclick = () => {
+      if (!EXP) {
+        exprOutputEl.textContent = 'SI Expression AST engine unavailable.';
+        return;
+      }
+      try {
+        const ast = EXP.parse(String(exprInputEl.value || ''));
+        const tc = EXP.typeCheck(ast);
+        if (!tc || !tc.valid) {
+          exprOutputEl.textContent = `Dimension error: ${(tc && tc.error) || 'invalid SI expression'}`;
+          return;
+        }
+        const val = EXP.evaluate(ast);
+        exprOutputEl.textContent = `${Number.isFinite(val) ? val.toPrecision(6).replace(/\.?0+$/, '') : val} ${tc.formattedDimensions || ''}`.trim();
+      } catch (err) {
+        exprOutputEl.textContent = 'AST error: ' + err.message;
       }
     };
   }

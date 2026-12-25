@@ -7,7 +7,7 @@
     "currentlyReverifiedMilestones": 0,
     "mergedWithOpenDefects": 2,
     "releaseMilestonesCompleted": 0,
-    "governanceMergesExcluded": 7
+    "governanceMergesExcluded": 8
   },
   "summary": {
     "totalRoundsCompleted": 27,
@@ -22,8 +22,8 @@
     "rotationParity": "EQUAL_OR_TARGETING_PARITY",
     "verificationRate": "85.2%",
     "unresolvedRoundDefects": 2,
-    "openRegisterP0P1Issues": 16,
-    "unresolvedP0P1Defects": 16,
+    "openRegisterP0P1Issues": 12,
+    "unresolvedP0P1Defects": 12,
     "epistemicGatedMerges": 23,
     "triadVerifiedRounds": 0
   },

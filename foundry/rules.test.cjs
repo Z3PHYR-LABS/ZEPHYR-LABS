@@ -197,4 +197,42 @@ console.log('--- Foundry Board Rules & Electrical Falsification Tests ---');
   console.log('PASS: Falsification 10: calculateLedCurrent helper verified');
 }
 
-console.log('All 10/10 Foundry board rules tests passed successfully.');
+// 11. Falsification (SYS-031): FoundryCore and BoardRules agree on externalPull, and FoundryCore and EnclosureMesh agree on port bounds
+{
+  const EnclosureMesh = require('./enclosure-mesh.js');
+
+  // externalPull: true allows button on input-only GPIO 35 in BOTH BoardRules and FoundryCore, and emits INPUT (not INPUT_PULLUP)
+  const pExtOk = FoundryCore.defaults();
+  pExtOk.parts = [{ id: 'btn_ext', type: 'button', pin: 35, externalPull: true }];
+  assert.equal(BoardRules.checkRules(pExtOk).errors.length, 0, 'BoardRules must allow input-only button with externalPull:true');
+  assert.equal(FoundryCore.inspect(pExtOk).errors.length, 0, 'FoundryCore.inspect must agree with BoardRules on externalPull:true');
+  const fw = FoundryCore.firmware(pExtOk);
+  assert.ok(fw.includes('pinMode(35, INPUT);') && !fw.includes('pinMode(35, INPUT_PULLUP);'), 'Firmware must emit INPUT (not INPUT_PULLUP) when externalPull:true');
+
+  // externalPull: "false" (truthy non-boolean!) must fail in BOTH BoardRules and FoundryCore
+  const pExtStr = FoundryCore.defaults();
+  pExtStr.parts = [{ id: 'btn_str', type: 'button', pin: 35, externalPull: 'false' }];
+  assert.ok(BoardRules.checkRules(pExtStr).errors.length > 0, 'BoardRules must reject non-boolean externalPull:"false"');
+  assert.ok(FoundryCore.inspect(pExtStr).errors.length > 0, 'FoundryCore must reject non-boolean externalPull:"false"');
+
+  // Port bounds parity between FoundryCore.inspect and EnclosureMesh.dimensions
+  const portCases = [
+    { label: 'floor breach port:true', mech: { port: true, portBottom: 0 }, expectValid: false },
+    { label: 'floor breach port:false', mech: { port: false, portBottom: 0 }, expectValid: true },
+    { label: 'rim breach port:true', mech: { port: true, portBottom: 15, portHeight: 8 }, expectValid: false },
+    { label: 'side wall breach port:true', mech: { port: true, portOffset: 20, portWidth: 12 }, expectValid: false },
+    { label: 'default valid port', mech: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 0 }, expectValid: true }
+  ];
+  for (const tc of portCases) {
+    const p = { ...FoundryCore.defaults(), mechanical: tc.mech };
+    const coreOk = FoundryCore.inspect(p).errors.length === 0;
+    let meshOk = true;
+    try { EnclosureMesh.dimensions(p); } catch { meshOk = false; }
+    assert.equal(coreOk, tc.expectValid, `FoundryCore mismatch for ${tc.label}: got ${coreOk}`);
+    assert.equal(meshOk, tc.expectValid, `EnclosureMesh mismatch for ${tc.label}: got ${meshOk}`);
+    assert.equal(coreOk, meshOk, `FoundryCore and EnclosureMesh disagreed for ${tc.label}`);
+  }
+  console.log('PASS: Falsification 11: SYS-031 FoundryCore/EnclosureMesh/BoardRules parity verified');
+}
+
+console.log('All 11/11 Foundry board rules tests passed successfully.');
