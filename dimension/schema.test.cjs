@@ -258,4 +258,12 @@ console.log('--- Dimension Schema & Falsification Tests ---');
   );
 }
 
-console.log('Passed 12 Dimension schema falsification checks.');
+// 13. SCI-003: migrate() preserves explicit empty objects: [] array instead of resurrecting defaults
+{
+  const emptyScene = { ...DimensionCore.defaults(), objects: [] };
+  const migrated = DimensionCore.migrate(emptyScene);
+  assert.deepEqual(migrated.objects, [], 'Explicit empty objects: [] must be preserved by migrate()');
+  assert.doesNotThrow(() => DimensionCore.validate(migrated), 'Empty-object scene must pass validate()');
+}
+
+console.log('Passed 13 Dimension schema falsification checks.');

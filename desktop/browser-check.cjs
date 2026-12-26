@@ -470,6 +470,155 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     await page.screenshot({ path: path.join(root, 'screenshots/dimension-materials.png') });
     console.log('Dimension WebGL/editor/GLB/material/export passed');
 
+    // UX-R2-001: Cross-product Undo/Redo & crash-recovery localStorage autosave E2E tests
+    // 1. Foundry Undo/Redo + Autosave + Corrupted Draft Recovery
+    await page.goto(base + '/foundry/index.html');
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.waitForSelector('#assembly-view[data-ready=true]');
+    assert.equal(await page.locator('#undo').getAttribute('aria-label'), 'Undo');
+    assert.equal(await page.locator('#redo').getAttribute('aria-label'), 'Redo');
+    assert.equal(await page.locator('#undo').isDisabled(), true, 'Foundry #undo must start disabled');
+    assert.equal(await page.locator('#redo').isDisabled(), true, 'Foundry #redo must start disabled');
+    assert.equal(await page.locator('#parts .part').count(), 3);
+    await page.selectOption('#type', 'led');
+    await page.click('#add');
+    assert.equal(await page.locator('#parts .part').count(), 4);
+    assert.equal(await page.locator('#undo').isDisabled(), false);
+    await page.click('#undo');
+    assert.equal(await page.locator('#parts .part').count(), 3);
+    assert.equal(await page.locator('#redo').isDisabled(), false);
+    await page.click('#redo');
+    assert.equal(await page.locator('#parts .part').count(), 4);
+    await page.keyboard.press('Control+z');
+    assert.equal(await page.locator('#parts .part').count(), 3);
+    await page.keyboard.press('Control+y');
+    assert.equal(await page.locator('#parts .part').count(), 4);
+    assert(await page.evaluate(() => Boolean(localStorage.getItem('zephyr.foundry.autosave.v1'))), 'Foundry must autosave to localStorage');
+    await page.reload();
+    await page.waitForSelector('#assembly-view[data-ready=true]');
+    assert.equal(await page.locator('#parts .part').count(), 4, 'Foundry must recover autosaved draft after reload');
+    // ARB-PR61-001 / SCI-002 / UX-PR61-001: transient ERC error (duplicate I2C address 60) must survive reload
+    await page.selectOption('#type', 'i2c');
+    await page.click('#add');
+    assert.equal(await page.locator('#parts .part').count(), 5);
+    assert.equal(await page.locator('#valid').textContent(), 'CHECK REQUIRED');
+    await page.reload();
+    await page.waitForSelector('#assembly-view[data-ready=true]');
+    assert.equal(await page.locator('#parts .part').count(), 5, 'Foundry must preserve in-progress draft with transient ERC errors across reload');
+    await page.evaluate(() => localStorage.setItem('zephyr.foundry.autosave.v1', '{bad json'));
+    await page.reload();
+    await page.waitForSelector('#assembly-view[data-ready=true]');
+    assert.equal(await page.locator('#parts .part').count(), 3, 'Foundry must recover cleanly to defaults on corrupted autosave');
+    await page.evaluate(() => localStorage.clear());
+
+    // 2. Dimension Undo/Redo + Autosave + Corrupted Draft Recovery
+    await page.goto(base + '/dimension/index.html');
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.waitForFunction(() => parseFloat(document.querySelector('#position').textContent) > 0.1);
+    assert.equal(await page.locator('#undo').getAttribute('aria-label'), 'Undo');
+    assert.equal(await page.locator('#redo').getAttribute('aria-label'), 'Redo');
+    assert.equal(await page.locator('#undo').isDisabled(), true, 'Dimension #undo must start disabled');
+    assert.equal(await page.locator('#redo').isDisabled(), true, 'Dimension #redo must start disabled');
+    assert.equal(await page.locator('#objects .object').count(), 2);
+    await page.click('#add');
+    assert.equal(await page.locator('#objects .object').count(), 3);
+    assert.equal(await page.locator('#undo').isDisabled(), false);
+    await page.click('#undo');
+    assert.equal(await page.locator('#objects .object').count(), 2);
+    assert.equal(await page.locator('#redo').isDisabled(), false);
+    await page.click('#redo');
+    assert.equal(await page.locator('#objects .object').count(), 3);
+    await page.keyboard.press('Control+z');
+    assert.equal(await page.locator('#objects .object').count(), 2);
+    await page.keyboard.press('Control+y');
+    assert.equal(await page.locator('#objects .object').count(), 3);
+    assert(await page.evaluate(() => Boolean(localStorage.getItem('zephyr.dimension.autosave.v1'))), 'Dimension must autosave to localStorage');
+    await page.reload();
+    await page.waitForFunction(() => parseFloat(document.querySelector('#position').textContent) > 0.1);
+    assert.equal(await page.locator('#objects .object').count(), 3, 'Dimension must recover autosaved draft after reload');
+    // ARB-PR61-003: typing in #story-title-input must push one undo snapshot per focus session, not per keystroke
+    await page.selectOption('#mode', 'scroll');
+    const origStoryTitle = await page.locator('#story-title-input').inputValue();
+    await page.locator('#story-title-input').click();
+    await page.locator('#story-title-input').fill('');
+    await page.locator('#story-title-input').pressSequentially('HelloWorld');
+    await page.locator('#story-title-input').blur();
+    assert.equal(await page.locator('#story-title-input').inputValue(), 'HelloWorld');
+    await page.click('#undo');
+    assert.equal(await page.locator('#story-title-input').inputValue(), origStoryTitle, 'ARB-PR61-003: single Undo must revert entire story-title editing session');
+    await page.evaluate(() => localStorage.setItem('zephyr.dimension.autosave.v1', '{bad json'));
+    await page.reload();
+    await page.waitForFunction(() => parseFloat(document.querySelector('#position').textContent) > 0.1);
+    assert.equal(await page.locator('#objects .object').count(), 2, 'Dimension must recover cleanly to defaults on corrupted autosave');
+    await page.evaluate(() => localStorage.clear());
+
+    // 3. Reality Undo/Redo + Autosave + Corrupted Draft Recovery
+    await page.goto(base + '/reality/index.html');
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.waitForFunction(() => parseFloat(document.querySelector('#clock').textContent) > 0.1);
+    assert.equal(await page.locator('#undo').getAttribute('aria-label'), 'Undo');
+    assert.equal(await page.locator('#redo').getAttribute('aria-label'), 'Redo');
+    assert.equal(await page.locator('#undo').isDisabled(), true, 'Reality #undo must start disabled');
+    assert.equal(await page.locator('#redo').isDisabled(), true, 'Reality #redo must start disabled');
+    await page.click('#play');
+    await page.selectOption('#preset', 'collision');
+    assert.equal(JSON.parse(await download('#save')).bodies.length, 2);
+    await page.click('#add');
+    await page.locator('#view').click({ position: { x: 100, y: 100 } });
+    assert.equal(JSON.parse(await download('#save')).bodies.length, 3);
+    assert.equal(await page.locator('#undo').isDisabled(), false);
+    await page.click('#undo');
+    assert.equal(JSON.parse(await download('#save')).bodies.length, 2);
+    assert.equal(await page.locator('#redo').isDisabled(), false);
+    await page.click('#redo');
+    assert.equal(JSON.parse(await download('#save')).bodies.length, 3);
+    await page.keyboard.press('Control+z');
+    assert.equal(JSON.parse(await download('#save')).bodies.length, 2);
+    await page.keyboard.press('Control+y');
+    assert.equal(JSON.parse(await download('#save')).bodies.length, 3);
+    assert(await page.evaluate(() => Boolean(localStorage.getItem('zephyr.reality.autosave.v1'))), 'Reality must autosave to localStorage');
+    await page.reload();
+    await page.waitForFunction(() => parseFloat(document.querySelector('#clock').textContent) > 0.1);
+    assert.equal(await page.locator('#preset').inputValue(), 'collision', 'Reality must recover autosaved preset after reload');
+    assert.equal(JSON.parse(await download('#save')).bodies.length, 3, 'Reality must recover autosaved bodies after reload');
+    await page.evaluate(() => localStorage.setItem('zephyr.reality.autosave.v1', '{bad json'));
+    await page.reload();
+    await page.waitForFunction(() => parseFloat(document.querySelector('#clock').textContent) > 0.1);
+    assert.equal(await page.locator('#preset').inputValue(), 'pendulum', 'Reality must recover cleanly to defaults on corrupted autosave');
+    assert.equal(JSON.parse(await download('#save')).bodies.length, 2, 'Reality must recover default bodies on corrupted autosave');
+    // SCI-001 / ARB-PR61-002: focus #gravity without editing -> switch #preset to collision -> edit #bounce -> #undo restores collision & bounce=1
+    await page.locator('#gravity').focus();
+    await page.selectOption('#preset', 'collision');
+    await page.locator('#bounce').fill('0.5');
+    await page.locator('#bounce').dispatchEvent('input');
+    await page.locator('#bounce').dispatchEvent('change');
+    assert.equal(await page.locator('#bounce').inputValue(), '0.5');
+    await page.click('#undo');
+    assert.equal(await page.locator('#preset').inputValue(), 'collision', 'SCI-001/ARB-PR61-002: Undo after #bounce edit must stay on collision preset');
+    assert.equal(Number(await page.locator('#bounce').inputValue()), 1, 'SCI-001/ARB-PR61-002: Undo after #bounce edit must restore bounce=1');
+    // UX-PR61-002: mobile 390x844 header must not clip #undo/#redo buttons
+    const mobileRealityPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await mobileRealityPage.goto(base + '/reality/index.html');
+    const realityHeaderBox = await mobileRealityPage.evaluate(() => {
+      const h = document.querySelector('header').getBoundingClientRect();
+      const u = document.querySelector('#undo').getBoundingClientRect();
+      const r = document.querySelector('#redo').getBoundingClientRect();
+      return { hTop: h.top, hBottom: h.bottom, uTop: u.top, uBottom: u.bottom, rTop: r.top, rBottom: r.bottom };
+    });
+    await mobileRealityPage.close();
+    assert(
+      realityHeaderBox.uTop >= realityHeaderBox.hTop - 0.5 &&
+      realityHeaderBox.uBottom <= realityHeaderBox.hBottom + 0.5 &&
+      realityHeaderBox.rTop >= realityHeaderBox.hTop - 0.5 &&
+      realityHeaderBox.rBottom <= realityHeaderBox.hBottom + 0.5,
+      `UX-PR61-002: Reality mobile header must contain #undo/#redo without clipping: ${JSON.stringify(realityHeaderBox)}`
+    );
+    await page.evaluate(() => localStorage.clear());
+    console.log('Cross-product Undo/Redo & autosave recovery passed (Foundry, Dimension, Reality)');
+
     assertCleanPageDiagnostics(diagnostics);
     await page.close();
   } finally {

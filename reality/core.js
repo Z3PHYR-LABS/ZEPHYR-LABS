@@ -13,7 +13,7 @@ const RealityCore=(function makeCore(){
   const ids=new Set();
   for(const b of s.bodies){if(!b||typeof b.id!=="string"||b.id.length>60||ids.has(b.id)||!finite(b.x,-100,100)||!finite(b.y,-100,100)||!finite(b.vx,-100,100)||!finite(b.vy,-100,100)||!finite(b.m,.01,100)||!finite(b.r,.02,1)||typeof b.fixed!=="boolean")throw Error("Invalid body.");ids.add(b.id);}
   for(const l of s.springs)if(!l||!ids.has(l.a)||!ids.has(l.b)||l.a===l.b||!finite(l.length,.05,20)||!finite(l.k,0,250)||!finite(l.damping,0,20))throw Error("Invalid spring.");
-  return JSON.parse(JSON.stringify(s));
+  return {gravity:s.gravity,G:s.G,bounce:s.bounce,wall:s.wall,bodies:s.bodies.map(b=>({id:b.id,x:b.x,y:b.y,vx:b.vx,vy:b.vy,m:b.m,r:b.r,fixed:b.fixed})),springs:s.springs.map(l=>({a:l.a,b:l.b,length:l.length,k:l.k,damping:l.damping}))};
  }
  function step(s,dt=1/240){
   if(typeof dt!=="number"||!Number.isFinite(dt)||dt<=0||dt>1)throw Error("Invalid dt: must be a positive finite number <= 1.");

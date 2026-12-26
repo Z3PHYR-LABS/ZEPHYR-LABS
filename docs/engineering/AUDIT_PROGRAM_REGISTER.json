@@ -622,8 +622,16 @@
       "affectedCommitSha": "1ff51c8fe7f862999762ffa84e1e3c3d7f5d1085",
       "codeLocation": "reality/contacts.js",
       "title": "SphericalJoint and DistanceJoint chains diverge under extreme 1000:1 mass ratios without positional NGS projection and high-mass-ratio substepping",
-      "status": "remediated_pending_audit",
-      "remediationPr": 60
+      "status": "verified_closed",
+      "remediationPr": 60,
+      "reviewedHeadSha": "d1bdff08346534f10788ae59fcffeb2ab107f032",
+      "mergeCommitSha": "d4949e16ca4be0c660648ed273c7f93da269f0bd",
+      "auditorReportIds": [
+        "AUD-SCI-PR60-d1bdff08-1",
+        "AUD-SEC-PR60-d1bdff08-1",
+        "AUD-UX-PR60-d1bdff08-1",
+        "ARB-PR60-d1bdff08-1"
+      ]
     },
     {
       "id": "SCI-R2-005",
@@ -633,8 +641,16 @@
       "affectedCommitSha": "1ff51c8fe7f862999762ffa84e1e3c3d7f5d1085",
       "codeLocation": "dimension/curves.js",
       "title": "Non-shortest-path 180-degree antipodal slerp(q0, -q0, 0.5, false) collapses to identity via NLERP cancellation instead of constructing an orthogonal unit quaternion",
-      "status": "remediated_pending_audit",
-      "remediationPr": 60
+      "status": "verified_closed",
+      "remediationPr": 60,
+      "reviewedHeadSha": "d1bdff08346534f10788ae59fcffeb2ab107f032",
+      "mergeCommitSha": "d4949e16ca4be0c660648ed273c7f93da269f0bd",
+      "auditorReportIds": [
+        "AUD-SCI-PR60-d1bdff08-1",
+        "AUD-SEC-PR60-d1bdff08-1",
+        "AUD-UX-PR60-d1bdff08-1",
+        "ARB-PR60-d1bdff08-1"
+      ]
     },
     {
       "id": "SEC-R2-001",
@@ -699,10 +715,10 @@
       "product": "ecosystem",
       "discoveringAuditor": "zephyr-product-auditor",
       "affectedCommitSha": "1ff51c8fe7f862999762ffa84e1e3c3d7f5d1085",
-      "codeLocation": "foundry/app.js, dimension/app.js, reality/app.js",
+      "codeLocation": "foundry/app.js, foundry/index.html, dimension/app.js, dimension/index.html, reality/app.js, reality/index.html",
       "title": "Cross-product Undo/Redo history stack and localStorage autosave recovery",
-      "status": "open",
-      "queuedFor": "PR #61"
+      "status": "remediated_pending_audit",
+      "remediationPr": 61
     },
     {
       "id": "UX-R2-002",
@@ -829,8 +845,16 @@
       "affectedCommitSha": "072913a9e3119405b9fec985f3a5f8cba1544bf1",
       "codeLocation": "dimension/story.js",
       "title": "sampleCamera() ignores snapCh.mobileCamera on portrait viewports when reducedMotion is true",
-      "status": "remediated_pending_audit",
-      "remediationPr": 60
+      "status": "verified_closed",
+      "remediationPr": 60,
+      "reviewedHeadSha": "d1bdff08346534f10788ae59fcffeb2ab107f032",
+      "mergeCommitSha": "d4949e16ca4be0c660648ed273c7f93da269f0bd",
+      "auditorReportIds": [
+        "AUD-SCI-PR60-d1bdff08-1",
+        "AUD-SEC-PR60-d1bdff08-1",
+        "AUD-UX-PR60-d1bdff08-1",
+        "ARB-PR60-d1bdff08-1"
+      ]
     },
     {
       "id": "ARB-PR58-001",
@@ -840,8 +864,16 @@
       "affectedCommitSha": "072913a9e3119405b9fec985f3a5f8cba1544bf1",
       "codeLocation": "dimension/story.js",
       "title": "removeChapter() silently clamps out-of-range or non-integer index instead of throwing RangeError",
-      "status": "remediated_pending_audit",
-      "remediationPr": 60
+      "status": "verified_closed",
+      "remediationPr": 60,
+      "reviewedHeadSha": "d1bdff08346534f10788ae59fcffeb2ab107f032",
+      "mergeCommitSha": "d4949e16ca4be0c660648ed273c7f93da269f0bd",
+      "auditorReportIds": [
+        "AUD-SCI-PR60-d1bdff08-1",
+        "AUD-SEC-PR60-d1bdff08-1",
+        "AUD-UX-PR60-d1bdff08-1",
+        "ARB-PR60-d1bdff08-1"
+      ]
     },
     {
       "id": "ARB-PR58-003",
@@ -851,8 +883,16 @@
       "affectedCommitSha": "072913a9e3119405b9fec985f3a5f8cba1544bf1",
       "codeLocation": "dimension/story.js",
       "title": "sanitizeString() slices to maxLen before rejecting prohibited HTML markup, bypassing validation on trailing tags",
-      "status": "remediated_pending_audit",
-      "remediationPr": 60
+      "status": "verified_closed",
+      "remediationPr": 60,
+      "reviewedHeadSha": "d1bdff08346534f10788ae59fcffeb2ab107f032",
+      "mergeCommitSha": "d4949e16ca4be0c660648ed273c7f93da269f0bd",
+      "auditorReportIds": [
+        "AUD-SCI-PR60-d1bdff08-1",
+        "AUD-SEC-PR60-d1bdff08-1",
+        "AUD-UX-PR60-d1bdff08-1",
+        "ARB-PR60-d1bdff08-1"
+      ]
     },
     {
       "id": "ARB-PR58-004",
@@ -862,8 +902,16 @@
       "affectedCommitSha": "072913a9e3119405b9fec985f3a5f8cba1544bf1",
       "codeLocation": "motionscope/compare.cjs",
       "title": "motionscope/compare.cjs omits sanitizeCSVCell from module.exports breaking ESM/CJS parity with compare.js",
-      "status": "remediated_pending_audit",
-      "remediationPr": 60
+      "status": "verified_closed",
+      "remediationPr": 60,
+      "reviewedHeadSha": "d1bdff08346534f10788ae59fcffeb2ab107f032",
+      "mergeCommitSha": "d4949e16ca4be0c660648ed273c7f93da269f0bd",
+      "auditorReportIds": [
+        "AUD-SCI-PR60-d1bdff08-1",
+        "AUD-SEC-PR60-d1bdff08-1",
+        "AUD-UX-PR60-d1bdff08-1",
+        "ARB-PR60-d1bdff08-1"
+      ]
     },
     {
       "id": "ARB-PR59-001",
@@ -873,8 +921,16 @@
       "affectedCommitSha": "526f7fbca31825d21e8ef205de3a20be40312df0",
       "codeLocation": "dimension/renderer.js",
       "title": "ProceduralRendererAdapter.dispose() does not remove webglcontextlost listener from canvas",
-      "status": "remediated_pending_audit",
-      "remediationPr": 60
+      "status": "verified_closed",
+      "remediationPr": 60,
+      "reviewedHeadSha": "d1bdff08346534f10788ae59fcffeb2ab107f032",
+      "mergeCommitSha": "d4949e16ca4be0c660648ed273c7f93da269f0bd",
+      "auditorReportIds": [
+        "AUD-SCI-PR60-d1bdff08-1",
+        "AUD-SEC-PR60-d1bdff08-1",
+        "AUD-UX-PR60-d1bdff08-1",
+        "ARB-PR60-d1bdff08-1"
+      ]
     },
     {
       "id": "ARB-R1-009-INTEROP",
@@ -884,8 +940,27 @@
       "affectedCommitSha": "ceaac667db85d0011590b3ea4b40d289915e55d3",
       "codeLocation": "foundry/fabrication.js, dimension/gltf.js, dimension/app.js",
       "title": "Emit versioned extras.zephyr metadata in Foundry GLB export, preserve safely in Dimension parseGLB, and emit guarded W3C performance marks in Dimension",
+      "status": "verified_closed",
+      "remediationPr": 60,
+      "reviewedHeadSha": "d1bdff08346534f10788ae59fcffeb2ab107f032",
+      "mergeCommitSha": "d4949e16ca4be0c660648ed273c7f93da269f0bd",
+      "auditorReportIds": [
+        "AUD-SCI-PR60-d1bdff08-1",
+        "AUD-SEC-PR60-d1bdff08-1",
+        "AUD-UX-PR60-d1bdff08-1",
+        "ARB-PR60-d1bdff08-1"
+      ]
+    },
+    {
+      "id": "ARB-PR60-001",
+      "severity": "P3",
+      "product": "release",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "d1bdff08346534f10788ae59fcffeb2ab107f032",
+      "codeLocation": "desktop/release-macos.test.cjs",
+      "title": "publishSection static policy audit in desktop/release-macos.test.cjs lacks explicit assertion that inputs.arm64_only != true",
       "status": "remediated_pending_audit",
-      "remediationPr": 60
+      "remediationPr": 61
     }
   ],
   "unattendedScheduledExecutions": []

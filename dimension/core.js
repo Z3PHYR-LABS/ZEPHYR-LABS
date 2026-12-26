@@ -165,7 +165,7 @@ const DimensionFactory=(function makeDimension(){
         pitch: typeof cloned.camera.pitch === 'number' && Number.isFinite(cloned.camera.pitch) ? cloned.camera.pitch : base.camera.pitch,
         distance: typeof cloned.camera.distance === 'number' && Number.isFinite(cloned.camera.distance) ? cloned.camera.distance : base.camera.distance
       } : base.camera,
-      objects: Array.isArray(cloned.objects) && cloned.objects.length > 0 ? cloned.objects.map((o, idx) => {
+      objects: Array.isArray(cloned.objects) ? cloned.objects.map((o, idx) => {
         if (!o || typeof o !== 'object') return null;
         const id = typeof o.id === 'string' && /^[a-z0-9_-]{1,32}$/i.test(o.id) ? o.id : ('obj_' + (idx + 1));
         const shape = shapes.includes(o.shape) || o.shape === 'imported' ? o.shape : 'cube';
