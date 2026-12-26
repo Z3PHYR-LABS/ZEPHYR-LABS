@@ -401,10 +401,30 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     await page.click('#key-add');
     await page.click('#add');
     assert.equal(JSON.parse(await download('#save')).objects.length, 3);
+    assert.equal(await page.locator('#shape').getAttribute('aria-label'), 'Primitive shape', 'Primitive shape select must expose aria-label="Primitive shape" (UX-R1-005)');
     await page.selectOption('#mode', 'scroll');
+    await page.locator('#story-eyebrow').fill('ACT 01 · "HERO" & CORE');
+    await page.locator('#story-title-input').fill('Authored & Safe Stage');
+    await page.locator('#story-body').fill("No-code 'scrollytelling' copy.");
+    await page.click('#story-set-camera');
+    assert((await page.locator('#status').textContent()).includes('Camera waypoint captured'));
+    await page.click('#story-add-stage');
+    assert.equal(await page.locator('#story-stage-buttons button').count(), 4, 'Adding a chapter must yield 4 stage buttons');
+    await page.click('#story-remove-stage');
+    assert.equal(await page.locator('#story-stage-buttons button').count(), 3, 'Removing a chapter must yield 3 stage buttons');
     const html = await download('#export');
     assert(html.includes('240vh') && html.includes('requestAnimationFrame') && html.includes('"keys":[{"tick":500'));
+    assert(html.includes('ACT 01 · &quot;HERO&quot; &amp; CORE') && html.includes('Authored &amp; Safe Stage') && html.includes('No-code &#39;scrollytelling&#39; copy.'), 'Exported HTML must contain XSS-escaped authored chapter copy');
     assert.equal(await page.locator('#status').textContent(), 'Standalone HTML exported.');
+    const launchHtml = await download('#export-launch');
+    const mobilePage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await mobilePage.setContent(launchHtml, { waitUntil: 'domcontentloaded' });
+    const mobileWidths = await mobilePage.evaluate(() => ({
+      docScrollWidth: document.documentElement.scrollWidth,
+      navRight: document.querySelector('nav[aria-label="Product navigation"]')?.getBoundingClientRect().right || 0
+    }));
+    await mobilePage.close();
+    assert(mobileWidths.docScrollWidth <= 390 && mobileWidths.navRight <= 390.5, `Launch site must not overflow 390px viewport (UX-R1-006): ${JSON.stringify(mobileWidths)}`);
 
     const glb = (function fixture() {
       const json = {

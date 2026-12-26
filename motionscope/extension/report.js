@@ -239,8 +239,12 @@ function renderFindings() {
   if (summary.hiddenGapsCount > 0) {
     list.push(['Background hidden gaps', `Tab paused across ${summary.hiddenGapsCount} gap(s) (${format(summary.hiddenDurationMs)} ms total). Excluded from rAF rate.`]);
   }
-  if (report.support?.longtask && summary.longTasks) {
+  if (summary.longTasks > 0) {
     list.push([`${summary.longTasks} long task(s)`, 'Use Chrome Performance recordings to identify the exact call stacks.']);
+  }
+  const loafCount = summary.longAnimationFrames ?? summary.loafs ?? 0;
+  if (loafCount > 0) {
+    list.push([`${loafCount} Long Animation Frame(s) (LoAF)`, 'Inspect LoAF script attribution in the event list; timing overlap indicates correlation, not compositor causality.']);
   }
   if (summary.cls != null && summary.cls > 0.1) {
     list.push(['Layout instability', 'Inspect image dimensions, late content insertion and font changes.']);
@@ -577,7 +581,7 @@ function renderComparison() {
     ['Slow percentage', format(b.slowPercent) + '%', format(c.slowPercent) + '%', d.slowPercent != null ? `${d.slowPercent > 0 ? '+' : ''}${format(d.slowPercent)}%` : '—', badges.slowPercent],
     ['Estimated dropped', String(b.droppedFrames ?? 0), String(c.droppedFrames ?? 0), `${d.droppedFrames > 0 ? '+' : ''}${d.droppedFrames}`, badges.droppedFrames],
     ['Recorded CLS', format(b.cls, 3), format(c.cls, 3), d.cls != null ? `${d.cls > 0 ? '+' : ''}${format(d.cls, 3)}` : '—', badges.cls],
-    ['Long Tasks / LoAF', String(b.longTasks ?? 0), String(c.longTasks ?? 0), `${d.longTasks > 0 ? '+' : ''}${d.longTasks}`, badges.longTasks]
+    ['Long Tasks', String(b.longTasks ?? 0), String(c.longTasks ?? 0), `${d.longTasks > 0 ? '+' : ''}${d.longTasks}`, badges.longTasks]
   ];
 
   for (const [metric, bVal, cVal, deltaVal, badge] of rows) {

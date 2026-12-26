@@ -512,3 +512,17 @@ test('ProductLaunch: lossless JSON round-trip through validate and migrate', () 
   assert.equal(validated.objects.length, scene.objects.length);
   assert.equal(validated.story.chapters.length, scene.story.chapters.length);
 });
+
+test('Falsification (UX-R1-006): exportLaunchSite header and Product navigation wrap cleanly for 390px mobile viewport', () => {
+  const launchScene = JSON.parse(fs.readFileSync(examplePath, 'utf8'));
+  const html = DimensionExport.exportLaunchSite(launchScene);
+  const styleBlock = (html.match(/<style>([\s\S]*?)<\/style>/i) || [])[1] || '';
+
+  assert(/header\.site-header\s*\{[^}]*flex-wrap\s*:\s*wrap/i.test(styleBlock),
+    'header.site-header must set flex-wrap: wrap to prevent horizontal overflow at 390px');
+  assert(/header\s+nav\s*\{[^}]*flex-wrap\s*:\s*wrap/i.test(styleBlock),
+    'header nav must set flex-wrap: wrap to prevent horizontal overflow at 390px');
+  assert(/@media\s*\(max-width:\s*768px\)[\s\S]*header\.site-header\s*\{[^}]*padding\s*:/i.test(styleBlock),
+    'Mobile media query must compact header.site-header padding for 390px viewports');
+});
+

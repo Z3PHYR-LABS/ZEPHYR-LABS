@@ -231,7 +231,7 @@ export function compareReports(baselineReport, currentReport, options = {}) {
 export function sanitizeCSVCell(val) {
   if (val == null) return '';
   let str = String(val);
-  if (/^[=+\-@\t\r]/.test(str)) {
+  if (/^[=+\-@\t\r]/.test(str) || /^[=+\-@]/.test(str.trimStart())) {
     str = "'" + str;
   }
   if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
@@ -266,7 +266,7 @@ export function exportComparisonCSV(compResult, options = {}) {
     ['Slow Percentage (%)', format(b.slowPercent), format(c.slowPercent), d.slowPercent != null ? `${d.slowPercent > 0 ? '+' : ''}${format(d.slowPercent)}%` : '—', badges.slowPercent],
     ['Estimated Dropped Frames', b.droppedFrames ?? 0, c.droppedFrames ?? 0, `${d.droppedFrames > 0 ? '+' : ''}${d.droppedFrames}`, badges.droppedFrames],
     ['Recorded CLS', format(b.cls, 4), format(c.cls, 4), d.cls != null ? `${d.cls > 0 ? '+' : ''}${format(d.cls, 4)}` : '—', badges.cls],
-    ['Long Tasks / LoAF', b.longTasks ?? 0, c.longTasks ?? 0, `${d.longTasks > 0 ? '+' : ''}${d.longTasks}`, badges.longTasks]
+    ['Long Tasks', b.longTasks ?? 0, c.longTasks ?? 0, `${d.longTasks > 0 ? '+' : ''}${d.longTasks}`, badges.longTasks]
   ];
 
   if (compResult.cadenceWarning) {

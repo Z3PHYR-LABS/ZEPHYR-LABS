@@ -275,11 +275,21 @@ export function segmentVisibleIntervals(report, options = {}) {
     });
   }
 
+  // Snapshot explicit visibilitychange gaps before adding implicit inactivity gaps
+  const visHiddenGaps = hiddenGaps.filter(g => Number.isFinite(g.start) && Number.isFinite(g.end) && g.end > g.start);
+  const visibleFrames = visHiddenGaps.length > 0
+    ? frames.filter(f => {
+        const fStart = f.time - f.dt;
+        const fEnd = f.time;
+        return !visHiddenGaps.some(g => fStart < g.end && fEnd > g.start);
+      })
+    : frames;
+
   // 2. Identify implicit gaps between frames (inactivity/pause without explicit event)
   let currentSegment = null;
 
-  for (let i = 0; i < frames.length; i++) {
-    const f = frames[i];
+  for (let i = 0; i < visibleFrames.length; i++) {
+    const f = visibleFrames[i];
     if (i === 0) {
       currentSegment = {
         startIndex: 0,
@@ -292,7 +302,7 @@ export function segmentVisibleIntervals(report, options = {}) {
       continue;
     }
 
-    const prev = frames[i - 1];
+    const prev = visibleFrames[i - 1];
     const interFrameGap = f.time - (prev.time + f.dt);
     const insideKnownGap = hiddenGaps.some(g => prev.time < g.end && f.time > g.start);
     const fullyCoveredByKnownGap = hiddenGaps.some(g => g.start <= prev.time + 20 && g.end >= f.time - 20);
@@ -352,13 +362,15 @@ export function segmentVisibleIntervals(report, options = {}) {
   }
 
   const totalHiddenDuration = mergedGaps.reduce((sum, g) => sum + g.durationMs, 0);
-  const totalVisibleDuration = frames.reduce((sum, f) => sum + f.dt, 0);
+  const totalVisibleDuration = visibleFrames.reduce((sum, f) => sum + f.dt, 0);
 
   return {
     visibleDurationMs: totalVisibleDuration,
     hiddenDurationMs: totalHiddenDuration,
     hiddenGaps: mergedGaps,
-    visibleSegments
+    visibleSegments,
+    visibleFrames,
+    excludedHiddenFramesCount: frames.length - visibleFrames.length
   };
 }
 
@@ -428,8 +440,9 @@ export function sanitizeCSVCell(val) {
   if (val == null) return '';
   let str = String(val);
 
-  // Formula injection defense: prefix with single quote if starting with =, +, -, @, \t, or \r
-  if (/^[=+\-@\t\r]/.test(str)) {
+  // Formula injection defense: prefix with single quote if starting with =, +, -, @, \t, \r
+  // or if leading-whitespace-stripped value starts with =, +, -, @ (e.g. ' =1+1', '\n=1+1')
+  if (/^[=+\-@\t\r]/.test(str) || /^[=+\-@]/.test(str.trimStart())) {
     str = "'" + str;
   }
 
@@ -495,7 +508,8 @@ export function exportSummaryCSV(summary, options = {}) {
     ['Hidden Gaps', summary.hiddenGapsCount ?? 0, 'gaps', 'Paused background/hidden spans'],
     ['Hidden Duration', format(summary.hiddenDurationMs), 'ms', 'Excluded from rAF rate calculation'],
     ['Visible Duration', format(summary.visibleDurationMs), 'ms', 'Active recording span'],
-    ['Long Tasks / LoAF', summary.longTasks ?? 0, 'entries', 'Main-thread tasks >= 50ms'],
+    ['Long Tasks', summary.longTasks ?? 0, 'entries', 'Main-thread longtask entries >= 50ms'],
+    ['Long Animation Frames (LoAF)', summary.longAnimationFrames ?? summary.loafs ?? 0, 'entries', 'Main-thread LoAF entries >= 50ms'],
     ['Correlated Slow Frames', summary.correlatedSlowFramesCount ?? 0, 'frames', 'Slow frames overlapping long tasks'],
     ['Recorded CLS', format(summary.cls, 4), '', 'Layout shift in capture window'],
     ['VRR Active', summary.isLikelyVRR ? 'true' : 'false', '', summary.vrrCaveat || 'Fixed display cadence']
@@ -621,24 +635,24 @@ export function validateReport(r) {
 export function summarize(r, threshold = 25, options = {}) {
   validateReport(r);
 
-  const frames = r.frames || [];
-  const d = new Array(frames.length);
+  // Segment visible intervals and exclude frames overlapping recorded [hidden, visible] gaps
+  const segments = segmentVisibleIntervals(r, options);
+  const visibleFrames = segments.visibleFrames || [];
+  const d = new Array(visibleFrames.length);
   let total = 0;
   let maxInterval = -Infinity;
 
-  for (let i = 0; i < frames.length; i++) {
-    const dt = frames[i].dt;
+  for (let i = 0; i < visibleFrames.length; i++) {
+    const dt = visibleFrames[i].dt;
     d[i] = dt;
     total += dt;
     if (dt > maxInterval) maxInterval = dt;
   }
 
-  // Segment visible intervals and isolate hidden gaps
-  const segments = segmentVisibleIntervals(r, options);
   const visibleDuration = segments.visibleDurationMs > 0 ? segments.visibleDurationMs : total;
 
   // Cadence detection (60, 75, 90, 120, 144, 165, 240 Hz)
-  const cad = detectCadence(frames, options);
+  const cad = detectCadence(visibleFrames, options);
 
   // Dropped frame estimation based on cadence nominal interval
   let droppedFrames = 0;
@@ -651,7 +665,7 @@ export function summarize(r, threshold = 25, options = {}) {
   }
 
   // Correlation with long tasks and LoAF
-  const correlations = correlateLongTasks(frames, r.events || [], { threshold });
+  const correlations = correlateLongTasks(visibleFrames, r.events || [], { threshold });
 
   // CLS session window: maximum sum, gaps <1s, window <5s.
   const shifts = (r.events || []).filter(e => e.kind === 'layout-shift' && !e.hadRecentInput && Number.isFinite(e.value));
@@ -676,6 +690,9 @@ export function summarize(r, threshold = 25, options = {}) {
   }
 
   const ps = percentiles(d, [0.5, 0.9, 0.95, 0.99]);
+  const events = r.events || [];
+  const longTasksCount = events.filter(e => e.kind === 'longtask').length;
+  const loafsCount = events.filter(e => e.kind === 'loaf').length;
 
   return {
     frames: d.length,
@@ -695,7 +712,9 @@ export function summarize(r, threshold = 25, options = {}) {
     hiddenGapsCount: segments.hiddenGaps.length,
     hiddenDurationMs: segments.hiddenDurationMs,
     visibleDurationMs: visibleDuration,
-    longTasks: (r.events || []).filter(e => e.kind === 'longtask' || e.kind === 'loaf').length,
+    longTasks: longTasksCount,
+    longAnimationFrames: loafsCount,
+    loafs: loafsCount,
     correlatedSlowFramesCount: correlations.length,
     causalityDisclaimer: 'Correlated main-thread tasks indicate temporal overlap, not compositor causality. Hardware and GPU compositor metrics cannot be directly inferred from main-thread rAF measurements.',
     cls: r.support?.['layout-shift'] ? cls : null,
