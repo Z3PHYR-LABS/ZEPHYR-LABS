@@ -52,7 +52,7 @@ test('Semver validation accepts valid release versions and rejects path/command 
   assert.equal(prepare.validateReleaseVersion('1.0.0-rc.1'), '1.0.0-rc.1');
   assert.equal(prepare.validateReleaseVersion('2.14.3-beta.2026'), '2.14.3-beta.2026');
 
-  for (const bad of ['', '   ', '../bad', '1.0', 'v1.0.0', '1.0.0; rm -rf /', '1.0.0$(whoami)', '1.0.0/evil', '1.0.0\\evil']) {
+  for (const bad of ['', '   ', '../bad', '1.0', 'v1.0.0', '1.0.0; rm -rf /', '1.0.0$(whoami)', '1.0.0/evil', '1.0.0\\evil', '1.0.0-..', '1.0.0-.', '1.0.0-rc..1']) {
     assert.throws(
       () => prepare.validateReleaseVersion(bad),
       /Invalid ZEPHYR_RELEASE_VERSION/,
@@ -253,6 +253,38 @@ test('generate-release-checksums.cjs generates deterministic sums/manifest, pass
     fs.mkdirSync(path.join(subDir, 'nested'), { recursive: true });
     fs.writeFileSync(path.join(subDir, 'ok.txt'), 'ok');
     assert.throws(() => checksums.generateChecksums(subDir), /subdirectory/i);
+
+    // AUD-PR46-001 NEGATIVE: Filenames with control chars (\n, \r) or leading/trailing whitespace rejected
+    assert.equal(typeof checksums.assertSafeFilename, 'function', 'assertSafeFilename must be exported');
+    for (const badName of ['evil\nfile.exe', 'evil\rfile.exe', ' leading.exe', 'trailing.exe ', 'has space.exe', '.', '..']) {
+      assert.throws(() => checksums.assertSafeFilename(badName), /unsafe|invalid/i, `Expected assertSafeFilename(${JSON.stringify(badName)}) to throw`);
+    }
+
+    // AUD-PR46-002 NEGATIVE (a): Extra unlisted file in dir fails verifyChecksums
+    const extraPath = path.join(dir, 'extra-unlisted.exe');
+    fs.writeFileSync(extraPath, 'unlisted-payload');
+    assert.throws(() => checksums.verifyChecksums(dir), /unlisted|unexpected/i);
+    fs.unlinkSync(extraPath);
+
+    // AUD-PR46-002 NEGATIVE (b): Extra symlink or subdirectory in dir fails verifyChecksums
+    const extraSym = path.join(dir, 'sneaky-link.exe');
+    fs.symlinkSync(outside, extraSym);
+    assert.throws(() => checksums.verifyChecksums(dir), /symlink/i);
+    fs.unlinkSync(extraSym);
+    const extraSub = path.join(dir, 'sneaky-sub');
+    fs.mkdirSync(extraSub);
+    assert.throws(() => checksums.verifyChecksums(dir), /subdirectory/i);
+    fs.rmdirSync(extraSub);
+
+    // AUD-PR46-002 NEGATIVE (c): Duplicate filename entry in release-manifest.json fails verifyChecksums
+    const manifestPath = path.join(dir, 'release-manifest.json');
+    const origManifestText = fs.readFileSync(manifestPath, 'utf8');
+    const dupManifest = JSON.parse(origManifestText);
+    dupManifest.files = [dupManifest.files[0], { ...dupManifest.files[0] }, dupManifest.files[1]];
+    fs.writeFileSync(manifestPath, JSON.stringify(dupManifest, null, 2));
+    assert.throws(() => checksums.verifyChecksums(dir), /duplicate/i);
+    fs.writeFileSync(manifestPath, origManifestText);
+    assert.equal(checksums.verifyChecksums(dir).ok, true);
   } finally {
     rmrf(tmp);
   }
@@ -282,6 +314,23 @@ test('Static security & policy audit of .github/workflows/zephyr-release.yml', (
   assert(yml.includes('scripts/generate-release-checksums.cjs'), 'Workflow must generate SHA-256 checksums');
   assert(yml.includes('--verify'), 'Workflow must verify generated checksums');
   assert(yml.includes("CSC_IDENTITY_AUTO_DISCOVERY: 'false'"), 'Workflow must disable paid code-signing auto-discovery');
+
+  // AUD-PR46-003 / ARB-PR46-P2-001: Least-privilege permissions (top-level contents: read, write only on publish-release)
+  const beforeJobs = yml.split(/^jobs:/m)[0];
+  assert(/permissions:\s*\n\s+contents:\s*read\b/.test(beforeJobs), 'Top-level workflow permissions must be contents: read');
+  assert(!/contents:\s*write\b/.test(beforeJobs), 'Top-level workflow permissions must NOT grant contents: write');
+  const publishJobSection = yml.split(/^\s{2}publish-release:/m)[1] || '';
+  assert(/permissions:\s*\n\s+contents:\s*write\b/.test(publishJobSection), 'publish-release job must scope permissions: contents: write');
+
+  // AUD-PR46-003: Pass preflight outputs to generate-release-checksums.cjs via env (no inline ${{ needs.preflight.outputs.* }} in run:)
+  const checksumStep = yml.split(/Generate deterministic SHA256SUMS\.txt/)[1]?.split(/- name:/)[0] || '';
+  assert(!/\$\{\{\s*needs\.preflight\.outputs\./.test(checksumStep.split(/run:/)[1] || ''), 'generate-release-checksums.cjs run: must use env vars instead of inline ${{ needs.preflight.outputs.* }}');
+
+  // AUD-PR46-004: gh release create must pin --target "$GITHUB_SHA"
+  assert(yml.includes('--target "$GITHUB_SHA"'), 'gh release create must pass --target "$GITHUB_SHA"');
+
+  // AUD-PR46-005: Strict semver tag regex in workflow rejects empty prerelease identifiers like v1.0.0-..
+  assert(yml.includes('[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*'), 'Workflow tag regex must reject empty dotted prerelease segments');
 
   // Zero paid signing secrets
   for (const forbiddenSecret of ['CSC_LINK', 'CSC_KEY_PASSWORD', 'WIN_CSC_LINK', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD']) {

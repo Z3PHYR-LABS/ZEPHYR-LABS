@@ -378,12 +378,12 @@ function cleanStaleWorkDir(outDir) {
 }
 
 const DEFAULT_RELEASE_VERSION = '1.0.0';
-const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 function validateReleaseVersion(rawVersion) {
   const version = String(rawVersion == null ? '' : rawVersion).trim();
   if (!SEMVER_RE.test(version)) {
-    throw new Error(`Invalid ZEPHYR_RELEASE_VERSION "${rawVersion}": must match /^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$/`);
+    throw new Error(`Invalid ZEPHYR_RELEASE_VERSION "${rawVersion}": must match /^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$/`);
   }
   return version;
 }

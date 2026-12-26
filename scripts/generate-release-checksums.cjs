@@ -53,15 +53,15 @@ function sha256File(filePath) {
   return { sha256: hash.digest('hex'), sizeBytes: lst.size };
 }
 
+const SAFE_RELEASE_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
+
 function assertSafeFilename(filename) {
   if (
     typeof filename !== 'string' ||
     !filename ||
     filename === '.' ||
     filename === '..' ||
-    filename.includes('/') ||
-    filename.includes('\\') ||
-    filename.includes('\0') ||
+    !SAFE_RELEASE_FILENAME_RE.test(filename) ||
     path.basename(filename) !== filename
   ) {
     throw new Error(`Unsafe or invalid release filename: "${filename}"`);
@@ -195,6 +195,29 @@ function verifyChecksums(inputDir, options = {}) {
   }
 
   const expectedEntries = parseSumsContent(fs.readFileSync(sumsPath, 'utf8'));
+  const expectedByName = new Map(expectedEntries.map(e => [e.filename, e]));
+  const skipSet = new Set([sumsPath, manifestPath]);
+
+  // AUD-PR46-002: Reject any symlink, subdirectory, non-regular file, or unlisted extra file in inputDir
+  for (const name of fs.readdirSync(absDir).sort(compareAscii)) {
+    assertSafeFilename(name);
+    const fullPath = path.join(absDir, name);
+    if (skipSet.has(fullPath)) continue;
+    const lst = fs.lstatSync(fullPath);
+    if (lst.isSymbolicLink()) {
+      throw new Error(`Release directory contains forbidden symlink: ${name}`);
+    }
+    if (lst.isDirectory()) {
+      throw new Error(`Release directory contains forbidden subdirectory: ${name}`);
+    }
+    if (!lst.isFile()) {
+      throw new Error(`Release directory contains non-regular file: ${name}`);
+    }
+    if (!expectedByName.has(name)) {
+      throw new Error(`Release directory contains unlisted extra file not in SHA256SUMS.txt: ${name}`);
+    }
+  }
+
   const verifiedFiles = [];
 
   for (const entry of expectedEntries) {
@@ -222,7 +245,15 @@ function verifyChecksums(inputDir, options = {}) {
       throw new Error(`release-manifest.json file count (${manifest.files.length}) does not match SHA256SUMS.txt (${verifiedFiles.length})`);
     }
     const byName = new Map(verifiedFiles.map(f => [f.filename, f]));
+    const seenManifestFiles = new Set();
     for (const mf of manifest.files) {
+      if (!mf || typeof mf.filename !== 'string') {
+        throw new Error('Malformed release-manifest.json entry: missing filename');
+      }
+      if (seenManifestFiles.has(mf.filename)) {
+        throw new Error(`Duplicate filename in release-manifest.json: ${mf.filename}`);
+      }
+      seenManifestFiles.add(mf.filename);
       const actual = byName.get(mf.filename);
       if (!actual) {
         throw new Error(`release-manifest.json contains unlisted file: ${mf.filename}`);
@@ -283,6 +314,8 @@ function parseCliArgs(argv) {
 module.exports = {
   DEFAULT_SUMS_FILENAME,
   DEFAULT_MANIFEST_FILENAME,
+  SAFE_RELEASE_FILENAME_RE,
+  assertSafeFilename,
   sha256File,
   parseSumsContent,
   generateChecksums,
