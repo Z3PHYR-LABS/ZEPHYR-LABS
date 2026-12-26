@@ -1048,9 +1048,19 @@
       "prNumber": 52,
       "kind": "governance",
       "decisionRef": "HD-2026-12-26-01",
+      "headSha": "b05f76b0f5b415d8a6549d5b329a98e827fd010b",
+      "mergeCommit": "7ddf1e15e173d25ad2293d9b54ffd83efa861455",
+      "mergedAt": "2026-12-26T03:45:32Z",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-26-01 Phase 5 final reconciliation: record PR #51 (release-safari-assessment, Round 35), mark crossPlatformReleaseReadiness 6/6 (100.0%) and originalFeatureRoadmap 28/28 (100.0%) complete, and sync METRICS.json & ORCHESTRATION_STATE.json"
+    },
+    {
+      "prNumber": 53,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-26-01",
       "excludedFromProductMilestones": true,
       "mergeCommitResolution": "git_history_by_pr_number",
-      "scope": "HD-2026-12-26-01 Phase 5 final reconciliation: record PR #51 (release-safari-assessment, Round 35), mark crossPlatformReleaseReadiness 6/6 (100.0%) and originalFeatureRoadmap 28/28 (100.0%) complete, and sync METRICS.json & ORCHESTRATION_STATE.json"
+      "scope": "HD-2026-12-26-01 Phase 5 release runner hotfix: migrate Apple Silicon arm64 macOS DMG runner from retired macos-14 to supported macos-15 in .github/workflows/zephyr-release.yml (live v1.0.0 run 51892344205), update desktop/release-macos.test.cjs, and backfill PR #52 exact SHAs"
     }
   ],
   "rotation": {
@@ -1128,7 +1138,7 @@
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
       "releaseMilestonesCompleted": 6,
-      "governanceMergesExcluded": 16
+      "governanceMergesExcluded": 17
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",
