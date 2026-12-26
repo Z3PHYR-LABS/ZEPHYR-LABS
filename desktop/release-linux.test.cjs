@@ -309,7 +309,7 @@ process.exit(0);
     assert(!/contents:\s*write\b/.test(beforeJobs), 'Top-level workflow permissions must NOT grant contents: write');
 
     // build-linux-x64 job checks
-    const linuxSection = yml.split(/^\s{2}build-linux-x64:/m)[1]?.split(/^\s{2}(?:build-macos-dmg|publish-release):/m)[0] || '';
+    const linuxSection = yml.split(/^\s{2}build-linux-x64:/m)[1]?.split(/^\s{2}(?:build-macos-x64-dmg|build-macos-dmg|publish-release):/m)[0] || '';
     assert(linuxSection.length > 0, 'Missing build-linux-x64 job in .github/workflows/zephyr-release.yml');
     assert(/needs:\s*preflight\b/.test(linuxSection), 'build-linux-x64 must need preflight');
     assert(/runs-on:\s*ubuntu-latest\b/.test(linuxSection), 'build-linux-x64 must run on ubuntu-latest');

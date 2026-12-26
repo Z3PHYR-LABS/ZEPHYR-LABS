@@ -233,51 +233,83 @@ async function main() {
     }
   });
 
-  await test('Static security & policy audit of build-macos-dmg in .github/workflows/zephyr-release.yml', () => {
+  await test('Static security & policy audit of build-macos-x64-dmg, build-macos-arm64-dmg & publish-release in .github/workflows/zephyr-release.yml', () => {
     const wfPath = path.join(ROOT, '.github', 'workflows', 'zephyr-release.yml');
     const yml = fs.readFileSync(wfPath, 'utf8');
 
     // Every uses: line must be pinned to a 40-char hex commit SHA
     const usesMatches = [...yml.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)].map(m => m[1]);
-    assert(usesMatches.length >= 10, `Expected >=10 pinned GitHub Actions uses: entries, found ${usesMatches.length}`);
+    assert(usesMatches.length >= 12, `Expected >=12 pinned GitHub Actions uses: entries, found ${usesMatches.length}`);
     for (const ref of usesMatches) {
       assert(/^[^@]+@[0-9a-f]{40}$/.test(ref), `Unpinned Action in zephyr-release.yml: ${ref}`);
     }
 
-    // Top-level permissions must remain contents: read
+    // Top-level permissions must remain contents: read, and include_macos_arm64 dispatch input must default to true
     const beforeJobs = yml.split(/^jobs:/m)[0];
     assert(/permissions:\s*\n\s+contents:\s*read\b/.test(beforeJobs), 'Top-level workflow permissions must be contents: read');
     assert(!/contents:\s*write\b/.test(beforeJobs), 'Top-level workflow permissions must NOT grant contents: write');
+    assert(/include_macos_arm64:\s*\n(?:[^\n]*\n){1,4}\s+default:\s*true\b/.test(beforeJobs), 'workflow_dispatch input include_macos_arm64 must default to true');
+    assert(!/\bmacos-14\b/.test(yml), 'zephyr-release.yml must NOT use retired macos-14 runner');
 
-    // build-macos-dmg job checks
-    const macSection = yml.split(/^\s{2}build-macos-dmg:/m)[1]?.split(/^\s{2}(?:build-motionscope-chromium|publish-release):/m)[0] || '';
-    assert(macSection.length > 0, 'Missing build-macos-dmg job in .github/workflows/zephyr-release.yml');
-    assert(/needs:\s*preflight\b/.test(macSection), 'build-macos-dmg must need preflight');
-    assert(/timeout-minutes:\s*25\b/.test(macSection), 'build-macos-dmg must set timeout-minutes: 25');
-    assert(/fail-fast:\s*false\b/.test(macSection), 'build-macos-dmg must set fail-fast: false');
-    assert(macSection.includes('os: macos-15') && macSection.includes('arch: arm64'), 'build-macos-dmg must include macos-15 arm64');
-    assert(!/\bmacos-14\b/.test(macSection), 'build-macos-dmg must NOT use retired macos-14 runner');
-    assert(macSection.includes('os: macos-15-intel') && macSection.includes('arch: x64'), 'build-macos-dmg must include macos-15-intel x64');
-    for (const product of ['foundry', 'dimension', 'reality']) {
-      assert(macSection.includes(`product: ${product}`), `build-macos-dmg matrix missing product: ${product}`);
+    // Split build-macos-x64-dmg job checks (always required)
+    const macX64Section = yml.split(/^\s{2}build-macos-x64-dmg:/m)[1]?.split(/^\s{2}build-macos-arm64-dmg:/m)[0] || '';
+    assert(macX64Section.length > 0, 'Missing build-macos-x64-dmg job in .github/workflows/zephyr-release.yml');
+    assert(/needs:\s*preflight\b/.test(macX64Section), 'build-macos-x64-dmg must need preflight');
+    assert(!/^\s{4}if:/m.test(macX64Section), 'build-macos-x64-dmg must always run without an optional skip guard');
+    assert(/timeout-minutes:\s*25\b/.test(macX64Section), 'build-macos-x64-dmg must set timeout-minutes: 25');
+    assert(/fail-fast:\s*false\b/.test(macX64Section), 'build-macos-x64-dmg must set fail-fast: false');
+    assert(macX64Section.includes('os: macos-15-intel') && macX64Section.includes('arch: x64'), 'build-macos-x64-dmg must include macos-15-intel x64');
+    assert(!/\bmacos-14\b/.test(macX64Section), 'build-macos-x64-dmg must NOT use retired macos-14 runner');
+
+    // Split build-macos-arm64-dmg job checks (runs by default & on tag pushes; skippable only via workflow_dispatch include_macos_arm64=false)
+    const macArm64Section = yml.split(/^\s{2}build-macos-arm64-dmg:/m)[1]?.split(/^\s{2}(?:build-motionscope-chromium|publish-release):/m)[0] || '';
+    assert(macArm64Section.length > 0, 'Missing build-macos-arm64-dmg job in .github/workflows/zephyr-release.yml');
+    assert(/needs:\s*preflight\b/.test(macArm64Section), 'build-macos-arm64-dmg must need preflight');
+    assert(
+      /if:\s*github\.event_name\s*!=\s*'workflow_dispatch'\s*\|\|\s*inputs\.include_macos_arm64\s*==\s*true\b/.test(macArm64Section),
+      'build-macos-arm64-dmg must run unless workflow_dispatch explicitly sets include_macos_arm64=false'
+    );
+    assert(/timeout-minutes:\s*25\b/.test(macArm64Section), 'build-macos-arm64-dmg must set timeout-minutes: 25');
+    assert(/fail-fast:\s*false\b/.test(macArm64Section), 'build-macos-arm64-dmg must set fail-fast: false');
+    assert(macArm64Section.includes('os: macos-15') && macArm64Section.includes('arch: arm64'), 'build-macos-arm64-dmg must include macos-15 arm64');
+    assert(!/\bmacos-14\b/.test(macArm64Section), 'build-macos-arm64-dmg must NOT use retired macos-14 runner');
+
+    for (const [label, section] of [['build-macos-x64-dmg', macX64Section], ['build-macos-arm64-dmg', macArm64Section]]) {
+      for (const product of ['foundry', 'dimension', 'reality']) {
+        assert(section.includes(`product: ${product}`), `${label} matrix missing product: ${product}`);
+      }
+      assert(!/contents:\s*write\b/.test(section), `${label} must NOT request contents: write`);
+      assert(section.includes("CSC_IDENTITY_AUTO_DISCOVERY: 'false'"), `${label} must disable paid code signing`);
+      assert(section.includes('npm run dist:mac:${{ matrix.arch }}'), `${label} must run npm run dist:mac:\${{ matrix.arch }}`);
+      assert(section.includes('node desktop/packaged-smoke.cjs'), `${label} must run live packaged-smoke.cjs`);
+      assert(section.includes('.dmg'), `${label} must verify and upload .dmg artifacts`);
+      assert(section.includes('if-no-files-found: error'), `${label} upload-artifact must fail on missing files`);
     }
-    assert(!/contents:\s*write\b/.test(macSection), 'build-macos-dmg must NOT request contents: write');
-    assert(macSection.includes("CSC_IDENTITY_AUTO_DISCOVERY: 'false'"), 'build-macos-dmg must disable paid code signing');
-    assert(macSection.includes('npm run dist:mac:${{ matrix.arch }}'), 'build-macos-dmg must run npm run dist:mac:${{ matrix.arch }}');
-    assert(macSection.includes('node desktop/packaged-smoke.cjs'), 'build-macos-dmg must run live packaged-smoke.cjs');
-    assert(macSection.includes('.dmg'), 'build-macos-dmg must verify and upload .dmg artifacts');
-    assert(macSection.includes('if-no-files-found: error'), 'build-macos-dmg upload-artifact must fail on missing files');
 
     // Zero Apple signing secrets anywhere in workflow
     for (const secret of ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID', 'CSC_LINK', 'CSC_KEY_PASSWORD']) {
       assert(!yml.includes(secret), `Workflow must not reference paid signing secret ${secret}`);
     }
 
-    // publish-release needs must include preflight, build-win-x64, build-linux-x64, build-macos-dmg
+    // publish-release needs must include both split macOS jobs and fail closed if build-macos-arm64-dmg fails/cancels
     const publishSection = yml.split(/^\s{2}publish-release:/m)[1] || '';
     assert(
-      /needs:\s*\[[^\]]*preflight[^\]]*build-win-x64[^\]]*build-linux-x64[^\]]*build-macos-dmg[^\]]*\]/.test(publishSection),
-      'publish-release needs must include preflight, build-win-x64, build-linux-x64, and build-macos-dmg'
+      /needs:\s*\[[^\]]*preflight[^\]]*build-win-x64[^\]]*build-linux-x64[^\]]*build-macos-x64-dmg[^\]]*build-macos-arm64-dmg[^\]]*build-motionscope-chromium[^\]]*\]/.test(publishSection),
+      'publish-release needs must include preflight, build-win-x64, build-linux-x64, build-macos-x64-dmg, build-macos-arm64-dmg, and build-motionscope-chromium'
+    );
+    assert(publishSection.includes("always()"), 'publish-release if guard must use always() to allow explicitly skipped arm64 job');
+    assert(publishSection.includes("needs.preflight.result == 'success'"), 'publish-release must require preflight success');
+    assert(publishSection.includes("needs.build-win-x64.result == 'success'"), 'publish-release must require build-win-x64 success');
+    assert(publishSection.includes("needs.build-linux-x64.result == 'success'"), 'publish-release must require build-linux-x64 success');
+    assert(publishSection.includes("needs.build-macos-x64-dmg.result == 'success'"), 'publish-release must require build-macos-x64-dmg success');
+    assert(publishSection.includes("needs.build-motionscope-chromium.result == 'success'"), 'publish-release must require build-motionscope-chromium success');
+    assert(
+      publishSection.includes("(needs.build-macos-arm64-dmg.result == 'success' || needs.build-macos-arm64-dmg.result == 'skipped')"),
+      'publish-release must fail closed if build-macos-arm64-dmg fails or is cancelled'
+    );
+    assert(
+      publishSection.includes('-macos-arm64.dmg') && publishSection.includes('RELEASE_NOTES.md'),
+      'publish-release must verify staged -macos-arm64.dmg completeness and generate honest RELEASE_NOTES.md'
     );
   });
 
