@@ -33,9 +33,11 @@ function shouldRequireQuadAuditors(x) {
   try {
     if (!fs.existsSync(regPath)) return false;
     const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
-    return Boolean(reg && reg.active === true);
+    if (!reg || typeof reg !== 'object' || Array.isArray(reg)) return true;
+    return reg.active === true;
   } catch {
-    return false;
+    // ARB-PR55-001: If register exists on PR #56+ but cannot be read/parsed, fail closed to stricter quad mode.
+    return true;
   }
 }
 
@@ -708,17 +710,24 @@ function gate(x) {
 
   // Prior-SHA blocking verdicts must be cleared by a strictly newer exact-head clean review/verdict
   if (priorBlockingVerdicts.length > 0) {
-    const cleanCodexReady = (
-      codexCodeReviewForHead !== null &&
-      codexCodeReviewForHead.status === 'completed' &&
-      codexCodeReviewForHead.has_unresolved_findings === false &&
-      codexCodeReviewForHead.has_any_findings === false
-    );
-    const maxClearanceTs = Math.max(
-      cleanCodexReady && Number.isFinite(codexCodeReviewTs) ? codexCodeReviewTs : -Infinity,
-      triadClearanceTs,
-      ...exactHeadAnyVerified.map(entry => (Number.isFinite(entry.ts) ? entry.ts : -Infinity))
-    );
+    let maxClearanceTs;
+    if (quadMode) {
+      // ARB-PR55-002 / SEC-PR55-001 / SCI-PR55-003: In quadMode, ONLY full 4-auditor exact-head clearance
+      // (triadClearanceTs = min timestamp of all 4 exact-head quad comments) may clear a prior blocking verdict.
+      maxClearanceTs = triadClearanceTs;
+    } else {
+      const cleanCodexReady = (
+        codexCodeReviewForHead !== null &&
+        codexCodeReviewForHead.status === 'completed' &&
+        codexCodeReviewForHead.has_unresolved_findings === false &&
+        codexCodeReviewForHead.has_any_findings === false
+      );
+      maxClearanceTs = Math.max(
+        cleanCodexReady && Number.isFinite(codexCodeReviewTs) ? codexCodeReviewTs : -Infinity,
+        triadClearanceTs,
+        ...exactHeadAnyVerified.map(entry => (Number.isFinite(entry.ts) ? entry.ts : -Infinity))
+      );
+    }
     for (const pb of priorBlockingVerdicts) {
       if (!Number.isFinite(pb.ts) || !Number.isFinite(maxClearanceTs) || maxClearanceTs <= pb.ts) {
         return false;

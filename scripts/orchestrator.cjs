@@ -450,6 +450,12 @@ function loadAuditProgramRegister(repoRoot = REPO_ROOT) {
     const appleSiliconStatus = typeof reg.appleSiliconRecovery?.status === 'string'
       ? reg.appleSiliconRecovery.status
       : 'investigating';
+    const unattendedScheduledExecutionsCount = Array.isArray(reg.unattendedScheduledExecutions)
+      ? reg.unattendedScheduledExecutions.length
+      : 0;
+    const requiredUnattendedExecutions = Number.isInteger(reg.requiredUnattendedExecutions) && reg.requiredUnattendedExecutions > 0
+      ? reg.requiredUnattendedExecutions
+      : 3;
     return {
       programId: reg.programId || null,
       active: reg.active === true,
@@ -458,7 +464,9 @@ function loadAuditProgramRegister(repoRoot = REPO_ROOT) {
       openConfirmedFindings,
       appleSiliconStatus,
       nativeArm64Verified,
-      ownerAcceptedLimitation
+      ownerAcceptedLimitation,
+      unattendedScheduledExecutionsCount,
+      requiredUnattendedExecutions
     };
   } catch {
     return null;
@@ -497,7 +505,9 @@ function computeStateDigest(snapshot) {
       openConfirmedFindings: Number(snapshot.auditProgram.openConfirmedFindings) || 0,
       appleSiliconStatus: snapshot.auditProgram.appleSiliconStatus || 'investigating',
       nativeArm64Verified: snapshot.auditProgram.nativeArm64Verified === true,
-      ownerAcceptedLimitation: snapshot.auditProgram.ownerAcceptedLimitation === true
+      ownerAcceptedLimitation: snapshot.auditProgram.ownerAcceptedLimitation === true,
+      unattendedScheduledExecutionsCount: Number(snapshot.auditProgram.unattendedScheduledExecutionsCount) || 0,
+      requiredUnattendedExecutions: Number(snapshot.auditProgram.requiredUnattendedExecutions) || 3
     };
   }
   return crypto.createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
@@ -1052,7 +1062,13 @@ function planNextAction(snapshot, state, options = {}) {
     const cleanRounds = Number.isInteger(ap.consecutiveCleanRounds) ? ap.consecutiveCleanRounds : 0;
     const openFindings = Number.isInteger(ap.openConfirmedFindings) ? ap.openConfirmedFindings : 0;
     const appleResolved = ap.nativeArm64Verified === true || ap.ownerAcceptedLimitation === true;
-    if (cleanRounds < reqClean || openFindings > 0 || !appleResolved) {
+    const reqUnattended = Number.isInteger(ap.requiredUnattendedExecutions) && ap.requiredUnattendedExecutions > 0
+      ? ap.requiredUnattendedExecutions
+      : 3;
+    const unattendedCount = Number.isInteger(ap.unattendedScheduledExecutionsCount)
+      ? ap.unattendedScheduledExecutionsCount
+      : 0;
+    if (cleanRounds < reqClean || openFindings > 0 || !appleResolved || unattendedCount < reqUnattended) {
       return {
         action: 'AUDIT_PROGRAM_ROUND',
         invokeAi: true,
@@ -1062,7 +1078,9 @@ function planNextAction(snapshot, state, options = {}) {
           consecutiveCleanRounds: cleanRounds,
           requiredConsecutiveCleanRounds: reqClean,
           openConfirmedFindings: openFindings,
-          appleSiliconStatus: ap.appleSiliconStatus || 'investigating'
+          appleSiliconStatus: ap.appleSiliconStatus || 'investigating',
+          unattendedScheduledExecutionsCount: unattendedCount,
+          requiredUnattendedExecutions: reqUnattended
         },
         digest,
         failover
@@ -1239,7 +1257,9 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
             }
           } else if (isPinned) {
             if (requireQuad) {
-              if (quadCleanRoleToReportId.has(r.auditorRole)) {
+              // SCI-PR55-002 / SEC-PR55-002: Only explicit status === 'clean' satisfies a quad role;
+              // arbitrary non-'clean' statuses ('in_progress', 'pending', undefined) fail closed as conflict.
+              if (r.status !== 'clean' || quadCleanRoleToReportId.has(r.auditorRole)) {
                 hasConflict = true;
                 auditorStatuses.add('conflict');
               } else {

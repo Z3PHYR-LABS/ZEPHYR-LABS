@@ -2799,6 +2799,101 @@ check('HD-2026-12-26-02: skipped or missing required CI check fails closed in qu
   })), false);
 });
 
+check('Falsification (ARB-PR55-001): corrupt AUDIT_PROGRAM_REGISTER.json on PR #56+ fails closed to quad mode instead of downgrading to legacy triad', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zephyr-corrupt-reg-'));
+  const corruptRegPath = path.join(tmpDir, 'AUDIT_PROGRAM_REGISTER.json');
+  fs.writeFileSync(corruptRegPath, '{not-valid-json', 'utf8');
+  try {
+    assert.equal(
+      gate.shouldRequireQuadAuditors({ prNumber: 56, auditProgramRegisterPath: corruptRegPath }),
+      true,
+      'Corrupt register on PR #56+ must fail closed to quad mode'
+    );
+    const legacyB = {
+      id: 62901,
+      user: ownerUser(),
+      author_association: 'OWNER',
+      created_at: '2026-12-26T12:00:00Z',
+      updated_at: '2026-12-26T12:00:00Z',
+      body: '<!-- ZEPHYR_AUDIT_REPORT_V1 -->\n```json\n' + JSON.stringify({
+        schema: 'ZEPHYR_AUDIT_REPORT_V1',
+        reportId: 'AUD-PR56-CORRUPT-1',
+        auditorIdentity: 'zephyr-adversarial-auditor',
+        attestationType: 'same_account_attestation',
+        prNumber: 56,
+        reviewedHeadSha: QUAD_HEAD_SHA,
+        status: 'clean',
+        findings: []
+      }) + '\n```'
+    };
+    const legacyC = {
+      id: 62902,
+      user: ownerUser(),
+      author_association: 'OWNER',
+      created_at: '2026-12-26T12:00:05Z',
+      updated_at: '2026-12-26T12:00:05Z',
+      body: '<!-- ZEPHYR_AI_VERDICT_V3 -->\n```json\n' + JSON.stringify({
+        protocolVersion: '3.4',
+        verdictId: 'ARB-PR56-CORRUPT-1',
+        reviewerIdentity: 'zephyr-final-arbiter',
+        builderIdentity: 'zephyr-principal-builder',
+        auditorIdentity: 'zephyr-adversarial-auditor',
+        modelProvider: 'google-antigravity',
+        modelFamily: 'gemini-4',
+        independenceLevel: 'same_provider_isolated_context',
+        attestationType: 'same_account_attestation',
+        prNumber: 56,
+        reviewedHeadSha: QUAD_HEAD_SHA,
+        clearedFindingIds: [],
+        verdict: 'VERIFIED',
+        findings: []
+      }) + '\n```'
+    };
+    assert.equal(
+      gate(makeQuadPayload({
+        prNumber: 56,
+        auditProgramRegisterPath: corruptRegPath,
+        comments: [legacyB, legacyC]
+      })),
+      false,
+      'Legacy 2-auditor triad must NOT pass on PR #56 when register is corrupt'
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+check('Falsification (ARB-PR55-002/SEC-PR55-001/SCI-PR55-003): in quadMode, newer clean Codex review cannot clear prior-SHA CHANGES_REQUIRED verdict when a quad auditor comment predates it', () => {
+  const priorBlocker = makeQuadArbiter(
+    QUAD_PRIOR_SHA,
+    {
+      verdictId: 'ARB-PR56-PRIOR-BLOCK',
+      verdict: 'CHANGES_REQUIRED',
+      findings: [{ id: 'ARB-OLD-P1', severity: 'P1' }]
+    },
+    {
+      id: 62910,
+      created_at: '2026-12-26T12:05:00Z',
+      updated_at: '2026-12-26T12:05:00Z'
+    }
+  );
+  // Scientific report predates priorBlocker (12:00:00Z < 12:05:00Z), while Codex is newer (12:10:00Z)
+  const payload = makeQuadPayload({
+    comments: [
+      priorBlocker,
+      botStateComment(QUAD_HEAD_SHA, { has_any_findings: false, has_unresolved_findings: false, status: 'completed' }, '2026-12-26T12:10:00Z'),
+      makeQuadReport('scientific', 'SCI-PR56-1', QUAD_HEAD_SHA, {}, { id: 62911, created_at: '2026-12-26T12:00:00Z', updated_at: '2026-12-26T12:00:00Z' }),
+      makeQuadReport('security', 'SEC-PR56-1', QUAD_HEAD_SHA, {}, { id: 62912, created_at: '2026-12-26T12:06:00Z', updated_at: '2026-12-26T12:06:00Z' }),
+      makeQuadReport('product', 'PRD-PR56-1', QUAD_HEAD_SHA, {}, { id: 62913, created_at: '2026-12-26T12:06:30Z', updated_at: '2026-12-26T12:06:30Z' }),
+      makeQuadArbiter(QUAD_HEAD_SHA, {}, { id: 62914, created_at: '2026-12-26T12:07:00Z', updated_at: '2026-12-26T12:07:00Z' })
+    ]
+  });
+  assert.equal(gate(payload), false, 'Newer Codex clean review must NOT clear prior blocking verdict when quadClearanceTs <= priorBlocker.ts');
+});
+
 console.log(`All ${passed} gate regression tests passed cleanly.`);
 
 

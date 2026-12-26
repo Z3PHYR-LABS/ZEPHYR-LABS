@@ -1,13 +1,14 @@
 'use strict';
 
 /**
- * ZEPHYR LABS — Governance, Workflow & Intelligence Consistency Checker (HD-2026-12-25-06)
+ * ZEPHYR LABS — Governance, Workflow & Intelligence Consistency Checker (HD-2026-12-25-06, HD-2026-12-26-02)
  *
  * Verifies:
  * 1. Combined AGENTS.md + GEMINI.md size stays strictly < 16 KB (16384 bytes).
  * 2. Zero obsolete mandatory `@codex review` or Codex-only merge directives in
  *    AGENTS.md, GEMINI.md, docs/engineering/AGENTS_TRIAD.md, and SKILL.md.
- * 3. HD-2026-12-25-06 is referenced in all 4 governance files.
+ * 3. HD-2026-12-25-06 and HD-2026-12-26-02 are referenced in all 4 governance files,
+ *    and docs/engineering/AUDIT_PROGRAM_REGISTER.json exists with valid HD-2026-12-26-02 schema.
  * 4. scripts/orchestrator.cjs REQUIRED_CI_CHECKS includes all 8 required checks
  *    (core, accounting, browser, unit, monitor, windows (foundry/dimension/reality)).
  * 5. Workflows: legacy creative-tools.yml retired, zephyr-review-gate.yml exists and

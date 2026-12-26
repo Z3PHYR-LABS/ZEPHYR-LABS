@@ -2129,7 +2129,9 @@ test('Regression (HD-2026-12-26-02): planNextAction returns AUDIT_PROGRAM_ROUND 
     consecutiveCleanRounds: 0,
     requiredConsecutiveCleanRounds: 3,
     openConfirmedFindings: 0,
-    appleSiliconStatus: 'investigating'
+    appleSiliconStatus: 'investigating',
+    unattendedScheduledExecutionsCount: 0,
+    requiredUnattendedExecutions: 3
   });
 
   // 2. 3 clean rounds + Apple Silicon verified, but 1 open confirmed finding -> still AUDIT_PROGRAM_ROUND
@@ -2182,7 +2184,35 @@ test('Regression (HD-2026-12-26-02): planNextAction returns AUDIT_PROGRAM_ROUND 
   );
   assert.equal(planApplePending.action, 'AUDIT_PROGRAM_ROUND');
 
-  // 4. All completion gates satisfied -> NOOP
+  // 4. 3 clean rounds + 0 open findings + Apple Silicon verified, but 0 unattended scheduled executions -> still AUDIT_PROGRAM_ROUND (ARB-PR55-003/SCI-PR55-001/UX-PR55-001)
+  const planUnattendedPending = orch.planNextAction(
+    {
+      mainSha: HEAD_SHA,
+      mainCiState: 'passed',
+      containmentActive: false,
+      phase5Authorized: true,
+      openPrs: [],
+      nextEligibleTask: null,
+      auditProgram: {
+        programId: 'HD-2026-12-26-02',
+        active: true,
+        consecutiveCleanRounds: 3,
+        requiredConsecutiveCleanRounds: 3,
+        openConfirmedFindings: 0,
+        appleSiliconStatus: 'verified',
+        nativeArm64Verified: true,
+        ownerAcceptedLimitation: false,
+        unattendedScheduledExecutionsCount: 0,
+        requiredUnattendedExecutions: 3
+      }
+    },
+    state,
+    { allowTriadArbiterAttestation: true }
+  );
+  assert.equal(planUnattendedPending.action, 'AUDIT_PROGRAM_ROUND', 'Must stay AUDIT_PROGRAM_ROUND until >= 3 unattended scheduled executions are verified');
+  assert.equal(planUnattendedPending.invokeAi, true);
+
+  // 5. All completion gates satisfied (including >= 3 unattended scheduled executions) -> NOOP
   const planComplete = orch.planNextAction(
     {
       mainSha: HEAD_SHA,
@@ -2199,7 +2229,9 @@ test('Regression (HD-2026-12-26-02): planNextAction returns AUDIT_PROGRAM_ROUND 
         openConfirmedFindings: 0,
         appleSiliconStatus: 'verified',
         nativeArm64Verified: true,
-        ownerAcceptedLimitation: false
+        ownerAcceptedLimitation: false,
+        unattendedScheduledExecutionsCount: 3,
+        requiredUnattendedExecutions: 3
       }
     },
     state,
@@ -2208,7 +2240,18 @@ test('Regression (HD-2026-12-26-02): planNextAction returns AUDIT_PROGRAM_ROUND 
   assert.equal(planComplete.action, 'NOOP');
   assert.equal(planComplete.invokeAi, false);
 
-  // 5. Higher-priority FIX_MAIN_CI preempts AUDIT_PROGRAM_ROUND
+  // 6. computeStateDigest changes when unattendedScheduledExecutionsCount changes
+  const d0 = orch.computeStateDigest({
+    mainSha: HEAD_SHA,
+    auditProgram: { active: true, consecutiveCleanRounds: 3, requiredConsecutiveCleanRounds: 3, openConfirmedFindings: 0, appleSiliconStatus: 'verified', nativeArm64Verified: true, ownerAcceptedLimitation: false, unattendedScheduledExecutionsCount: 0, requiredUnattendedExecutions: 3 }
+  });
+  const d3 = orch.computeStateDigest({
+    mainSha: HEAD_SHA,
+    auditProgram: { active: true, consecutiveCleanRounds: 3, requiredConsecutiveCleanRounds: 3, openConfirmedFindings: 0, appleSiliconStatus: 'verified', nativeArm64Verified: true, ownerAcceptedLimitation: false, unattendedScheduledExecutionsCount: 3, requiredUnattendedExecutions: 3 }
+  });
+  assert.notEqual(d0, d3, 'computeStateDigest must incorporate unattendedScheduledExecutionsCount');
+
+  // 7. Higher-priority FIX_MAIN_CI preempts AUDIT_PROGRAM_ROUND
   const planFixMain = orch.planNextAction(
     {
       mainSha: HEAD_SHA,
@@ -2227,13 +2270,8 @@ test('Regression (HD-2026-12-26-02): planNextAction returns AUDIT_PROGRAM_ROUND 
 
 // 67. Regression (HD-2026-12-26-02): parsePrCommentsSnapshot & checkGateForPr / executeGatedMerge enforce quad-auditor governance on PR #56+
 test('Regression (HD-2026-12-26-02): parsePrCommentsSnapshot and executeGatedMerge enforce quad-auditor rules on PR #56+', () => {
-  const mkQuadRpt = (role, reportId, id) => ({
-    id,
-    user: { login: 'Z3PHYR-LABS', id: OWNER_ID, type: 'User' },
-    author_association: 'OWNER',
-    created_at: '2026-12-26T12:00:00Z',
-    updated_at: '2026-12-26T12:00:00Z',
-    body: '<!-- ZEPHYR_AUDIT_REPORT_V1 -->\n```json\n' + JSON.stringify({
+  const mkQuadRpt = (role, reportId, id, opts = {}) => {
+    const payload = {
       schema: 'ZEPHYR_AUDIT_REPORT_V1',
       reportId,
       auditorRole: role,
@@ -2242,9 +2280,18 @@ test('Regression (HD-2026-12-26-02): parsePrCommentsSnapshot and executeGatedMer
       prNumber: 56,
       reviewedHeadSha: HEAD_SHA,
       status: 'clean',
-      findings: []
-    }) + '\n```'
-  });
+      findings: [],
+      ...opts
+    };
+    return {
+      id,
+      user: { login: 'Z3PHYR-LABS', id: OWNER_ID, type: 'User' },
+      author_association: 'OWNER',
+      created_at: '2026-12-26T12:00:00Z',
+      updated_at: '2026-12-26T12:00:00Z',
+      body: '<!-- ZEPHYR_AUDIT_REPORT_V1 -->\n```json\n' + JSON.stringify(payload) + '\n```'
+    };
+  };
   const mkQuadArb = (refs, id = 81004) => ({
     id,
     user: { login: 'Z3PHYR-LABS', id: OWNER_ID, type: 'User' },
@@ -2279,6 +2326,18 @@ test('Regression (HD-2026-12-26-02): parsePrCommentsSnapshot and executeGatedMer
   assert.equal(snapOk.auditorStatus, 'clean');
   assert.equal(snapOk.arbiterVerdict, 'VERIFIED');
   assert.equal(snapOk.hasConflict, false);
+
+  // Falsification (SCI-PR55-002/SEC-PR55-002): non-'clean' statuses ('in_progress', 'pending', undefined) must NOT yield auditorStatus === 'clean'
+  for (const badStatus of ['in_progress', 'pending', undefined]) {
+    const snapBad = orch.parsePrCommentsSnapshot([
+      mkQuadRpt('scientific', 'SCI-56-BAD', 81101, { status: badStatus }),
+      mkQuadRpt('security', 'SEC-56-1', 81102),
+      mkQuadRpt('product', 'PRD-56-1', 81103),
+      mkQuadArb({ scientific: 'SCI-56-BAD', security: 'SEC-56-1', product: 'PRD-56-1' }, 81104)
+    ], 56, HEAD_SHA, { requireQuadAuditors: true });
+    assert.notEqual(snapBad.auditorStatus, 'clean', `Status ${String(badStatus)} must NOT produce auditorStatus === 'clean'`);
+    assert.equal(snapBad.hasConflict, true, `Status ${String(badStatus)} must flag conflict`);
+  }
 
   // Missing product auditor -> auditorStatus must not be clean
   const snapMissingProd = orch.parsePrCommentsSnapshot([quadComments[0], quadComments[1], quadComments[3]], 56, HEAD_SHA, { requireQuadAuditors: true });
