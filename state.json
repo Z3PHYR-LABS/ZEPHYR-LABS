@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-26T19:52:13.351Z",
+  "updatedAt": "2026-12-26T19:57:30.983Z",
   "lastStateDigest": "c9666d987de542e96214c308c73818ae3e45336bb615fde64d75ca52ca0a5801",
   "providers": {
     "codex": {
@@ -47,18 +47,6 @@
   "activeRounds": {},
   "handoffs": [],
   "executionLog": [
-    {
-      "timestamp": "2026-12-25T22:18:41.884Z",
-      "owner": "vm:2324:320fecdd",
-      "heartbeat": true,
-      "mainSha": "f562ef8e634a8f7886a8654eedeea0db5fd9f300",
-      "mainCiState": "pending",
-      "action": "BUILD_MILESTONE",
-      "stage": null,
-      "prNumber": null,
-      "taskId": "foundry-7",
-      "digest": "5ff30c30b0a75ba45aa52cd68d9a29fdefbf81171fcccb1eeaad2f745185dae3"
-    },
     {
       "timestamp": "2026-12-25T22:55:59.612Z",
       "owner": "vm:2348:6a265b28",
@@ -406,24 +394,28 @@
       "prNumber": null,
       "taskId": null,
       "digest": "c9666d987de542e96214c308c73818ae3e45336bb615fde64d75ca52ca0a5801"
+    },
+    {
+      "timestamp": "2026-12-26T19:57:30.983Z",
+      "owner": "vm:1150410:4d8a93fc",
+      "heartbeat": false,
+      "mainSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
+      "mainCiState": "pending",
+      "action": "AUDIT_PROGRAM_ROUND",
+      "stage": null,
+      "prNumber": null,
+      "taskId": null,
+      "digest": "f332ca5c3cb0b61b4d80b942b045c694adc050bad9b840d79886e40a28ceb906"
     }
   ],
   "metrics": {
-    "totalPolls": 41,
+    "totalPolls": 42,
     "noopPollsSkipped": 23,
-    "aiInvocationsTriggered": 4,
+    "aiInvocationsTriggered": 5,
     "duplicateRunsBlocked": 0
   },
   "decisionRef": "HD-2026-12-25-06",
   "triggerId": "a9fa2f09-ddf4-508c-902a-ca8e55dbc978",
-  "mainSha": "c817fe1f7c485eb174da5fbca2be2959c9045719",
-  "openPrSummary": [
-    {
-      "number": 55,
-      "headSha": "613c0051a850175d43e31be4697003552e07b10b",
-      "ciState": "pending",
-      "auditorStatus": "none",
-      "arbiterVerdict": "none"
-    }
-  ]
+  "mainSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
+  "openPrSummary": []
 }
