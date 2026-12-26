@@ -46,6 +46,7 @@ const APP_ROUTES = [
   '/foundry/index.html',
   '/dimension/index.html',
   '/reality/index.html',
+  '/reality/spatial.html',
   '/motionscope/report.html'
 ];
 
@@ -261,6 +262,10 @@ function runUnitVerification(outDir) {
   }
   assert.ok(swSource.includes("request.method !== 'GET'"), 'sw.js must ignore non-GET requests');
   assert.ok(swSource.includes('url.origin !== self.location.origin'), 'sw.js must enforce same-origin only');
+  assert.ok(
+    swSource.includes("key.startsWith('zephyr-pages-') && key !== CACHE_NAME"),
+    'sw.js activate cleanup must be scoped strictly to zephyr-pages-* caches'
+  );
 
   // 7. Verify no tests or node_modules staged
   for (const rel of actualFiles) {
@@ -494,7 +499,7 @@ async function verifyServiceWorkerOfflineReload(browser, origin) {
   const statusText = await page.textContent('#offline-status');
   assert.match(statusText || '', /Offline/i, `Expected offline status text, got: ${statusText}`);
 
-  for (const route of ['/foundry/index.html', '/dimension/index.html', '/reality/index.html', '/motionscope/report.html']) {
+  for (const route of APP_ROUTES.filter(r => r !== '/')) {
     await page.goto(`${origin}${route}`, { waitUntil: 'load', timeout: 20000 });
     await page.waitForTimeout(150);
     const bodyLen = await page.evaluate(() => (document.body?.innerText || '').trim().length);

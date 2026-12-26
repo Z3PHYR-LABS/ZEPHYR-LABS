@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
-  "window": 33,
+  "window": 34,
   "honestProgressBreakdown": {
     "mergedCoreMilestones": 28,
     "historicallyAcceptedMilestones": 28,
     "currentlyReverifiedMilestones": 28,
     "mergedWithOpenDefects": 0,
-    "releaseMilestonesCompleted": 4,
+    "releaseMilestonesCompleted": 5,
     "governanceMergesExcluded": 15
   },
   "summary": {
-    "totalRoundsCompleted": 33,
+    "totalRoundsCompleted": 34,
     "featureRoundsCompleted": 28,
     "remediationRounds": 1,
     "roundsPerProduct": {
@@ -20,12 +20,12 @@
       "motionscope": 7
     },
     "rotationParity": "EQUAL",
-    "verificationRate": "87.9%",
+    "verificationRate": "88.2%",
     "unresolvedRoundDefects": 0,
     "openRegisterP0P1Issues": 0,
     "unresolvedP0P1Defects": 0,
-    "epistemicGatedMerges": 29,
-    "triadVerifiedRounds": 6
+    "epistemicGatedMerges": 30,
+    "triadVerifiedRounds": 7
   },
   "rounds": [
     {
@@ -223,6 +223,12 @@
     {
       "round": 33,
       "taskId": "release-motionscope-chromium",
+      "product": "release",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 34,
+      "taskId": "release-ios-web",
       "product": "release",
       "verdict": "VERIFIED"
     }
