@@ -2002,6 +2002,83 @@ test('Falsification (AUD-PR40-R3-P2-001): heartbeat polls increment totalPolls/e
   assert.equal(state.metrics.aiInvocationsTriggered, 1);
 });
 
+// 65. Regression (HD-2026-12-26-01): Phase 5 task selection when phase5Authorized=true and 28/28 core complete, plus open PR deduplication
+test('Regression (HD-2026-12-26-01): selectNextEligibleTask selects Phase 5 release-win-x64 only when phase5Authorized=true, never re-selects completed core, and deduplicates open Phase 5 PRs', () => {
+  assert.equal(typeof orch.selectNextEligibleTask, 'function', 'selectNextEligibleTask must be exported');
+  const dag = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../docs/engineering/ROADMAP_DAG.json'), 'utf8'));
+  const ledger = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../docs/engineering/LEDGER.json'), 'utf8'));
+
+  // 1. When 28/28 core are complete and phase5Authorized=true with 0 open PRs -> selects release-win-x64
+  const nextP5 = orch.selectNextEligibleTask({
+    dag,
+    ledger,
+    openPrs: [],
+    containmentActive: false,
+    phase5Authorized: true
+  });
+  assert.ok(nextP5, 'Expected an eligible Phase 5 task');
+  assert.equal(nextP5.id, 'release-win-x64');
+  assert.equal(nextP5.phase, 5);
+
+  const state = orch.createInitialState();
+  state.providers.codex.quotaExhausted = true;
+  state.providers.codex.resetAt = '2026-12-26T22:04:00Z';
+  const planP5 = orch.planNextAction(
+    { mainSha: HEAD_SHA, containmentActive: false, phase5Authorized: true, openPrs: [], nextEligibleTask: nextP5 },
+    state,
+    { allowTriadArbiterAttestation: true }
+  );
+  assert.equal(planP5.action, 'BUILD_MILESTONE');
+  assert.equal(planP5.taskId, 'release-win-x64');
+
+  // 2. Even if a core task status were stale in DAG, ledger.rounds mergeCommit prevents re-selecting it
+  const staleDag = {
+    ...dag,
+    tasks: dag.tasks.map(t => (t.id === 'foundry-7' ? { ...t, status: 'pending' } : t))
+  };
+  const nextWithLedgerGuard = orch.selectNextEligibleTask({
+    dag: staleDag,
+    ledger,
+    openPrs: [],
+    containmentActive: false,
+    phase5Authorized: true
+  });
+  assert.equal(nextWithLedgerGuard.id, 'release-win-x64', 'Merged core milestone in ledger.rounds must never be re-selected');
+
+  // 3. When phase5Authorized=false -> Phase 5 milestones are NEVER selected -> NOOP
+  const nextUnauth = orch.selectNextEligibleTask({
+    dag,
+    ledger,
+    openPrs: [],
+    containmentActive: false,
+    phase5Authorized: false
+  });
+  assert.equal(nextUnauth, null, 'Phase 5 milestones must never be selected when phase5Authorized is false');
+  const planUnauth = orch.planNextAction(
+    { mainSha: HEAD_SHA, containmentActive: false, phase5Authorized: false, openPrs: [], nextEligibleTask: nextUnauth },
+    state,
+    { allowTriadArbiterAttestation: true }
+  );
+  assert.equal(planUnauth.action, 'NOOP');
+
+  // 4. When an open PR already exists for release-win-x64 -> skip release-win-x64 (no duplicate BUILD_MILESTONE)
+  const nextWithOpenPr = orch.selectNextEligibleTask({
+    dag,
+    ledger,
+    openPrs: [{ number: 46, headRefName: 'zephyr/phase5-release-win-x64', title: 'feat(release): Windows x64 EXE distribution' }],
+    containmentActive: false,
+    phase5Authorized: true
+  });
+  assert.ok(nextWithOpenPr, 'Expected next non-open Phase 5 task');
+  assert.notEqual(nextWithOpenPr.id, 'release-win-x64', 'Open PR for release-win-x64 must deduplicate it');
+  assert.equal(nextWithOpenPr.id, 'release-macos-dmg');
+
+  // 5. computeStateDigest changes when phase5Authorized flips
+  const dFalse = orch.computeStateDigest({ mainSha: HEAD_SHA, containmentActive: false, phase5Authorized: false, openPrs: [] });
+  const dTrue = orch.computeStateDigest({ mainSha: HEAD_SHA, containmentActive: false, phase5Authorized: true, openPrs: [] });
+  assert.notEqual(dFalse, dTrue, 'computeStateDigest must incorporate phase5Authorized');
+});
+
 console.log(`\nOrchestration validation summary: ${passed} passed, ${process.exitCode ? 'FAILURES DETECTED' : '0 failed'}.`);
 
 

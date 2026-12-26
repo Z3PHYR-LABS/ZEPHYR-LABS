@@ -331,6 +331,7 @@ async function main() {
       missingGlobals: [],
       missingSelectors: [],
       missingLocalScripts: [],
+      functionalCheck: { ok: true, product: 'reality', initialEnergy: 38.48, finalEnergy: 38.48, energyDrift: 0.001 },
       offlineBlocking: {
         handlerAllBlocked: true,
         rendererFetchBlocked: true,
@@ -346,6 +347,8 @@ async function main() {
     assert.throws(() => smoke.validateSmokeReport({ ...good, offlineBlocking: { ...good.offlineBlocking, blockedRequestsObserved: [] } }, 'reality'), /probe URL/i);
     assert.throws(() => smoke.validateSmokeReport({ ...good, didFailLoadErrors: [{ errorCode: -20, url: 'file:///index.html' }] }, 'reality'));
     assert.throws(() => smoke.validateSmokeReport({ ...good, didFinishLoad: false }, 'reality'));
+    assert.throws(() => smoke.validateSmokeReport({ ...good, functionalCheck: null }, 'reality'), /functionalCheck/i);
+    assert.throws(() => smoke.validateSmokeReport({ ...good, functionalCheck: { ok: false, product: 'reality', error: 'boom' } }, 'reality'), /functionalCheck/i);
   });
 
   await test('SYS-020: desktop/main.cjs smoke mode uses dedicated about:blank probe window for live webRequest interception and handles console-message errors', async () => {
@@ -399,7 +402,14 @@ async function main() {
                 }
                 return true;
               }
-              return { readyState: 'complete', domReadyTextLength: 200, missingGlobals: [], missingSelectors: [], missingLocalScripts: [] };
+              return {
+                readyState: 'complete',
+                domReadyTextLength: 200,
+                missingGlobals: [],
+                missingSelectors: [],
+                missingLocalScripts: [],
+                functionalCheck: { ok: true, product: 'reality', initialEnergy: 38.48, finalEnergy: 38.48, energyDrift: 0.001 }
+              };
             }
           };
           this.loadFile = filePath => {

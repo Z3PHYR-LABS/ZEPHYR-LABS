@@ -377,10 +377,32 @@ function cleanStaleWorkDir(outDir) {
   }
 }
 
-function prepareProduct(id, { repoRoot = REPO_ROOT, desktopDir = __dirname, outDir = null } = {}) {
+const DEFAULT_RELEASE_VERSION = '1.0.0';
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+function validateReleaseVersion(rawVersion) {
+  const version = String(rawVersion == null ? '' : rawVersion).trim();
+  if (!SEMVER_RE.test(version)) {
+    throw new Error(`Invalid ZEPHYR_RELEASE_VERSION "${rawVersion}": must match /^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$/`);
+  }
+  return version;
+}
+
+function resolveReleaseVersion(explicitVersion) {
+  if (explicitVersion !== undefined && explicitVersion !== null && explicitVersion !== '') {
+    return validateReleaseVersion(explicitVersion);
+  }
+  if (process.env.ZEPHYR_RELEASE_VERSION !== undefined && process.env.ZEPHYR_RELEASE_VERSION !== '') {
+    return validateReleaseVersion(process.env.ZEPHYR_RELEASE_VERSION);
+  }
+  return DEFAULT_RELEASE_VERSION;
+}
+
+function prepareProduct(id, { repoRoot = REPO_ROOT, desktopDir = __dirname, outDir = null, version = null } = {}) {
   if (!Object.hasOwn(PRODUCT_NAMES, id)) {
     throw new Error('Usage: node desktop/prepare.cjs reality|foundry|dimension');
   }
+  const releaseVersion = resolveReleaseVersion(version);
   const assets = getProductAssets(id);
   const out = outDir ? path.resolve(outDir) : path.join(desktopDir, 'work', id);
   fs.mkdirSync(out, { recursive: true });
@@ -411,15 +433,16 @@ function prepareProduct(id, { repoRoot = REPO_ROOT, desktopDir = __dirname, outD
 
   const pkg = {
     name: `zephyr-${id}`,
-    version: '0.6.0',
-    description: `${PRODUCT_NAMES[id]} experimental desktop preview`,
+    version: releaseVersion,
+    description: `${PRODUCT_NAMES[id]} — Offline Desktop Studio`,
     author: 'Zephyr Labs',
     license: 'MIT',
     private: true,
     main: 'main.cjs',
     scripts: {
       start: 'electron .',
-      dist: 'electron-builder --win portable --x64 --publish never'
+      dist: 'electron-builder --win portable --x64 --publish never',
+      'dist:win': 'electron-builder --win portable --x64 --publish never'
     },
     devDependencies: {
       electron: '45.8.2',
@@ -433,9 +456,10 @@ function prepareProduct(id, { repoRoot = REPO_ROOT, desktopDir = __dirname, outD
       directories: { output: 'dist' },
       win: {
         target: ['portable'],
-        signAndEditExecutable: false
+        signAndEditExecutable: false,
+        artifactName: `Zephyr-${id}-\${version}-win-\${arch}.\${ext}`
       },
-      artifactName: `Zephyr-${id}-\${version}-\${arch}.\${ext}`,
+      artifactName: `Zephyr-${id}-\${version}-win-\${arch}.\${ext}`,
       npmRebuild: false
     }
   };
@@ -458,12 +482,16 @@ function prepareProduct(id, { repoRoot = REPO_ROOT, desktopDir = __dirname, outD
     throw new Error(`Asset manifest verification failed for ${id}:\n - ${verification.errors.join('\n - ')}`);
   }
 
-  return { outDir: out, verification };
+  return { outDir: out, version: releaseVersion, verification };
 }
 
 module.exports = {
+  DEFAULT_RELEASE_VERSION,
+  SEMVER_RE,
   PRODUCT_NAMES,
   PRODUCT_ASSETS,
+  validateReleaseVersion,
+  resolveReleaseVersion,
   getProductAssets,
   parseHtmlReferences,
   parseJsAssetReferences,
