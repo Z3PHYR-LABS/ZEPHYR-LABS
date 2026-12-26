@@ -437,6 +437,7 @@ function computeStateDigest(snapshot) {
     mainSha: snapshot.mainSha || '',
     mainCiState: snapshot.mainCiState || 'unknown',
     containmentActive: Boolean(snapshot.containmentActive),
+    phase5Authorized: Boolean(snapshot.phase5Authorized),
     nextRemediationStage: snapshot.nextRemediationStage || null,
     openPrs: (Array.isArray(snapshot.openPrs) ? snapshot.openPrs : [])
       .map(pr => ({
@@ -1326,6 +1327,65 @@ function recordExecutionLog(state, { owner = null, snapshot = {}, plan = {}, hea
   return state;
 }
 
+function selectNextEligibleTask({ dag, ledger, openPrs = [], containmentActive = false, phase5Authorized = false } = {}) {
+  if (containmentActive) return null;
+  const tasks = Array.isArray(dag?.tasks) ? dag.tasks : [];
+  const rounds = Array.isArray(ledger?.rounds) ? ledger.rounds : [];
+
+  const completedIds = new Set(tasks.filter(t => t && t.status === 'completed').map(t => t.id));
+  for (const r of rounds) {
+    if (r && r.taskId && typeof r.mergeCommit === 'string' && r.mergeCommit.trim()) {
+      completedIds.add(r.taskId);
+    }
+  }
+
+  const prList = Array.isArray(openPrs) ? openPrs : [];
+  const openProducts = new Set(
+    prList
+      .map(p => {
+        const m = String(p?.headRefName || '').match(/round-\d+-([a-z]+)-/);
+        return m ? m[1] : null;
+      })
+      .filter(Boolean)
+  );
+  const openTaskIds = new Set();
+  for (const t of tasks) {
+    if (!t || !t.id) continue;
+    const idLower = String(t.id).toLowerCase();
+    for (const p of prList) {
+      const branchLower = String(p?.headRefName || '').toLowerCase();
+      const titleLower = String(p?.title || '').toLowerCase();
+      if (branchLower.includes(idLower) || titleLower.includes(idLower)) {
+        openTaskIds.add(t.id);
+      }
+    }
+  }
+
+  const pendingCore = tasks.filter(t => t && t.phase <= 4 && !completedIds.has(t.id));
+  if (pendingCore.length > 0) {
+    const eligibleCore = pendingCore
+      .filter(t => (t.dependsOn || []).every(d => completedIds.has(d)))
+      .filter(t => !openProducts.has(t.product) && !openTaskIds.has(t.id))
+      .sort((a, b) => {
+        if (a.phase !== b.phase) return a.phase - b.phase;
+        const rotA = ledger?.rotation?.[a.product] ?? 0;
+        const rotB = ledger?.rotation?.[b.product] ?? 0;
+        return rotA - rotB;
+      });
+    return eligibleCore[0] || null;
+  }
+
+  if (phase5Authorized === true) {
+    const eligiblePhase5 = tasks
+      .filter(t => t && t.phase === 5 && !completedIds.has(t.id))
+      .filter(t => (t.dependsOn || []).every(d => completedIds.has(d)))
+      .filter(t => !openTaskIds.has(t.id));
+    return eligiblePhase5[0] || null;
+  }
+
+  return null;
+}
+
 function fetchLiveSnapshot() {
   const mainSha = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
   let mainCiState = 'unknown';
@@ -1366,57 +1426,49 @@ function fetchLiveSnapshot() {
     };
   });
 
-  // Check HD-06 remediation containment before selecting ordinary feature milestones
+  // Check HD-06 remediation containment and Phase 5 authorization before selecting milestones
   let containmentActive = false;
+  let phase5Authorized = false;
   let nextRemediationStage = null;
   const regPath = path.join(REPO_ROOT, 'docs/engineering/REMEDIATION_REGISTER_HD06.json');
   if (fs.existsSync(regPath)) {
     const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
     containmentActive = reg.containmentActive === true;
-    if (containmentActive && Array.isArray(reg.issues)) {
-      const openIssues = reg.issues.filter(i => i && i.status !== 'CLOSED' && i.status !== 'VERIFIED_CLOSED');
-      if (openIssues.length > 0) {
-        const minStage = Math.min(...openIssues.map(i => Number(i.stage) || 99));
-        const stageIssues = openIssues.filter(i => (Number(i.stage) || 99) === minStage);
-        nextRemediationStage = {
-          stage: minStage,
-          openCount: stageIssues.length,
-          issueIds: stageIssues.map(i => i.id)
-        };
-      }
+    const openIssues = Array.isArray(reg.issues)
+      ? reg.issues.filter(i => i && i.status !== 'CLOSED' && i.status !== 'VERIFIED_CLOSED')
+      : [];
+    phase5Authorized = reg.phase5Authorized === true && !containmentActive && openIssues.length === 0;
+    if (containmentActive && openIssues.length > 0) {
+      const minStage = Math.min(...openIssues.map(i => Number(i.stage) || 99));
+      const stageIssues = openIssues.filter(i => (Number(i.stage) || 99) === minStage);
+      nextRemediationStage = {
+        stage: minStage,
+        openCount: stageIssues.length,
+        issueIds: stageIssues.map(i => i.id)
+      };
     }
   }
 
-  // Determine next eligible core task from ROADMAP_DAG.json (suppressed while containmentActive)
+  // Determine next eligible core or authorized Phase 5 task from ROADMAP_DAG.json
   const dag = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs/engineering/ROADMAP_DAG.json'), 'utf8'));
   const ledger = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs/engineering/LEDGER.json'), 'utf8'));
-  const completedIds = new Set(dag.tasks.filter(t => t.status === 'completed').map(t => t.id));
-  const openProducts = new Set(openPrs.map(p => {
-    const m = p.headRefName.match(/round-\d+-([a-z]+)-/);
-    return m ? m[1] : null;
-  }).filter(Boolean));
-
-  const eligible = containmentActive
-    ? []
-    : dag.tasks
-        .filter(t => t.phase <= 4 && t.status !== 'completed')
-        .filter(t => (t.dependsOn || []).every(d => completedIds.has(d)))
-        .filter(t => !openProducts.has(t.product))
-        .sort((a, b) => {
-          if (a.phase !== b.phase) return a.phase - b.phase;
-          const rotA = ledger.rotation?.[a.product] ?? 0;
-          const rotB = ledger.rotation?.[b.product] ?? 0;
-          return rotA - rotB;
-        });
+  const nextEligibleTask = selectNextEligibleTask({
+    dag,
+    ledger,
+    openPrs,
+    containmentActive,
+    phase5Authorized
+  });
 
   return {
     mainSha,
     mainCiState,
     containmentActive,
+    phase5Authorized,
     nextRemediationStage,
     openPrs,
     codexLimitDetected,
-    nextEligibleTask: eligible[0] || null
+    nextEligibleTask
   };
 }
 
@@ -1939,7 +1991,8 @@ module.exports = {
   recordExecutionLog,
   checkGateForPr,
   executeGatedMerge,
-  syncCoordinationState
+  syncCoordinationState,
+  selectNextEligibleTask
 };
 
 if (require.main === module) {

@@ -1,0 +1,345 @@
+'use strict';
+
+/**
+ * Unit & Security Falsification Tests for Phase 5 Milestone 1 (release-win-x64):
+ * - Semver validation for ZEPHYR_RELEASE_VERSION (accepts valid semver, rejects injection/traversal)
+ * - prepareProduct() version propagation, description, dist:win script, win-arch artifactName & manifest
+ * - Live product functional probe snippets for Foundry, Dimension, and Reality
+ * - scripts/generate-release-checksums.cjs generation, --verify pass, tamper fail, symlink/empty/subdir rejection
+ * - Static security & policy audit of .github/workflows/zephyr-release.yml (40-char pinned SHAs,
+ *   phase5Authorized preflight, packaged-smoke.cjs, checksum verify, zero paid signing secrets)
+ */
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const vm = require('node:vm');
+const crypto = require('node:crypto');
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+const prepare = require('./prepare.cjs');
+const smoke = require('./packaged-smoke.cjs');
+const checksums = require(path.join(ROOT, 'scripts', 'generate-release-checksums.cjs'));
+
+function makeTempDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function rmrf(dir) {
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+let passed = 0;
+let failed = 0;
+const failures = [];
+
+function test(name, fn) {
+  try {
+    fn();
+    console.log(`PASS: ${name}`);
+    passed += 1;
+  } catch (err) {
+    console.error(`FAIL: ${name}\n  -> ${err && err.stack ? err.stack.split('\n').slice(0, 4).join('\n     ') : err}`);
+    failed += 1;
+    failures.push(name);
+  }
+}
+
+test('Semver validation accepts valid release versions and rejects path/command injection', () => {
+  assert.equal(prepare.validateReleaseVersion('1.0.0'), '1.0.0');
+  assert.equal(prepare.validateReleaseVersion('1.0.0-rc.1'), '1.0.0-rc.1');
+  assert.equal(prepare.validateReleaseVersion('2.14.3-beta.2026'), '2.14.3-beta.2026');
+
+  for (const bad of ['', '   ', '../bad', '1.0', 'v1.0.0', '1.0.0; rm -rf /', '1.0.0$(whoami)', '1.0.0/evil', '1.0.0\\evil', '1.0.0-..', '1.0.0-.', '1.0.0-rc..1']) {
+    assert.throws(
+      () => prepare.validateReleaseVersion(bad),
+      /Invalid ZEPHYR_RELEASE_VERSION/,
+      `Expected validateReleaseVersion(${JSON.stringify(bad)}) to throw`
+    );
+  }
+});
+
+test('prepareProduct() propagates ZEPHYR_RELEASE_VERSION, Studio description, dist:win, and win-arch artifactName', () => {
+  const tmp = makeTempDir('zephyr-rel-win-prep-');
+  const prevEnv = process.env.ZEPHYR_RELEASE_VERSION;
+  try {
+    process.env.ZEPHYR_RELEASE_VERSION = '1.2.3-rc.4';
+    for (const product of ['foundry', 'dimension', 'reality']) {
+      const outDir = path.join(tmp, product);
+      const res = prepare.prepareProduct(product, { outDir });
+      assert.equal(res.version, '1.2.3-rc.4');
+      assert.equal(res.verification.ok, true);
+
+      const pkg = JSON.parse(fs.readFileSync(path.join(outDir, 'package.json'), 'utf8'));
+      assert.equal(pkg.version, '1.2.3-rc.4');
+      assert.equal(pkg.description, `${prepare.PRODUCT_NAMES[product]} — Offline Desktop Studio`);
+      assert.equal(pkg.scripts.dist, 'electron-builder --win portable --x64 --publish never');
+      assert.equal(pkg.scripts['dist:win'], 'electron-builder --win portable --x64 --publish never');
+      assert.deepEqual(pkg.build.win.target, ['portable']);
+      assert.equal(pkg.build.win.signAndEditExecutable, false);
+      assert.equal(pkg.build.win.artifactName, `Zephyr-${product}-\${version}-win-\${arch}.\${ext}`);
+      assert.equal(pkg.build.artifactName, `Zephyr-${product}-\${version}-win-\${arch}.\${ext}`);
+
+      const lock = JSON.parse(fs.readFileSync(path.join(outDir, 'package-lock.json'), 'utf8'));
+      assert.equal(lock.version, '1.2.3-rc.4');
+      assert.equal(lock.packages[''].version, '1.2.3-rc.4');
+    }
+
+    // Default version when ZEPHYR_RELEASE_VERSION is unset
+    delete process.env.ZEPHYR_RELEASE_VERSION;
+    const defDir = path.join(tmp, 'default-foundry');
+    const defRes = prepare.prepareProduct('foundry', { outDir: defDir });
+    assert.equal(defRes.version, '1.0.0');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(defDir, 'package.json'), 'utf8')).version, '1.0.0');
+
+    // Invalid ZEPHYR_RELEASE_VERSION fails closed
+    process.env.ZEPHYR_RELEASE_VERSION = '1.0.0; rm -rf /';
+    assert.throws(() => prepare.prepareProduct('foundry', { outDir: path.join(tmp, 'bad') }), /Invalid ZEPHYR_RELEASE_VERSION/);
+  } finally {
+    if (prevEnv === undefined) delete process.env.ZEPHYR_RELEASE_VERSION;
+    else process.env.ZEPHYR_RELEASE_VERSION = prevEnv;
+    rmrf(tmp);
+  }
+});
+
+test('desktop/main.cjs live functional probe snippets pass against real Foundry, Dimension, and Reality runtimes', () => {
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'desktop', 'main.cjs'), 'utf8');
+  const mod = { exports: {} };
+  vm.runInNewContext(mainSrc, {
+    require: m => (m === 'electron' ? { app: null, BrowserWindow: function () {}, session: {} } : require(m)),
+    module: mod,
+    __dirname: path.join(ROOT, 'desktop'),
+    URL,
+    Promise,
+    Set,
+    console,
+    process: { platform: 'linux', env: {} }
+  });
+  const { buildFunctionalProbeSnippet, PRODUCT_SMOKE_SPECS } = mod.exports;
+  assert(PRODUCT_SMOKE_SPECS.foundry.globals.includes('FoundrySlicer'), 'Foundry smoke spec must require FoundrySlicer');
+
+  // Foundry live functional check
+  const foundryCtx = {
+    FoundryCore: require(path.join(ROOT, 'foundry', 'core.js')),
+    EnclosureMesh: require(path.join(ROOT, 'foundry', 'enclosure-mesh.js')),
+    FoundryFabrication: require(path.join(ROOT, 'foundry', 'fabrication.js')),
+    FoundrySlicer: require(path.join(ROOT, 'foundry', 'slicer.js'))
+  };
+  foundryCtx.globalThis = foundryCtx;
+  const fRes = vm.runInNewContext(buildFunctionalProbeSnippet('foundry'), foundryCtx);
+  assert.equal(fRes.ok, true, `Foundry functional check failed: ${JSON.stringify(fRes)}`);
+  assert.equal(fRes.watertight, true);
+  assert(fRes.stlBytes > 84);
+
+  // Dimension live functional check
+  const dimCtx = {
+    DimensionCore: require(path.join(ROOT, 'dimension', 'core.js')),
+    DimensionExport: require(path.join(ROOT, 'dimension', 'export.js'))
+  };
+  dimCtx.globalThis = dimCtx;
+  const dRes = vm.runInNewContext(buildFunctionalProbeSnippet('dimension'), dimCtx);
+  assert.equal(dRes.ok, true, `Dimension functional check failed: ${JSON.stringify(dRes)}`);
+  assert.equal(dRes.hasStrictSha256Csp, true);
+
+  // Reality live functional check
+  const realCtx = {
+    RealityCore: require(path.join(ROOT, 'reality', 'core.js')),
+    RealityIntegrators: require(path.join(ROOT, 'reality', 'integrators.js')),
+    RealityVerification: require(path.join(ROOT, 'reality', 'verification.js'))
+  };
+  realCtx.globalThis = realCtx;
+  const rRes = vm.runInNewContext(buildFunctionalProbeSnippet('reality'), realCtx);
+  assert.equal(rRes.ok, true, `Reality functional check failed: ${JSON.stringify(rRes)}`);
+  assert(Number.isFinite(rRes.energyDrift) && rRes.energyDrift < 0.05);
+
+  // Negative: missing globals returns ok:false
+  const emptyCtx = {};
+  emptyCtx.globalThis = emptyCtx;
+  assert.equal(vm.runInNewContext(buildFunctionalProbeSnippet('foundry'), emptyCtx).ok, false);
+  assert.equal(vm.runInNewContext(buildFunctionalProbeSnippet('dimension'), emptyCtx).ok, false);
+  assert.equal(vm.runInNewContext(buildFunctionalProbeSnippet('reality'), emptyCtx).ok, false);
+
+  // validateSmokeReport rejects product mismatch in functionalCheck
+  const baseReport = {
+    product: 'foundry',
+    passed: true,
+    windowCreated: true,
+    didFinishLoad: true,
+    readyState: 'complete',
+    domReadyTextLength: 100,
+    consoleErrors: [],
+    didFailLoadErrors: [],
+    renderProcessGone: null,
+    unresponsive: false,
+    missingGlobals: [],
+    missingSelectors: [],
+    missingLocalScripts: [],
+    functionalCheck: fRes,
+    offlineBlocking: {
+      handlerAllBlocked: true,
+      rendererFetchBlocked: true,
+      probeInterceptedByWebRequest: true,
+      allBlocked: true,
+      blockedRequestsObserved: [smoke.OFFLINE_PROBE_URL]
+    }
+  };
+  assert.doesNotThrow(() => smoke.validateSmokeReport(baseReport, 'foundry'));
+  assert.throws(() => smoke.validateSmokeReport({ ...baseReport, functionalCheck: { ...fRes, product: 'dimension' } }, 'foundry'), /mismatch/i);
+});
+
+test('generate-release-checksums.cjs generates deterministic sums/manifest, passes --verify, and fails on tamper/symlink/empty/subdir', () => {
+  const tmp = makeTempDir('zephyr-rel-sums-');
+  const scriptPath = path.join(ROOT, 'scripts', 'generate-release-checksums.cjs');
+  try {
+    const dir = path.join(tmp, 'assets');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'Zephyr-reality-1.0.0-win-x64.exe'), 'mock-reality-binary-payload');
+    fs.writeFileSync(path.join(dir, 'Zephyr-foundry-1.0.0-win-x64.exe'), 'mock-foundry-binary-payload');
+    fs.writeFileSync(path.join(dir, 'LICENSE'), 'MIT License\n');
+
+    const genCli = spawnSync(
+      process.execPath,
+      [scriptPath, dir, '--version', '1.0.0', '--tag', 'v1.0.0', '--commit', 'a'.repeat(40)],
+      { encoding: 'utf8' }
+    );
+    assert.equal(genCli.status, 0, `Generator CLI failed: ${genCli.stderr}`);
+
+    const sumsText = fs.readFileSync(path.join(dir, 'SHA256SUMS.txt'), 'utf8');
+    const lines = sumsText.trim().split('\n');
+    assert.equal(lines.length, 3);
+    // Deterministic ASCII basename sort: LICENSE, Zephyr-foundry-..., Zephyr-reality-...
+    assert(lines[0].endsWith('  LICENSE'));
+    assert(lines[1].endsWith('  Zephyr-foundry-1.0.0-win-x64.exe'));
+    assert(lines[2].endsWith('  Zephyr-reality-1.0.0-win-x64.exe'));
+
+    const expectedFoundryHash = crypto.createHash('sha256').update('mock-foundry-binary-payload').digest('hex');
+    assert.equal(lines[1], `${expectedFoundryHash}  Zephyr-foundry-1.0.0-win-x64.exe`);
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'release-manifest.json'), 'utf8'));
+    assert.equal(manifest.version, '1.0.0');
+    assert.equal(manifest.tag, 'v1.0.0');
+    assert.equal(manifest.fileCount, 3);
+
+    // --verify passes on untampered directory
+    const verOk = spawnSync(process.execPath, [scriptPath, dir, '--verify'], { encoding: 'utf8' });
+    assert.equal(verOk.status, 0, `Verify CLI should pass: ${verOk.stderr}`);
+
+    // NEGATIVE: 1-byte tamper causes --verify to fail
+    fs.writeFileSync(path.join(dir, 'Zephyr-foundry-1.0.0-win-x64.exe'), 'mock-foundry-binary-payloaX');
+    const verTamper = spawnSync(process.execPath, [scriptPath, dir, '--verify'], { encoding: 'utf8' });
+    assert.notEqual(verTamper.status, 0, 'Tampered file must fail --verify');
+    assert(/mismatch/i.test(verTamper.stderr));
+    // Restore
+    fs.writeFileSync(path.join(dir, 'Zephyr-foundry-1.0.0-win-x64.exe'), 'mock-foundry-binary-payload');
+
+    // NEGATIVE: Symlink in release directory is rejected during generation
+    const symDir = path.join(tmp, 'sym-assets');
+    fs.mkdirSync(symDir, { recursive: true });
+    const outside = path.join(tmp, 'outside.txt');
+    fs.writeFileSync(outside, 'secret');
+    fs.symlinkSync(outside, path.join(symDir, 'evil.exe'));
+    assert.throws(() => checksums.generateChecksums(symDir), /symlink/i);
+
+    // NEGATIVE: Empty file is rejected
+    const emptyDir = path.join(tmp, 'empty-assets');
+    fs.mkdirSync(emptyDir, { recursive: true });
+    fs.writeFileSync(path.join(emptyDir, 'empty.exe'), '');
+    assert.throws(() => checksums.generateChecksums(emptyDir), /empty file/i);
+
+    // NEGATIVE: Subdirectory is rejected
+    const subDir = path.join(tmp, 'sub-assets');
+    fs.mkdirSync(path.join(subDir, 'nested'), { recursive: true });
+    fs.writeFileSync(path.join(subDir, 'ok.txt'), 'ok');
+    assert.throws(() => checksums.generateChecksums(subDir), /subdirectory/i);
+
+    // AUD-PR46-001 NEGATIVE: Filenames with control chars (\n, \r) or leading/trailing whitespace rejected
+    assert.equal(typeof checksums.assertSafeFilename, 'function', 'assertSafeFilename must be exported');
+    for (const badName of ['evil\nfile.exe', 'evil\rfile.exe', ' leading.exe', 'trailing.exe ', 'has space.exe', '.', '..']) {
+      assert.throws(() => checksums.assertSafeFilename(badName), /unsafe|invalid/i, `Expected assertSafeFilename(${JSON.stringify(badName)}) to throw`);
+    }
+
+    // AUD-PR46-002 NEGATIVE (a): Extra unlisted file in dir fails verifyChecksums
+    const extraPath = path.join(dir, 'extra-unlisted.exe');
+    fs.writeFileSync(extraPath, 'unlisted-payload');
+    assert.throws(() => checksums.verifyChecksums(dir), /unlisted|unexpected/i);
+    fs.unlinkSync(extraPath);
+
+    // AUD-PR46-002 NEGATIVE (b): Extra symlink or subdirectory in dir fails verifyChecksums
+    const extraSym = path.join(dir, 'sneaky-link.exe');
+    fs.symlinkSync(outside, extraSym);
+    assert.throws(() => checksums.verifyChecksums(dir), /symlink/i);
+    fs.unlinkSync(extraSym);
+    const extraSub = path.join(dir, 'sneaky-sub');
+    fs.mkdirSync(extraSub);
+    assert.throws(() => checksums.verifyChecksums(dir), /subdirectory/i);
+    fs.rmdirSync(extraSub);
+
+    // AUD-PR46-002 NEGATIVE (c): Duplicate filename entry in release-manifest.json fails verifyChecksums
+    const manifestPath = path.join(dir, 'release-manifest.json');
+    const origManifestText = fs.readFileSync(manifestPath, 'utf8');
+    const dupManifest = JSON.parse(origManifestText);
+    dupManifest.files = [dupManifest.files[0], { ...dupManifest.files[0] }, dupManifest.files[1]];
+    fs.writeFileSync(manifestPath, JSON.stringify(dupManifest, null, 2));
+    assert.throws(() => checksums.verifyChecksums(dir), /duplicate/i);
+    fs.writeFileSync(manifestPath, origManifestText);
+    assert.equal(checksums.verifyChecksums(dir).ok, true);
+  } finally {
+    rmrf(tmp);
+  }
+});
+
+test('Static security & policy audit of .github/workflows/zephyr-release.yml', () => {
+  const wfPath = path.join(ROOT, '.github', 'workflows', 'zephyr-release.yml');
+  assert(fs.existsSync(wfPath), 'Missing .github/workflows/zephyr-release.yml');
+  const yml = fs.readFileSync(wfPath, 'utf8');
+
+  // Every uses: line must be pinned to a 40-char hex commit SHA
+  const usesMatches = [...yml.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)].map(m => m[1]);
+  assert(usesMatches.length >= 4, `Expected >=4 GitHub Actions uses: entries, found ${usesMatches.length}`);
+  for (const ref of usesMatches) {
+    assert(
+      /^[^@]+@[0-9a-f]{40}$/.test(ref),
+      `Unpinned Action in zephyr-release.yml (must be 40-char commit SHA): ${ref}`
+    );
+  }
+
+  // Required preflight, smoke, checksum, and zero-cost invariants
+  assert(yml.includes('phase5Authorized'), 'Workflow must enforce phase5Authorized preflight check');
+  assert(yml.includes('verify-progress-accounting.cjs --require-full-history'), 'Workflow must run full-history progress accounting');
+  assert(yml.includes('verify-governance-sync.cjs'), 'Workflow must run governance sync check');
+  assert(yml.includes('audit-compliance.cjs'), 'Workflow must run compliance audit');
+  assert(yml.includes('desktop/packaged-smoke.cjs'), 'Workflow must run live packaged-smoke.cjs');
+  assert(yml.includes('scripts/generate-release-checksums.cjs'), 'Workflow must generate SHA-256 checksums');
+  assert(yml.includes('--verify'), 'Workflow must verify generated checksums');
+  assert(yml.includes("CSC_IDENTITY_AUTO_DISCOVERY: 'false'"), 'Workflow must disable paid code-signing auto-discovery');
+
+  // AUD-PR46-003 / ARB-PR46-P2-001: Least-privilege permissions (top-level contents: read, write only on publish-release)
+  const beforeJobs = yml.split(/^jobs:/m)[0];
+  assert(/permissions:\s*\n\s+contents:\s*read\b/.test(beforeJobs), 'Top-level workflow permissions must be contents: read');
+  assert(!/contents:\s*write\b/.test(beforeJobs), 'Top-level workflow permissions must NOT grant contents: write');
+  const publishJobSection = yml.split(/^\s{2}publish-release:/m)[1] || '';
+  assert(/permissions:\s*\n\s+contents:\s*write\b/.test(publishJobSection), 'publish-release job must scope permissions: contents: write');
+
+  // AUD-PR46-003: Pass preflight outputs to generate-release-checksums.cjs via env (no inline ${{ needs.preflight.outputs.* }} in run:)
+  const checksumStep = yml.split(/Generate deterministic SHA256SUMS\.txt/)[1]?.split(/- name:/)[0] || '';
+  assert(!/\$\{\{\s*needs\.preflight\.outputs\./.test(checksumStep.split(/run:/)[1] || ''), 'generate-release-checksums.cjs run: must use env vars instead of inline ${{ needs.preflight.outputs.* }}');
+
+  // AUD-PR46-004: gh release create must pin --target "$GITHUB_SHA"
+  assert(yml.includes('--target "$GITHUB_SHA"'), 'gh release create must pass --target "$GITHUB_SHA"');
+
+  // AUD-PR46-005: Strict semver tag regex in workflow rejects empty prerelease identifiers like v1.0.0-..
+  assert(yml.includes('[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*'), 'Workflow tag regex must reject empty dotted prerelease segments');
+
+  // Zero paid signing secrets
+  for (const forbiddenSecret of ['CSC_LINK', 'CSC_KEY_PASSWORD', 'WIN_CSC_LINK', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD']) {
+    assert(!yml.includes(forbiddenSecret), `Workflow must not reference paid signing secret ${forbiddenSecret}`);
+  }
+});
+
+console.log(`\nRelease Windows x64 tests finished: ${passed} passed, ${failed} failed.`);
+if (failed > 0) {
+  console.error('Failed tests:', failures.join(', '));
+  process.exitCode = 1;
+}

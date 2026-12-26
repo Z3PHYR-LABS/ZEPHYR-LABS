@@ -133,6 +133,9 @@ function validateSmokeReport(report, product) {
     `blockedRequestsObserved must contain live probe URL ${OFFLINE_PROBE_URL}`
   );
   assert.equal(report.offlineBlocking.allBlocked, true, `Offline blocking check failed: ${JSON.stringify(report.offlineBlocking)}`);
+  assert(report.functionalCheck && typeof report.functionalCheck === 'object' && !Array.isArray(report.functionalCheck), 'Smoke report missing functionalCheck object');
+  assert.equal(report.functionalCheck.ok, true, `Live product functionalCheck failed: ${JSON.stringify(report.functionalCheck)}`);
+  assert.equal(report.functionalCheck.product, product, `functionalCheck product mismatch: expected ${product}, got ${report.functionalCheck.product}`);
 }
 
 function listWindowsProcesses() {
@@ -185,6 +188,7 @@ async function runWindowsExeSmoke(exePath, product, workDir) {
     env: {
       ...process.env,
       ZEPHYR_PACKAGED_SMOKE: '1',
+      ZEPHYR_SMOKE_MODE: '1',
       ZEPHYR_SMOKE_PRODUCT: product,
       ZEPHYR_SMOKE_REPORT: reportPath,
       ZEPHYR_SMOKE_SETTLE_MS: '1500'
@@ -270,6 +274,7 @@ async function runWindowsExeSmoke(exePath, product, workDir) {
       fuseVerification: fuseResult,
       artifactContainment: artifactCheck,
       rendererSmokePassed: true,
+      functionalCheck: report.functionalCheck,
       offlineBlockingVerified: true,
       probeInterceptedByWebRequest: true,
       consoleErrorCount: report.consoleErrors.length,
@@ -290,9 +295,11 @@ async function runWindowsExeSmoke(exePath, product, workDir) {
 async function main() {
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
-  const product = args.find(a => !a.startsWith('--'));
+  const positional = args.filter(a => !a.startsWith('--'));
+  const product = positional[0];
+  const distDirArg = positional[1];
   if (!VALID_PRODUCTS.has(product)) {
-    throw new Error('Usage: node desktop/packaged-smoke.cjs <foundry|dimension|reality> [--dry-run]');
+    throw new Error('Usage: node desktop/packaged-smoke.cjs <foundry|dimension|reality> [distDir] [--dry-run]');
   }
 
   const workDir = path.join(__dirname, 'work', product);
@@ -314,7 +321,7 @@ async function main() {
     throw new Error('Windows EXE launch smoke requires win32 (pass --dry-run on Linux/macOS to verify prepared bundle & security invariants).');
   }
 
-  const distDir = path.join(workDir, 'dist');
+  const distDir = distDirArg ? path.resolve(distDirArg) : path.join(workDir, 'dist');
   assert(fs.existsSync(distDir), `Missing dist directory: ${distDir}`);
   const exes = fs.readdirSync(distDir).filter(f => /\.exe$/i.test(f));
   assert(exes.length >= 1, `No .exe artifact found in ${distDir}`);

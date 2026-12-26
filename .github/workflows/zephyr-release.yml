@@ -1,0 +1,191 @@
+name: Zephyr Release (Windows x64)
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0-rc.1)'
+        required: false
+        default: 'v1.0.0-rc.1'
+        type: string
+      publish_release:
+        description: 'Publish or update a GitHub Release (leave false for dry-run verification)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve-version.outputs.tag }}
+      version: ${{ steps.resolve-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Fetch PR refs for full-history accounting verification
+        run: git fetch origin '+refs/pull/*/head:refs/remotes/origin/pr/*'
+      - name: Install root devDependencies
+        run: npm ci
+      - name: Verify progress accounting (full history)
+        run: node scripts/verify-progress-accounting.cjs --require-full-history
+      - name: Verify governance sync
+        run: node scripts/verify-governance-sync.cjs
+      - name: Audit license, integrity, notices & SBOM compliance
+        run: node scripts/audit-compliance.cjs
+      - name: Verify Phase 5 authorization and zero open HD-06 issues
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const reg = JSON.parse(fs.readFileSync('docs/engineering/REMEDIATION_REGISTER_HD06.json', 'utf8'));
+            if (reg.phase5Authorized !== true) {
+              throw new Error('Release blocked: REMEDIATION_REGISTER_HD06.json phase5Authorized !== true');
+            }
+            const openIssues = (reg.issues || []).filter(i => i.status !== 'VERIFIED_CLOSED');
+            if (openIssues.length !== 0) {
+              throw new Error('Release blocked: ' + openIssues.length + ' open issues remain in REMEDIATION_REGISTER_HD06.json');
+            }
+            console.log('Preflight Phase 5 authorization verified: phase5Authorized=true, openIssues=0');
+          "
+      - name: Resolve and validate release tag & version
+        id: resolve-version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_FULL: ${{ github.ref }}
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const rawTag = process.env.REF_FULL.startsWith('refs/tags/')
+              ? process.env.REF_NAME
+              : (process.env.INPUT_TAG || 'v1.0.0-rc.1');
+            if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(rawTag)) {
+              throw new Error('Invalid release tag: ' + rawTag);
+            }
+            const version = rawTag.slice(1);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'tag=' + rawTag + '\nversion=' + version + '\n');
+            console.log('Resolved release tag=' + rawTag + ' version=' + version);
+          "
+
+  build-win-x64:
+    needs: preflight
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [foundry, dimension, reality]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Prepare desktop bundle
+        env:
+          ZEPHYR_RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: node desktop/prepare.cjs ${{ matrix.product }}
+      - name: Install lockfile-pinned desktop dependencies
+        working-directory: desktop/work/${{ matrix.product }}
+        run: npm ci
+      - name: Build unsigned portable Windows x64 EXE
+        working-directory: desktop/work/${{ matrix.product }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist
+      - name: Run live packaged Windows EXE smoke & security verification
+        run: node desktop/packaged-smoke.cjs ${{ matrix.product }} desktop/work/${{ matrix.product }}/dist
+      - name: Verify built EXE artifact exists and is non-empty
+        env:
+          PRODUCT: ${{ matrix.product }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const expected = 'Zephyr-' + process.env.PRODUCT + '-' + process.env.RELEASE_VERSION + '-win-x64.exe';
+            const full = path.join('desktop', 'work', process.env.PRODUCT, 'dist', expected);
+            if (!fs.existsSync(full)) {
+              throw new Error('Expected built EXE not found: ' + full);
+            }
+            const stat = fs.statSync(full);
+            if (!stat.isFile() || stat.size < 10 * 1024 * 1024) {
+              throw new Error('Built EXE missing or unexpectedly small (' + stat.size + ' bytes): ' + full);
+            }
+            console.log('Verified ' + expected + ' (' + stat.size + ' bytes)');
+          "
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: zephyr-${{ matrix.product }}-win-x64
+          path: desktop/work/${{ matrix.product }}/dist/Zephyr-${{ matrix.product }}-${{ needs.preflight.outputs.version }}-win-x64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    needs: [preflight, build-win-x64]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Download built Windows x64 executables
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Stage license, compliance notices, SBOM & desktop README
+        run: |
+          cp LICENSE release-assets/LICENSE
+          cp THIRD_PARTY_NOTICES.md release-assets/THIRD_PARTY_NOTICES.md
+          cp SBOM.spdx.json release-assets/SBOM.spdx.json
+          cp desktop/README.md release-assets/DESKTOP_README.md
+      - name: Generate deterministic SHA256SUMS.txt and release-manifest.json
+        env:
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: |
+          node scripts/generate-release-checksums.cjs release-assets \
+            --version "$RELEASE_VERSION" \
+            --tag "$RELEASE_TAG" \
+            --commit "$RELEASE_COMMIT"
+      - name: Verify generated SHA-256 checksums against staged files
+        run: node scripts/generate-release-checksums.cjs release-assets --verify
+      - name: Publish or update free GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          PRERELEASE_FLAG=""
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          NOTES="Zephyr Labs ${RELEASE_TAG} — Offline-First Windows x64 Portable Releases (Foundry, Dimension, Reality).
+
+          Zero-cost unsigned release (HD-2026-12-26-01):
+          - Verify SHA-256 digests against SHA256SUMS.txt before running.
+          - Windows SmartScreen may show 'Windows protected your PC — Unknown publisher'; after verifying SHA-256, click 'More info' -> 'Run anyway'.
+          - Electron Fuses hardened (RunAsNode/NodeOptions/CliInspect disabled; CookieEncryption & OnlyLoadAppFromAsar enabled) and verified by live Windows smoke tests."
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+          else
+            gh release create "$RELEASE_TAG" release-assets/* \
+              --target "$GITHUB_SHA" \
+              --title "Zephyr Labs ${RELEASE_TAG}" \
+              --notes "$NOTES" \
+              $PRERELEASE_FLAG
+          fi

@@ -928,8 +928,12 @@
       "prNumber": 45,
       "kind": "governance",
       "decisionRef": "HD-2026-12-26-01",
+      "headSha": "a3fdd27784b75c063265d67ccf8b2a7aaf9a08a9",
+      "mergeCommit": "42cd126ac5ad664a9507c952b5f1389b825c3d3e",
+      "mergedAt": "2026-12-26T01:02:03Z",
+      "auditorReportUrl": "https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/45#issuecomment-8080779227",
+      "arbiterVerdictUrl": "https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/45#issuecomment-8080780137",
       "excludedFromProductMilestones": true,
-      "mergeCommitResolution": "git_history_by_pr_number",
       "scope": "HD-2026-12-26-01 Phase 5 Cross-Platform Release Authorization: record owner decision HD-2026-12-26-01, set phase5Authorized=true across governance/accounting artifacts, backfill PR #44 exact SHAs/URLs, and sync ORCHESTRATION_STATE.json"
     }
   ],
