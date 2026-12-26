@@ -657,30 +657,37 @@ self.addEventListener('fetch', event => {
     return;
   }
 
+  const scopePathname = new URL(self.registration.scope).pathname;
+  if (!url.pathname.startsWith(scopePathname)) {
+    return;
+  }
+
   event.respondWith(
-    caches.match(request, { ignoreSearch: true }).then(cached => {
-      if (cached) {
-        return cached;
-      }
-      return fetch(request)
-        .then(response => {
-          if (response && response.ok && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then(cache => cache.put(request, copy)).catch(() => {});
-          }
-          return response;
-        })
-        .catch(() => {
-          if (request.mode === 'navigate') {
-            return caches.match('./index.html');
-          }
-          return new Response('Offline resource unavailable', {
-            status: 503,
-            statusText: 'Service Unavailable',
-            headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+    caches.open(CACHE_NAME).then(cache =>
+      cache.match(request, { ignoreSearch: true }).then(cached => {
+        if (cached) {
+          return cached;
+        }
+        return fetch(request)
+          .then(response => {
+            if (response && response.status === 200 && response.type === 'basic') {
+              const copy = response.clone();
+              cache.put(request, copy).catch(() => {});
+            }
+            return response;
+          })
+          .catch(() => {
+            if (request.mode === 'navigate') {
+              return cache.match('./index.html');
+            }
+            return new Response('Offline resource unavailable', {
+              status: 503,
+              statusText: 'Service Unavailable',
+              headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+            });
           });
-        });
-    })
+      })
+    )
   );
 });
 `;

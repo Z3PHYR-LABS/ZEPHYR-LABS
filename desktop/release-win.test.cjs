@@ -338,6 +338,96 @@ test('Static security & policy audit of .github/workflows/zephyr-release.yml', (
   }
 });
 
+test('SEC-R2-001 falsification: prepareProduct rejects symlinked source assets and escaping canonical paths', () => {
+  const tmp = makeTempDir('zephyr-sec-r2-001-');
+  try {
+    const fakeRepo = path.join(tmp, 'repo');
+    const fakeDesktop = path.join(fakeRepo, 'desktop');
+    const outDir = path.join(tmp, 'out');
+    const outsideSecret = path.join(tmp, 'outside-secret.txt');
+    fs.writeFileSync(outsideSecret, 'TOP_SECRET', 'utf8');
+
+    // Copy minimal desktop files and reality files into fakeRepo
+    fs.mkdirSync(fakeDesktop, { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'desktop', 'main.cjs'), path.join(fakeDesktop, 'main.cjs'));
+    fs.copyFileSync(path.join(ROOT, 'desktop', 'after-pack.cjs'), path.join(fakeDesktop, 'after-pack.cjs'));
+    fs.copyFileSync(path.join(ROOT, 'desktop', 'README.md'), path.join(fakeDesktop, 'README.md'));
+    fs.copyFileSync(path.join(ROOT, 'THIRD_PARTY_NOTICES.md'), path.join(fakeRepo, 'THIRD_PARTY_NOTICES.md'));
+
+    for (const rel of prepare.getProductAssets('dimension')) {
+      const src = path.join(ROOT, 'dimension', rel);
+      const dst = path.join(fakeRepo, 'dimension', rel);
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(src, dst);
+    }
+
+    // Replace one asset with a symlink pointing outside repoRoot
+    const targetAsset = path.join(fakeRepo, 'dimension', 'LICENSE');
+    fs.unlinkSync(targetAsset);
+    fs.symlinkSync(outsideSecret, targetAsset);
+
+    assert.throws(
+      () => prepare.prepareProduct('dimension', { repoRoot: fakeRepo, desktopDir: fakeDesktop, outDir, version: '1.0.0' }),
+      /symlink/i,
+      'prepareProduct must reject symlinked source assets before copying'
+    );
+    assert.equal(fs.existsSync(path.join(outDir, 'LICENSE')), false, 'Symlinked outside secret must not be copied into outDir');
+  } finally {
+    rmrf(tmp);
+  }
+});
+
+test('SEC-R2-002 falsification: after-pack.cjs rejects path traversal in productFilename/executableName/name', () => {
+  const afterPack = require('./after-pack.cjs');
+  const tmp = makeTempDir('zephyr-sec-r2-002-');
+  try {
+    const appOutDir = path.join(tmp, 'win-unpacked');
+    fs.mkdirSync(appOutDir, { recursive: true });
+
+    const badNames = ['../evil', '..\\evil', 'sub/evil', 'sub\\evil', '..'];
+    for (const bad of badNames) {
+      assert.throws(
+        () => afterPack.resolveTargetBinary({
+          electronPlatformName: 'win32',
+          appOutDir,
+          packager: { appInfo: { productFilename: bad, name: 'ok' }, executableName: 'ok' }
+        }),
+        /invalid|traversal|escape|separator/i,
+        `resolveTargetBinary(win32) must reject ${JSON.stringify(bad)}`
+      );
+      assert.throws(
+        () => afterPack.resolveTargetBinary({
+          electronPlatformName: 'linux',
+          appOutDir,
+          packager: { appInfo: { productFilename: 'ok', name: 'ok' }, executableName: bad }
+        }),
+        /invalid|traversal|escape|separator/i,
+        `resolveTargetBinary(linux) must reject executableName=${JSON.stringify(bad)}`
+      );
+      assert.throws(
+        () => afterPack.resolveResourcesDir({
+          electronPlatformName: 'darwin',
+          appOutDir,
+          packager: { appInfo: { productFilename: bad } }
+        }),
+        /invalid|traversal|escape|separator/i,
+        `resolveResourcesDir(darwin) must reject ${JSON.stringify(bad)}`
+      );
+      assert.throws(
+        () => afterPack.resolveDarwinExecutable({
+          electronPlatformName: 'darwin',
+          appOutDir,
+          packager: { appInfo: { productFilename: bad } }
+        }),
+        /invalid|traversal|escape|separator/i,
+        `resolveDarwinExecutable must reject ${JSON.stringify(bad)}`
+      );
+    }
+  } finally {
+    rmrf(tmp);
+  }
+});
+
 console.log(`\nRelease Windows x64 tests finished: ${passed} passed, ${failed} failed.`);
 if (failed > 0) {
   console.error('Failed tests:', failures.join(', '));

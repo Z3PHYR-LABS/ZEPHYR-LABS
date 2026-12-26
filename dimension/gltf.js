@@ -415,15 +415,37 @@
         throw new Error(`Unsupported component type: ${a.componentType}.`);
       }
 
-      const baseOffset = (v.byteOffset ?? 0) + (a.byteOffset ?? 0);
+      const bvOffset = v.byteOffset ?? 0;
+      const accOffset = a.byteOffset ?? 0;
+      const bvLength = v.byteLength;
+      if (!Number.isInteger(bvOffset) || bvOffset < 0) {
+        throw new Error(`Invalid bufferView byteOffset: ${bvOffset}. Must be a non-negative integer.`);
+      }
+      if (!Number.isInteger(accOffset) || accOffset < 0) {
+        throw new Error(`Invalid accessor byteOffset: ${accOffset}. Must be a non-negative integer.`);
+      }
+      if (!Number.isInteger(bvLength) || bvLength < 0) {
+        throw new Error(`Invalid bufferView byteLength: ${bvLength}. Must be a non-negative integer.`);
+      }
+
+      const baseOffset = bvOffset + accOffset;
       const stride = v.byteStride ?? (numComp * compSize);
 
-      if (stride < numComp * compSize || stride % compSize !== 0) {
+      if (!Number.isInteger(stride) || stride < numComp * compSize || stride % compSize !== 0) {
         throw new Error('Invalid bufferView stride.');
       }
 
       if (!this.bin) {
         throw new Error('Binary buffer data missing for accessor lookup.');
+      }
+
+      if (bvOffset + bvLength > this.bin.byteLength) {
+        throw new Error('BufferView exceeds binary buffer bounds.');
+      }
+
+      const bytesNeededInView = accOffset + (count > 0 ? (count - 1) * stride + numComp * compSize : 0);
+      if (bytesNeededInView > bvLength) {
+        throw new Error('Accessor read exceeds bufferView byteLength bounds.');
       }
 
       const maxByteNeeded = baseOffset + (count > 0 ? (count - 1) * stride + numComp * compSize : 0);
@@ -577,6 +599,11 @@
             }
 
             const rawPositions = this._accessBuffer(posAccessor, 'VEC3', MAX_TOTAL_VERTICES);
+            for (let i = 0; i < rawPositions.length; i++) {
+              if (!Number.isFinite(rawPositions[i])) {
+                throw new Error(`Primitive POSITION contains non-finite coordinate at float index ${i}.`);
+              }
+            }
             const vertexCount = rawPositions.length / 3;
             if (vertexCount < 3) {
               throw new Error('Primitive must contain at least 3 vertices.');
@@ -591,15 +618,22 @@
               }
             }
 
-            // Indices
+            // Indices (glTF 2.0 §3.7.2.1: must use unsigned integer componentType 5121/5123/5125)
             let rawIndices = null;
             if (prim.indices !== undefined) {
+              const idxAccessor = this.doc.accessors?.[prim.indices];
+              if (!idxAccessor) {
+                throw new Error(`Accessor ${prim.indices} not found.`);
+              }
+              if (idxAccessor.componentType !== 5121 && idxAccessor.componentType !== 5123 && idxAccessor.componentType !== 5125) {
+                throw new Error(`Primitive indices must use unsigned integer componentType (5121, 5123, or 5125), got ${idxAccessor.componentType}.`);
+              }
               rawIndices = this._accessBuffer(prim.indices, 'SCALAR', MAX_TOTAL_TRIANGLES * 3);
               if (rawIndices.length % 3 !== 0) {
                 throw new Error('Primitive index count must be divisible by 3.');
               }
               for (let i = 0; i < rawIndices.length; i++) {
-                if (rawIndices[i] < 0 || rawIndices[i] >= vertexCount) {
+                if (!Number.isInteger(rawIndices[i]) || rawIndices[i] < 0 || rawIndices[i] >= vertexCount) {
                   throw new Error(`Primitive index ${rawIndices[i]} out of range [0, ${vertexCount - 1}].`);
                 }
               }

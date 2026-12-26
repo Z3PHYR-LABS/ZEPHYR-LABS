@@ -285,24 +285,28 @@ test('DimensionStory: DOM story overlay synchronization and accessibility attrib
     querySelectorAll: (sel) => sel === '[data-story-chapter]' ? mockCards : []
   };
 
-  // Sync at progress 0.0 -> card 0 active
+  // Sync at progress 0.0 -> card 0 active, all cards remain keyboard-reachable (UX-R2-002)
   DimensionStory.syncStoryDOM(mockContainer, story, 0.0);
   assert.equal(mockCards[0].attrs['aria-current'], 'step');
+  assert.equal(mockCards[1].attrs['aria-current'], undefined);
+  assert.equal(mockCards[2].attrs['aria-current'], undefined);
   assert.equal(mockCards[0].attrs['tabindex'], '0');
-  assert.equal(mockCards[1].attrs['tabindex'], '-1');
-  assert.equal(mockCards[2].attrs['tabindex'], '-1');
+  assert.equal(mockCards[1].attrs['tabindex'], '0');
+  assert.equal(mockCards[2].attrs['tabindex'], '0');
 
   // Sync at progress 0.5 -> card 1 active
   DimensionStory.syncStoryDOM(mockContainer, story, 0.5);
   assert.equal(mockCards[1].attrs['aria-current'], 'step');
+  assert.equal(mockCards[0].attrs['aria-current'], undefined);
   assert.equal(mockCards[1].attrs['tabindex'], '0');
-  assert.equal(mockCards[0].attrs['tabindex'], '-1');
+  assert.equal(mockCards[0].attrs['tabindex'], '0');
 
   // Sync at progress 1.0 -> card 2 active
   DimensionStory.syncStoryDOM(mockContainer, story, 1.0);
   assert.equal(mockCards[2].attrs['aria-current'], 'step');
+  assert.equal(mockCards[1].attrs['aria-current'], undefined);
   assert.equal(mockCards[2].attrs['tabindex'], '0');
-  assert.equal(mockCards[1].attrs['tabindex'], '-1');
+  assert.equal(mockCards[1].attrs['tabindex'], '0');
 });
 
 test('DimensionStory: bounded memory and stability over 25 cycles', () => {
@@ -1333,6 +1337,35 @@ test('Falsification (UX-R1-005): Primitive shape <select id="shape"> has explici
   const htmlSrc = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
   assert(/<select[^>]*id="shape"[^>]*aria-label="Primitive shape"|<select[^>]*aria-label="Primitive shape"[^>]*id="shape"/i.test(htmlSrc),
     '<select id="shape"> must declare aria-label="Primitive shape" for WCAG 2.1 AA 1.3.1 / 4.1.2');
+});
+
+test('Falsification (UX-R2-002): All .story-card chapters stay keyboard-reachable (tabindex="0") with :focus-visible outline', () => {
+  const story = DimensionStory.defaultStory();
+  const mockCards = story.chapters.map(() => {
+    const attrs = new Map();
+    const classes = new Set();
+    return {
+      attrs,
+      classes,
+      style: { setProperty() {}, opacity: '' },
+      classList: {
+        add(c) { classes.add(c); },
+        remove(c) { classes.delete(c); }
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      removeAttribute(k) { attrs.delete(k); },
+      getAttribute(k) { return attrs.get(k); }
+    };
+  });
+  const mockContainer = { querySelectorAll: () => mockCards };
+  DimensionStory.syncStoryDOM(mockContainer, story, 0.0);
+
+  mockCards.forEach((card, idx) => {
+    assert.equal(card.getAttribute('tabindex'), '0', `Story card ${idx} must retain tabindex="0" so all chapters are keyboard-reachable via Tab`);
+  });
+
+  const css = DimensionStory.buildStoryCSS(story);
+  assert.ok(/\.story-card:focus-visible\s*\{[^}]*outline\s*:/i.test(css), 'buildStoryCSS must include a high-contrast .story-card:focus-visible outline rule');
 });
 
 

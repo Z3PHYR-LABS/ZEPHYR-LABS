@@ -241,13 +241,35 @@ function checkRules(project, options = {}) {
       }
     } else if (part.type === 'i2c') {
       // Nominal I2C peripheral quiescent current estimate (~5 mA default)
-      const moduleCurrent = typeof part.currentMa === 'number' && part.currentMa > 0 ? part.currentMa : 5;
+      if (part.currentMa !== undefined && (typeof part.currentMa !== 'number' || !Number.isFinite(part.currentMa) || part.currentMa < 0)) {
+        errors.push({
+          code: 'INVALID_CURRENT_MA',
+          partId: part.id,
+          pin: pinNum,
+          message: `${part.id}: currentMa must be a finite non-negative number (got ${part.currentMa}).`
+        });
+      }
+      const moduleCurrent = typeof part.currentMa === 'number' && Number.isFinite(part.currentMa) && part.currentMa >= 0 ? part.currentMa : 5;
       totalPeripheralCurrentMa += moduleCurrent;
+    } else if (part.currentMa !== undefined && (typeof part.currentMa !== 'number' || !Number.isFinite(part.currentMa) || part.currentMa < 0)) {
+      errors.push({
+        code: 'INVALID_CURRENT_MA',
+        partId: part.id,
+        pin: pinNum,
+        message: `${part.id}: currentMa must be a finite non-negative number (got ${part.currentMa}).`
+      });
     }
 
     // 5. Voltage domain compatibility
-    if (typeof part.voltage === 'number' && part.voltage > LIMITS.MAX_INPUT_VOLTAGE) {
-      if (!part.levelShifted) {
+    if (part.voltage !== undefined && (typeof part.voltage !== 'number' || !Number.isFinite(part.voltage) || part.voltage <= 0)) {
+      errors.push({
+        code: 'INVALID_VOLTAGE',
+        partId: part.id,
+        pin: pinNum,
+        message: `${part.id}: voltage must be a strictly positive finite number (got ${part.voltage}).`
+      });
+    } else if (typeof part.voltage === 'number' && part.voltage > LIMITS.MAX_INPUT_VOLTAGE) {
+      if (part.levelShifted !== true) {
         errors.push({
           code: 'VOLTAGE_DOMAIN_INCOMPATIBILITY',
           partId: part.id,
@@ -272,6 +294,23 @@ function checkRules(project, options = {}) {
         pin: pinNum,
         message: `${part.id}: GPIO ${pinNum} uses ADC2 channel ${pinInfo.adc2}, which is shared with the Wi-Fi hardware and cannot be read while Wi-Fi is active.`
       });
+    }
+  }
+
+  // 6b. I2C bus (GPIO21 SDA / GPIO22 SCL) collision check with non-I2C peripherals
+  const firstI2cPart = parts.find(p => p && typeof p === 'object' && p.type === 'i2c');
+  if (firstI2cPart) {
+    for (const part of parts) {
+      if (!part || typeof part !== 'object' || part.type === 'i2c') continue;
+      if (part.pin === 21 || part.pin === 22) {
+        errors.push({
+          code: 'I2C_PIN_COLLISION',
+          partId: part.id,
+          pin: part.pin,
+          conflictingPartId: firstI2cPart.id,
+          message: `${part.id}: GPIO ${part.pin} (${part.pin === 21 ? 'SDA' : 'SCL'}) is reserved by I2C peripheral ${firstI2cPart.id} and cannot be shared with a non-I2C component.`
+        });
+      }
     }
   }
 

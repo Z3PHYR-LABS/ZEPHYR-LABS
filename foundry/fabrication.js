@@ -1589,6 +1589,7 @@ ${mcuPads.join('\n')}
       }
     }
 
+    const cx = bw / 2;
     for (const pItem of peripheralItems) {
       const y = pItem.y;
       if (pItem.type === 'led') {
@@ -1598,7 +1599,7 @@ ${mcuPads.join('\n')}
         // Series Resistor Footprint (in-series between MCU GPIO and LED Anode)
         footprints.push(`
   (footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal" (layer "F.Cu")
-    (at 9.0 ${y.toFixed(2)})
+    (at ${(cx - 5).toFixed(2)} ${y.toFixed(2)})
     (descr "Series Resistor for ${p.id}")
     (fp_text reference "R${refIdx}" (at 0 -2.2) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "${item.resistance} Ω" (at 0 2.2) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
@@ -1609,7 +1610,7 @@ ${mcuPads.join('\n')}
         // LED Footprint (KiCad convention: Pad 1 is Cathode/K -> GND, Pad 2 is Anode/A -> Resistor output)
         footprints.push(`
   (footprint "LED_THT:LED_D3.0mm" (layer "F.Cu")
-    (at 19.0 ${y.toFixed(2)})
+    (at ${(cx + 5).toFixed(2)} ${y.toFixed(2)})
     (descr "3mm Through-Hole LED ${p.id}")
     (fp_text reference "D${refIdx}" (at 0 -2.5) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "${p.id}" (at 0 2.5) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
@@ -1622,7 +1623,7 @@ ${mcuPads.join('\n')}
         const refIdx = pItem.refIdx;
         footprints.push(`
   (footprint "Button_Switch_THT:SW_PUSH_6mm" (layer "F.Cu")
-    (at 14.0 ${y.toFixed(2)})
+    (at ${cx.toFixed(2)} ${y.toFixed(2)})
     (descr "6x6mm Tactile Pushbutton ${p.id}")
     (fp_text reference "SW${refIdx}" (at 0 -4) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "${p.id}" (at 0 4) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
@@ -1641,7 +1642,7 @@ ${mcuPads.join('\n')}
         const refIdx = pItem.refIdx;
         footprints.push(`
   (footprint "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical" (layer "F.Cu")
-    (at 14.0 ${y.toFixed(2)})
+    (at ${cx.toFixed(2)} ${y.toFixed(2)})
     (descr "4-Pin I2C Header (${p.id})")
     (fp_text reference "J${refIdx}" (at 0 -2.5) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
     (fp_text value "I2C" (at 0 2.5) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.12))))
