@@ -264,7 +264,50 @@ console.log('--- Foundry Board Rules & Electrical Falsification Tests ---');
   assert.ok(browserRules.checkRules(pNonInputBad).errors.some(e => e.code === 'INVALID_EXTERNAL_PULL'), 'browser board-rules.js must reject non-boolean externalPull on GPIO 18');
 
   console.log('PASS: Falsification 12: AUD-PR37-003 & AUD-PR37-R2-003 all 3 board-rules modules parity verified');
-  console.log('All 12/12 Foundry board rules tests passed successfully.');
+
+  // Falsification 13: SCI-R1-007 — missing/non-positive LED resistance, duplicate GPIO pins, and ADC2_WIFI_CONFLICT digital vs analog
+  for (const [modName, mod] of [['board-rules.cjs', BoardRules], ['core/board-rules.js', esmRules], ['board-rules.js', browserRules]]) {
+    const pMissingR = FoundryCore.defaults();
+    pMissingR.parts = [{ id: 'led_no_r', type: 'led', pin: 18 }];
+    const rMissingR = mod.checkRules(pMissingR);
+    assert.ok(rMissingR.errors.some(e => e.code === 'LED_RESISTANCE_INVALID'), `${modName}: missing LED resistance must be flagged`);
+
+    const pZeroR = FoundryCore.defaults();
+    pZeroR.parts = [{ id: 'led_neg_r', type: 'led', pin: 18, resistance: -10 }];
+    const rZeroR = mod.checkRules(pZeroR);
+    assert.ok(rZeroR.errors.some(e => e.code === 'LED_RESISTANCE_INVALID'), `${modName}: negative LED resistance must be flagged`);
+
+    const pDup = FoundryCore.defaults();
+    pDup.parts = [
+      { id: 'led_a', type: 'led', pin: 18, resistance: 330 },
+      { id: 'btn_a', type: 'button', pin: 18 }
+    ];
+    const rDup = mod.checkRules(pDup);
+    assert.ok(rDup.errors.some(e => e.code === 'DUPLICATE_GPIO_PIN'), `${modName}: duplicate GPIO pin must be flagged`);
+
+    // Digital LED on ADC2 pin (GPIO 4) with wifi: true must NOT emit ADC2_WIFI_CONFLICT
+    const pDigitalWifi = FoundryCore.defaults();
+    pDigitalWifi.wifi = true;
+    pDigitalWifi.parts = [{ id: 'led_adc2', type: 'led', pin: 4, resistance: 330 }];
+    const rDigitalWifi = mod.checkRules(pDigitalWifi);
+    assert.equal(
+      rDigitalWifi.warnings.some(w => w.code === 'ADC2_WIFI_CONFLICT'),
+      false,
+      `${modName}: digital LED on GPIO 4 with wifi:true must NOT emit ADC2_WIFI_CONFLICT`
+    );
+
+    // Analog part on ADC2 pin (GPIO 4) with wifi: true MUST emit ADC2_WIFI_CONFLICT
+    const pAnalogWifi = FoundryCore.defaults();
+    pAnalogWifi.wifi = true;
+    pAnalogWifi.parts = [{ id: 'adc_sensor', type: 'sensor', pin: 4, analog: true }];
+    const rAnalogWifi = mod.checkRules(pAnalogWifi);
+    assert.ok(
+      rAnalogWifi.warnings.some(w => w.code === 'ADC2_WIFI_CONFLICT'),
+      `${modName}: analog reading on GPIO 4 with wifi:true MUST emit ADC2_WIFI_CONFLICT`
+    );
+  }
+  console.log('PASS: Falsification 13: SCI-R1-007 LED resistance, duplicate GPIO, and ADC2 Wi-Fi analog-only verified across all 3 modules');
+  console.log('All 13/13 Foundry board rules tests passed successfully.');
 })().catch(err => {
   console.error(err);
   process.exit(1);

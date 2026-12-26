@@ -9,8 +9,8 @@ const originalCode = fs.readFileSync(targetFile, 'utf8');
 const mutations = [
   {
     name: 'Corrupt dimension addition in multiplication',
-    find: 'res[i] = Math.round((d1[i] + d2[i]) * 1e6) / 1e6;',
-    replace: 'res[i] = Math.round((d1[i] - d2[i]) * 1e6) / 1e6;'
+    find: 'res[i] = snapDim(d1[i] + d2[i]);',
+    replace: 'res[i] = snapDim(d1[i] - d2[i]);'
   },
   {
     name: 'Disable dimensional mismatch check in addition/subtraction',
@@ -28,9 +28,9 @@ const mutations = [
     replace: 'if (false) throw new Error(\'Division by zero in physical expression evaluation.\');'
   },
   {
-    name: 'Corrupt sqrt dimensional exponent parity check',
-    find: 'if (Math.abs(Math.round(exp) - exp) > EPSILON || Math.abs(Math.round(exp) % 2) !== 0) {',
-    replace: 'if (false) {'
+    name: 'Corrupt sqrt dimensional scaling factor',
+    find: 'dimensions: dimScale(arg.dimensions, 0.5),',
+    replace: 'dimensions: dimScale(arg.dimensions, 2.0),'
   },
   {
     name: 'Corrupt right-associativity of exponentiation in Pratt parser',

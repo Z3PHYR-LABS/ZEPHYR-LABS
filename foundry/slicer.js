@@ -191,9 +191,15 @@
    * Slices a triangular mesh into layers at specified layerHeight.
    */
   function sliceMesh(tris, options = {}) {
-    const layerHeight = typeof options.layerHeight === 'number' && options.layerHeight > 0
-      ? options.layerHeight
-      : 0.20;
+    const MAX_LAYERS = 5000;
+    const MIN_LAYER_HEIGHT = 0.02;
+    let layerHeight = 0.20;
+    if (options && options.layerHeight !== undefined) {
+      if (typeof options.layerHeight !== 'number' || !Number.isFinite(options.layerHeight) || options.layerHeight < MIN_LAYER_HEIGHT) {
+        throw new Error(`Invalid layerHeight: expected finite number >= ${MIN_LAYER_HEIGHT} mm, got ${options.layerHeight}`);
+      }
+      layerHeight = options.layerHeight;
+    }
 
     let zMin = Infinity;
     let zMax = -Infinity;
@@ -207,12 +213,20 @@
       throw new Error(`Invalid mesh bounds for slicing: Z range [${zMin}, ${zMax}]`);
     }
 
+    const estimatedLayers = Math.ceil((zMax - zMin) / layerHeight);
+    if (!Number.isFinite(estimatedLayers) || estimatedLayers > MAX_LAYERS) {
+      throw new Error(`Slice layer count (${estimatedLayers}) exceeds maximum allowed limit of ${MAX_LAYERS} layers`);
+    }
+
     const layers = [];
     let totalSlicedVolume = 0;
     let allContoursClosed = true;
 
     const startZ = zMin + layerHeight * 0.5;
     for (let z = startZ; z < zMax; z += layerHeight) {
+      if (layers.length >= MAX_LAYERS) {
+        throw new Error(`Slice layer count exceeded maximum allowed limit of ${MAX_LAYERS} layers`);
+      }
       const segments = [];
       for (let i = 0; i < tris.length; i++) {
         const seg = intersectTriangleWithPlane(tris[i], z);

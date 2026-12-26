@@ -232,6 +232,25 @@
   }
 
   /**
+   * Validates that a ZIP entry name is a safe relative POSIX path without traversal, drive letters, backslashes, or control characters.
+   */
+  function validateZipEntryName(name) {
+    if (typeof name !== 'string' || name.length === 0 || name.length > 255) {
+      throw new Error(`Invalid 3MF ZIP entry name: ${String(name)}`);
+    }
+    if (name.includes('\0') || /[\x00-\x1f\x7f]/.test(name)) {
+      throw new Error(`Unsafe 3MF ZIP entry name contains control characters: ${name}`);
+    }
+    if (name.startsWith('/') || name.startsWith('\\') || name.includes('\\') || /^[a-zA-Z]:/.test(name)) {
+      throw new Error(`Unsafe 3MF ZIP entry name must be a relative POSIX path: ${name}`);
+    }
+    const segments = name.split('/');
+    if (segments.some(seg => seg === '' || seg === '.' || seg === '..')) {
+      throw new Error(`Unsafe 3MF ZIP entry name contains disallowed path segment: ${name}`);
+    }
+  }
+
+  /**
    * Extracts entries from an uncompressed or standard ZIP archive.
    */
   function extractZip(input) {
@@ -298,6 +317,7 @@
 
         const nameBytes = buf.subarray(p + 46, p + 46 + nameLen);
         const name = decodeUTF8(nameBytes);
+        validateZipEntryName(name);
 
         // Read data from local header
         if (localHeaderOffset + 30 > buf.length || view.getUint32(localHeaderOffset, true) !== 0x04034b50) {
@@ -364,6 +384,7 @@
         const extraLen = view.getUint16(p + 28, true);
         const nameBytes = buf.subarray(p + 30, p + 30 + nameLen);
         const name = decodeUTF8(nameBytes);
+        validateZipEntryName(name);
         const dataStart = p + 30 + nameLen + extraLen;
         if (uncompSize > MAX_ZIP_ENTRY_BYTES || compSize > MAX_ZIP_ENTRY_BYTES || dataStart + compSize > buf.length) {
           throw new Error(`3MF ZIP entry ${name} exceeds size or buffer bounds`);
@@ -835,18 +856,70 @@ ${buildXml}  </build>
     const outerW = bw + 2 * (cl + wt);
     const outerL = bl + 2 * (cl + wt);
 
+    function parseApertureSpec(raw, defaultId, fallbackX, fallbackY) {
+      if (typeof raw === 'number') {
+        if (!isFiniteNumber(raw) || raw <= 0) {
+          throw new Error(`Invalid button aperture diameter: expected positive finite number, got ${raw}`);
+        }
+        return { id: defaultId, dia: raw, bx: fallbackX, by: fallbackY };
+      }
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new Error('Invalid button aperture: expected finite diameter or aperture object');
+      }
+      let id = defaultId;
+      if (raw.id !== undefined) {
+        if (typeof raw.id !== 'string' || raw.id.trim().length === 0) {
+          throw new Error('Invalid button aperture id: expected non-empty string');
+        }
+        id = sanitizeIdentifier(raw.id, defaultId);
+      }
+      let dia;
+      if (raw.diameter !== undefined) {
+        if (!isFiniteNumber(raw.diameter) || raw.diameter <= 0) {
+          throw new Error(`Invalid button aperture diameter for ${id}: expected positive finite number`);
+        }
+        dia = raw.diameter;
+      } else if (raw.width !== undefined) {
+        if (!isFiniteNumber(raw.width) || raw.width <= 0) {
+          throw new Error(`Invalid button aperture width for ${id}: expected positive finite number`);
+        }
+        dia = raw.width;
+      } else {
+        dia = 6.0;
+      }
+      let bx = fallbackX;
+      if (raw.x !== undefined) {
+        if (!isFiniteNumber(raw.x)) {
+          throw new Error(`Invalid button aperture x coordinate for ${id}: expected finite number`);
+        }
+        bx = raw.x;
+      }
+      let by = fallbackY;
+      if (raw.y !== undefined) {
+        if (!isFiniteNumber(raw.y)) {
+          throw new Error(`Invalid button aperture y coordinate for ${id}: expected finite number`);
+        }
+        by = raw.y;
+      }
+      return { id, dia, bx, by };
+    }
+
     if (Array.isArray(project.parts)) {
       for (const part of project.parts) {
-        if (part.type === 'button' && part.placement && part.placement.inside) {
+        if (part && part.type === 'button' && part.placement && part.placement.inside) {
           const pl = part.placement;
           const pathInfo = pl.actuatorPath || pl.aperture;
-          if (pathInfo) {
-            const dia = typeof pathInfo.diameter === 'number'
-              ? pathInfo.diameter
-              : (typeof pathInfo.width === 'number' ? pathInfo.width : (typeof pathInfo === 'number' ? pathInfo : 6.0));
-            const bx = outerW / 2 + (pl.x || 0);
-            const by = outerL / 2 + (pl.z !== undefined ? pl.z : (pl.y || 0));
-            apertures.push({ id: part.id || 'button', dia, bx, by });
+          if (pathInfo !== undefined && pathInfo !== null && pathInfo !== false) {
+            const partId = typeof part.id === 'string' && part.id.trim().length > 0
+              ? sanitizeIdentifier(part.id, 'button')
+              : 'button';
+            const px = pl.x !== undefined ? pl.x : 0;
+            const py = pl.z !== undefined ? pl.z : (pl.y !== undefined ? pl.y : 0);
+            if (!isFiniteNumber(px) || !isFiniteNumber(py)) {
+              throw new Error(`Invalid button placement coordinates for ${partId}`);
+            }
+            const parsed = parseApertureSpec(pathInfo, partId, outerW / 2 + px, outerL / 2 + py);
+            apertures.push(parsed);
           }
         }
       }
@@ -854,19 +927,15 @@ ${buildXml}  </build>
 
     const mech = project.mechanical;
     if (mech) {
-      if (mech.buttonAperture) {
-        const ba = mech.buttonAperture;
-        const dia = typeof ba.diameter === 'number' ? ba.diameter : (typeof ba.width === 'number' ? ba.width : (typeof ba === 'number' ? ba : 6.0));
-        const bx = ba.x !== undefined ? ba.x : outerW / 2;
-        const by = ba.y !== undefined ? ba.y : outerL / 2;
-        apertures.push({ id: 'mech-button', dia, bx, by });
+      if (mech.buttonAperture !== undefined && mech.buttonAperture !== null && mech.buttonAperture !== false) {
+        apertures.push(parseApertureSpec(mech.buttonAperture, 'mech-button', outerW / 2, outerL / 2));
       }
-      if (Array.isArray(mech.buttonApertures)) {
-        for (const ba of mech.buttonApertures) {
-          const dia = typeof ba.diameter === 'number' ? ba.diameter : (typeof ba.width === 'number' ? ba.width : (typeof ba === 'number' ? ba : 6.0));
-          const bx = ba.x !== undefined ? ba.x : outerW / 2;
-          const by = ba.y !== undefined ? ba.y : outerL / 2;
-          apertures.push({ id: ba.id || 'mech-button', dia, bx, by });
+      if (mech.buttonApertures !== undefined && mech.buttonApertures !== null) {
+        if (!Array.isArray(mech.buttonApertures)) {
+          throw new Error('Invalid mechanical.buttonApertures: expected array');
+        }
+        for (let idx = 0; idx < mech.buttonApertures.length; idx++) {
+          apertures.push(parseApertureSpec(mech.buttonApertures[idx], `mech-button-${idx + 1}`, outerW / 2, outerL / 2));
         }
       }
     }
@@ -1998,8 +2067,11 @@ ${mcuPads.join('\n')}
       throw new Error('Invalid model for GLB export: expected base and lid meshes');
     }
 
-    const baseTris = model.base.tris || [];
-    const lidTris = model.lid.tris || [];
+    const baseTris = model.base.tris;
+    const lidTris = model.lid.tris;
+    if (!Array.isArray(baseTris) || baseTris.length === 0 || !Array.isArray(lidTris) || lidTris.length === 0) {
+      throw new Error('Invalid model for GLB export: base and lid meshes must contain at least one triangle (glTF 2.0 requires non-empty accessors)');
+    }
     const { x: sx, y: sy, z: sz } = resolveCaliperScale(options.caliperScale || project?.caliperScale);
 
     // Proper right-handed rotation from Foundry Z-up (x, y, z) to glTF 2.0 Y-up (x, z, -y) (det = +1)
@@ -2053,7 +2125,7 @@ ${mcuPads.join('\n')}
         }
       }
       if (vertices.length === 0) {
-        return { vertices, normals, indices, min: [0, 0, 0], max: [0, 0, 0] };
+        throw new Error('Invalid model for GLB export: processed mesh has zero vertices');
       }
       return { vertices, normals, indices, min, max };
     }
@@ -2061,22 +2133,34 @@ ${mcuPads.join('\n')}
     const baseData = processMesh(baseTris);
     const lidData = processMesh(lidTris);
 
+    // Select UNSIGNED_INT (5125) when unique vertex count >= 65535 (0xFFFF is primitive restart in WebGL2 glTF 2.0)
+    const baseVertCount = baseData.vertices.length / 3;
+    const lidVertCount = lidData.vertices.length / 3;
+    const baseUseUint32 = baseVertCount >= 65535;
+    const lidUseUint32 = lidVertCount >= 65535;
+    const baseIdxElemBytes = baseUseUint32 ? 4 : 2;
+    const lidIdxElemBytes = lidUseUint32 ? 4 : 2;
+    const baseIdxComponentType = baseUseUint32 ? 5125 : 5123;
+    const lidIdxComponentType = lidUseUint32 ? 5125 : 5123;
+
     // Binary buffers packing
     // Buffer layout:
     // 0: Base Pos (Float32Array)
     // 1: Base Norm (Float32Array)
-    // 2: Base Idx (Uint16Array)
+    // 2: Base Idx (Uint16Array or Uint32Array)
     // 3: Lid Pos (Float32Array)
     // 4: Lid Norm (Float32Array)
-    // 5: Lid Idx (Uint16Array)
+    // 5: Lid Idx (Uint16Array or Uint32Array)
 
     const basePosBytes = baseData.vertices.length * 4;
     const baseNormBytes = baseData.normals.length * 4;
-    const baseIdxBytes = Math.ceil((baseData.indices.length * 2) / 4) * 4;
+    const baseIdxRawBytes = baseData.indices.length * baseIdxElemBytes;
+    const baseIdxBytes = Math.ceil(baseIdxRawBytes / 4) * 4;
 
     const lidPosBytes = lidData.vertices.length * 4;
     const lidNormBytes = lidData.normals.length * 4;
-    const lidIdxBytes = Math.ceil((lidData.indices.length * 2) / 4) * 4;
+    const lidIdxRawBytes = lidData.indices.length * lidIdxElemBytes;
+    const lidIdxBytes = Math.ceil(lidIdxRawBytes / 4) * 4;
 
     const totalBinLength = basePosBytes + baseNormBytes + baseIdxBytes + lidPosBytes + lidNormBytes + lidIdxBytes;
     const binBuf = new ArrayBuffer(totalBinLength);
@@ -2100,8 +2184,14 @@ ${mcuPads.join('\n')}
 
     // Base Indices
     const oBaseIdx = offset;
-    for (let i = 0; i < baseData.indices.length; i++) {
-      binView.setUint16(offset + i * 2, baseData.indices[i], true);
+    if (baseUseUint32) {
+      for (let i = 0; i < baseData.indices.length; i++) {
+        binView.setUint32(offset + i * 4, baseData.indices[i], true);
+      }
+    } else {
+      for (let i = 0; i < baseData.indices.length; i++) {
+        binView.setUint16(offset + i * 2, baseData.indices[i], true);
+      }
     }
     offset += baseIdxBytes;
 
@@ -2121,8 +2211,14 @@ ${mcuPads.join('\n')}
 
     // Lid Indices
     const oLidIdx = offset;
-    for (let i = 0; i < lidData.indices.length; i++) {
-      binView.setUint16(offset + i * 2, lidData.indices[i], true);
+    if (lidUseUint32) {
+      for (let i = 0; i < lidData.indices.length; i++) {
+        binView.setUint32(offset + i * 4, lidData.indices[i], true);
+      }
+    } else {
+      for (let i = 0; i < lidData.indices.length; i++) {
+        binView.setUint16(offset + i * 2, lidData.indices[i], true);
+      }
     }
     offset += lidIdxBytes;
 
@@ -2175,18 +2271,18 @@ ${mcuPads.join('\n')}
       bufferViews: [
         { buffer: 0, byteOffset: oBasePos, byteLength: basePosBytes, target: 34962 },
         { buffer: 0, byteOffset: oBaseNorm, byteLength: baseNormBytes, target: 34962 },
-        { buffer: 0, byteOffset: oBaseIdx, byteLength: baseData.indices.length * 2, target: 34963 },
+        { buffer: 0, byteOffset: oBaseIdx, byteLength: baseIdxRawBytes, target: 34963 },
         { buffer: 0, byteOffset: oLidPos, byteLength: lidPosBytes, target: 34962 },
         { buffer: 0, byteOffset: oLidNorm, byteLength: lidNormBytes, target: 34962 },
-        { buffer: 0, byteOffset: oLidIdx, byteLength: lidData.indices.length * 2, target: 34963 }
+        { buffer: 0, byteOffset: oLidIdx, byteLength: lidIdxRawBytes, target: 34963 }
       ],
       accessors: [
-        { bufferView: 0, componentType: 5126, count: baseData.vertices.length / 3, type: 'VEC3', min: baseData.min, max: baseData.max },
+        { bufferView: 0, componentType: 5126, count: baseVertCount, type: 'VEC3', min: baseData.min, max: baseData.max },
         { bufferView: 1, componentType: 5126, count: baseData.normals.length / 3, type: 'VEC3' },
-        { bufferView: 2, componentType: 5123, count: baseData.indices.length, type: 'SCALAR' },
-        { bufferView: 3, componentType: 5126, count: lidData.vertices.length / 3, type: 'VEC3', min: lidData.min, max: lidData.max },
+        { bufferView: 2, componentType: baseIdxComponentType, count: baseData.indices.length, type: 'SCALAR' },
+        { bufferView: 3, componentType: 5126, count: lidVertCount, type: 'VEC3', min: lidData.min, max: lidData.max },
         { bufferView: 4, componentType: 5126, count: lidData.normals.length / 3, type: 'VEC3' },
-        { bufferView: 5, componentType: 5123, count: lidData.indices.length, type: 'SCALAR' }
+        { bufferView: 5, componentType: lidIdxComponentType, count: lidData.indices.length, type: 'SCALAR' }
       ]
     };
 

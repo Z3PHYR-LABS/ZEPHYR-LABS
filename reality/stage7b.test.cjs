@@ -348,18 +348,22 @@ test('SYS-053: parseCompoundUnit supports inverse units like 1/s, 1/ms, 1/s^2, 1
   assert.equal(evaluate(parse('5[1/s]')), 5);
 });
 
-test('SYS-053: sqrt rejects fractional and odd integer exponents while allowing even integers', () => {
-  const { parse, typeCheck, evaluate } = RealityExpressions;
+test('SYS-053 / SCI-R1-003: sqrt scales dimension exponents by 0.5 consistently with ^0.5 for even, odd, and fractional exponents', () => {
+  const { parse, typeCheck, evaluate, dimsEqual } = RealityExpressions;
   assert.equal(evaluate(parse('sqrt(9[m^2])')), 3);
   const okCheck = typeCheck(parse('sqrt(4[1/s^2])'), {});
   assert.equal(okCheck.valid, true);
 
-  for (const expr of ['sqrt(2[m^0.5])', 'sqrt(2[m^2.5])', 'sqrt(2[m])', 'sqrt(2[1/s])']) {
-    assert.throws(
-      () => typeCheck(parse(expr), {}),
-      /even dimension exponents/i,
-      `${expr} must be rejected by sqrt dimensional check`
-    );
+  for (const [sqrtExpr, powExpr] of [
+    ['sqrt(2[m^0.5])', '(2[m^0.5])^0.5'],
+    ['sqrt(2[m^2.5])', '(2[m^2.5])^0.5'],
+    ['sqrt(4[m])', '(4[m])^0.5'],
+    ['sqrt(2[1/s])', '(2[1/s])^0.5']
+  ]) {
+    const sChk = typeCheck(parse(sqrtExpr), {});
+    const pChk = typeCheck(parse(powExpr), {});
+    assert.equal(sChk.valid, true, `${sqrtExpr} must be dimensionally valid`);
+    assert.equal(dimsEqual(sChk.dimensions, pChk.dimensions), true, `${sqrtExpr} must match ${powExpr}`);
   }
 });
 

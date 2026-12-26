@@ -67,6 +67,29 @@ const FoundryCore = (function makeFoundry() {
     return migrate(p);
   }
 
+  function parseImport(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw Error("Invalid project file: expected a JSON object.");
+    }
+    if (!Array.isArray(raw.parts)) {
+      throw Error("Invalid project file: missing or non-array 'parts' field.");
+    }
+    if (typeof raw.board !== 'string' || raw.board.trim().length === 0) {
+      throw Error("Invalid project file: missing or invalid 'board' identifier.");
+    }
+    for (const k of ["boardWidth", "boardLength", "clearance", "wall", "height"]) {
+      if (typeof raw[k] !== "number" || !Number.isFinite(raw[k])) {
+        throw Error("Invalid project file: missing or non-numeric enclosure dimension '" + k + "'.");
+      }
+    }
+    const p = migrate(raw);
+    const r = inspect(p);
+    if (r.errors.length) {
+      throw Error(r.errors.join(" "));
+    }
+    return p;
+  }
+
   function inspect(p) {
     const errors = [];
     const warnings = [];
@@ -395,6 +418,7 @@ const FoundryCore = (function makeFoundry() {
     sensorNode,
     migrate,
     normalize,
+    parseImport,
     inspect,
     requireValid,
     wiring,
