@@ -250,7 +250,7 @@ async function main() {
     assert(!/contents:\s*write\b/.test(beforeJobs), 'Top-level workflow permissions must NOT grant contents: write');
 
     // build-macos-dmg job checks
-    const macSection = yml.split(/^\s{2}build-macos-dmg:/m)[1]?.split(/^\s{2}publish-release:/m)[0] || '';
+    const macSection = yml.split(/^\s{2}build-macos-dmg:/m)[1]?.split(/^\s{2}(?:build-motionscope-chromium|publish-release):/m)[0] || '';
     assert(macSection.length > 0, 'Missing build-macos-dmg job in .github/workflows/zephyr-release.yml');
     assert(/needs:\s*preflight\b/.test(macSection), 'build-macos-dmg must need preflight');
     assert(/timeout-minutes:\s*25\b/.test(macSection), 'build-macos-dmg must set timeout-minutes: 25');
@@ -275,8 +275,8 @@ async function main() {
     // publish-release needs must include preflight, build-win-x64, build-linux-x64, build-macos-dmg
     const publishSection = yml.split(/^\s{2}publish-release:/m)[1] || '';
     assert(
-      /needs:\s*\[preflight,\s*build-win-x64,\s*build-linux-x64,\s*build-macos-dmg\]/.test(publishSection),
-      'publish-release needs must include [preflight, build-win-x64, build-linux-x64, build-macos-dmg]'
+      /needs:\s*\[[^\]]*preflight[^\]]*build-win-x64[^\]]*build-linux-x64[^\]]*build-macos-dmg[^\]]*\]/.test(publishSection),
+      'publish-release needs must include preflight, build-win-x64, build-linux-x64, and build-macos-dmg'
     );
   });
 

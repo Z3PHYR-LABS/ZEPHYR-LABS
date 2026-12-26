@@ -522,6 +522,24 @@
       "arbiterVerdictUrl": "https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/47#issuecomment-8081732479",
       "completedAt": "2026-12-26T01:50:02Z",
       "notes": "Phase 5 Milestone 2 (release-linux-x64): free GitHub Releases Linux x64 AppImage & DEB distribution with live xvfb-run packaged smoke verification, Electron Fuses hardening, and HD-07 ASAR exclusion. Note: initial dry-run 51879942123 failed at preflight due to post-merge reconciliation drift of PR #47 prior to PR #48 reconciliation; live ubuntu-latest build-linux-x64 verification runs in the post-reconciliation zephyr-release.yml dry-run."
+    },
+    {
+      "round": 32,
+      "taskId": "release-macos-dmg",
+      "prNumber": 48,
+      "headSha": "c425ed0d2fb76512e42ba1a71cc52ce84ac3bff0",
+      "mergeCommit": "62f5fdd37d0a390b0ecb73b61781ed58e66dfeed",
+      "product": "release",
+      "recordedVerdictAtMerge": "VERIFIED",
+      "auditedVerdict": "VERIFIED",
+      "verdict": "VERIFIED",
+      "reviewer": "zephyr-adversarial-auditor+zephyr-final-arbiter",
+      "verificationMethod": "triad",
+      "ciVerifiedAtMerge": true,
+      "auditorReportUrl": "https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/48#issuecomment-8082632287",
+      "arbiterVerdictUrl": "https://github.com/Z3PHYR-LABS/ZEPHYR-LABS/pull/48#issuecomment-8082632951",
+      "completedAt": "2026-12-26T02:38:53Z",
+      "notes": "Phase 5 Milestone 3 (release-macos-dmg): free GitHub Releases macOS Intel (x64) & Apple Silicon (arm64) unsigned/ad-hoc-signed DMG distribution with Electron Fuses hardening, ad-hoc re-signing, and live mounted DMG smoke verification. Note: macos-15-intel x64 3/3 passed live in run 51882228303 and macos-14 arm64 will be verified live in the full release workflow run."
     }
   ],
   "activePRs": [],
@@ -980,8 +998,8 @@
     "motionscope": 7
   },
   "currentState": {
-    "lastCompletedRound": 31,
-    "nextRound": 32,
+    "lastCompletedRound": 32,
+    "nextRound": 33,
     "nextEligibleCoreMilestone": null,
     "deferredReleasePhaseStatus": "PHASE5_AUTHORIZED_HD_2026_12_26_01"
   },
@@ -1038,8 +1056,8 @@
       "phase": 5,
       "status": "PHASE5_AUTHORIZED_HD_2026_12_26_01",
       "totalMilestones": 6,
-      "completedMilestones": 2,
-      "completionPercent": 33.3,
+      "completedMilestones": 3,
+      "completionPercent": 50,
       "decisionRef": "HD-2026-12-26-01"
     },
     "honestProgressBreakdown": {
@@ -1047,7 +1065,7 @@
       "historicallyAcceptedMilestones": 28,
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
-      "releaseMilestonesCompleted": 2,
+      "releaseMilestonesCompleted": 3,
       "governanceMergesExcluded": 15
     }
   },

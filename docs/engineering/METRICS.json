@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
-  "window": 31,
+  "window": 32,
   "honestProgressBreakdown": {
     "mergedCoreMilestones": 28,
     "historicallyAcceptedMilestones": 28,
     "currentlyReverifiedMilestones": 28,
     "mergedWithOpenDefects": 0,
-    "releaseMilestonesCompleted": 2,
+    "releaseMilestonesCompleted": 3,
     "governanceMergesExcluded": 15
   },
   "summary": {
-    "totalRoundsCompleted": 31,
+    "totalRoundsCompleted": 32,
     "featureRoundsCompleted": 28,
     "remediationRounds": 1,
     "roundsPerProduct": {
@@ -20,12 +20,12 @@
       "motionscope": 7
     },
     "rotationParity": "EQUAL",
-    "verificationRate": "87.1%",
+    "verificationRate": "87.5%",
     "unresolvedRoundDefects": 0,
     "openRegisterP0P1Issues": 0,
     "unresolvedP0P1Defects": 0,
-    "epistemicGatedMerges": 27,
-    "triadVerifiedRounds": 4
+    "epistemicGatedMerges": 28,
+    "triadVerifiedRounds": 5
   },
   "rounds": [
     {
@@ -211,6 +211,12 @@
     {
       "round": 31,
       "taskId": "release-linux-x64",
+      "product": "release",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 32,
+      "taskId": "release-macos-dmg",
       "product": "release",
       "verdict": "VERIFIED"
     }
