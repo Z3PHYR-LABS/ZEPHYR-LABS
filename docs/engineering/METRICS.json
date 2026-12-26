@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
-  "window": 32,
+  "window": 33,
   "honestProgressBreakdown": {
     "mergedCoreMilestones": 28,
     "historicallyAcceptedMilestones": 28,
     "currentlyReverifiedMilestones": 28,
     "mergedWithOpenDefects": 0,
-    "releaseMilestonesCompleted": 3,
+    "releaseMilestonesCompleted": 4,
     "governanceMergesExcluded": 15
   },
   "summary": {
-    "totalRoundsCompleted": 32,
+    "totalRoundsCompleted": 33,
     "featureRoundsCompleted": 28,
     "remediationRounds": 1,
     "roundsPerProduct": {
@@ -20,12 +20,12 @@
       "motionscope": 7
     },
     "rotationParity": "EQUAL",
-    "verificationRate": "87.5%",
+    "verificationRate": "87.9%",
     "unresolvedRoundDefects": 0,
     "openRegisterP0P1Issues": 0,
     "unresolvedP0P1Defects": 0,
-    "epistemicGatedMerges": 28,
-    "triadVerifiedRounds": 5
+    "epistemicGatedMerges": 29,
+    "triadVerifiedRounds": 6
   },
   "rounds": [
     {
@@ -217,6 +217,12 @@
     {
       "round": 32,
       "taskId": "release-macos-dmg",
+      "product": "release",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 33,
+      "taskId": "release-motionscope-chromium",
       "product": "release",
       "verdict": "VERIFIED"
     }

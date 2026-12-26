@@ -5,3 +5,4 @@ screenshots/
 *.exe
 .DS_Store
 .zephyr-cache/
+dist-pages/
