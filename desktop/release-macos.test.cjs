@@ -255,7 +255,8 @@ async function main() {
     assert(/needs:\s*preflight\b/.test(macSection), 'build-macos-dmg must need preflight');
     assert(/timeout-minutes:\s*25\b/.test(macSection), 'build-macos-dmg must set timeout-minutes: 25');
     assert(/fail-fast:\s*false\b/.test(macSection), 'build-macos-dmg must set fail-fast: false');
-    assert(/os:\s*macos-(?:14|15|latest)\b/.test(macSection) && macSection.includes('os: macos-14') && macSection.includes('arch: arm64'), 'build-macos-dmg must include macos-14 arm64');
+    assert(macSection.includes('os: macos-15') && macSection.includes('arch: arm64'), 'build-macos-dmg must include macos-15 arm64');
+    assert(!/\bmacos-14\b/.test(macSection), 'build-macos-dmg must NOT use retired macos-14 runner');
     assert(macSection.includes('os: macos-15-intel') && macSection.includes('arch: x64'), 'build-macos-dmg must include macos-15-intel x64');
     for (const product of ['foundry', 'dimension', 'reality']) {
       assert(macSection.includes(`product: ${product}`), `build-macos-dmg matrix missing product: ${product}`);

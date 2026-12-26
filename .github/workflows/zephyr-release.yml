@@ -206,13 +206,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             arch: arm64
             product: foundry
-          - os: macos-14
+          - os: macos-15
             arch: arm64
             product: dimension
-          - os: macos-14
+          - os: macos-15
             arch: arm64
             product: reality
           - os: macos-15-intel
