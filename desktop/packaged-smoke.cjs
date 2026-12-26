@@ -625,14 +625,24 @@ function normalizeExpectedMacArch(expectedArch) {
 
 function assertMacBinaryArchOutput(output, expectedArch, label = 'macOS binary') {
   const expectedToken = normalizeExpectedMacArch(expectedArch);
-  const text = String(output || '');
+  const raw = String(output || '').trim();
+  const isPureLipoTokens = /^(?:arm64e?|x86_64h?|i386|ppc(?:64)?|armv7s?)(?:\s+(?:arm64e?|x86_64h?|i386|ppc(?:64)?|armv7s?))*$/i.test(raw);
+  let body = raw;
+  if (!isPureLipoTokens) {
+    if (!/^Mach-O\b/i.test(body) && body.includes(':')) {
+      body = body.replace(/^[^:\n]+:\s*/, '');
+    }
+    if (!/\bMach-O\b/i.test(body)) {
+      throw new Error(`Unrecognized non-Mach-O architecture output for ${label}: ${JSON.stringify(raw)}`);
+    }
+  }
   const detected = new Set();
-  if (/\barm64e?\b/i.test(text)) detected.add('arm64');
-  if (/\bx86_64h?\b/i.test(text)) detected.add('x86_64');
+  if (/\barm64e?\b/i.test(body)) detected.add('arm64');
+  if (/\bx86_64h?\b/i.test(body)) detected.add('x86_64');
 
   const detectedList = [...detected];
   if (detectedList.length === 0) {
-    throw new Error(`Unrecognized Mach-O architecture output for ${label}: ${JSON.stringify(text.trim())}`);
+    throw new Error(`Unrecognized Mach-O architecture output for ${label}: ${JSON.stringify(raw)}`);
   }
   if (!detected.has(expectedToken)) {
     const rosettaNote = expectedToken === 'arm64' && detected.has('x86_64')
@@ -662,7 +672,7 @@ function verifyMacBinaryArch(binaryPath, expectedArch, { execFileSync: execFn = 
   } catch (lipoErr) {
     tool = 'file';
     try {
-      output = execFn('file', [binaryPath], {
+      output = execFn('file', ['-b', binaryPath], {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 15000

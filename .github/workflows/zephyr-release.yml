@@ -284,8 +284,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - name: Install lockfile-pinned desktop dependencies once (reused across all 3 apps)
-        working-directory: desktop
+      - name: Prepare foundry desktop bundle and install lockfile-pinned desktop dependencies once
+        env:
+          ZEPHYR_RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: node desktop/prepare.cjs foundry
+      - name: Install lockfile-pinned desktop dependencies once in desktop/work/foundry
+        working-directory: desktop/work/foundry
         run: npm ci
       - name: Sequentially prepare, build, smoke-test, and verify all 3 Apple Silicon (arm64) DMGs
         env:
@@ -296,9 +300,12 @@ jobs:
           set -euo pipefail
           for PRODUCT in foundry dimension reality; do
             echo "=== Building Apple Silicon arm64 DMG for ${PRODUCT} ==="
-            node desktop/prepare.cjs "$PRODUCT"
-            rm -rf "desktop/work/${PRODUCT}/node_modules"
-            ln -sfn "$(pwd)/desktop/node_modules" "desktop/work/${PRODUCT}/node_modules"
+            if [ "$PRODUCT" != "foundry" ]; then
+              node desktop/prepare.cjs "$PRODUCT"
+              rm -rf "desktop/work/${PRODUCT}/node_modules"
+              ln -sfn "$(pwd)/desktop/work/foundry/node_modules" "desktop/work/${PRODUCT}/node_modules"
+            fi
+            test -x "desktop/work/${PRODUCT}/node_modules/.bin/electron-builder"
             (cd "desktop/work/${PRODUCT}" && npm run dist:mac:arm64)
             node desktop/packaged-smoke.cjs --app "$PRODUCT" --macos-dmg --arch arm64
             PRODUCT="$PRODUCT" node -e "

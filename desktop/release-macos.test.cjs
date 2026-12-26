@@ -284,17 +284,32 @@ async function main() {
     assert.equal(calls[0].cmd, 'lipo');
     assert.deepEqual(calls[0].args, ['-archs', '/tmp/Zephyr Foundry']);
 
+    // ARB-PR56-002 / SCI-PR56-001: path containing mac-arm64 MUST NOT spoof x86_64-only or non-Mach-O binary
+    assert.throws(
+      () => smoke.assertMacBinaryArchOutput('/tmp/mac-arm64/Zephyr Foundry: Mach-O 64-bit executable x86_64\n', 'arm64', 'Zephyr Foundry'),
+      /arm64|mismatch|rosetta/i
+    );
+    assert.throws(
+      () => smoke.assertMacBinaryArchOutput('/tmp/mac-arm64/Zephyr Foundry: ASCII text\n', 'arm64', 'Zephyr Foundry'),
+      /mach-o|unrecognized/i
+    );
+    assert.throws(
+      () => smoke.assertMacBinaryArchOutput('not a macho arm64 text file\n', 'arm64', 'bad'),
+      /mach-o|unrecognized/i
+    );
+
     const fallbackCalls = [];
     const resFile = smoke.verifyMacBinaryArch('/tmp/Electron Framework', 'arm64', {
       execFileSync(cmd, args) {
         fallbackCalls.push({ cmd, args });
         if (cmd === 'lipo') throw new Error('lipo not found');
-        return '/tmp/Electron Framework: Mach-O 64-bit dynamically linked shared library arm64\n';
+        return 'Mach-O 64-bit dynamically linked shared library arm64\n';
       }
     });
     assert.equal(resFile.tool, 'file');
     assert.equal(fallbackCalls.length, 2);
     assert.equal(fallbackCalls[1].cmd, 'file');
+    assert.deepEqual(fallbackCalls[1].args, ['-b', '/tmp/Electron Framework']);
 
     // verifyMacAppCodesign runs codesign --verify --deep --strict and fails closed on non-zero exit
     const csCalls = [];
@@ -384,6 +399,9 @@ async function main() {
     assert(!/contents:\s*write\b/.test(macArm64Section), 'build-macos-arm64-dmg must NOT request contents: write');
     assert(macArm64Section.includes("CSC_IDENTITY_AUTO_DISCOVERY: 'false'") || macArm64Section.includes('CSC_IDENTITY_AUTO_DISCOVERY=false'), 'build-macos-arm64-dmg must disable paid code signing');
     assert(macArm64Section.includes('foundry') && macArm64Section.includes('dimension') && macArm64Section.includes('reality'), 'build-macos-arm64-dmg must build foundry, dimension, and reality sequentially');
+    assert(!/working-directory:\s*desktop\s*$/m.test(macArm64Section), 'ARB-PR56-001: build-macos-arm64-dmg must NOT run npm ci in working-directory: desktop (no desktop/package.json)');
+    assert(/working-directory:\s*desktop\/work\/foundry\b/.test(macArm64Section), 'ARB-PR56-001: build-macos-arm64-dmg must install desktop deps in desktop/work/foundry');
+    assert(macArm64Section.includes('node_modules/.bin/electron-builder'), 'ARB-PR56-001: build-macos-arm64-dmg must verify electron-builder presence before dist:mac:arm64');
     assert(macArm64Section.includes('npm run dist:mac:arm64'), 'build-macos-arm64-dmg must run npm run dist:mac:arm64');
     assert(macArm64Section.includes('node desktop/packaged-smoke.cjs --app') && macArm64Section.includes('--macos-dmg') && macArm64Section.includes('--arch arm64'), 'build-macos-arm64-dmg must run live packaged-smoke.cjs with --app --macos-dmg --arch arm64');
     assert(macArm64Section.includes('.dmg'), 'build-macos-arm64-dmg must verify and upload .dmg artifacts');
