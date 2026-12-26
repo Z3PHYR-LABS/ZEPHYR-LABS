@@ -543,6 +543,11 @@
         this.prog = null;
       }
 
+      if (this.canvas && this._onContextLost && typeof this.canvas.removeEventListener === 'function') {
+        this.canvas.removeEventListener('webglcontextlost', this._onContextLost);
+        this._onContextLost = null;
+      }
+
       this._disposed = true;
     }
   }

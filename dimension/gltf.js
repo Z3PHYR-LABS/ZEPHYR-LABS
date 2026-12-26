@@ -793,7 +793,34 @@
       // Primary material from the first primitive
       const primaryMat = primitiveRecords[0].material;
 
-      return {
+      const sanitizeExtrasValue = (val, depth = 0) => {
+        if (depth > 4) return undefined;
+        if (val === null || typeof val === 'boolean') return val;
+        if (typeof val === 'number') return Number.isFinite(val) ? val : undefined;
+        if (typeof val === 'string') return val.slice(0, 256);
+        if (Array.isArray(val)) {
+          return val.slice(0, 64).map(item => sanitizeExtrasValue(item, depth + 1)).filter(v => v !== undefined);
+        }
+        if (typeof val === 'object') {
+          const out = Object.create(null);
+          const keys = Object.keys(val).slice(0, 32);
+          for (const k of keys) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+            const sv = sanitizeExtrasValue(val[k], depth + 1);
+            if (sv !== undefined) out[k] = sv;
+          }
+          return out;
+        }
+        return undefined;
+      };
+
+      const rawZephyrExtras = (this.doc.extras && typeof this.doc.extras.zephyr === 'object' && this.doc.extras.zephyr !== null && !Array.isArray(this.doc.extras.zephyr))
+        ? this.doc.extras.zephyr
+        : ((this.doc.asset && this.doc.asset.extras && typeof this.doc.asset.extras.zephyr === 'object' && this.doc.asset.extras.zephyr !== null && !Array.isArray(this.doc.asset.extras.zephyr))
+          ? this.doc.asset.extras.zephyr
+          : null);
+
+      const result = {
         mesh: {
           vertices: compositeVertices,
           indices: compositeIndices
@@ -818,6 +845,17 @@
           totalTriangles
         }
       };
+
+      if (rawZephyrExtras) {
+        const cleanZephyr = sanitizeExtrasValue(rawZephyrExtras, 0);
+        if (cleanZephyr && typeof cleanZephyr === 'object') {
+          const safeExtras = Object.create(null);
+          safeExtras.zephyr = cleanZephyr;
+          result.extras = safeExtras;
+        }
+      }
+
+      return result;
     }
   }
 

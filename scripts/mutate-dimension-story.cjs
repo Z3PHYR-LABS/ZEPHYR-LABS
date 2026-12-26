@@ -59,8 +59,8 @@ const mutants = [
   {
     name: 'Mutant 7: Disable stored XSS angle bracket detection',
     mutate: (src) => src.replace(
-      'if (/[<>]/.test(trimmed)) {',
-      'if (false && /[<>]/.test(trimmed)) {'
+      'if (/[<>]/.test(str)) {',
+      'if (false && /[<>]/.test(str)) {'
     )
   },
   {

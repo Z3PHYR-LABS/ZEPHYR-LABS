@@ -362,14 +362,15 @@ async function main() {
     assert(!/contents:\s*write\b/.test(beforeJobs), 'Top-level workflow permissions must NOT grant contents: write');
     assert(/include_macos_arm64:\s*\n(?:[^\n]*\n){1,4}\s+default:\s*true\b/.test(beforeJobs), 'workflow_dispatch input include_macos_arm64 must default to true');
     assert(/macos_arm64_runner:\s*\n/.test(beforeJobs), 'workflow_dispatch must define macos_arm64_runner choice input');
-    assert(beforeJobs.includes('macos-15') && beforeJobs.includes('macos-26'), 'macos_arm64_runner must offer macos-15 and macos-26 options');
+    assert(beforeJobs.includes('macos-15') && beforeJobs.includes('macos-26') && beforeJobs.includes('xcode-27'), 'macos_arm64_runner must offer macos-15, macos-26, and xcode-27 options');
+    assert(/arm64_only:\s*\n(?:[^\n]*\n){1,4}\s+default:\s*false\b/.test(beforeJobs), 'workflow_dispatch must define arm64_only boolean input defaulting to false');
     assert(!/\bmacos-14\b/.test(yml), 'zephyr-release.yml must NOT use retired macos-14 runner');
 
-    // Split build-macos-x64-dmg job checks (always required)
+    // Split build-macos-x64-dmg job checks (always required on full releases, skipped only on arm64_only probe)
     const macX64Section = yml.split(/^\s{2}build-macos-x64-dmg:/m)[1]?.split(/^\s{2}build-macos-arm64-dmg:/m)[0] || '';
     assert(macX64Section.length > 0, 'Missing build-macos-x64-dmg job in .github/workflows/zephyr-release.yml');
     assert(/needs:\s*preflight\b/.test(macX64Section), 'build-macos-x64-dmg must need preflight');
-    assert(!/^\s{4}if:/m.test(macX64Section), 'build-macos-x64-dmg must always run without an optional skip guard');
+    assert(/if:\s*github\.event_name\s*!=\s*'workflow_dispatch'\s*\|\|\s*inputs\.arm64_only\s*!=\s*true\b/.test(macX64Section), 'build-macos-x64-dmg must only skip when workflow_dispatch arm64_only=true');
     assert(/timeout-minutes:\s*25\b/.test(macX64Section), 'build-macos-x64-dmg must set timeout-minutes: 25');
     assert(/fail-fast:\s*false\b/.test(macX64Section), 'build-macos-x64-dmg must set fail-fast: false');
     assert(macX64Section.includes('os: macos-15-intel') && macX64Section.includes('arch: x64'), 'build-macos-x64-dmg must include macos-15-intel x64');
@@ -384,13 +385,13 @@ async function main() {
     assert(macX64Section.includes('.dmg'), 'build-macos-x64-dmg must verify and upload .dmg artifacts');
     assert(macX64Section.includes('if-no-files-found: error'), 'build-macos-x64-dmg upload-artifact must fail on missing files');
 
-    // ARB-R1-004: Consolidated sequential 1-slot build-macos-arm64-dmg job checks
+    // ARB-R1-004: Consolidated sequential 1-slot build-macos-arm64-dmg job checks (decoupled from Intel runner)
     const macArm64Section = yml.split(/^\s{2}build-macos-arm64-dmg:/m)[1]?.split(/^\s{2}(?:build-motionscope-chromium|publish-release):/m)[0] || '';
     assert(macArm64Section.length > 0, 'Missing build-macos-arm64-dmg job in .github/workflows/zephyr-release.yml');
-    assert(/needs:\s*\[\s*preflight\s*,\s*build-macos-x64-dmg\s*\]/.test(macArm64Section), 'build-macos-arm64-dmg must need [preflight, build-macos-x64-dmg] to stay within 5-runner cap');
+    assert(/needs:\s*\[\s*preflight\s*\]/.test(macArm64Section), 'build-macos-arm64-dmg must need [preflight] so Intel runner cancellations never block arm64');
     assert(
-      /if:\s*github\.event_name\s*!=\s*'workflow_dispatch'\s*\|\|\s*inputs\.include_macos_arm64\s*==\s*true\b/.test(macArm64Section),
-      'build-macos-arm64-dmg must run unless workflow_dispatch explicitly sets include_macos_arm64=false'
+      /if:\s*github\.event_name\s*!=\s*'workflow_dispatch'\s*\|\|\s*inputs\.arm64_only\s*==\s*true\s*\|\|\s*inputs\.include_macos_arm64\s*==\s*true\b/.test(macArm64Section),
+      'build-macos-arm64-dmg must run on tags, arm64_only=true, or include_macos_arm64=true'
     );
     assert(macArm64Section.includes("runs-on: ${{ inputs.macos_arm64_runner || 'macos-15' }}"), 'build-macos-arm64-dmg must use inputs.macos_arm64_runner with macos-15 default');
     assert(/timeout-minutes:\s*45\b/.test(macArm64Section), 'build-macos-arm64-dmg must set timeout-minutes: 45');

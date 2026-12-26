@@ -823,6 +823,63 @@
     return { K, invK };
   }
 
+  function applyPositionalImpulse(body, dP, r) {
+    if (!body || body.fixed) return;
+    body.p = Vec3.add(body.p, Vec3.scale(dP, body.invMass));
+    const torque = Vec3.cross(r, dP);
+    const dTheta = Inertia.transformVector(body.invI_world, torque);
+    const ang = Vec3.mag(dTheta);
+    if (ang > EPSILON) {
+      const dq = Quaternion.fromAxisAngle(Vec3.scale(dTheta, 1.0 / ang), ang);
+      body.q = Quaternion.normalize(Quaternion.multiply(dq, body.q));
+      body.invI_world = Inertia.transformTensor(body.invI_body, body.q);
+      const I_world = Inertia.transformTensor(body.I_body, body.q);
+      body.L = Inertia.transformVector(I_world, body.omega);
+    }
+  }
+
+  function solveJointPositionsNGS(joints, posIterations) {
+    if (!joints || joints.length === 0 || posIterations <= 0) return;
+    for (let iter = 0; iter < posIterations; iter++) {
+      let maxErr = 0;
+      for (const j of joints) {
+        const bA = j.bodyA;
+        const bB = j.bodyB;
+        const rA = Quaternion.rotateVector(bA.q, j.localAnchorA);
+        const rB = Quaternion.rotateVector(bB.q, j.localAnchorB);
+        const pA = Vec3.add(bA.p, rA);
+        const pB = Vec3.add(bB.p, rB);
+
+        if (j.type === 'distance') {
+          const delta = Vec3.sub(pB, pA);
+          const curLen = Vec3.mag(delta);
+          const err = curLen - j.distance;
+          if (Math.abs(err) > maxErr) maxErr = Math.abs(err);
+          if (Math.abs(err) > 1e-7 && curLen > EPSILON) {
+            const u = Vec3.scale(delta, 1.0 / curLen);
+            const effMass = computeEffectiveMass(bA, bB, rA, rB, u);
+            const dP = Vec3.scale(u, -err * effMass);
+            applyPositionalImpulse(bB, dP, rB);
+            applyPositionalImpulse(bA, Vec3.scale(dP, -1), rA);
+          }
+        } else if (j.type === 'spherical' || j.type === 'revolute') {
+          const C = Vec3.sub(pB, pA);
+          const err = Vec3.mag(C);
+          if (err > maxErr) maxErr = err;
+          if (err > 1e-7) {
+            const { invK } = computeEffectiveMassMatrix3x3(bA, bB, rA, rB);
+            if (invK) {
+              const dP = mult3x3Vec(invK, Vec3.scale(C, -1));
+              applyPositionalImpulse(bB, dP, rB);
+              applyPositionalImpulse(bA, Vec3.scale(dP, -1), rA);
+            }
+          }
+        }
+      }
+      if (maxErr < 1e-6) break;
+    }
+  }
+
   /**
    * Main Physics Step with PGS Constraint Resolution
    */
@@ -848,9 +905,46 @@
       }
     }
 
+    const joints = Array.isArray(scene.joints) ? scene.joints : [];
+
+    // Automatic substepping + increased solver budget for extreme mass-ratio joint chains (e.g., 1000:1)
+    if (joints.length > 0 && !options._isSubstep) {
+      let minM = Infinity;
+      let maxM = 0;
+      for (const j of joints) {
+        if (j.bodyA && !j.bodyA.fixed && j.bodyA.m > 0) {
+          if (j.bodyA.m < minM) minM = j.bodyA.m;
+          if (j.bodyA.m > maxM) maxM = j.bodyA.m;
+        }
+        if (j.bodyB && !j.bodyB.fixed && j.bodyB.m > 0) {
+          if (j.bodyB.m < minM) minM = j.bodyB.m;
+          if (j.bodyB.m > maxM) maxM = j.bodyB.m;
+        }
+      }
+      const massRatio = (minM < Infinity && maxM > 0) ? (maxM / minM) : 1;
+      if (massRatio > 10) {
+        const logR = Math.log10(massRatio);
+        const substeps = Math.min(12, Math.max(4, Math.ceil(logR * 3)));
+        const baseIters = Number.isInteger(options.iterations) && options.iterations > 0 ? options.iterations : 15;
+        const subOptions = Object.assign({}, options, {
+          _isSubstep: true,
+          iterations: Math.max(baseIters, Math.min(80, Math.ceil(baseIters + 20 * logR))),
+          positionIterations: Math.max(Number.isInteger(options.positionIterations) ? options.positionIterations : 0, Math.min(80, Math.ceil(20 * logR))),
+          jointBaumgarte: isFiniteNumber(options.jointBaumgarte) ? options.jointBaumgarte : 0.05
+        });
+        const subDt = dt / substeps;
+        for (let s = 0; s < substeps; s++) {
+          stepRigidScene(scene, subDt, subOptions);
+        }
+        return scene;
+      }
+    }
+
     const iterations = Number.isInteger(options.iterations) && options.iterations > 0 ? options.iterations : 15;
+    const positionIterations = Number.isInteger(options.positionIterations) && options.positionIterations >= 0 ? options.positionIterations : 0;
     const restitutionThreshold = isFiniteNumber(options.restitutionThreshold) ? options.restitutionThreshold : 0.25;
     const baumgarte = isFiniteNumber(options.baumgarte) ? clamp(options.baumgarte, 0, 1) : 0.2;
+    const jointBaumgarte = isFiniteNumber(options.jointBaumgarte) ? clamp(options.jointBaumgarte, 0, 1) : baumgarte;
     const angularBaumgarte = isFiniteNumber(options.angularBaumgarte) ? clamp(options.angularBaumgarte, 0, 1) : baumgarte;
     const slop = isFiniteNumber(options.slop) ? Math.max(0, options.slop) : 0.005;
     const maxBias = isFiniteNumber(options.maxBias) ? Math.max(0, options.maxBias) : 2.0;
@@ -858,7 +952,6 @@
 
     const gravity = isFiniteVec3(scene.gravity) ? scene.gravity : [0, -9.81, 0];
     const planes = Array.isArray(scene.planes) ? scene.planes : [];
-    const joints = Array.isArray(scene.joints) ? scene.joints : [];
 
     // Cache warm-start impulses
     scene._warmMap = scene._warmMap || new Map();
@@ -995,7 +1088,7 @@
         const curLen = Vec3.mag(delta);
         j.u = curLen > EPSILON ? Vec3.scale(delta, 1.0 / curLen) : [1, 0, 0];
         j.effMass = computeEffectiveMass(bA, bB, j.rA, j.rB, j.u);
-        j.bias = (baumgarte / dt) * (curLen - j.distance);
+        j.bias = (jointBaumgarte / dt) * (curLen - j.distance);
 
         if (!warmStarting || !isFiniteNumber(j.accumImpulse)) {
           j.accumImpulse = 0;
@@ -1007,9 +1100,9 @@
         j.K = K;
         j.invK = invK;
         j.biases = [
-          (baumgarte / dt) * (pB[0] - pA[0]),
-          (baumgarte / dt) * (pB[1] - pA[1]),
-          (baumgarte / dt) * (pB[2] - pA[2])
+          (jointBaumgarte / dt) * (pB[0] - pA[0]),
+          (jointBaumgarte / dt) * (pB[1] - pA[1]),
+          (jointBaumgarte / dt) * (pB[2] - pA[2])
         ];
         if (!warmStarting || !isFiniteVec3(j.accumImpulse)) {
           j.accumImpulse = [0, 0, 0];
@@ -1022,9 +1115,9 @@
         j.linearK = linearK;
         j.linearInvK = linearInvK;
         j.linearBiases = [
-          (baumgarte / dt) * (pB[0] - pA[0]),
-          (baumgarte / dt) * (pB[1] - pA[1]),
-          (baumgarte / dt) * (pB[2] - pA[2])
+          (jointBaumgarte / dt) * (pB[0] - pA[0]),
+          (jointBaumgarte / dt) * (pB[1] - pA[1]),
+          (jointBaumgarte / dt) * (pB[2] - pA[2])
         ];
 
         // Angular locked axes orthogonal to hinge axis
@@ -1294,6 +1387,18 @@
       if (!isFiniteVec3(b.p) || !isFiniteVec3(b.v) || !isFiniteVec3(b.omega) || !isFiniteVec3(b.L) ||
           !Array.isArray(b.q) || b.q.length !== 4 || !b.q.every(isFiniteNumber)) {
         throw new Error('Numerical instability: non-finite post-step rigid body state detected.');
+      }
+    }
+
+    // 5B. Position-Level Nonlinear Gauss-Seidel (NGS) Joint Stabilization
+    if (joints.length > 0 && positionIterations > 0) {
+      solveJointPositionsNGS(joints, positionIterations);
+      for (const b of scene.bodies) {
+        if (b.fixed) continue;
+        if (!isFiniteVec3(b.p) || !isFiniteVec3(b.v) || !isFiniteVec3(b.omega) || !isFiniteVec3(b.L) ||
+            !Array.isArray(b.q) || b.q.length !== 4 || !b.q.every(isFiniteNumber)) {
+          throw new Error('Numerical instability: non-finite post-NGS rigid body state detected.');
+        }
       }
     }
 

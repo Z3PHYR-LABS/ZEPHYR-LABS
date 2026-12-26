@@ -29,6 +29,12 @@ on:
         options:
           - macos-15
           - macos-26
+          - xcode-27
+      arm64_only:
+        description: 'Run only preflight + build-macos-arm64-dmg for native Apple Silicon recovery verification without publishing'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -92,6 +98,7 @@ jobs:
 
   build-win-x64:
     needs: preflight
+    if: github.event_name != 'workflow_dispatch' || inputs.arm64_only != true
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -144,6 +151,7 @@ jobs:
 
   build-linux-x64:
     needs: preflight
+    if: github.event_name != 'workflow_dispatch' || inputs.arm64_only != true
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -213,6 +221,7 @@ jobs:
 
   build-macos-x64-dmg:
     needs: preflight
+    if: github.event_name != 'workflow_dispatch' || inputs.arm64_only != true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
@@ -275,8 +284,8 @@ jobs:
           retention-days: 7
 
   build-macos-arm64-dmg:
-    needs: [preflight, build-macos-x64-dmg]
-    if: github.event_name != 'workflow_dispatch' || inputs.include_macos_arm64 == true
+    needs: [preflight]
+    if: github.event_name != 'workflow_dispatch' || inputs.arm64_only == true || inputs.include_macos_arm64 == true
     runs-on: ${{ inputs.macos_arm64_runner || 'macos-15' }}
     timeout-minutes: 45
     steps:
@@ -344,6 +353,7 @@ jobs:
 
   build-motionscope-chromium:
     needs: preflight
+    if: github.event_name != 'workflow_dispatch' || inputs.arm64_only != true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -394,6 +404,7 @@ jobs:
     needs: [preflight, build-win-x64, build-linux-x64, build-macos-x64-dmg, build-macos-arm64-dmg, build-motionscope-chromium]
     if: >-
       always() &&
+      (github.event_name != 'workflow_dispatch' || inputs.arm64_only != true) &&
       (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true) &&
       needs.preflight.result == 'success' &&
       needs.build-win-x64.result == 'success' &&

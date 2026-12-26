@@ -760,4 +760,22 @@ test('Falsification: ThreeRendererAdapter applies ZYX Euler order matching proce
   adapter.dispose();
 });
 
+test('Falsification (ARB-PR59-001): ProceduralRendererAdapter.dispose removes webglcontextlost listener from canvas', () => {
+  const { canvas } = createMockWebGLCanvas(300, 200);
+  const added = [];
+  const removed = [];
+  canvas.addEventListener = (type, fn) => added.push({ type, fn });
+  canvas.removeEventListener = (type, fn) => removed.push({ type, fn });
+
+  const adapter = new ProceduralRendererAdapter(canvas);
+  assert.equal(added.length, 1, 'Constructor must register webglcontextlost listener');
+  assert.equal(added[0].type, 'webglcontextlost');
+
+  adapter.dispose();
+  assert.equal(removed.length, 1, 'dispose() must remove webglcontextlost listener from canvas');
+  assert.equal(removed[0].type, 'webglcontextlost');
+  assert.equal(removed[0].fn, added[0].fn, 'dispose() must remove the exact registered listener reference');
+});
+
 console.log(`Passed all ${passCount} Dimension renderer & pixel diffing falsification checks.`);
+

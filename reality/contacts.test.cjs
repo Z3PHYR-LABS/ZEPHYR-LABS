@@ -882,3 +882,55 @@ test('SCI-R1-004 falsification: initial overlapping OBB contacts bound Baumgarte
   // Bounded penetration bias (e.g. maxBias <= 2.0 m/s) keeps separation kinetic energy modest (< 2.5 J)
   assert.ok(ke < 2.5, `Expected bounded separation kinetic energy < 2.5 J, got ${ke.toFixed(3)} J`);
 });
+
+test('SCI-R2-004 falsification: 1000:1 mass-ratio SphericalJoint and DistanceJoint chains keep drift < 0.05m over 5s at dt=1/120', () => {
+  const dt = 1 / 120;
+  const steps = 600; // 5 seconds
+
+  // 1. SphericalJoint chain: fixed anchor -> 0.01 kg link -> 10.0 kg bob (1000:1 mass ratio)
+  const sAnchor = createColliderBody({ id: 's_anchor', fixed: true, p: [0, 3, 0], shape: { type: 'sphere', radius: 0.1 } });
+  const sLight = createColliderBody({ id: 's_light', m: 0.01, p: [0, 2, 0], shape: { type: 'sphere', radius: 0.15 } });
+  const sHeavy = createColliderBody({ id: 's_heavy', m: 10.0, p: [0, 1, 0], shape: { type: 'sphere', radius: 0.3 } });
+  const sJ1 = createSphericalJoint(sAnchor, sLight, { localAnchorA: [0, 0, 0], localAnchorB: [0, 1, 0] });
+  const sJ2 = createSphericalJoint(sLight, sHeavy, { localAnchorA: [0, -0.5, 0], localAnchorB: [0, 0.5, 0] });
+  const sScene = { gravity: [0, -9.81, 0], bodies: [sAnchor, sLight, sHeavy], planes: [], joints: [sJ1, sJ2] };
+
+  let maxSphericalDrift = 0;
+  for (let i = 0; i < steps; i++) {
+    stepRigidScene(sScene, dt);
+    const pA1 = Vec3.add(sAnchor.p, Quaternion.rotateVector(sAnchor.q, sJ1.localAnchorA));
+    const pB1 = Vec3.add(sLight.p, Quaternion.rotateVector(sLight.q, sJ1.localAnchorB));
+    const pA2 = Vec3.add(sLight.p, Quaternion.rotateVector(sLight.q, sJ2.localAnchorA));
+    const pB2 = Vec3.add(sHeavy.p, Quaternion.rotateVector(sHeavy.q, sJ2.localAnchorB));
+    const d1 = Vec3.mag(Vec3.sub(pB1, pA1));
+    const d2 = Vec3.mag(Vec3.sub(pB2, pA2));
+    if (d1 > maxSphericalDrift) maxSphericalDrift = d1;
+    if (d2 > maxSphericalDrift) maxSphericalDrift = d2;
+  }
+  assert.ok(
+    maxSphericalDrift < 0.05,
+    `1000:1 SphericalJoint chain max anchor drift over 5s must be < 0.05m, got ${maxSphericalDrift.toFixed(4)}m`
+  );
+
+  // 2. DistanceJoint chain: fixed anchor -> 0.01 kg link -> 10.0 kg bob (1000:1 mass ratio)
+  const dAnchor = createColliderBody({ id: 'd_anchor', fixed: true, p: [0, 3, 0], shape: { type: 'sphere', radius: 0.1 } });
+  const dLight = createColliderBody({ id: 'd_light', m: 0.01, p: [0.5, 2, 0], shape: { type: 'sphere', radius: 0.15 } });
+  const dHeavy = createColliderBody({ id: 'd_heavy', m: 10.0, p: [1.0, 1, 0], shape: { type: 'sphere', radius: 0.3 } });
+  const dJ1 = createDistanceJoint(dAnchor, dLight, { distance: Vec3.mag(Vec3.sub(dLight.p, dAnchor.p)) });
+  const dJ2 = createDistanceJoint(dLight, dHeavy, { distance: Vec3.mag(Vec3.sub(dHeavy.p, dLight.p)) });
+  const dScene = { gravity: [0, -9.81, 0], bodies: [dAnchor, dLight, dHeavy], planes: [], joints: [dJ1, dJ2] };
+
+  let maxDistanceDrift = 0;
+  for (let i = 0; i < steps; i++) {
+    stepRigidScene(dScene, dt);
+    const e1 = Math.abs(Vec3.mag(Vec3.sub(dLight.p, dAnchor.p)) - dJ1.distance);
+    const e2 = Math.abs(Vec3.mag(Vec3.sub(dHeavy.p, dLight.p)) - dJ2.distance);
+    if (e1 > maxDistanceDrift) maxDistanceDrift = e1;
+    if (e2 > maxDistanceDrift) maxDistanceDrift = e2;
+  }
+  assert.ok(
+    maxDistanceDrift < 0.05,
+    `1000:1 DistanceJoint chain max length drift over 5s must be < 0.05m, got ${maxDistanceDrift.toFixed(4)}m`
+  );
+});
+

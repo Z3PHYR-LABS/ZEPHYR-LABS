@@ -361,6 +361,7 @@ module.exports = {
   clamp,
   findNearestFrameIndex,
   compareReports,
+  sanitizeCSVCell,
   exportComparisonCSV,
   calculateOverheadMetrics,
   formatOverheadFinding,

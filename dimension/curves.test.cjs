@@ -501,4 +501,23 @@ test('Falsification (SCI-R2-003): evaluateTrajectory preserves C1 velocity conti
   );
 });
 
-console.log('All 20 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');
+// 21. Falsification (SCI-R2-005): Non-shortest-path 180° antipodal slerp(q0, -q0, 0.5, false) produces orthogonal unit quaternion
+test('Falsification (SCI-R2-005): slerp(q0, -q0, 0.5, false) returns orthogonal unit quaternion instead of collapsing to identity', () => {
+  const cases = [
+    DimensionCurves.quat(0, 0, 0, 1),
+    DimensionCurves.fromAxisAngle([0, 1, 0], Math.PI / 3),
+    DimensionCurves.fromAxisAngle([1, 2, -0.5], 1.1),
+    DimensionCurves.quat(1, 0, 0, 0)
+  ];
+  for (const q0 of cases) {
+    const negQ0 = [-q0[0], -q0[1], -q0[2], -q0[3]];
+    const mid = DimensionCurves.slerp(q0, negQ0, 0.5, false);
+    const norm = Math.hypot(mid[0], mid[1], mid[2], mid[3]);
+    const d = Math.abs(DimensionCurves.dot(q0, mid));
+    assert.ok(Math.abs(norm - 1.0) < 1e-6, `Antipodal slerp midpoint must be unit length, got norm=${norm}`);
+    assert.ok(d < 1e-6, `Antipodal slerp(q0, -q0, 0.5, false) must be orthogonal to q0 (|dot| < 1e-6), got |dot|=${d} for q0=${JSON.stringify(q0)}, mid=${JSON.stringify(mid)}`);
+  }
+});
+
+console.log('All 21 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');
+

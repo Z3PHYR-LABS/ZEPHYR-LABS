@@ -857,4 +857,65 @@ for (const badVal of [NaN, Infinity, -Infinity]) {
   }
 }
 
-console.log('Passed all 31 Dimension glTF 2.0 falsification checks cleanly.');
+// Check 32 (ARB-R1-009): Foundry -> Dimension GLB round-trip preserves extras.zephyr safely & Dimension app emits W3C performance marks
+{
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const FoundryCore = require('../foundry/core.js');
+  const EnclosureMesh = require('../foundry/enclosure-mesh.js');
+  const FoundryFab = require('../foundry/fabrication.js');
+  const project = FoundryCore.defaults();
+  const model = EnclosureMesh.build(project);
+  const glbBuf = FoundryFab.exportGLB(project, model);
+  const parsed = parseGLB(glbBuf);
+
+  assert.ok(parsed.extras && parsed.extras.zephyr, 'Parsed Foundry GLB must preserve extras.zephyr metadata');
+  assert.equal(parsed.extras.zephyr.schema, 'zephyr.interop.v1');
+  assert.equal(parsed.extras.zephyr.source, 'foundry');
+  assert.equal(parsed.extras.zephyr.units, 'mm');
+  assert.equal(parsed.extras.zephyr.board, project.board);
+  assert.equal(parsed.extras.zephyr.partCount, Array.isArray(project.parts) ? project.parts.length : 0);
+
+  // Prototype-pollution safety on untrusted extras.zephyr
+  const bin = Buffer.alloc(36);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  [0, 0, 0, 1, 0, 0, 0, 1, 0].forEach((v, i) => view.setFloat32(i * 4, v, true));
+  const jsonStr = JSON.stringify({
+    asset: { version: '2.0' },
+    extras: { zephyr: { schema: 'zephyr.interop.v1', source: 'untrusted' } },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    buffers: [{ byteLength: 36 }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }]
+  }).replace('"source":"untrusted"', '"source":"untrusted","__proto__":{"polluted":true}');
+  const padJson = jsonStr + ' '.repeat((4 - (jsonStr.length % 4)) % 4);
+  const jsonBuf = Buffer.from(padJson, 'utf8');
+  const totalLen = 12 + 8 + jsonBuf.length + 8 + bin.length;
+  const evilBuf = Buffer.alloc(totalLen);
+  const ev = new DataView(evilBuf.buffer, evilBuf.byteOffset, evilBuf.byteLength);
+  ev.setUint32(0, 0x46546c67, true);
+  ev.setUint32(4, 2, true);
+  ev.setUint32(8, totalLen, true);
+  ev.setUint32(12, jsonBuf.length, true);
+  ev.setUint32(16, 0x4E4F534A, true);
+  jsonBuf.copy(evilBuf, 20);
+  ev.setUint32(20 + jsonBuf.length, bin.length, true);
+  ev.setUint32(24 + jsonBuf.length, 0x004E4942, true);
+  bin.copy(evilBuf, 28 + jsonBuf.length);
+  const evilAb = evilBuf.buffer.slice(evilBuf.byteOffset, evilBuf.byteOffset + evilBuf.byteLength);
+  const parsedEvil = parseGLB(evilAb);
+  assert.equal(({}).polluted, undefined, 'parseGLB extras.zephyr must never pollute Object.prototype');
+  assert.equal(Object.prototype.hasOwnProperty.call(parsedEvil.extras.zephyr, '__proto__'), false);
+
+  // Dimension app.js emits guarded W3C performance marks for MotionScope correlation
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  assert.ok(appSrc.includes('performance.mark('), 'dimension/app.js must call guarded performance.mark(...)');
+  assert.ok(appSrc.includes('zephyr:dimension:render'), 'dimension/app.js must emit zephyr:dimension:render mark');
+  assert.ok(appSrc.includes('zephyr:dimension:story-stage'), 'dimension/app.js must emit zephyr:dimension:story-stage mark');
+}
+
+console.log('Passed all 32 Dimension glTF 2.0 falsification checks cleanly.');
+
