@@ -16,6 +16,11 @@ on:
         required: false
         default: false
         type: boolean
+      include_macos_arm64:
+        description: 'Include Apple Silicon (macos-15 arm64) DMG builds (set false only if GitHub hosted ARM64 macOS runners are unavailable)'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -198,8 +203,72 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  build-macos-dmg:
+  build-macos-x64-dmg:
     needs: preflight
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            arch: x64
+            product: foundry
+          - os: macos-15-intel
+            arch: x64
+            product: dimension
+          - os: macos-15-intel
+            arch: x64
+            product: reality
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Prepare desktop bundle
+        env:
+          ZEPHYR_RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: node desktop/prepare.cjs ${{ matrix.product }}
+      - name: Install lockfile-pinned desktop dependencies
+        working-directory: desktop/work/${{ matrix.product }}
+        run: npm ci
+      - name: Build unsigned/ad-hoc macOS DMG (${{ matrix.arch }})
+        working-directory: desktop/work/${{ matrix.product }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:mac:${{ matrix.arch }}
+      - name: Run live mounted macOS DMG smoke & security verification
+        run: node desktop/packaged-smoke.cjs ${{ matrix.product }} desktop/work/${{ matrix.product }}/dist
+      - name: Verify built macOS DMG artifact exists and is non-empty
+        env:
+          PRODUCT: ${{ matrix.product }}
+          ARCH: ${{ matrix.arch }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const expected = 'Zephyr-' + process.env.PRODUCT + '-' + process.env.RELEASE_VERSION + '-macos-' + process.env.ARCH + '.dmg';
+            const full = path.join('desktop', 'work', process.env.PRODUCT, 'dist', expected);
+            if (!fs.existsSync(full)) {
+              throw new Error('Expected built macOS DMG not found: ' + full);
+            }
+            const stat = fs.lstatSync(full);
+            if (stat.isSymbolicLink() || !stat.isFile() || stat.size < 10 * 1024 * 1024) {
+              throw new Error('Built macOS DMG missing, symlink, or unexpectedly small (' + stat.size + ' bytes): ' + full);
+            }
+            console.log('Verified ' + expected + ' (' + stat.size + ' bytes)');
+          "
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: zephyr-${{ matrix.product }}-macos-${{ matrix.arch }}
+          path: desktop/work/${{ matrix.product }}/dist/Zephyr-${{ matrix.product }}-${{ needs.preflight.outputs.version }}-macos-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  build-macos-arm64-dmg:
+    needs: preflight
+    if: github.event_name != 'workflow_dispatch' || inputs.include_macos_arm64 == true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
@@ -214,15 +283,6 @@ jobs:
             product: dimension
           - os: macos-15
             arch: arm64
-            product: reality
-          - os: macos-15-intel
-            arch: x64
-            product: foundry
-          - os: macos-15-intel
-            arch: x64
-            product: dimension
-          - os: macos-15-intel
-            arch: x64
             product: reality
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -319,8 +379,16 @@ jobs:
           retention-days: 7
 
   publish-release:
-    needs: [preflight, build-win-x64, build-linux-x64, build-macos-dmg, build-motionscope-chromium]
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+    needs: [preflight, build-win-x64, build-linux-x64, build-macos-x64-dmg, build-macos-arm64-dmg, build-motionscope-chromium]
+    if: >-
+      always() &&
+      (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true) &&
+      needs.preflight.result == 'success' &&
+      needs.build-win-x64.result == 'success' &&
+      needs.build-linux-x64.result == 'success' &&
+      needs.build-macos-x64-dmg.result == 'success' &&
+      needs.build-motionscope-chromium.result == 'success' &&
+      (needs.build-macos-arm64-dmg.result == 'success' || needs.build-macos-arm64-dmg.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -334,7 +402,50 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
-      - name: Stage license, compliance notices, SBOM & installation docs
+      - name: Verify staged macOS DMG completeness (fail closed on missing arm64 when enabled)
+        env:
+          MACOS_ARM64_RESULT: ${{ needs.build-macos-arm64-dmg.result }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const products = ['foundry', 'dimension', 'reality'];
+            const version = process.env.RELEASE_VERSION;
+            const arm64Result = process.env.MACOS_ARM64_RESULT;
+            const entries = fs.readdirSync('release-assets');
+            for (const product of products) {
+              const x64Name = 'Zephyr-' + product + '-' + version + '-macos-x64.dmg';
+              if (!entries.includes(x64Name)) {
+                throw new Error('Missing required macOS Intel x64 DMG in release-assets: ' + x64Name);
+              }
+            }
+            const arm64Files = entries.filter(f => f.endsWith('-macos-arm64.dmg'));
+            if (arm64Result === 'success') {
+              if (arm64Files.length !== 3) {
+                throw new Error('Expected 3 macOS arm64 DMGs when build-macos-arm64-dmg succeeded, found ' + arm64Files.length + ': ' + JSON.stringify(arm64Files));
+              }
+              for (const product of products) {
+                const armName = 'Zephyr-' + product + '-' + version + '-macos-arm64.dmg';
+                if (!entries.includes(armName)) {
+                  throw new Error('Missing expected macOS arm64 DMG in release-assets: ' + armName);
+                }
+              }
+              console.log('Verified all 3 macOS arm64 DMGs and all 3 macOS Intel x64 DMGs.');
+            } else if (arm64Result === 'skipped') {
+              if (arm64Files.length !== 0) {
+                throw new Error('Unexpected macOS arm64 DMGs present when build-macos-arm64-dmg was skipped: ' + JSON.stringify(arm64Files));
+              }
+              console.log('Confirmed build-macos-arm64-dmg was explicitly skipped; verified all 3 macOS Intel x64 DMGs.');
+            } else {
+              throw new Error('Refusing to publish release with unexpected build-macos-arm64-dmg result: ' + arm64Result);
+            }
+          "
+      - name: Stage license, compliance notices, SBOM, installation docs & RELEASE_NOTES.md
+        env:
+          MACOS_ARM64_RESULT: ${{ needs.build-macos-arm64-dmg.result }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           cp LICENSE release-assets/LICENSE
           cp THIRD_PARTY_NOTICES.md release-assets/THIRD_PARTY_NOTICES.md
@@ -342,6 +453,37 @@ jobs:
           cp desktop/README.md release-assets/DESKTOP_README.md
           cp docs/engineering/MACOS_INSTALLATION.md release-assets/MACOS_INSTALLATION.md
           cp docs/engineering/MOTIONSCOPE_INSTALLATION.md release-assets/MOTIONSCOPE_INSTALLATION.md
+          node -e "
+            const fs = require('node:fs');
+            const tag = process.env.RELEASE_TAG;
+            const version = process.env.RELEASE_VERSION;
+            const arm64Included = process.env.MACOS_ARM64_RESULT === 'success';
+            const lines = arm64Included
+              ? [
+                  'Zephyr Labs ' + tag + ' — Offline-First Windows x64, Linux x64 (AppImage + DEB), macOS (arm64 + x64 DMG) & MotionScope Chromium MV3 Releases (Foundry, Dimension, Reality, MotionScope).',
+                  '',
+                  'Zero-cost unsigned/ad-hoc release (HD-2026-12-26-01):',
+                  '- Verify SHA-256 digests against SHA256SUMS.txt before running or installing.',
+                  '- Windows: SmartScreen may show \'Windows protected your PC — Unknown publisher\'; after verifying SHA-256, click \'More info\' -> \'Run anyway\'.',
+                  '- Linux: run AppImage with \'chmod +x Zephyr-*.AppImage && ./Zephyr-*.AppImage\' (or \'--appimage-extract\' if FUSE is unavailable), or install DEB via \'sudo apt install ./Zephyr-*.deb\'.',
+                  '- macOS (Apple Silicon arm64 & Intel x64): unsigned/ad-hoc-signed DMG (no paid Apple Developer notarization). Drag app to /Applications, then run \'xattr -dr com.apple.quarantine \"/Applications/Zephyr <Product>.app\"\' or allow in System Settings -> Privacy & Security -> Open Anyway (see MACOS_INSTALLATION.md).',
+                  '- MotionScope (Chromium MV3 extension): extract Zephyr-motionscope-' + version + '-chromium-mv3.zip and load unpacked via chrome://extensions (or edge://extensions / brave://extensions) with Developer mode enabled (see MOTIONSCOPE_INSTALLATION.md). Verified across Linux, Windows, and macOS Chromium with minimal permissions (activeTab, scripting, storage), zero PII, and zero network requests.',
+                  '- Electron Fuses hardened (RunAsNode/NodeOptions/CliInspect disabled; CookieEncryption & OnlyLoadAppFromAsar enabled) and verified by live Windows, Linux & macOS (arm64 + x64) smoke tests.'
+                ]
+              : [
+                  'Zephyr Labs ' + tag + ' — Offline-First Windows x64, Linux x64 (AppImage + DEB), macOS Intel x64 DMG & MotionScope Chromium MV3 Releases (Foundry, Dimension, Reality, MotionScope).',
+                  '',
+                  'Zero-cost unsigned/ad-hoc release (HD-2026-12-26-01):',
+                  '- Verify SHA-256 digests against SHA256SUMS.txt before running or installing.',
+                  '- Windows: SmartScreen may show \'Windows protected your PC — Unknown publisher\'; after verifying SHA-256, click \'More info\' -> \'Run anyway\'.',
+                  '- Linux: run AppImage with \'chmod +x Zephyr-*.AppImage && ./Zephyr-*.AppImage\' (or \'--appimage-extract\' if FUSE is unavailable), or install DEB via \'sudo apt install ./Zephyr-*.deb\'.',
+                  '- macOS (Intel x64): unsigned/ad-hoc-signed DMG (no paid Apple Developer notarization). Drag app to /Applications, then run \'xattr -dr com.apple.quarantine \"/Applications/Zephyr <Product>.app\"\' or allow in System Settings -> Privacy & Security -> Open Anyway (see MACOS_INSTALLATION.md).',
+                  '- macOS Apple Silicon (arm64) omission notice: Native Apple Silicon (arm64) .dmg binaries were omitted from this release due to GitHub\'s hosted ARM64 macOS runner pool unavailability (dispatched with include_macos_arm64=false). Native Apple Silicon arm64 builds were NOT executed or verified for this release; only Intel x64 .dmg binaries were built and smoke-tested on macos-15-intel.',
+                  '- MotionScope (Chromium MV3 extension): extract Zephyr-motionscope-' + version + '-chromium-mv3.zip and load unpacked via chrome://extensions (or edge://extensions / brave://extensions) with Developer mode enabled (see MOTIONSCOPE_INSTALLATION.md). Verified across Linux, Windows, and macOS Chromium with minimal permissions (activeTab, scripting, storage), zero PII, and zero network requests.',
+                  '- Electron Fuses hardened (RunAsNode/NodeOptions/CliInspect disabled; CookieEncryption & OnlyLoadAppFromAsar enabled) and verified by live Windows, Linux & macOS Intel x64 smoke tests.'
+                ];
+            fs.writeFileSync('release-assets/RELEASE_NOTES.md', lines.join('\n') + '\n', 'utf8');
+          "
       - name: Generate deterministic SHA256SUMS.txt and release-manifest.json
         env:
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
@@ -358,28 +500,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
-          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           set -euo pipefail
           PRERELEASE_FLAG=""
           if [[ "$RELEASE_TAG" == *-* ]]; then
             PRERELEASE_FLAG="--prerelease"
           fi
-          NOTES="Zephyr Labs ${RELEASE_TAG} — Offline-First Windows x64, Linux x64 (AppImage + DEB), macOS (arm64 + x64 DMG) & MotionScope Chromium MV3 Releases (Foundry, Dimension, Reality, MotionScope).
-
-          Zero-cost unsigned/ad-hoc release (HD-2026-12-26-01):
-          - Verify SHA-256 digests against SHA256SUMS.txt before running or installing.
-          - Windows: SmartScreen may show 'Windows protected your PC — Unknown publisher'; after verifying SHA-256, click 'More info' -> 'Run anyway'.
-          - Linux: run AppImage with 'chmod +x Zephyr-*.AppImage && ./Zephyr-*.AppImage' (or '--appimage-extract' if FUSE is unavailable), or install DEB via 'sudo apt install ./Zephyr-*.deb'.
-          - macOS (Apple Silicon arm64 & Intel x64): unsigned/ad-hoc-signed DMG (no paid Apple Developer notarization). Drag app to /Applications, then run 'xattr -dr com.apple.quarantine \"/Applications/Zephyr <Product>.app\"' or allow in System Settings -> Privacy & Security -> Open Anyway (see MACOS_INSTALLATION.md).
-          - MotionScope (Chromium MV3 extension): extract Zephyr-motionscope-${RELEASE_VERSION}-chromium-mv3.zip and load unpacked via chrome://extensions (or edge://extensions / brave://extensions) with Developer mode enabled (see MOTIONSCOPE_INSTALLATION.md). Verified across Linux, Windows, and macOS Chromium with minimal permissions (activeTab, scripting, storage), zero PII, and zero network requests.
-          - Electron Fuses hardened (RunAsNode/NodeOptions/CliInspect disabled; CookieEncryption & OnlyLoadAppFromAsar enabled) and verified by live Windows, Linux & macOS smoke tests."
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" release-assets/* --clobber
+            gh release edit "$RELEASE_TAG" --notes-file release-assets/RELEASE_NOTES.md
           else
             gh release create "$RELEASE_TAG" release-assets/* \
               --target "$GITHUB_SHA" \
               --title "Zephyr Labs ${RELEASE_TAG}" \
-              --notes "$NOTES" \
+              --notes-file release-assets/RELEASE_NOTES.md \
               $PRERELEASE_FLAG
           fi

@@ -349,8 +349,8 @@ async function main() {
     // publish-release needs must include build-motionscope-chromium and stage MOTIONSCOPE_INSTALLATION.md
     const publishSection = yml.split(/^\s{2}publish-release:/m)[1] || '';
     assert(
-      /needs:\s*\[[^\]]*preflight[^\]]*build-win-x64[^\]]*build-linux-x64[^\]]*build-macos-dmg[^\]]*build-motionscope-chromium[^\]]*\]/.test(publishSection),
-      'publish-release needs must include preflight, build-win-x64, build-linux-x64, build-macos-dmg, and build-motionscope-chromium'
+      /needs:\s*\[[^\]]*preflight[^\]]*build-win-x64[^\]]*build-linux-x64[^\]]*build-macos-x64-dmg[^\]]*build-macos-arm64-dmg[^\]]*build-motionscope-chromium[^\]]*\]/.test(publishSection),
+      'publish-release needs must include preflight, build-win-x64, build-linux-x64, build-macos-x64-dmg, build-macos-arm64-dmg, and build-motionscope-chromium'
     );
     assert(publishSection.includes('MOTIONSCOPE_INSTALLATION.md'), 'publish-release must stage MOTIONSCOPE_INSTALLATION.md');
   });
