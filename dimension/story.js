@@ -104,6 +104,9 @@ function createDimensionStory() {
       prevProgress = ch.progress;
 
       sanitizeString(ch.title, 80);
+      if (ch.eyebrow !== undefined) {
+        sanitizeString(ch.eyebrow, 80);
+      }
       if (ch.description !== undefined) {
         sanitizeString(ch.description, 300);
       }
@@ -126,6 +129,28 @@ function createDimensionStory() {
       if (ch.camera.target !== undefined) {
         if (!Array.isArray(ch.camera.target) || ch.camera.target.length !== 3 || !ch.camera.target.every(v => isFiniteNum(v, -20, 20))) {
           throw new Error(`Chapter ${ch.id} camera target must be a 3-element finite array in range [-20, 20].`);
+        }
+      }
+      if (ch.mobileCamera !== undefined) {
+        if (!ch.mobileCamera || typeof ch.mobileCamera !== 'object') {
+          throw new Error(`Chapter ${ch.id} mobileCamera must be an object.`);
+        }
+        if (!isFiniteNum(ch.mobileCamera.yaw, -6.29, 6.29)) {
+          throw new Error(`Chapter ${ch.id} mobileCamera yaw must be between -6.29 and 6.29.`);
+        }
+        if (!isFiniteNum(ch.mobileCamera.pitch, -1.5, 1.5)) {
+          throw new Error(`Chapter ${ch.id} mobileCamera pitch must be between -1.5 and 1.5.`);
+        }
+        if (!isFiniteNum(ch.mobileCamera.distance, 3, 30)) {
+          throw new Error(`Chapter ${ch.id} mobileCamera distance must be between 3 and 30.`);
+        }
+        if (ch.mobileCamera.fov !== undefined && !isFiniteNum(ch.mobileCamera.fov, 15, 120)) {
+          throw new Error(`Chapter ${ch.id} mobileCamera fov must be between 15 and 120 degrees.`);
+        }
+        if (ch.mobileCamera.target !== undefined) {
+          if (!Array.isArray(ch.mobileCamera.target) || ch.mobileCamera.target.length !== 3 || !ch.mobileCamera.target.every(v => isFiniteNum(v, -20, 20))) {
+            throw new Error(`Chapter ${ch.id} mobileCamera target must be a 3-element finite array in range [-20, 20].`);
+          }
         }
       }
 
@@ -351,6 +376,23 @@ function createDimensionStory() {
         tgtA[1] + (tgtB[1] - tgtA[1]) * cu,
         tgtA[2] + (tgtB[2] - tgtA[2]) * cu
       ];
+
+      // Optional portrait/mobile camera waypoint override
+      if (width < height && (chA.mobileCamera || chB.mobileCamera)) {
+        const mA = chA.mobileCamera || chA.camera;
+        const mB = chB.mobileCamera || chB.camera;
+        yaw = mA.yaw + shortestAngleDelta(mA.yaw, mB.yaw) * cu;
+        pitch = Math.max(-1.45, Math.min(1.45, mA.pitch + (mB.pitch - mA.pitch) * cu));
+        distance = Math.max(1.0, mA.distance + (mB.distance - mA.distance) * cu);
+        fov = (mA.fov || 45.0) + ((mB.fov || 45.0) - (mA.fov || 45.0)) * cu;
+        const mtA = mA.target || [0, 0, 0];
+        const mtB = mB.target || [0, 0, 0];
+        target = [
+          mtA[0] + (mtB[0] - mtA[0]) * cu,
+          mtA[1] + (mtB[1] - mtA[1]) * cu,
+          mtA[2] + (mtB[2] - mtA[2]) * cu
+        ];
+      }
     }
 
     // Responsive aspect-ratio framing calculation
@@ -460,9 +502,126 @@ function createDimensionStory() {
       const desc = escapeHTML(ch.description || '');
       const pct = Math.round(ch.progress * 100);
       const stageNum = String(idx + 1).padStart(2, '0');
-      return `<section class='story-chapter-section'><article class='story-card' data-story-chapter='${id}' role='region' aria-roledescription='story chapter' aria-label='Chapter ${idx + 1}: ${title}'><span class='story-badge'>STAGE ${stageNum} · ${pct}%</span><h2>${title}</h2><p>${desc}</p></article></section>`;
+      const rawBadge = (typeof ch.eyebrow === 'string' && ch.eyebrow.trim())
+        ? ch.eyebrow.trim()
+        : ((typeof ch.badge === 'string' && ch.badge.trim()) ? ch.badge.trim() : `STAGE ${stageNum} · ${pct}%`);
+      const badge = escapeHTML(rawBadge);
+      return `<section class='story-chapter-section'><article class='story-card' data-story-chapter='${id}' role='region' aria-roledescription='story chapter' aria-label='Chapter ${idx + 1}: ${title}'><span class='story-badge'>${badge}</span><h2>${title}</h2><p>${desc}</p></article></section>`;
     });
     return `<div class='story-overlay' role='presentation'>${items.join('')}</div>`;
+  }
+
+  function clampCameraWaypoint(cam, fallback) {
+    const base = fallback || { yaw: 0.35, pitch: 0.25, distance: 8, fov: 45, target: [0, 0, 0] };
+    const src = cam && typeof cam === 'object' ? cam : base;
+    const round3 = v => Math.round(v * 1000) / 1000;
+    const yaw = round3(Math.max(-6.29, Math.min(6.29, isFiniteNum(src.yaw) ? src.yaw : base.yaw)));
+    const pitch = round3(Math.max(-1.5, Math.min(1.5, isFiniteNum(src.pitch) ? src.pitch : base.pitch)));
+    const distance = round3(Math.max(3, Math.min(30, isFiniteNum(src.distance) ? src.distance : base.distance)));
+    const fov = round3(Math.max(15, Math.min(120, isFiniteNum(src.fov) ? src.fov : (base.fov || 45))));
+    const rawTgt = Array.isArray(src.target) && src.target.length === 3 ? src.target : (base.target || [0, 0, 0]);
+    const target = rawTgt.map(v => round3(Math.max(-20, Math.min(20, isFiniteNum(v) ? v : 0))));
+    return { yaw, pitch, distance, fov, target };
+  }
+
+  function rebalanceProgress(chapters) {
+    const n = chapters.length;
+    for (let i = 0; i < n; i++) {
+      if (i === 0) chapters[i].progress = 0;
+      else if (i === n - 1) chapters[i].progress = 1;
+      else chapters[i].progress = Math.round((i / (n - 1)) * 1000) / 1000;
+    }
+    return chapters;
+  }
+
+  function addChapter(story, options = {}) {
+    const next = safeClone(story || defaultStory());
+    if (!Array.isArray(next.chapters)) next.chapters = defaultStory().chapters;
+    if (next.chapters.length >= 12) {
+      throw new Error('Story cannot exceed 12 chapters.');
+    }
+    const existingIds = new Set(next.chapters.map(c => c.id));
+    let n = next.chapters.length + 1;
+    let id = options.id && /^[a-z0-9_-]{1,32}$/i.test(options.id) && !existingIds.has(options.id)
+      ? options.id
+      : `stage-${n}`;
+    while (existingIds.has(id)) {
+      n++;
+      id = `stage-${n}`;
+    }
+    const lastCh = next.chapters[next.chapters.length - 1];
+    const cam = clampCameraWaypoint(options.camera, lastCh && lastCh.camera);
+    const chapter = {
+      id,
+      progress: 1.0,
+      title: typeof options.title === 'string' && options.title.trim() ? options.title.trim() : `Chapter ${next.chapters.length + 1}`,
+      description: typeof options.description === 'string' ? options.description : 'Describe this 3D camera beat.',
+      camera: cam,
+      overlayAlign: ['left', 'right', 'center'].includes(options.overlayAlign) ? options.overlayAlign : 'left',
+      easing: validModes.includes(options.easing) ? options.easing : 'smooth'
+    };
+    if (typeof options.eyebrow === 'string' && options.eyebrow.trim()) {
+      chapter.eyebrow = options.eyebrow.trim();
+    }
+    if (options.mobileCamera) {
+      chapter.mobileCamera = clampCameraWaypoint(options.mobileCamera, cam);
+    }
+    next.chapters.push(chapter);
+    rebalanceProgress(next.chapters);
+    const validated = validateStory(next);
+    return { story: validated, index: validated.chapters.length - 1 };
+  }
+
+  function removeChapter(story, index) {
+    const next = safeClone(story || defaultStory());
+    if (!Array.isArray(next.chapters) || next.chapters.length <= 2) {
+      throw new Error('Story must keep at least 2 chapters.');
+    }
+    const idx = Math.max(0, Math.min(next.chapters.length - 1, Number.isInteger(index) ? index : next.chapters.length - 1));
+    next.chapters.splice(idx, 1);
+    rebalanceProgress(next.chapters);
+    const validated = validateStory(next);
+    return { story: validated, index: Math.min(idx, validated.chapters.length - 1) };
+  }
+
+  function updateChapterCopy(story, index, copy = {}) {
+    const next = safeClone(story || defaultStory());
+    if (!Array.isArray(next.chapters) || !next.chapters[index]) {
+      throw new Error(`Chapter at index ${index} does not exist.`);
+    }
+    const ch = next.chapters[index];
+    if (copy.eyebrow !== undefined) {
+      if (typeof copy.eyebrow === 'string' && copy.eyebrow.trim()) {
+        ch.eyebrow = copy.eyebrow;
+      } else {
+        delete ch.eyebrow;
+      }
+    }
+    if (copy.title !== undefined) {
+      ch.title = String(copy.title);
+    }
+    if (copy.description !== undefined) {
+      ch.description = String(copy.description);
+    }
+    return validateStory(next);
+  }
+
+  function captureChapterCamera(story, index, camera, options = {}) {
+    const next = safeClone(story || defaultStory());
+    if (!Array.isArray(next.chapters) || !next.chapters[index]) {
+      throw new Error(`Chapter at index ${index} does not exist.`);
+    }
+    const ch = next.chapters[index];
+    const waypoint = clampCameraWaypoint(camera, ch.camera);
+    if (options.mobileOnly) {
+      ch.mobileCamera = waypoint;
+    } else {
+      ch.camera = waypoint;
+      if (options.syncMobile !== false) {
+        ch.mobileCamera = safeClone(waypoint);
+      }
+    }
+    return validateStory(next);
   }
 
   return {
@@ -478,6 +637,11 @@ function createDimensionStory() {
     escapeHTML,
     buildStoryCSS,
     buildStoryOverlay,
+    rebalanceProgress,
+    addChapter,
+    removeChapter,
+    updateChapterCopy,
+    captureChapterCamera,
     safeClone
   };
 }

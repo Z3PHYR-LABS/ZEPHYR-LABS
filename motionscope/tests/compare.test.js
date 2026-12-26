@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   compareReports,
   exportComparisonCSV,
+  sanitizeCSVCell,
   benchmarkRecorderOverhead,
   calculateOverheadMetrics
 } from '../extension/compare.js';
@@ -218,3 +219,7 @@ test('controller-level frame selection at 50% for equal- and unequal-duration ca
   assert(compUnequal.alignedSeriesTime[Math.floor(compUnequal.alignedSeriesTime.length / 2)].time != null, 'Time-aligned series entries must contain elapsed time');
 });
 
+test('Falsification (SEC-R1-004): compare sanitizeCSVCell neutralizes leading-whitespace formula payloads (ESM)', () => {
+  assert.equal(sanitizeCSVCell(' =1+1'), "' =1+1");
+  assert.equal(sanitizeCSVCell('\n=1+1'), '"\'\n=1+1"');
+});

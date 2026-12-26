@@ -13,6 +13,7 @@ import {
   summarize,
   validateReport,
   format,
+  sanitizeCSVCell,
   SUPPORTED_CADENCES
 } from '../extension/metrics.js';
 
@@ -337,3 +338,81 @@ test('Falsification: harmonic cluster cadence detection on 120Hz display with su
   assert.equal(m.vrrCaveat, '', 'VRR caveat should be empty');
 });
 
+test('Falsification (UX-R1-003): summarize must NOT double-count overlapping longtask and loaf entries as longTasks', () => {
+  const r = sample(
+    [16.67, 16.67, 90, 16.67, 85, 16.67],
+    [
+      { kind: 'longtask', time: 200, duration: 90 },
+      { kind: 'loaf', time: 200, duration: 90, blockingDuration: 40 },
+      { kind: 'longtask', time: 400, duration: 85 },
+      { kind: 'loaf', time: 400, duration: 85, blockingDuration: 35 }
+    ],
+    { longtask: true, 'long-animation-frame': true }
+  );
+  const m = summarize(r, 25);
+  assert.equal(m.longTasks, 2, `Expected 2 longTasks (not 4 from summing longtask+loaf), got ${m.longTasks}`);
+  assert.equal(m.longAnimationFrames, 2, `Expected 2 longAnimationFrames, got ${m.longAnimationFrames}`);
+  assert.equal(m.loafs, 2, `Expected 2 loafs, got ${m.loafs}`);
+
+  // LoAF-only report must not inflate longTasks
+  const loafOnly = sample(
+    [16.67, 90, 16.67],
+    [
+      { kind: 'loaf', time: 100, duration: 90, blockingDuration: 40 },
+      { kind: 'loaf', time: 250, duration: 70, blockingDuration: 20 }
+    ],
+    { 'long-animation-frame': true }
+  );
+  const mLoafOnly = summarize(loafOnly, 25);
+  assert.equal(mLoafOnly.longTasks, 0, 'LoAF-only report must report 0 longTasks');
+  assert.equal(mLoafOnly.loafs, 2, 'LoAF-only report must report 2 loafs');
+});
+
+test('Falsification (SCI-R1-008): summarize excludes frames overlapping recorded [hidden, visible] visibility gaps', () => {
+  const frames = [];
+  let t = 0;
+  // 60 frames at 60Hz before tab hidden (0..1000ms)
+  for (let i = 0; i < 60; i++) {
+    t += 16.667;
+    frames.push({ time: Math.round(t * 1000) / 1000, dt: 16.667 });
+  }
+  const hiddenAt = Math.round(t * 1000) / 1000;
+  const visibleAt = hiddenAt + 10000;
+  // Spanning frame whose interval [f.time - f.dt, f.time] overlaps the 10,000 ms hidden gap
+  t = visibleAt + 16.667;
+  frames.push({ time: Math.round(t * 1000) / 1000, dt: 10016.667 });
+  // 60 more frames at 60Hz after tab becomes visible
+  for (let i = 0; i < 60; i++) {
+    t += 16.667;
+    frames.push({ time: Math.round(t * 1000) / 1000, dt: 16.667 });
+  }
+
+  const r = {
+    schemaVersion: 1,
+    durationMs: Math.round(t),
+    page: 'https://example.com/hidden-gap',
+    recordedAt: '2026-12-26T00:00:00.000Z',
+    viewport: { width: 1440, height: 900, dpr: 1 },
+    frames,
+    events: [
+      { kind: 'visibility', time: hiddenAt, state: 'hidden' },
+      { kind: 'visibility', time: visibleAt, state: 'visible' }
+    ],
+    animations: [],
+    support: {}
+  };
+
+  const m = summarize(r, 25);
+  assert(m.fps >= 58 && m.fps <= 62, `Visible rAF fps must remain ~60 Hz (got ${m.fps})`);
+  assert(m.visibleDurationMs < 2500, `visibleDurationMs must exclude 10,000 ms hidden span (got ${m.visibleDurationMs})`);
+  assert(m.max < 50, `max visible frame interval must exclude spanning hidden frame (got ${m.max})`);
+  assert.equal(m.droppedFrames, 0, `droppedFrames must exclude spanning hidden frame (got ${m.droppedFrames})`);
+});
+
+test('Falsification (SEC-R1-004): sanitizeCSVCell neutralizes leading-whitespace formula payloads', () => {
+  assert.equal(sanitizeCSVCell(' =1+1'), "' =1+1", 'Space-prefixed formula must be neutralized with leading single quote');
+  assert.equal(sanitizeCSVCell('\n=1+1'), '"\'\n=1+1"', 'Newline-prefixed formula must be neutralized with leading single quote and RFC 4180 quoted');
+  assert.equal(sanitizeCSVCell('  +cmd'), "'  +cmd", 'Space-prefixed + payload must be neutralized');
+  assert.equal(sanitizeCSVCell(' -2+3'), "' -2+3", 'Space-prefixed - payload must be neutralized');
+  assert.equal(sanitizeCSVCell('\n@SUM(A1)'), '"\'\n@SUM(A1)"', 'Newline-prefixed @ payload must be neutralized');
+});

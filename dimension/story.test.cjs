@@ -1256,6 +1256,85 @@ test('DimensionStory: expand far clipping plane with responsive camera distance 
   assert.equal(updatedNear, 0.1, 'ThreeRendererAdapter camera.near must be 0.1');
 });
 
+test('Falsification (UX-R1-001): No-code story authoring helpers, desktop/mobile camera waypoints, and XSS-safe export', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const DimensionExport = require('./export.js');
+
+  // 1. UI controls must exist in dimension/index.html inside #story-stages
+  const htmlSrc = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  for (const id of ['story-eyebrow', 'story-title-input', 'story-body', 'story-add-stage', 'story-remove-stage', 'story-set-camera']) {
+    assert(htmlSrc.includes(`id="${id}"`), `dimension/index.html must include #${id} for no-code story authoring`);
+  }
+
+  // 2. Story authoring API in DimensionStory
+  assert.equal(typeof DimensionStory.addChapter, 'function', 'DimensionStory.addChapter must exist');
+  assert.equal(typeof DimensionStory.removeChapter, 'function', 'DimensionStory.removeChapter must exist');
+  assert.equal(typeof DimensionStory.updateChapterCopy, 'function', 'DimensionStory.updateChapterCopy must exist');
+  assert.equal(typeof DimensionStory.captureChapterCamera, 'function', 'DimensionStory.captureChapterCamera must exist');
+
+  const scene = DimensionCore.defaults();
+  scene.mode = 'scroll';
+  scene.story = DimensionStory.defaultStory(scene);
+
+  // Add a 4th chapter
+  const added = DimensionStory.addChapter(scene.story, {
+    eyebrow: 'ACT 04 · FINALE',
+    title: 'Precision & Craft',
+    description: 'Authored "offline" & safe.',
+    camera: { yaw: 1.5, pitch: 0.3, distance: 9.2 }
+  });
+  scene.story = added.story;
+  assert.equal(scene.story.chapters.length, 4, 'addChapter must append a 4th chapter');
+  assert.equal(scene.story.chapters[0].progress, 0, 'First chapter must remain at 0.0');
+  assert.equal(scene.story.chapters[3].progress, 1, 'Last chapter must remain at 1.0');
+
+  // Update copy on chapter 1 (eyebrow, title, description)
+  scene.story = DimensionStory.updateChapterCopy(scene.story, 1, {
+    eyebrow: 'CHAPTER 02 · "OPTICS" & GLASS',
+    title: 'Anodized & "Milled" Core',
+    description: "CNC-milled 'chassis' & sapphire lens."
+  });
+  assert.equal(scene.story.chapters[1].eyebrow, 'CHAPTER 02 · "OPTICS" & GLASS');
+  assert.equal(scene.story.chapters[1].title, 'Anodized & "Milled" Core');
+  assert.equal(scene.story.chapters[1].description, "CNC-milled 'chassis' & sapphire lens.");
+
+  // Reject HTML injection in eyebrow/title/description
+  assert.throws(
+    () => DimensionStory.updateChapterCopy(scene.story, 1, { eyebrow: '<script>alert(1)</script>' }),
+    /prohibited HTML markup/i,
+    'updateChapterCopy must reject <script> in eyebrow'
+  );
+
+  // Capture desktop & mobile camera waypoint
+  scene.story = DimensionStory.captureChapterCamera(scene.story, 1, { yaw: -1.1, pitch: 0.45, distance: 10.5 }, { syncMobile: true });
+  assert.equal(scene.story.chapters[1].camera.yaw, -1.1);
+  assert.equal(scene.story.chapters[1].mobileCamera.yaw, -1.1);
+
+  // Persist through DimensionCore.validate() and DimensionExport.exportHTML()
+  const validated = DimensionCore.validate(scene);
+  assert.equal(validated.story.chapters[1].eyebrow, 'CHAPTER 02 · "OPTICS" & GLASS');
+  assert.equal(validated.story.chapters[1].camera.distance, 10.5);
+
+  const exportedHtml = DimensionExport.exportHTML(validated);
+  assert(exportedHtml.includes('CHAPTER 02 · &quot;OPTICS&quot; &amp; GLASS'), 'Exported HTML must render escaped chapter eyebrow');
+  assert(exportedHtml.includes('Anodized &amp; &quot;Milled&quot; Core'), 'Exported HTML must render escaped chapter title');
+  assert(exportedHtml.includes('CNC-milled &#39;chassis&#39; &amp; sapphire lens.'), 'Exported HTML must render escaped chapter body');
+
+  // Remove chapter keeping >= 2 chapters
+  const removed = DimensionStory.removeChapter(scene.story, 3);
+  assert.equal(removed.story.chapters.length, 3, 'removeChapter must remove chapter and rebalance progress');
+  assert.equal(removed.story.chapters[2].progress, 1, 'Last remaining chapter must be at 1.0');
+});
+
+test('Falsification (UX-R1-005): Primitive shape <select id="shape"> has explicit aria-label', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const htmlSrc = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  assert(/<select[^>]*id="shape"[^>]*aria-label="Primitive shape"|<select[^>]*aria-label="Primitive shape"[^>]*id="shape"/i.test(htmlSrc),
+    '<select id="shape"> must declare aria-label="Primitive shape" for WCAG 2.1 AA 1.3.1 / 4.1.2');
+});
+
 
 
 

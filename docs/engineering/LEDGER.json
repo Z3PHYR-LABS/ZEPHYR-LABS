@@ -1096,9 +1096,18 @@
       "prNumber": 57,
       "kind": "governance",
       "decisionRef": "HD-2026-12-26-02",
+      "headSha": "d1257da484f5ae660862a19d4a89bff4e22b5d8f",
+      "mergeCommit": "e4b2b03e642bad281b43d231fe1f7b4a1cc6096c",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-26-02 Round 1 remediation (Foundry & Reality): fix ARB-R1-001/ARB-R1-007 (exportGLB UNSIGNED_INT for >=65535 vertices and empty mesh rejection), ARB-R1-002 (sliceMesh layerHeight >=0.02mm and <=5000 layer cap), SCI-R1-001 (satTest full 15-axis max projection gap), SCI-R1-002 (enclosure-mesh range float32 deduplication), SEC-R1-001 (buttonAperture validation), SEC-R1-002 (extractZip path safety), SCI-R1-007 (board-rules LED resistance, duplicate GPIO, analog-only ADC2 Wi-Fi), UX-R1-002 (strict JSON import preserving project), SCI-R1-003/SCI-R1-005 (expressions fractional dim precision, sqrt consistency, scientific notation validation), SCI-R1-004 (bounded Baumgarte bias), SCI-R1-006 (inertia triangle inequality), ARB-R1-008 (step dt/mass guards), close PR #56 findings and backfill PR #56 exact SHAs"
+    },
+    {
+      "prNumber": 58,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-26-02",
       "excludedFromProductMilestones": true,
       "mergeCommitResolution": "git_history_by_pr_number",
-      "scope": "HD-2026-12-26-02 Round 1 remediation (Foundry & Reality): fix ARB-R1-001/ARB-R1-007 (exportGLB UNSIGNED_INT for >=65535 vertices and empty mesh rejection), ARB-R1-002 (sliceMesh layerHeight >=0.02mm and <=5000 layer cap), SCI-R1-001 (satTest full 15-axis max projection gap), SCI-R1-002 (enclosure-mesh range float32 deduplication), SEC-R1-001 (buttonAperture validation), SEC-R1-002 (extractZip path safety), SCI-R1-007 (board-rules LED resistance, duplicate GPIO, analog-only ADC2 Wi-Fi), UX-R1-002 (strict JSON import preserving project), SCI-R1-003/SCI-R1-005 (expressions fractional dim precision, sqrt consistency, scientific notation validation), SCI-R1-004 (bounded Baumgarte bias), SCI-R1-006 (inertia triangle inequality), ARB-R1-008 (step dt/mass guards), close PR #56 findings and backfill PR #56 exact SHAs"
+      "scope": "HD-2026-12-26-02 Round 1 remediation (Dimension & MotionScope): fix UX-R1-001 (Dimension no-code scroll-story chapter authoring controls, camera waypoint capture, XSS escaping), UX-R1-005 (aria-label on #shape), UX-R1-006 (390px Launch Site Product navigation overflow), UX-R1-003 (MotionScope distinct longTasks vs loafs without double-counting), SCI-R1-008 (exclude hidden-gap spanning frames in summarize), SEC-R1-004 (leading-whitespace CSV formula injection hardening), record SEC-R1-003 build_only_dev_mitigated status, close PR #57 findings and backfill PR #57 exact SHAs"
     }
   ],
   "rotation": {
@@ -1176,7 +1185,7 @@
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
       "releaseMilestonesCompleted": 6,
-      "governanceMergesExcluded": 21
+      "governanceMergesExcluded": 22
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",

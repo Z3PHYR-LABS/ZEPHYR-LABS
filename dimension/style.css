@@ -6,6 +6,13 @@
 .story-preview-container{position:absolute;top:16px;left:16px;background:rgba(20,18,30,0.85);backdrop-filter:blur(8px);border:1px solid #504563;border-radius:8px;padding:8px 14px;pointer-events:none;z-index:5}
 .story-preview-badge{font:10px monospace;color:#5eead4;letter-spacing:1px;font-weight:700}
 .story-preview-title{font-size:13px;font-weight:600;color:#f2eefc;margin-top:2px}
-.story-buttons{margin:6px 0 12px;display:flex;gap:4px}
-.story-buttons button{flex:1;padding:6px 4px;font-size:11px}
+.story-buttons{margin:6px 0 8px;display:flex;flex-wrap:wrap;gap:4px}
+.story-buttons button{flex:1 1 80px;padding:6px 4px;font-size:11px}
+.story-buttons button.active{border-color:#5eead4;color:#5eead4;background:#26323a}
+.story-actions{margin:0 0 8px}
+.story-actions button{flex:1;padding:6px 8px;font-size:11px}
+.story-actions button:disabled{opacity:.4;cursor:default}
+.story-editor{padding:10px;border:1px solid #3d374d;border-radius:6px;background:#1d1928;margin-bottom:10px}
+.story-editor textarea{display:block;width:100%;font:inherit;background:#252133;color:#f3efff;border:1px solid #504563;border-radius:5px;margin:5px 0;padding:8px;resize:vertical}
+.story-editor button{width:100%;margin-top:6px}
 .hidden{display:none !important}

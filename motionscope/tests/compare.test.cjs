@@ -274,3 +274,46 @@ test('Falsification 7: controller-level frame selection at 50% for equal- and un
   assert(compUnequal.alignedSeriesTime[Math.floor(compUnequal.alignedSeriesTime.length / 2)].time != null, 'Time-aligned series entries must contain elapsed time');
 });
 
+test('Falsification (UX-R1-003, SCI-R1-008, SEC-R1-004): CJS metrics.cjs and compare.cjs parity', () => {
+  // UX-R1-003: 2 longtask + 2 loaf -> longTasks === 2, loafs === 2
+  const rTasks = createMockReport({
+    events: [
+      { kind: 'longtask', time: 20, duration: 60 },
+      { kind: 'loaf', time: 20, duration: 60 },
+      { kind: 'longtask', time: 70, duration: 55 },
+      { kind: 'loaf', time: 70, duration: 55 }
+    ],
+    support: { longtask: true, 'long-animation-frame': true }
+  });
+  const sTasks = summarize(rTasks, 25);
+  assert.equal(sTasks.longTasks, 2);
+  assert.equal(sTasks.loafs, 2);
+
+  // SCI-R1-008: hidden-gap spanning frame excluded from fps/visibleDurationMs/max/droppedFrames
+  const frames = [];
+  let t = 0;
+  for (let i = 0; i < 30; i++) { t += 16.667; frames.push({ time: Math.round(t * 1000) / 1000, dt: 16.667 }); }
+  const hiddenAt = Math.round(t * 1000) / 1000;
+  const visibleAt = hiddenAt + 10000;
+  t = visibleAt + 16.667;
+  frames.push({ time: Math.round(t * 1000) / 1000, dt: 10016.667 });
+  for (let i = 0; i < 30; i++) { t += 16.667; frames.push({ time: Math.round(t * 1000) / 1000, dt: 16.667 }); }
+  const rHidden = createMockReport({
+    frames,
+    durationMs: Math.round(t),
+    events: [
+      { kind: 'visibility', time: hiddenAt, state: 'hidden' },
+      { kind: 'visibility', time: visibleAt, state: 'visible' }
+    ]
+  });
+  const sHidden = summarize(rHidden, 25);
+  assert(sHidden.fps >= 58 && sHidden.fps <= 62, `CJS fps must stay ~60Hz, got ${sHidden.fps}`);
+  assert(sHidden.visibleDurationMs < 2000, `CJS visibleDurationMs must exclude hidden span, got ${sHidden.visibleDurationMs}`);
+  assert.equal(sHidden.droppedFrames, 0);
+
+  // SEC-R1-004: leading-whitespace formula payloads in exportComparisonCSV
+  const comp = compareReports(createMockReport(), createMockReport());
+  const csv = exportComparisonCSV(comp, { baselinePage: ' =1+1', currentPage: '\n=1+1' });
+  assert(csv.includes("Baseline Page,' =1+1,"), `Expected space-prefixed formula neutralized in CSV, got:\n${csv}`);
+  assert(csv.includes('Current Page,"\'\n=1+1",'), `Expected newline-prefixed formula neutralized in CSV, got:\n${csv}`);
+});
