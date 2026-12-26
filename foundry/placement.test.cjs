@@ -567,5 +567,34 @@ test("SYS-028 falsification: turn:true and yaw update rotation and keepout OBBs 
   );
 });
 
+test("SCI-R1-001 falsification: satTest evaluates all 15 axes and returns maximum projection gap", () => {
+  const rad = 30 * Math.PI / 180;
+  const c = Math.cos(rad), s = Math.sin(rad);
+  // Two 30-deg rotated boxes with halfExtents [5, 5, 5]
+  // Separation along local axis 0 (uA0 = [c, 0, -s]): 10.1 mm center-to-center => 0.1 mm gap
+  // Separation along local axis 1 (uA1 = [0, 1, 0]): 40 mm center-to-center => 30 mm gap
+  const boxA = FoundryLayout.obb("boxA", [0, 0, 0], [5, 5, 5], [0, 30, 0]);
+  const boxB = FoundryLayout.obb("boxB", [10.1 * c, 40, -10.1 * s], [5, 5, 5], [0, 30, 0]);
+  const res = FoundryLayout.satTest(boxA, boxB);
+  assert.strictEqual(res.overlap, false, "Separated boxes must not overlap");
+  assert.ok(res.distance >= 30 - 1e-5, `Expected satTest distance >= 30 mm (within EPS), got ${res.distance}`);
+
+  // Two 45-deg rotated LEDs separated by 18 mm in Y must not trigger false clearance warning
+  const ledProject = {
+    boardWidth: 28,
+    boardLength: 52,
+    clearance: 6,
+    wall: 2,
+    height: 30,
+    parts: [
+      { id: "ledA", type: "led", placement: { inside: true, x: 0, z: 0, y: 2, w: 5, l: 5, h: 4, rotation: [0, 45, 0] } },
+      { id: "ledB", type: "led", placement: { inside: true, x: 5.1 * Math.SQRT1_2, z: -5.1 * Math.SQRT1_2, y: 20, w: 5, l: 5, h: 4, rotation: [0, 45, 0] } }
+    ]
+  };
+  const report = FoundryLayout.inspect(ledProject);
+  const falseClearance = report.findings.filter(f => (f.a === "ledA" && f.b === "ledB") || (f.a === "ledB" && f.b === "ledA"));
+  assert.strictEqual(falseClearance.length, 0, `Expected no false clearance warning for LEDs separated by 18mm in Y, got ${JSON.stringify(falseClearance)}`);
+});
+
 console.log(`\nAll ${testCount} Foundry 3D OBB & Keep-Out falsification tests passed!`);
 

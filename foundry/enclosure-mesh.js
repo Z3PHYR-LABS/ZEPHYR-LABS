@@ -7,7 +7,7 @@ const EnclosureMesh=(function makeEnclosure(){
  const m=mechCheck.m,t=p.wall,w=p.boardWidth+2*(p.clearance+t),l=p.boardLength+2*(p.clearance+t),h=p.height;
  const x=w/2+m.portOffset-m.portWidth/2, z=m.portBottom, lip= Math.min(1.5,t),depth=2;
  return {w,l,h,t,m,x,z,lip,depth};}
- const range=(...a)=>[...new Set(a)].sort((a,b)=>a-b);
+ const range=(...a)=>{const s=[...a].filter(Number.isFinite).sort((x,y)=>x-y),out=[];for(let i=0;i<s.length;i++){const v=s[i];if(!out.length||v-out[out.length-1]>1e-4)out.push(v);else if(i===s.length-1&&out.length>1)out[out.length-1]=v;}return out;};
  // Coordinate-compressed orthogonal solid: emit only faces between occupied and empty cells.
  function mesh(xs,ys,zs,occupied){const tris=[],boxes=[],nx=xs.length-1,ny=ys.length-1,nz=zs.length-1;
  const filled=(i,j,k)=>i>=0&&i<nx&&j>=0&&j<ny&&k>=0&&k<nz&&occupied((xs[i]+xs[i+1])/2,(ys[j]+ys[j+1])/2,(zs[k]+zs[k+1])/2);

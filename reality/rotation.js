@@ -436,6 +436,32 @@
         throw new Error(`Inertia tensor determinant ${det3} must be strictly positive and well-conditioned.`);
       }
 
+      // Principal eigenvalues of real symmetric 3x3 tensor (Smith 1961 closed-form)
+      // Enforce physical rigid-body triangle inequality: λ1 + λ2 >= λ3
+      let eig;
+      const p1 = Ixy * Ixy + Ixz * Ixz + Iyz * Iyz;
+      if (p1 <= 1e-24 * diagScale * diagScale) {
+        eig = [Ixx, Iyy, Izz];
+      } else {
+        const q = (Ixx + Iyy + Izz) / 3;
+        const p2 = (Ixx - q) * (Ixx - q) + (Iyy - q) * (Iyy - q) + (Izz - q) * (Izz - q) + 2 * p1;
+        const p = Math.sqrt(p2 / 6);
+        const b00 = (Ixx - q) / p, b11 = (Iyy - q) / p, b22 = (Izz - q) / p;
+        const b01 = Ixy / p, b02 = Ixz / p, b12 = Iyz / p;
+        const detB = b00 * (b11 * b22 - b12 * b12) - b01 * (b01 * b22 - b02 * b12) + b02 * (b01 * b12 - b02 * b11);
+        const r = Math.max(-1, Math.min(1, detB / 2));
+        const phi = Math.acos(r) / 3;
+        const eig1 = q + 2 * p * Math.cos(phi);
+        const eig3 = q + 2 * p * Math.cos(phi + (2 * Math.PI) / 3);
+        const eig2 = 3 * q - eig1 - eig3;
+        eig = [eig1, eig2, eig3];
+      }
+      eig.sort((u, v) => u - v);
+      const tol = 1e-7 * diagScale;
+      if (eig[0] <= 0 || eig[0] + eig[1] < eig[2] - tol) {
+        throw new Error(`Inertia tensor violates physical rigid-body triangle inequality (eigenvalues: ${eig.map(v => v.toFixed(4)).join(', ')}).`);
+      }
+
       return true;
     },
 

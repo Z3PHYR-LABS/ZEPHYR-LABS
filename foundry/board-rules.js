@@ -82,6 +82,7 @@
 
     const parts = Array.isArray(project.parts) ? project.parts : [];
     let totalPeripheralCurrentMa = 0;
+    const usedPins = new Map();
 
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
@@ -89,6 +90,20 @@
 
       const pinNum = part.pin;
       const pinInfo = typeof pinNum === 'number' ? PINS[pinNum] : null;
+
+      if (typeof pinNum === 'number' && Number.isFinite(pinNum)) {
+        if (usedPins.has(pinNum)) {
+          errors.push({
+            code: 'DUPLICATE_GPIO_PIN',
+            partId: part.id,
+            pin: pinNum,
+            conflictingPartId: usedPins.get(pinNum),
+            message: `${part.id}: GPIO ${pinNum} is already assigned to ${usedPins.get(pinNum)}. Multiple peripherals cannot share the same dedicated GPIO pin.`
+          });
+        } else {
+          usedPins.set(pinNum, part.id);
+        }
+      }
 
       if (typeof pinNum === 'number' && pinNum >= 6 && pinNum <= 11) {
         errors.push({
@@ -172,6 +187,14 @@
       }
 
       if (part.type === 'led') {
+        if (typeof part.resistance !== 'number' || !Number.isFinite(part.resistance) || part.resistance <= 0) {
+          errors.push({
+            code: 'LED_RESISTANCE_INVALID',
+            partId: part.id,
+            pin: pinNum,
+            message: `${part.id}: LED requires a strictly positive finite current-limiting resistance in ohms (got ${part.resistance}).`
+          });
+        }
         const color = part.color || 'default';
         const vf = Object.hasOwn(LIMITS.LED_FORWARD_VOLTAGES, color) ? LIMITS.LED_FORWARD_VOLTAGES[color] : LIMITS.LED_FORWARD_VOLTAGES.default;
         const currentMa = calculateLedCurrent(part.resistance, vf, LIMITS.SUPPLY_VOLTAGE);
@@ -224,7 +247,7 @@
         }
       }
 
-      if (pinInfo && pinInfo.adc2 !== undefined && (project.wifi === true || part.analog === true)) {
+      if (pinInfo && pinInfo.adc2 !== undefined && project.wifi === true && part.analog === true) {
         warnings.push({
           code: 'ADC2_WIFI_CONFLICT',
           partId: part.id,

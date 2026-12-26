@@ -298,12 +298,13 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
     'Variable exponent on physical dimension base is invalid'
   );
 
-  // 6. Square root of odd dimension: sqrt(2[m]) -> REJECTED
-  assert.throws(
-    () => typeCheck(parse('sqrt(2[m])'), {}),
-    /sqrt requires even dimension exponents, got m/i,
-    'sqrt() requires even dimension exponents'
-  );
+  // 6. Square root of odd dimension: sqrt(2[m]) -> produces m^0.5 consistent with (2[m])^0.5
+  {
+    const sqrtOdd = typeCheck(parse('sqrt(2[m])'), {});
+    const powHalf = typeCheck(parse('(2[m])^0.5'), {});
+    assert(sqrtOdd.valid, 'sqrt(2[m]) must type-check consistently with (2[m])^0.5');
+    assert(RealityExpressions.dimsEqual(sqrtOdd.dimensions, powHalf.dimensions), 'sqrt(2[m]) dimensions must equal (2[m])^0.5');
+  }
 
   // 7. Comparison of mismatched dimensions: 5[m] > 3[s] -> REJECTED
   assert.throws(
@@ -581,4 +582,42 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
   console.log('PASS: Check 12 - AST formatting and LaTeX representations');
 }
 
-console.log('ALL 12 REALITY EXPRESSIONS & SI AST FALSIFICATION TESTS PASSED.');
+// Check 13: SCI-R1-003 falsification — fractional dimension exponent precision & sqrt consistency
+{
+  const { parse, typeCheck, evaluate, dimsEqual, DIM_LENGTH } = RealityExpressions;
+
+  const astCbrt = parse('cbrt(8[m])^3 + 1[m]');
+  const chkCbrt = typeCheck(astCbrt, {});
+  assert(chkCbrt.valid, 'cbrt(8[m])^3 + 1[m] must pass dimensional analysis');
+  assert(dimsEqual(chkCbrt.dimensions, DIM_LENGTH), 'cbrt(8[m])^3 + 1[m] must have dimension m');
+  assert(Math.abs(evaluate(astCbrt, {}) - 9) < 1e-9, 'cbrt(8[m])^3 + 1[m] must evaluate to 9');
+
+  const astProd = parse('(1[m])^(1/3)*(1[m])^(1/3)*(1[m])^(1/3) + 1[m]');
+  const chkProd = typeCheck(astProd, {});
+  assert(chkProd.valid, '(1[m])^(1/3)^3 product + 1[m] must pass dimensional analysis');
+  assert(dimsEqual(chkProd.dimensions, DIM_LENGTH), '(1[m])^(1/3)*(1[m])^(1/3)*(1[m])^(1/3) + 1[m] must have dimension m');
+  assert(Math.abs(evaluate(astProd, {}) - 2) < 1e-9, '(1[m])^(1/3)*(1[m])^(1/3)*(1[m])^(1/3) + 1[m] must evaluate to 2');
+
+  const astSqrt = parse('sqrt(4[m])');
+  const chkSqrt = typeCheck(astSqrt, {});
+  const chkPow = typeCheck(parse('(4[m])^0.5'), {});
+  assert(chkSqrt.valid && dimsEqual(chkSqrt.dimensions, chkPow.dimensions), 'sqrt(4[m]) must match (4[m])^0.5');
+  assert(Math.abs(evaluate(astSqrt, {}) - 2) < 1e-12, 'sqrt(4[m]) must evaluate to 2');
+
+  console.log('PASS: Check 13 - SCI-R1-003 fractional dimension precision & sqrt consistency');
+}
+
+// Check 14: SCI-R1-005 falsification — malformed scientific notation literals rejected
+{
+  const { parse } = RealityExpressions;
+  for (const badExpr of ['1e', '1e+', '1e-', '1.5E+', '2E-', '0.5e + 1']) {
+    assert.throws(
+      () => parse(badExpr),
+      /Invalid numeric literal|exponent/i,
+      `Malformed scientific literal "${badExpr}" must be rejected`
+    );
+  }
+  console.log('PASS: Check 14 - SCI-R1-005 malformed scientific notation rejection');
+}
+
+console.log('ALL 14 REALITY EXPRESSIONS & SI AST FALSIFICATION TESTS PASSED.');

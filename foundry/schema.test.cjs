@@ -174,4 +174,28 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   assert.equal(Object.hasOwn(normalized.mechanical, '__proto__'), false, '__proto__ key must be stripped from subobjects');
 }
 
-console.log('Passed 11 schema falsification checks.');
+// 12. UX-R1-002 falsification: strict JSON import validation rejects null, non-object, empty {}, or wrong-schema payloads
+{
+  const invalidPayloads = [
+    null,
+    42,
+    'not-an-object',
+    [],
+    {},
+    { parts: 'not-an-array' },
+    { board: 'esp32-devkit-classic', boardWidth: 'wide', boardLength: 52, clearance: 6, wall: 2, height: 22, parts: [] },
+    { board: 'esp32-devkit-classic', boardWidth: 28, boardLength: 52, clearance: 6, wall: 2, height: 22 },
+    { schema: 1, board: 'esp32-devkit-classic', parts: [] }
+  ];
+  for (const bad of invalidPayloads) {
+    assert.throws(
+      () => FoundryCore.parseImport(bad),
+      /Invalid|Missing|schema|parts|dimensions/i,
+      `FoundryCore.parseImport must reject invalid payload: ${JSON.stringify(bad)}`
+    );
+  }
+  const valid = FoundryCore.parseImport(FoundryCore.defaults());
+  assert.equal(valid.board, 'esp32-devkit-classic');
+}
+
+console.log('Passed 12 schema falsification checks.');

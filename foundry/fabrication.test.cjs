@@ -1492,3 +1492,130 @@ test('AUD-PR37-R3-001 falsification: Sutherland-Hodgman polygon clipping catches
     'Must detect Diag_Keepout [[2,2],[24,24],[14,24]] clipping across 10x10 smd rect pad at (19,19)'
   );
 });
+
+test('ARB-R1-001 & ARB-R1-007 falsification: exportGLB rejects empty meshes and uses UNSIGNED_INT (5125) for >= 65535 vertices', () => {
+  const p = FoundryCore.defaults();
+  const validTri = [[[0, 0, 0], [1, 0, 0], [0, 1, 0]]];
+
+  // Empty base or lid must fail closed (glTF 2.0 requires accessor.count >= 1)
+  assert.throws(
+    () => FoundryFabrication.exportGLB(p, { base: { tris: [] }, lid: { tris: validTri } }),
+    /empty|at least one/i,
+    'exportGLB must reject empty base.tris'
+  );
+  assert.throws(
+    () => FoundryFabrication.exportGLB(p, { base: { tris: validTri }, lid: { tris: [] } }),
+    /empty|at least one/i,
+    'exportGLB must reject empty lid.tris'
+  );
+
+  // Build 22,000 disjoint triangles => 66,000 unique vertices (>= 65535)
+  const bigTris = [];
+  for (let i = 0; i < 22000; i++) {
+    const x = i * 2;
+    bigTris.push([
+      [x, 0, 0],
+      [x + 1, 0, 0],
+      [x, 1, 0]
+    ]);
+  }
+  const glb = FoundryFabrication.exportGLB(p, { base: { tris: bigTris }, lid: { tris: validTri } });
+  const dv = new DataView(glb);
+  const jsonLen = dv.getUint32(12, true);
+  const jsonStr = new TextDecoder('utf-8').decode(new Uint8Array(glb, 20, jsonLen));
+  const gltf = JSON.parse(jsonStr);
+
+  // Base indices accessor is index 2
+  const baseIdxAcc = gltf.accessors[2];
+  assert.equal(baseIdxAcc.componentType, 5125, 'Base index accessor must use UNSIGNED_INT (5125) for 66000 vertices');
+  assert.equal(baseIdxAcc.count, 66000, 'Base index accessor count must be 66000');
+
+  // Verify exact final index value in BIN chunk is 65999 (not wrapped modulo 65536 to 463)
+  const binChunkStart = 20 + jsonLen + 8;
+  const baseIdxView = gltf.bufferViews[2];
+  assert.equal(baseIdxView.byteLength, 66000 * 4, 'Base index bufferView byteLength must be 66000 * 4');
+  const lastIdxOffset = binChunkStart + baseIdxView.byteOffset + (66000 - 1) * 4;
+  const lastIdx = dv.getUint32(lastIdxOffset, true);
+  assert.equal(lastIdx, 65999, `Final vertex index must be 65999, got ${lastIdx}`);
+
+  // Small lid mesh (3 vertices) should still use UNSIGNED_SHORT (5123)
+  assert.equal(gltf.accessors[5].componentType, 5123, 'Small lid mesh should remain UNSIGNED_SHORT (5123)');
+});
+
+test('ARB-R1-002 falsification: sliceMesh rejects invalid layerHeight and excessive layer counts', () => {
+  const FoundrySlicer = require('./slicer.js');
+  const p = FoundryCore.defaults();
+  const model = EnclosureMesh.build(p);
+
+  for (const badLh of [1e-6, 1e-16, Infinity, -Infinity, NaN, -0.2, 0, 0.01]) {
+    assert.throws(
+      () => FoundrySlicer.sliceMesh(model.base.tris, { layerHeight: badLh }),
+      /layerHeight|layer height|layers/i,
+      `sliceMesh must reject invalid layerHeight=${badLh}`
+    );
+  }
+
+  // Tall mesh that exceeds 5000 layers at 0.02 mm (z range 200mm => 10000 layers)
+  const tallTri = [[[0, 0, 0], [10, 0, 0], [0, 0, 200]]];
+  assert.throws(
+    () => FoundrySlicer.sliceMesh(tallTri, { layerHeight: 0.02 }),
+    /max|limit|5000|layers/i,
+    'sliceMesh must reject meshes exceeding maximum layer cap'
+  );
+});
+
+test('SEC-R1-001 falsification: buttonAperture/buttonApertures reject non-finite numbers and non-string ids cleanly', () => {
+  const baseProj = FoundryCore.defaults();
+
+  const badCases = [
+    { buttonAperture: { x: NaN, y: 10, diameter: 6 } },
+    { buttonAperture: { x: 10, y: Infinity, diameter: 6 } },
+    { buttonAperture: { x: 10, y: 10, diameter: -2 } },
+    { buttonAperture: { x: 10, y: 10, diameter: NaN } },
+    { buttonAperture: { x: '10', y: 10, diameter: 6 } },
+    { buttonApertures: [{ id: { evil: true }, x: 10, y: 10, diameter: 6 }] },
+    { buttonApertures: [{ id: 12345, x: 10, y: 10, diameter: 6 }] },
+    { buttonApertures: [{ id: 'ok', x: 10, y: 10, diameter: Infinity }] },
+    { buttonApertures: [null] }
+  ];
+
+  for (const mech of badCases) {
+    const p = { ...baseProj, mechanical: { port: true, ...mech } };
+    assert.throws(
+      () => FoundryFabrication.exportOpenSCAD(p),
+      err => err instanceof Error && !(err instanceof TypeError) && /aperture|button/i.test(err.message),
+      `exportOpenSCAD must throw validation Error for ${JSON.stringify(mech)}`
+    );
+    assert.throws(
+      () => FoundryFabrication.exportCadQuery(p),
+      err => err instanceof Error && !(err instanceof TypeError) && /aperture|button/i.test(err.message),
+      `exportCadQuery must throw validation Error for ${JSON.stringify(mech)}`
+    );
+  }
+});
+
+test('SEC-R1-002 falsification: extractZip rejects path traversal, absolute paths, drive letters, backslashes, and control chars', () => {
+  const unsafeNames = [
+    '../evil.txt',
+    'foo/../../evil.txt',
+    '/etc/passwd',
+    '\\windows\\system32\\cmd.exe',
+    'foo\\bar.txt',
+    'C:evil.txt',
+    'c:/evil.txt',
+    'bad\x00name.txt',
+    'bad\x01name.txt',
+    './dot.txt',
+    ''
+  ];
+
+  for (const badName of unsafeNames) {
+    const zip = FoundryFabrication.createZip([{ name: badName, data: new TextEncoder().encode('x') }]);
+    assert.throws(
+      () => FoundryFabrication.extractZip(zip),
+      /unsafe|invalid|path|control|entry/i,
+      `extractZip must reject unsafe entry name: ${JSON.stringify(badName)}`
+    );
+  }
+});
+

@@ -273,60 +273,59 @@ const FoundryLayout = (function layoutFactory() {
     const checkAxis = (d, r, len = 1) => {
       const sep = (d - r) / len;
       if (sep > maxSeparation) maxSeparation = sep;
-      return sep > 1e-8;
     };
 
-    // 15 Gottschalk et al. (1996) candidate axes:
+    // 15 Gottschalk et al. (1996) candidate axes — evaluate all 15 to obtain the maximum projection gap:
     // 3 axes of A
-    if (checkAxis(Math.abs(t0), eA0 + (eB0 * Q00 + eB1 * Q01 + eB2 * Q02))) return { overlap: false, distance: Math.max(0, maxSeparation) };
-    if (checkAxis(Math.abs(t1), eA1 + (eB0 * Q10 + eB1 * Q11 + eB2 * Q12))) return { overlap: false, distance: Math.max(0, maxSeparation) };
-    if (checkAxis(Math.abs(t2), eA2 + (eB0 * Q20 + eB1 * Q21 + eB2 * Q22))) return { overlap: false, distance: Math.max(0, maxSeparation) };
+    checkAxis(Math.abs(t0), eA0 + (eB0 * Q00 + eB1 * Q01 + eB2 * Q02));
+    checkAxis(Math.abs(t1), eA1 + (eB0 * Q10 + eB1 * Q11 + eB2 * Q12));
+    checkAxis(Math.abs(t2), eA2 + (eB0 * Q20 + eB1 * Q21 + eB2 * Q22));
 
     // 3 axes of B
-    if (checkAxis(Math.abs(dot3(D, uB0)), (eA0 * Q00 + eA1 * Q10 + eA2 * Q20) + eB0)) return { overlap: false, distance: Math.max(0, maxSeparation) };
-    if (checkAxis(Math.abs(dot3(D, uB1)), (eA0 * Q01 + eA1 * Q11 + eA2 * Q21) + eB1)) return { overlap: false, distance: Math.max(0, maxSeparation) };
-    if (checkAxis(Math.abs(dot3(D, uB2)), (eA0 * Q02 + eA1 * Q12 + eA2 * Q22) + eB2)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+    checkAxis(Math.abs(dot3(D, uB0)), (eA0 * Q00 + eA1 * Q10 + eA2 * Q20) + eB0);
+    checkAxis(Math.abs(dot3(D, uB1)), (eA0 * Q01 + eA1 * Q11 + eA2 * Q21) + eB1);
+    checkAxis(Math.abs(dot3(D, uB2)), (eA0 * Q02 + eA1 * Q12 + eA2 * Q22) + eB2);
 
     // 9 edge cross-product axes: uAi x uBj
     let len;
 
     // uA0 x uB0
     len = Math.hypot(R10, R20);
-    if (len >= 1e-6 && checkAxis(Math.abs(t2 * R10 - t1 * R20), eA1 * Q20 + eA2 * Q10 + eB1 * Q02 + eB2 * Q01, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+    if (len >= 1e-6) checkAxis(Math.abs(t2 * R10 - t1 * R20), eA1 * Q20 + eA2 * Q10 + eB1 * Q02 + eB2 * Q01, len);
 
     // uA0 x uB1
     len = Math.hypot(R11, R21);
-    if (len >= 1e-6 && checkAxis(Math.abs(t2 * R11 - t1 * R21), eA1 * Q21 + eA2 * Q11 + eB0 * Q02 + eB2 * Q00, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+    if (len >= 1e-6) checkAxis(Math.abs(t2 * R11 - t1 * R21), eA1 * Q21 + eA2 * Q11 + eB0 * Q02 + eB2 * Q00, len);
 
     // uA0 x uB2
     len = Math.hypot(R12, R22);
-    if (len >= 1e-6 && checkAxis(Math.abs(t2 * R12 - t1 * R22), eA1 * Q22 + eA2 * Q12 + eB0 * Q01 + eB1 * Q00, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+    if (len >= 1e-6) checkAxis(Math.abs(t2 * R12 - t1 * R22), eA1 * Q22 + eA2 * Q12 + eB0 * Q01 + eB1 * Q00, len);
 
     // uA1 x uB0
     len = Math.hypot(R00, R20);
-    if (len >= 1e-6 && checkAxis(Math.abs(t0 * R20 - t2 * R00), eA0 * Q20 + eA2 * Q00 + eB1 * Q12 + eB2 * Q11, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+    if (len >= 1e-6) checkAxis(Math.abs(t0 * R20 - t2 * R00), eA0 * Q20 + eA2 * Q00 + eB1 * Q12 + eB2 * Q11, len);
 
     // uA1 x uB1
     len = Math.hypot(R01, R21);
-    if (len >= 1e-6 && checkAxis(Math.abs(t0 * R21 - t2 * R01), eA0 * Q21 + eA2 * Q01 + eB0 * Q12 + eB2 * Q10, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+    if (len >= 1e-6) checkAxis(Math.abs(t0 * R21 - t2 * R01), eA0 * Q21 + eA2 * Q01 + eB0 * Q12 + eB2 * Q10, len);
 
     // uA1 x uB2
     len = Math.hypot(R02, R22);
-    if (len >= 1e-6 && checkAxis(Math.abs(t0 * R22 - t2 * R02), eA0 * Q22 + eA2 * Q02 + eB0 * Q11 + eB1 * Q10, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+    if (len >= 1e-6) checkAxis(Math.abs(t0 * R22 - t2 * R02), eA0 * Q22 + eA2 * Q02 + eB0 * Q11 + eB1 * Q10, len);
 
     // uA2 x uB0
     len = Math.hypot(R00, R10);
-    if (len >= 1e-6 && checkAxis(Math.abs(t1 * R00 - t0 * R10), eA0 * Q10 + eA1 * Q00 + eB1 * Q22 + eB2 * Q21, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+    if (len >= 1e-6) checkAxis(Math.abs(t1 * R00 - t0 * R10), eA0 * Q10 + eA1 * Q00 + eB1 * Q22 + eB2 * Q21, len);
 
     // uA2 x uB1
     len = Math.hypot(R01, R11);
-    if (len >= 1e-6 && checkAxis(Math.abs(t1 * R01 - t0 * R11), eA0 * Q11 + eA1 * Q01 + eB0 * Q22 + eB2 * Q20, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+    if (len >= 1e-6) checkAxis(Math.abs(t1 * R01 - t0 * R11), eA0 * Q11 + eA1 * Q01 + eB0 * Q22 + eB2 * Q20, len);
 
     // uA2 x uB2
     len = Math.hypot(R02, R12);
-    if (len >= 1e-6 && checkAxis(Math.abs(t1 * R02 - t0 * R12), eA0 * Q12 + eA1 * Q02 + eB0 * Q21 + eB1 * Q20, len)) return { overlap: false, distance: Math.max(0, maxSeparation) };
+    if (len >= 1e-6) checkAxis(Math.abs(t1 * R02 - t0 * R12), eA0 * Q12 + eA1 * Q02 + eB0 * Q21 + eB1 * Q20, len);
 
-    // If maxSeparation <= 1e-8 on all 15 axes, boxes overlap
+    // If maxSeparation > 1e-8 on any of the 15 axes, boxes are separated by maxSeparation
     if (maxSeparation > 1e-8) {
       return { overlap: false, distance: maxSeparation };
     }

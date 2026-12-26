@@ -6,7 +6,7 @@
   "consecutiveCleanRounds": 0,
   "requiredConsecutiveCleanRounds": 3,
   "appleSiliconRecovery": {
-    "status": "remediation_pr_56_queued",
+    "status": "remediation_pr_56_merged_pending_live_arm64_run",
     "nativeArm64Verified": false,
     "ownerAcceptedLimitation": false,
     "evidenceRuns": [
@@ -53,24 +53,24 @@
       "product": "foundry",
       "discoveringAuditor": "zephyr-final-arbiter",
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
-      "codeLocation": "foundry/csg.js",
-      "title": "Foundry CSG boolean edge-case degeneracy and watertight manifold validation hardening",
-      "status": "open",
-      "queuedFor": "PR #57"
+      "codeLocation": "foundry/fabrication.js",
+      "title": "exportGLB hardcodes UNSIGNED_SHORT (5123) index buffers causing modulo-65536 vertex index wrap for >= 65535 vertices",
+      "status": "remediated_pending_audit",
+      "remediationPr": 57
     },
     {
       "id": "ARB-R1-002",
       "severity": "P1",
-      "product": "reality",
+      "product": "foundry",
       "discoveringAuditor": "zephyr-final-arbiter",
       "corroboratedBy": [
         "SCI-R1-008"
       ],
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
-      "codeLocation": "reality/integrators.js",
-      "title": "Reality stiff-system adaptive substepping and Hamiltonian energy drift guard tightening",
-      "status": "open",
-      "queuedFor": "PR #57"
+      "codeLocation": "foundry/slicer.js",
+      "title": "sliceMesh lacks finite >= 0.02 mm layerHeight validation and maximum layer count cap (CPU DoS / IEEE-754 infinite loop)",
+      "status": "remediated_pending_audit",
+      "remediationPr": 57
     },
     {
       "id": "ARB-R1-003",
@@ -80,8 +80,15 @@
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
       "codeLocation": "desktop/packaged-smoke.cjs",
       "title": "macOS packaged smoke lacks Mach-O architecture (lipo/file) and strict codesign verification (Rosetta 2 blind spot)",
-      "status": "remediated_pending_audit",
-      "remediationPr": 56
+      "status": "verified_closed",
+      "remediationPr": 56,
+      "mergeCommitSha": "7e2769fd0ce890fcc95c8c96fde42007bcd42d94",
+      "auditorReportIds": [
+        "AUD-SCI-PR56-d347c623-R2",
+        "AUD-SEC-PR56-d347c623-R2",
+        "AUD-UX-PR56-d347c623-R2",
+        "ARB-PR56-R2-d347c623"
+      ]
     },
     {
       "id": "ARB-R1-004",
@@ -91,8 +98,15 @@
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
       "codeLocation": ".github/workflows/zephyr-release.yml",
       "title": "3-way parallel build-macos-arm64-dmg matrix exhausts GitHub Free 5-runner macOS concurrency cap; consolidate to 1-slot sequential job",
-      "status": "remediated_pending_audit",
-      "remediationPr": 56
+      "status": "verified_closed",
+      "remediationPr": 56,
+      "mergeCommitSha": "7e2769fd0ce890fcc95c8c96fde42007bcd42d94",
+      "auditorReportIds": [
+        "AUD-SCI-PR56-d347c623-R2",
+        "AUD-SEC-PR56-d347c623-R2",
+        "AUD-UX-PR56-d347c623-R2",
+        "ARB-PR56-R2-d347c623"
+      ]
     },
     {
       "id": "ARB-R1-005",
@@ -102,8 +116,15 @@
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
       "codeLocation": "package.json, scripts/mutate-motionscope-storage.cjs:52",
       "title": "6 mutation scripts omitted from package.json test:core and mutate-motionscope-storage.cjs snippet drifted",
-      "status": "remediated_pending_audit",
-      "remediationPr": 56
+      "status": "verified_closed",
+      "remediationPr": 56,
+      "mergeCommitSha": "7e2769fd0ce890fcc95c8c96fde42007bcd42d94",
+      "auditorReportIds": [
+        "AUD-SCI-PR56-d347c623-R2",
+        "AUD-SEC-PR56-d347c623-R2",
+        "AUD-UX-PR56-d347c623-R2",
+        "ARB-PR56-R2-d347c623"
+      ]
     },
     {
       "id": "ARB-R1-006",
@@ -116,33 +137,37 @@
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
       "codeLocation": "docs/engineering/MACOS_INSTALLATION.md, desktop/README.md",
       "title": "macOS installation docs imply arm64 DMGs are always attached (including v1.0.0) without pointing to RELEASE_NOTES.md and SHA256SUMS.txt",
-      "status": "remediated_pending_audit",
-      "remediationPr": 56
+      "status": "verified_closed",
+      "remediationPr": 56,
+      "mergeCommitSha": "7e2769fd0ce890fcc95c8c96fde42007bcd42d94",
+      "auditorReportIds": [
+        "AUD-SCI-PR56-d347c623-R2",
+        "AUD-SEC-PR56-d347c623-R2",
+        "AUD-UX-PR56-d347c623-R2",
+        "ARB-PR56-R2-d347c623"
+      ]
     },
     {
       "id": "ARB-R1-007",
-      "severity": "P1",
-      "product": "motionscope",
+      "severity": "P2",
+      "product": "foundry",
       "discoveringAuditor": "zephyr-final-arbiter",
-      "corroboratedBy": [
-        "UX-R1-006"
-      ],
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
-      "codeLocation": "motionscope/extension/popup.js",
-      "title": "MotionScope MV3 popup state recovery and capture error surfacing polish",
-      "status": "open",
-      "queuedFor": "PR #58"
+      "codeLocation": "foundry/fabrication.js",
+      "title": "exportGLB emits invalid glTF 2.0 zero-count accessors/bufferViews when base.tris or lid.tris is empty",
+      "status": "remediated_pending_audit",
+      "remediationPr": 57
     },
     {
       "id": "ARB-R1-008",
-      "severity": "P1",
-      "product": "dimension",
+      "severity": "P2",
+      "product": "reality",
       "discoveringAuditor": "zephyr-final-arbiter",
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
-      "codeLocation": "dimension/renderer.js",
-      "title": "Dimension WebGL2 resource disposal and 25-cycle GPU memory bound audit",
-      "status": "open",
-      "queuedFor": "PR #58"
+      "codeLocation": "reality/core.js, reality/spatial-core.js",
+      "title": "step(s, dt) lacks entry guards for finite positive dt and positive non-fixed body mass",
+      "status": "remediated_pending_audit",
+      "remediationPr": 57
     },
     {
       "id": "ARB-R1-009",
@@ -160,10 +185,10 @@
       "product": "foundry",
       "discoveringAuditor": "zephyr-scientific-auditor",
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
-      "codeLocation": "foundry/enclosure-mesh.js",
-      "title": "Foundry float32 STL/3MF normal winding and wall-thickness boundary edge cases",
-      "status": "open",
-      "queuedFor": "PR #57"
+      "codeLocation": "foundry/layout.js",
+      "title": "satTest() early-returns on first separating axis instead of evaluating all 15 Gottschalk SAT axes for maximum projection gap",
+      "status": "remediated_pending_audit",
+      "remediationPr": 57
     },
     {
       "id": "SCI-R1-002",
@@ -171,10 +196,10 @@
       "product": "foundry",
       "discoveringAuditor": "zephyr-scientific-auditor",
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
-      "codeLocation": "foundry/board-rules.js",
-      "title": "Foundry MCU strapping pin, input-only GPIO, and current-budget ERC edge cases",
-      "status": "open",
-      "queuedFor": "PR #57"
+      "codeLocation": "foundry/enclosure-mesh.js",
+      "title": "range() fails to deduplicate near-identical float64 grid coordinates within float32 epsilon, causing degenerate STL triangles",
+      "status": "remediated_pending_audit",
+      "remediationPr": 57
     },
     {
       "id": "SCI-R1-003",
@@ -182,76 +207,76 @@
       "product": "reality",
       "discoveringAuditor": "zephyr-scientific-auditor",
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
-      "codeLocation": "reality/rotation.js",
-      "title": "Reality 3D inertia tensor principal-axis stability and quaternion renormalization precision",
-      "status": "open",
-      "queuedFor": "PR #57"
+      "codeLocation": "reality/expressions.js",
+      "title": "6-decimal rounding in dimScale/dimAdd/dimSub conflicts with EPSILON=1e-9 on fractional exponents (cbrt^3) and sqrt rejects odd dimensions",
+      "status": "remediated_pending_audit",
+      "remediationPr": 57
     },
     {
       "id": "SCI-R1-004",
-      "severity": "P1",
+      "severity": "P2",
       "product": "reality",
       "discoveringAuditor": "zephyr-scientific-auditor",
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
       "codeLocation": "reality/contacts.js",
-      "title": "Reality resting contact Baumgarte bias and friction cone impulse bounds",
-      "status": "open",
-      "queuedFor": "PR #57"
+      "title": "Unbounded Baumgarte penetration velocity bias injects spurious kinetic energy on overlapping OBB contacts",
+      "status": "remediated_pending_audit",
+      "remediationPr": 57
     },
     {
       "id": "SCI-R1-005",
-      "severity": "P1",
-      "product": "dimension",
+      "severity": "P2",
+      "product": "reality",
       "discoveringAuditor": "zephyr-scientific-auditor",
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
-      "codeLocation": "dimension/core/curves.js",
-      "title": "Dimension SQUAD quaternion interpolation tangent clamping at non-uniform keyframe intervals",
-      "status": "open",
-      "queuedFor": "PR #58"
+      "codeLocation": "reality/expressions.js",
+      "title": "Tokenizer accepts malformed scientific-notation numeric literals lacking exponent digits (1e, 1e+, 1e-)",
+      "status": "remediated_pending_audit",
+      "remediationPr": 57
     },
     {
       "id": "SCI-R1-006",
-      "severity": "P1",
-      "product": "dimension",
+      "severity": "P2",
+      "product": "reality",
       "discoveringAuditor": "zephyr-scientific-auditor",
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
-      "codeLocation": "dimension/core/gltf.js",
-      "title": "Dimension glTF 2.0 sparse accessor and non-unit quaternion normalization hardening",
-      "status": "open",
-      "queuedFor": "PR #58"
+      "codeLocation": "reality/rotation.js",
+      "title": "Inertia.validateTensor() does not enforce rigid-body eigenvalue triangle inequality (lambda1 + lambda2 >= lambda3)",
+      "status": "remediated_pending_audit",
+      "remediationPr": 57
     },
     {
       "id": "SCI-R1-007",
-      "severity": "P1",
-      "product": "motionscope",
+      "severity": "P2",
+      "product": "foundry",
       "discoveringAuditor": "zephyr-scientific-auditor",
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
-      "codeLocation": "motionscope/extension/metrics.js",
-      "title": "MotionScope visible-rAF percentile and VRR/144Hz cadence threshold edge cases",
-      "status": "open",
-      "queuedFor": "PR #58"
+      "codeLocation": "foundry/core/board-rules.js, foundry/board-rules.js, foundry/board-rules.cjs",
+      "title": "ERC omits missing/non-positive LED resistance and duplicate GPIO pin checks, and emits false ADC2_WIFI_CONFLICT for digital outputs",
+      "status": "remediated_pending_audit",
+      "remediationPr": 57
     },
     {
       "id": "SEC-R1-001",
-      "severity": "P1",
-      "product": "dimension",
+      "severity": "P2",
+      "product": "foundry",
       "discoveringAuditor": "zephyr-security-auditor",
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
-      "codeLocation": "dimension/core/export.js",
-      "title": "Dimension standalone HTML/ESM export script-closing and attribute-escaping defense-in-depth",
-      "status": "open",
-      "queuedFor": "PR #58"
+      "codeLocation": "foundry/fabrication.js",
+      "title": "buttonAperture/buttonApertures numeric fields and id lack strict finite/string validation in OpenSCAD/CadQuery exporters",
+      "status": "remediated_pending_audit",
+      "remediationPr": 57
     },
     {
       "id": "SEC-R1-002",
-      "severity": "P1",
-      "product": "motionscope",
+      "severity": "P2",
+      "product": "foundry",
       "discoveringAuditor": "zephyr-security-auditor",
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
-      "codeLocation": "motionscope/extension/report.js",
-      "title": "MotionScope report studio DOM sanitization and strict URL protocol enforcement",
-      "status": "open",
-      "queuedFor": "PR #58"
+      "codeLocation": "foundry/fabrication.js",
+      "title": "extractZip accepts unsafe ZIP entry names with path traversal, absolute paths, drive letters, backslashes, or control characters",
+      "status": "remediated_pending_audit",
+      "remediationPr": 57
     },
     {
       "id": "SEC-R1-003",
@@ -299,13 +324,13 @@
     {
       "id": "UX-R1-002",
       "severity": "P2",
-      "product": "dimension",
+      "product": "foundry",
       "discoveringAuditor": "zephyr-product-auditor",
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
-      "codeLocation": "dimension/index.html",
-      "title": "Dimension WCAG AA contrast and reduced-motion timeline controls polish",
-      "status": "open",
-      "queuedFor": "PR #58"
+      "codeLocation": "foundry/app.js, foundry/core.js",
+      "title": "JSON import silently wipes user project to defaults and claims 'Project loaded.' on null, empty {}, or wrong-schema payloads",
+      "status": "remediated_pending_audit",
+      "remediationPr": 57
     },
     {
       "id": "UX-R1-003",
@@ -316,7 +341,7 @@
       "codeLocation": "reality/index.html",
       "title": "Reality preset selector accessibility labels and responsive narrow-viewport polish",
       "status": "open",
-      "queuedFor": "PR #57"
+      "queuedFor": "PR #58"
     },
     {
       "id": "UX-R1-004",
@@ -326,8 +351,15 @@
       "affectedCommitSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
       "codeLocation": "README.md:34",
       "title": "Root README.md contains stale experimental scope claims contradicting shipped Dimension GLB/PBR, cross-platform releases, and GitHub Pages PWA",
-      "status": "remediated_pending_audit",
-      "remediationPr": 56
+      "status": "verified_closed",
+      "remediationPr": 56,
+      "mergeCommitSha": "7e2769fd0ce890fcc95c8c96fde42007bcd42d94",
+      "auditorReportIds": [
+        "AUD-SCI-PR56-d347c623-R2",
+        "AUD-SEC-PR56-d347c623-R2",
+        "AUD-UX-PR56-d347c623-R2",
+        "ARB-PR56-R2-d347c623"
+      ]
     }
   ],
   "unattendedScheduledExecutions": []

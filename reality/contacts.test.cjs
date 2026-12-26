@@ -854,3 +854,31 @@ test('SYS-024: stepRigidScene conserves torque-free anisotropic angular momentum
   const lMismatch = Vec3.mag(Vec3.sub(link.L, expectedL));
   assert.ok(lMismatch < 1e-10, `After revolute joint angular impulses, link.L must match I_world*omega (mismatch=${lMismatch.toExponential(4)})`);
 });
+
+test('SCI-R1-004 falsification: initial overlapping OBB contacts bound Baumgarte penetration bias without explosive energy injection', () => {
+  // Two 1x1x1 unit boxes overlapping deeply (0.3m overlap) at rest in zero gravity
+  const boxA = createColliderBody({
+    id: 'ovA',
+    m: 1.0,
+    p: [0, 0, 0],
+    v: [0, 0, 0],
+    restitution: 0.0,
+    friction: 0.3,
+    shape: { type: 'box', halfExtents: [0.5, 0.5, 0.5] }
+  });
+  const boxB = createColliderBody({
+    id: 'ovB',
+    m: 1.0,
+    p: [0, 0.7, 0], // 0.3m penetration
+    v: [0, 0, 0],
+    restitution: 0.0,
+    friction: 0.3,
+    shape: { type: 'box', halfExtents: [0.5, 0.5, 0.5] }
+  });
+  const scene = { gravity: [0, 0, 0], bodies: [boxA, boxB], planes: [], joints: [] };
+  // Step with small dt (1/240s) where unbounded (0.2 / dt) * 0.295 = 14.16 m/s would inject ~50 J!
+  stepRigidScene(scene, 1 / 240, { iterations: 20 });
+  const ke = 0.5 * boxA.m * Vec3.dot(boxA.v, boxA.v) + 0.5 * boxB.m * Vec3.dot(boxB.v, boxB.v);
+  // Bounded penetration bias (e.g. maxBias <= 2.0 m/s) keeps separation kinetic energy modest (< 2.5 J)
+  assert.ok(ke < 2.5, `Expected bounded separation kinetic energy < 2.5 J, got ${ke.toFixed(3)} J`);
+});

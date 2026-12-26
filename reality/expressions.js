@@ -75,10 +75,16 @@
     return true;
   }
 
+  function snapDim(v) {
+    const nearest = Math.round(v);
+    if (Math.abs(v - nearest) <= EPSILON) return nearest === 0 ? 0 : nearest;
+    return Math.round(v * 1e12) / 1e12;
+  }
+
   function dimAdd(d1, d2) {
     const res = new Array(DIM_COUNT);
     for (let i = 0; i < DIM_COUNT; i++) {
-      res[i] = Math.round((d1[i] + d2[i]) * 1e6) / 1e6;
+      res[i] = snapDim(d1[i] + d2[i]);
     }
     return Object.freeze(res);
   }
@@ -86,7 +92,7 @@
   function dimSub(d1, d2) {
     const res = new Array(DIM_COUNT);
     for (let i = 0; i < DIM_COUNT; i++) {
-      res[i] = Math.round((d1[i] - d2[i]) * 1e6) / 1e6;
+      res[i] = snapDim(d1[i] - d2[i]);
     }
     return Object.freeze(res);
   }
@@ -95,7 +101,7 @@
     if (!Number.isFinite(s)) throw new Error('Dimension scale factor must be a finite number');
     const res = new Array(DIM_COUNT);
     for (let i = 0; i < DIM_COUNT; i++) {
-      res[i] = Math.round((d[i] * s) * 1e6) / 1e6;
+      res[i] = snapDim(d[i] * s);
     }
     return Object.freeze(res);
   }
@@ -383,6 +389,9 @@
             pos++;
             if (pos < len && (input[pos] === '+' || input[pos] === '-')) {
               pos++;
+            }
+            if (pos >= len || input[pos] < '0' || input[pos] > '9') {
+              throw new Error(`Invalid numeric literal: "${input.slice(start, pos)}" (missing exponent digits)`);
             }
           } else {
             break;
@@ -872,20 +881,6 @@
 
           if (spec.typeRule === 'sqrt') {
             const arg = argChecks[0];
-            if (isDimensionless(arg.dimensions)) {
-              return {
-                dimensions: DIM_NONE,
-                isConstant: arg.isConstant,
-                constValue: arg.isConstant ? Math.sqrt(arg.constValue) : undefined
-              };
-            }
-            // Dimensions must have even integer exponents for square root
-            for (let i = 0; i < DIM_COUNT; i++) {
-              const exp = arg.dimensions[i];
-              if (Math.abs(Math.round(exp) - exp) > EPSILON || Math.abs(Math.round(exp) % 2) !== 0) {
-                throw new Error(`Dimensional mismatch: sqrt requires even dimension exponents, got ${formatDimensions(arg.dimensions)}`);
-              }
-            }
             return {
               dimensions: dimScale(arg.dimensions, 0.5),
               isConstant: arg.isConstant,

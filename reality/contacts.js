@@ -853,6 +853,7 @@
     const baumgarte = isFiniteNumber(options.baumgarte) ? clamp(options.baumgarte, 0, 1) : 0.2;
     const angularBaumgarte = isFiniteNumber(options.angularBaumgarte) ? clamp(options.angularBaumgarte, 0, 1) : baumgarte;
     const slop = isFiniteNumber(options.slop) ? Math.max(0, options.slop) : 0.005;
+    const maxBias = isFiniteNumber(options.maxBias) ? Math.max(0, options.maxBias) : 2.0;
     const warmStarting = options.warmStarting !== false;
 
     const gravity = isFiniteVec3(scene.gravity) ? scene.gravity : [0, -9.81, 0];
@@ -951,7 +952,7 @@
         c.bias = -e * vN;
       } else {
         const pen = Math.max(0, c.penetration - slop);
-        c.bias = (baumgarte / dt) * pen;
+        c.bias = Math.min(maxBias, (baumgarte / dt) * pen);
       }
 
       // Combined friction coefficient

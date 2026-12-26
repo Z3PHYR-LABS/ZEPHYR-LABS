@@ -16,6 +16,9 @@ const RealityCore=(function makeCore(){
   return JSON.parse(JSON.stringify(s));
  }
  function step(s,dt=1/240){
+  if(typeof dt!=="number"||!Number.isFinite(dt)||dt<=0||dt>1)throw Error("Invalid dt: must be a positive finite number <= 1.");
+  if(!s||!Array.isArray(s.bodies))throw Error("Invalid scene.");
+  for(const b of s.bodies){if(!b.fixed&&(typeof b.m!=="number"||!Number.isFinite(b.m)||b.m<=0))throw Error("Invalid body mass: non-fixed body mass must be a positive finite number.");}
   const bs=s.bodies, f=bs.map(b=>({x:0,y:b.m*s.gravity})), ix=new Map(bs.map((b,i)=>[b.id,i]));
   for(let i=0;i<bs.length;i++)for(let j=i+1;j<bs.length;j++){if(!s.G)continue;const a=bs[i],b=bs[j],dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy+.01,q=s.G*a.m*b.m/Math.pow(d2,1.5);f[i].x+=q*dx;f[i].y+=q*dy;f[j].x-=q*dx;f[j].y-=q*dy;}
   for(const l of s.springs){const i=ix.get(l.a),j=ix.get(l.b),a=bs[i],b=bs[j];if(!a||!b)continue;const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);if(d<1e-8)continue;const nx=dx/d,ny=dy/d,q=l.k*(d-l.length)+l.damping*((b.vx-a.vx)*nx+(b.vy-a.vy)*ny);f[i].x+=q*nx;f[i].y+=q*ny;f[j].x-=q*nx;f[j].y-=q*ny;}

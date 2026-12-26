@@ -500,4 +500,26 @@ console.log('--- Reality 3D Rigid-Body Rotational Dynamics Falsification Suite -
   );
 }
 
-console.log('Passed all 21 Reality 3D rotational dynamics falsification checks cleanly.');
+// Check 22: SCI-R1-006 falsification — Inertia.validateTensor enforces physical triangle inequality
+{
+  const diagUnphysical = [1, 0, 0, 0, 1, 0, 0, 0, 10];
+  assert.throws(
+    () => Inertia.validateTensor(diagUnphysical),
+    /triangle inequality/i,
+    'validateTensor must reject diag(1, 1, 10) violating lambda1 + lambda2 >= lambda3'
+  );
+
+  // Rotated unphysical tensor (R * diag(1, 1, 10) * R^T) must also be rejected
+  const q = Quaternion.fromAxisAngle([1, 1, 1], 0.7);
+  const rotatedUnphysical = Inertia.transformTensor(diagUnphysical, q);
+  assert.throws(
+    () => Inertia.validateTensor(rotatedUnphysical),
+    /triangle inequality/i,
+    'validateTensor must reject rotated unphysical inertia tensor'
+  );
+
+  // Physical flat-plate limit diag(1, 1, 2) must still be accepted
+  assert.strictEqual(Inertia.validateTensor([1, 0, 0, 0, 1, 0, 0, 0, 2]), true);
+}
+
+console.log('Passed all 22 Reality 3D rotational dynamics falsification checks cleanly.');

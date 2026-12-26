@@ -276,4 +276,16 @@ endsolid tetrahedron`;
   }, /Invalid ASCII STL/);
 }
 
-console.log('Passed 15 Foundry raw STL topology falsification checks.');
+// Test 16: SCI-R1-002 falsification — near-duplicate float64 grid coords must not collapse to degenerate float32 STL triangles
+{
+  const FoundryCore = require('./core.js');
+  const p = FoundryCore.defaults();
+  p.mechanical = { buttonAperture: { x: 6.85, y: 6.85, diameter: 6 } };
+  const m = EnclosureMesh.build(p);
+  const stlBuf = EnclosureMesh.stl(m.lid.tris, 'lid');
+  const parsed = EnclosureMesh.parseSTL(stlBuf);
+  assert.strictEqual(parsed.watertight, true, 'Lid STL with buttonAperture at (6.85, 6.85) must be watertight');
+  assert.strictEqual(parsed.degenerateFaces, 0, 'Lid STL must have zero degenerate faces');
+}
+
+console.log('Passed 16 Foundry raw STL topology falsification checks.');

@@ -18,7 +18,7 @@ const mutants = [
   {
     name: "Mutant 2: Corrupt OBB face separation check on Axis A0",
     modify: src => src.replace(
-      /if \(checkAxis\(Math\.abs\(t0\), eA0 \+ \(eB0 \* Q00 \+ eB1 \* Q01 \+ eB2 \* Q02\)\)\) return \{ overlap: false, distance: Math\.max\(0, maxSeparation\) \};/,
+      /checkAxis\(Math\.abs\(t0\), eA0 \+ \(eB0 \* Q00 \+ eB1 \* Q01 \+ eB2 \* Q02\)\);/,
       "/* mutant 2 bypassed A0 axis check */"
     )
   },

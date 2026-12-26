@@ -287,6 +287,9 @@ const SpatialCore = (function spatialCore() {
 
     const bs = s.bodies;
     for (const b of bs) {
+      if (!b.fixed && (typeof b.m !== 'number' || !Number.isFinite(b.m) || b.m <= 0)) {
+        throw Error('Invalid body mass: non-fixed body mass must be a positive finite number');
+      }
       if (![...b.p, ...b.v].every(Number.isFinite)) {
         throw Error('Numerical instability');
       }
