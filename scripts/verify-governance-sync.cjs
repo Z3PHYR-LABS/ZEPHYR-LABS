@@ -68,7 +68,7 @@ function validateGovernanceSync(repoRoot = REPO_ROOT) {
     errors.push(`Combined AGENTS.md + GEMINI.md (${combinedBytes} bytes) must be strictly < ${MAX_COMBINED_BYTES} bytes.`);
   }
 
-  // 2 & 3. Zero obsolete Codex-only directives + HD-2026-12-25-06 reference
+  // 2 & 3. Zero obsolete Codex-only directives + HD-2026-12-25-06 & HD-2026-12-26-02 references
   for (const rel of GOVERNANCE_FILES) {
     const full = path.join(repoRoot, rel);
     if (!fs.existsSync(full)) {
@@ -79,9 +79,39 @@ function validateGovernanceSync(repoRoot = REPO_ROOT) {
     if (!content.includes('HD-2026-12-25-06')) {
       errors.push(`${rel} does not reference HD-2026-12-25-06.`);
     }
+    if (!content.includes('HD-2026-12-26-02')) {
+      errors.push(`${rel} does not reference HD-2026-12-26-02.`);
+    }
     const obsolete = hasUnnegatedMandatoryCodexDirective(content);
     if (obsolete) {
       errors.push(`${rel}: ${obsolete}`);
+    }
+  }
+
+  // 3b. HD-2026-12-26-02 durable audit program register validation
+  const auditRegPath = path.join(repoRoot, 'docs', 'engineering', 'AUDIT_PROGRAM_REGISTER.json');
+  if (!fs.existsSync(auditRegPath)) {
+    errors.push('Missing docs/engineering/AUDIT_PROGRAM_REGISTER.json (required by HD-2026-12-26-02).');
+  } else {
+    try {
+      const reg = JSON.parse(fs.readFileSync(auditRegPath, 'utf8'));
+      if (!reg || typeof reg !== 'object' || reg.programId !== 'HD-2026-12-26-02') {
+        errors.push('docs/engineering/AUDIT_PROGRAM_REGISTER.json must declare programId "HD-2026-12-26-02".');
+      }
+      if (typeof reg.active !== 'boolean') {
+        errors.push('docs/engineering/AUDIT_PROGRAM_REGISTER.json must declare boolean active.');
+      }
+      if (!SHA40_RE.test(String(reg.baselineSha || ''))) {
+        errors.push('docs/engineering/AUDIT_PROGRAM_REGISTER.json must declare 40-char baselineSha.');
+      }
+      if (!Number.isInteger(reg.requiredConsecutiveCleanRounds) || reg.requiredConsecutiveCleanRounds < 3) {
+        errors.push('docs/engineering/AUDIT_PROGRAM_REGISTER.json must require >= 3 consecutive clean rounds.');
+      }
+      if (!reg.appleSiliconRecovery || typeof reg.appleSiliconRecovery !== 'object') {
+        errors.push('docs/engineering/AUDIT_PROGRAM_REGISTER.json must declare appleSiliconRecovery object.');
+      }
+    } catch (err) {
+      errors.push(`Failed to parse docs/engineering/AUDIT_PROGRAM_REGISTER.json: ${err.message}`);
     }
   }
 

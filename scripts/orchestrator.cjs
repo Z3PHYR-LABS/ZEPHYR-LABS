@@ -428,6 +428,43 @@ function releaseDistributedLock({
   return { released: syncRes.ok, conflict: syncRes.conflict, commitSha: syncRes.commitSha, error: syncRes.error };
 }
 
+function loadAuditProgramRegister(repoRoot = REPO_ROOT) {
+  const regPath = path.join(repoRoot, 'docs', 'engineering', 'AUDIT_PROGRAM_REGISTER.json');
+  if (!fs.existsSync(regPath)) return null;
+  try {
+    const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
+    if (!reg || typeof reg !== 'object') return null;
+    const findings = Array.isArray(reg.findings) ? reg.findings : [];
+    const openConfirmedFindings = findings.filter(f => {
+      if (!f || typeof f !== 'object') return false;
+      if (f.confirmed === false) return false;
+      const st = String(f.status || 'OPEN').toUpperCase();
+      return !['CLOSED', 'VERIFIED_CLOSED', 'REJECTED', 'FALSE_POSITIVE'].includes(st);
+    }).length;
+    const consecutiveCleanRounds = Number.isInteger(reg.consecutiveCleanRounds) ? reg.consecutiveCleanRounds : 0;
+    const requiredConsecutiveCleanRounds = Number.isInteger(reg.requiredConsecutiveCleanRounds) && reg.requiredConsecutiveCleanRounds > 0
+      ? reg.requiredConsecutiveCleanRounds
+      : 3;
+    const nativeArm64Verified = reg.appleSiliconRecovery?.nativeArm64Verified === true;
+    const ownerAcceptedLimitation = reg.appleSiliconRecovery?.ownerAcceptedLimitation === true;
+    const appleSiliconStatus = typeof reg.appleSiliconRecovery?.status === 'string'
+      ? reg.appleSiliconRecovery.status
+      : 'investigating';
+    return {
+      programId: reg.programId || null,
+      active: reg.active === true,
+      consecutiveCleanRounds,
+      requiredConsecutiveCleanRounds,
+      openConfirmedFindings,
+      appleSiliconStatus,
+      nativeArm64Verified,
+      ownerAcceptedLimitation
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Deterministic digest of repository + open PR + CI + review state.
  * Used for zero-token NOOP fast exit when nothing has changed.
@@ -452,6 +489,17 @@ function computeStateDigest(snapshot) {
       }))
       .sort((a, b) => a.number - b.number)
   };
+  if (snapshot.auditProgram && typeof snapshot.auditProgram === 'object') {
+    normalized.auditProgram = {
+      active: snapshot.auditProgram.active === true,
+      consecutiveCleanRounds: Number(snapshot.auditProgram.consecutiveCleanRounds) || 0,
+      requiredConsecutiveCleanRounds: Number(snapshot.auditProgram.requiredConsecutiveCleanRounds) || 3,
+      openConfirmedFindings: Number(snapshot.auditProgram.openConfirmedFindings) || 0,
+      appleSiliconStatus: snapshot.auditProgram.appleSiliconStatus || 'investigating',
+      nativeArm64Verified: snapshot.auditProgram.nativeArm64Verified === true,
+      ownerAcceptedLimitation: snapshot.auditProgram.ownerAcceptedLimitation === true
+    };
+  }
   return crypto.createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
 }
 
@@ -995,6 +1043,33 @@ function planNextAction(snapshot, state, options = {}) {
     };
   }
 
+  // 8. HD-2026-12-26-02 Final Adversarial Audit, Autonomous Remediation & Release Perfection Program
+  const ap = snapshot.auditProgram || null;
+  if (ap && ap.active === true) {
+    const reqClean = Number.isInteger(ap.requiredConsecutiveCleanRounds) && ap.requiredConsecutiveCleanRounds > 0
+      ? ap.requiredConsecutiveCleanRounds
+      : 3;
+    const cleanRounds = Number.isInteger(ap.consecutiveCleanRounds) ? ap.consecutiveCleanRounds : 0;
+    const openFindings = Number.isInteger(ap.openConfirmedFindings) ? ap.openConfirmedFindings : 0;
+    const appleResolved = ap.nativeArm64Verified === true || ap.ownerAcceptedLimitation === true;
+    if (cleanRounds < reqClean || openFindings > 0 || !appleResolved) {
+      return {
+        action: 'AUDIT_PROGRAM_ROUND',
+        invokeAi: true,
+        agent: 'zephyr-scientific-auditor+zephyr-security-auditor+zephyr-product-auditor+zephyr-final-arbiter',
+        recommendedTier: failover.auditorTier,
+        auditProgram: {
+          consecutiveCleanRounds: cleanRounds,
+          requiredConsecutiveCleanRounds: reqClean,
+          openConfirmedFindings: openFindings,
+          appleSiliconStatus: ap.appleSiliconStatus || 'investigating'
+        },
+        digest,
+        failover
+      };
+    }
+  }
+
   return {
     action: 'NOOP',
     invokeAi: false,
@@ -1061,13 +1136,23 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
   const trustedBotId = authOptions.trustedBotId ?? 199175422;
   const ownerId = authOptions.ownerId ?? 372746122;
   const trustedAuditorId = authOptions.trustedAuditorId;
+  const requireQuad = authOptions.requireQuadAuditors === true;
   const authCtx = { ownerId, trustedAuditorId };
+  const quadRoleToId = verifyReviewGate.QUAD_AUDITOR_ROLE_TO_IDENTITY || {
+    scientific: 'zephyr-scientific-auditor',
+    security: 'zephyr-security-auditor',
+    product: 'zephyr-product-auditor'
+  };
+  const quadRequiredRoles = verifyReviewGate.QUAD_REQUIRED_ROLES || ['scientific', 'security', 'product'];
 
   const list = Array.isArray(comments) ? comments : [];
   let hasCodexLimit = false;
   let hasConflict = false;
   const auditorStatuses = new Set();
   const arbiterVerdicts = new Set();
+  const quadCleanRoleToReportId = new Map();
+  let quadArbiterMatched = false;
+  let quadArbiterReportRefs = null;
   const seenReportIds = new Set();
   const seenVerdictIds = new Set();
 
@@ -1126,7 +1211,10 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
         const rid = typeof r.reportId === 'string' ? r.reportId.trim() : '';
         const isReplay = Boolean(rid && seenReportIds.has(rid));
         if (rid) seenReportIds.add(rid);
-        if (isReplay || r.auditorIdentity !== 'zephyr-adversarial-auditor') {
+        const validIdentity = requireQuad
+          ? (typeof r.auditorRole === 'string' && Object.prototype.hasOwnProperty.call(quadRoleToId, r.auditorRole) && r.auditorIdentity === quadRoleToId[r.auditorRole])
+          : (r.auditorIdentity === 'zephyr-adversarial-auditor');
+        if (isReplay || !validIdentity) {
           hasConflict = true;
           auditorStatuses.add('conflict');
           continue;
@@ -1150,7 +1238,16 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
               auditorStatuses.add('conflict');
             }
           } else if (isPinned) {
-            auditorStatuses.add(r.status || 'unknown');
+            if (requireQuad) {
+              if (quadCleanRoleToReportId.has(r.auditorRole)) {
+                hasConflict = true;
+                auditorStatuses.add('conflict');
+              } else {
+                quadCleanRoleToReportId.set(r.auditorRole, rid);
+              }
+            } else {
+              auditorStatuses.add(r.status || 'unknown');
+            }
           }
         }
       } catch {
@@ -1191,13 +1288,27 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
               Boolean(builderProvider) &&
               builderProvider !== provider)
           );
+          let quadRefsValid = true;
+          if (requireQuad) {
+            if (!v.auditorReportIds || typeof v.auditorReportIds !== 'object' || Array.isArray(v.auditorReportIds)) {
+              quadRefsValid = false;
+            } else {
+              const refSet = new Set();
+              for (const role of quadRequiredRoles) {
+                const ref = v.auditorReportIds[role];
+                if (typeof ref !== 'string' || !ref.trim()) quadRefsValid = false;
+                else refSet.add(ref.trim());
+              }
+              if (refSet.size !== quadRequiredRoles.length) quadRefsValid = false;
+            }
+          }
           const schemaValid = (
-            v.protocolVersion === '3.4' &&
+            v.protocolVersion === (requireQuad ? '3.5' : '3.4') &&
             Array.isArray(v.clearedFindingIds) &&
             v.clearedFindingIds.every(id => typeof id === 'string' || typeof id === 'number') &&
             (v.auditorReviewedHeadSha === undefined || v.auditorReviewedHeadSha === headSha) &&
             v.builderIdentity === 'zephyr-principal-builder' &&
-            v.auditorIdentity === 'zephyr-adversarial-auditor' &&
+            (requireQuad ? quadRefsValid : v.auditorIdentity === 'zephyr-adversarial-auditor') &&
             Boolean(provider) &&
             Boolean(family) &&
             validIndependence &&
@@ -1215,12 +1326,37 @@ function parsePrCommentsSnapshot(comments, prNumber, headSha, authOptions = {}) 
               arbiterVerdicts.add('conflict');
             }
           } else if (isPinned) {
-            arbiterVerdicts.add(v.verdict || 'unknown');
+            if (requireQuad) {
+              if (quadArbiterReportRefs !== null) {
+                hasConflict = true;
+                arbiterVerdicts.add('conflict');
+              } else {
+                quadArbiterReportRefs = v.auditorReportIds;
+                arbiterVerdicts.add(v.verdict || 'unknown');
+              }
+            } else {
+              arbiterVerdicts.add(v.verdict || 'unknown');
+            }
           }
         }
       } catch {
         hasConflict = true;
         arbiterVerdicts.add('conflict');
+      }
+    }
+  }
+
+  if (requireQuad && !auditorStatuses.has('conflict') && !auditorStatuses.has('findings_raised')) {
+    if (quadRequiredRoles.every(role => quadCleanRoleToReportId.has(role))) {
+      auditorStatuses.add('clean');
+      if (quadArbiterReportRefs) {
+        quadArbiterMatched = quadRequiredRoles.every(
+          role => quadArbiterReportRefs[role].trim() === quadCleanRoleToReportId.get(role)
+        );
+        if (!quadArbiterMatched) {
+          hasConflict = true;
+          arbiterVerdicts.add('conflict');
+        }
       }
     }
   }
@@ -1400,14 +1536,18 @@ function fetchLiveSnapshot() {
     '--json', 'number,title,headRefName,headRefOid,baseRefName,createdAt,isDraft,statusCheckRollup'
   ]);
 
+  const auditProgram = loadAuditProgramRegister(REPO_ROOT);
+
   let codexLimitDetected = false;
   const openPrs = rawPrs.map(pr => {
     const ciState = extractCiState(pr.statusCheckRollup, REQUIRED_CI_CHECKS);
+    const prRequiresQuad = Boolean(auditProgram && auditProgram.active === true && pr.number >= (verifyReviewGate.QUAD_MIN_PR_NUMBER || 56));
 
     const comments = runGhApiPaginatedArray(`repos/Z3PHYR-LABS/ZEPHYR-LABS/issues/${pr.number}/comments`);
     const parsed = parsePrCommentsSnapshot(comments, pr.number, pr.headRefOid, {
       trustedBotId: 199175422,
-      ownerId: 372746122
+      ownerId: 372746122,
+      requireQuadAuditors: prRequiresQuad
     });
     if (parsed.hasCodexLimit) codexLimitDetected = true;
 
@@ -1466,6 +1606,7 @@ function fetchLiveSnapshot() {
     containmentActive,
     phase5Authorized,
     nextRemediationStage,
+    auditProgram,
     openPrs,
     codexLimitDetected,
     nextEligibleTask
@@ -1530,6 +1671,13 @@ function checkGateForPr(prNumber, options = {}) {
   const allStatusesSuccess = statusesValid && commitStatuses.every(s => String(s.state || '').toLowerCase() === 'success');
   const ciPassed = allChecksSuccess && allStatusesSuccess;
 
+  const requireQuadAuditors = options.requireQuadAuditors !== undefined
+    ? options.requireQuadAuditors === true
+    : verifyReviewGate.shouldRequireQuadAuditors({
+        prNumber: Number(prNumber),
+        auditProgramRegisterPath: options.auditProgramRegisterPath
+      });
+
   const payload = {
     prNumber: Number(prNumber),
     headSha,
@@ -1547,6 +1695,7 @@ function checkGateForPr(prNumber, options = {}) {
     ownerId: 372746122,
     allowSameAccountAttestation: false,
     allowTriadArbiterAttestation: options.allowTriadArbiterAttestation === true,
+    requireQuadAuditors,
     comments,
     reviews,
     reviewComments
@@ -1563,6 +1712,7 @@ function checkGateForPr(prNumber, options = {}) {
     headSha,
     currentHeadSha,
     ciPassed,
+    requireQuadAuditors,
     checkCount: ciChecks.length,
     statusCount: commitStatuses.length,
     requiredCiChecks: payload.requiredCiChecks,
@@ -1571,9 +1721,9 @@ function checkGateForPr(prNumber, options = {}) {
 }
 
 /**
- * Deterministic gated merge executor (HD-2026-12-25-05).
+ * Deterministic gated merge executor (HD-2026-12-25-05, HD-2026-12-26-02).
  * Refuses to execute gh pr merge unless PR is OPEN & non-draft and verify-review-gate.cjs passes
- * on exact live headSha with all required CI checks completed/success and both separate auditor artifacts.
+ * on exact live headSha with all required CI checks completed/success and all required separate auditor artifacts.
  */
 function executeGatedMerge(prNumber, options = {}) {
   if (!Number.isInteger(prNumber) || prNumber <= 0) {
@@ -1588,10 +1738,14 @@ function executeGatedMerge(prNumber, options = {}) {
         { cwd: REPO_ROOT, encoding: 'utf8' }
       );
 
-  const gateResult = gateCheckFn(prNumber, {
+  const gateCheckOptions = {
     allowTriadArbiterAttestation: options.allowTriadArbiterAttestation === true,
     requiredCiChecks: options.requiredCiChecks
-  });
+  };
+  if (options.requireQuadAuditors !== undefined) {
+    gateCheckOptions.requireQuadAuditors = options.requireQuadAuditors === true;
+  }
+  const gateResult = gateCheckFn(prNumber, gateCheckOptions);
 
   if (
     !gateResult ||
@@ -1683,6 +1837,7 @@ function main() {
   const cmd = process.argv[2] || 'plan';
   const args = process.argv.slice(3);
   const allowTriad = args.includes('--allow-triad');
+  const requireQuad = args.includes('--require-quad') ? true : undefined;
   const force = args.includes('--force');
   const dryRun = args.includes('--dry-run');
   const localOnly = args.includes('--local-only');
@@ -1697,11 +1852,11 @@ function main() {
     const prIdx = args.indexOf('--pr');
     const prNum = prIdx >= 0 ? Number(args[prIdx + 1]) : NaN;
     if (!Number.isInteger(prNum) || prNum <= 0) {
-      console.error('Usage: node scripts/orchestrator.cjs check-gate --pr <number> [--allow-triad]');
+      console.error('Usage: node scripts/orchestrator.cjs check-gate --pr <number> [--allow-triad] [--require-quad]');
       process.exitCode = 1;
       return;
     }
-    const result = checkGateForPr(prNum, { allowTriadArbiterAttestation: allowTriad });
+    const result = checkGateForPr(prNum, { allowTriadArbiterAttestation: allowTriad, requireQuadAuditors: requireQuad });
     console.log(JSON.stringify(result, null, 2));
     if (!result.gatePassed) process.exitCode = 1;
     return;
@@ -1711,12 +1866,13 @@ function main() {
     const prIdx = args.indexOf('--pr');
     const prNum = prIdx >= 0 ? Number(args[prIdx + 1]) : NaN;
     if (!Number.isInteger(prNum) || prNum <= 0) {
-      console.error('Usage: node scripts/orchestrator.cjs merge --pr <number> [--allow-triad] [--dry-run]');
+      console.error('Usage: node scripts/orchestrator.cjs merge --pr <number> [--allow-triad] [--require-quad] [--dry-run]');
       process.exitCode = 1;
       return;
     }
     const result = executeGatedMerge(prNum, {
       allowTriadArbiterAttestation: allowTriad,
+      requireQuadAuditors: requireQuad,
       dryRun
     });
     console.log(JSON.stringify(result, null, 2));
@@ -1977,6 +2133,7 @@ module.exports = {
   acquireDistributedLock,
   releaseDistributedLock,
   computeStateDigest,
+  loadAuditProgramRegister,
   isRemediationOrGovernancePr,
   evaluateProviderFailover,
   recordHandoff,

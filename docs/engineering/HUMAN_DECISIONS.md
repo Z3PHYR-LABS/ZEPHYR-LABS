@@ -194,3 +194,35 @@ Explicit owner decision superseding the `HD-2026-12-25-06` §15 / `HD-2026-12-25
 5. **Honest Compatibility Claims & Escalation:**
    - Never claim platform compatibility, signing, or offline support without live reproducible verification evidence. Escalate only genuine external or platform limitations to `docs/engineering/HUMAN_DECISIONS.md`.
 
+## HD-2026-12-26-02 — Final Adversarial Audit, Autonomous Remediation & Release Perfection Program (Owner Decision — AUTHORIZED, 2026-12-26)
+Authoritative owner decision establishing the post-Phase-5 **Final Adversarial Audit, Autonomous Remediation & Release Perfection Program** across all four products (`foundry/`, `dimension/`, `reality/`, `motionscope/`) and the full release/packaging/governance ecosystem, superseding older triad-only review prose while strictly preserving all Level 1 hard security, license, CI, and fail-closed review-gate floors (`HD-2026-12-26-02` > `HD-2026-12-26-01` > `HD-2026-12-25-08` > `07` > `06` > `05` > `04` > `03` > `02` > `01`):
+
+1. **Continuous Autonomous Audit-Remediate-Verify Loop:**
+   - Execute `AUDIT -> REPRODUCE -> FIX -> TEST -> REAUDIT -> MERGE -> VERIFY -> REPEAT` across all four products, desktop packaging, release workflows, GitHub Pages, compliance/SBOM, and orchestration scripts until all completion gates are satisfied.
+   - Every confirmed defect must have a deterministic falsification test reproducing the bug before implementation changes, followed by root-cause remediation and full fresh-SHA re-audit.
+2. **Mandatory 5-Agent / 4-Auditor Architecture & Repository-Enforced Gate:**
+   - Single autonomous orchestrator (`a9fa2f09-ddf4-508c-902a-ca8e55dbc978`, `flash_lite` router + `scripts/orchestrator.cjs`) coordinates **5 isolated subagents** (1 write-enabled builder + **4 independent read-only auditors**):
+     - **Agent A (`zephyr-principal-builder`):** Write-enabled implementation, falsification tests, and remediation (never self-certifies).
+     - **Agent B (`zephyr-scientific-auditor`, role `scientific`):** Strict read-only adversarial audit of numerical physics, geometry/CSG, 3D math/glTF, motion telemetry, and scientific invariants.
+     - **Agent C (`zephyr-security-auditor`, role `security`):** Strict read-only adversarial audit of CSP, Electron sandbox/fuses, XSS/injection, MV3 zero-PII/zero-network, supply-chain/SPDX/SBOM, and workflow/gate security.
+     - **Agent D (`zephyr-product-auditor`, role `product`):** Strict read-only adversarial audit of UX, WCAG AA, reduced motion, offline PWA/desktop packaging, exports, documentation honesty, and release artifacts.
+     - **Agent E (`zephyr-final-arbiter`):** Strict read-only independent initial investigation and final synthesis verdict (`protocolVersion: "3.5"`, `auditorReportIds: { scientific, security, product }`).
+   - Enforced at repository level via `scripts/verify-review-gate.cjs`, `.github/workflows/zephyr-review-gate.yml`, and `scripts/orchestrator.cjs`: automatically active for all PRs `>= 56` whenever `docs/engineering/AUDIT_PROGRAM_REGISTER.json` has `active: true` (preserving legacy triad verification for historical PRs `#1..#55`, including PR #55's controlled bootstrap merge).
+   - Merging requires **FOUR distinct, unedited (`updated_at === created_at`), non-replayed exact-head PR comments** (3 `ZEPHYR_AUDIT_REPORT_V1` reports for `scientific`, `security`, `product` + 1 `ZEPHYR_AI_VERDICT_V3` `protocolVersion: "3.5"` verdict matching all 3 `reportId`s), honest `same_account_attestation`, zero unresolved P0/P1 findings across any auditor, and 100% passing non-skipped required CI checks (`app.id === 15368`).
+3. **Mandatory Apple Silicon ARM64 Recovery Investigation & Native Verification:**
+   - Investigate and recover native Apple Silicon (`arm64`) macOS DMG building and smoke verification under strict zero-cost constraints (free GitHub Actions/Releases/Pages only; zero paid runners, memberships, or certificates).
+   - Epistemic honesty rules (non-negotiable): **cross-compilation != native verification**; **Rosetta x64 translation != native ARM64**; **Playwright WebKit on Linux != physical Apple hardware**; **skipped CI job != success**.
+   - Track live evidence runs (`51882228303`, `51892344205`, `51894217083`, and subsequent runs) in `docs/engineering/AUDIT_PROGRAM_REGISTER.json`.
+4. **Durable Audit Program Register:**
+   - Persist program state, consecutive clean round counter, Apple Silicon recovery status, per-round audit records, findings, and unattended scheduled AI execution proofs in `docs/engineering/AUDIT_PROGRAM_REGISTER.json` (`baselineSha: "c817fe1f7c485eb174da5fbca2be2959c9045719"`).
+   - `scripts/orchestrator.cjs plan` must dispatch `AUDIT_PROGRAM_ROUND` (`invokeAi: true`) whenever `AUDIT_PROGRAM_REGISTER.json` is active and any completion gate remains unsatisfied (instead of returning `NOOP`).
+5. **Program Completion Gate & Marketing Hold:**
+   - The program completes ONLY when ALL of the following are verified with durable repository/GitHub evidence:
+     1. All 4 apps (`foundry/`, `dimension/`, `reality/`, `motionscope/`) and the full release/packaging/governance ecosystem have been comprehensively audited.
+     2. Zero open confirmed P0/P1 defects remain.
+     3. **3 consecutive comprehensive clean audit rounds** (`consecutiveCleanRounds >= 3`) pass with fresh isolated contexts and rotated adversarial scenarios.
+     4. Apple Silicon ARM64 native verification is recovered (`nativeArm64Verified: true`) OR an explicit owner-approved limitation (`ownerAcceptedLimitation: true`) is recorded in `HUMAN_DECISIONS.md`.
+     5. **3 genuine unattended scheduled AI executions** are verified with durable GitHub evidence.
+   - **No marketing, public announcement, or community promotion** is permitted until all completion gates are satisfied.
+
+
