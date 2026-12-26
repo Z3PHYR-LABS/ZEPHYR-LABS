@@ -420,6 +420,10 @@ async function main() {
       'publish-release needs must include preflight, build-win-x64, build-linux-x64, build-macos-x64-dmg, build-macos-arm64-dmg, and build-motionscope-chromium'
     );
     assert(publishSection.includes("always()"), 'publish-release if guard must use always() to allow explicitly skipped arm64 job');
+    assert(
+      publishSection.includes('inputs.arm64_only != true'),
+      'ARB-PR60-001: publish-release if guard must exclude workflow_dispatch arm64_only=true probes via inputs.arm64_only != true'
+    );
     assert(publishSection.includes("needs.preflight.result == 'success'"), 'publish-release must require preflight success');
     assert(publishSection.includes("needs.build-win-x64.result == 'success'"), 'publish-release must require build-win-x64 success');
     assert(publishSection.includes("needs.build-linux-x64.result == 'success'"), 'publish-release must require build-linux-x64 success');

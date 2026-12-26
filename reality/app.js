@@ -234,7 +234,44 @@
     const graphCanvas = $('graph');
     const gc = graphCanvas && typeof graphCanvas.getContext === 'function' ? graphCanvas.getContext('2d') : null;
 
-  let scene = C.preset('pendulum');
+  const AUTOSAVE_KEY = 'zephyr.reality.autosave.v1';
+  const MAX_HISTORY = 40;
+  const VALID_PRESETS = new Set(['pendulum', 'orbit', 'spring', 'collision']);
+  const INTEGRATOR_LABELS = {
+    'semi-implicit': 'Semi-implicit Euler (240 Hz)',
+    verlet: 'Velocity Verlet (Order 2 symplectic)',
+    yoshida4: 'Yoshida 4th-order symplectic',
+    rk4: 'Classical RK4 (Order 4)'
+  };
+
+  const undoStack = [];
+  const redoStack = [];
+
+  function loadDraft() {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      const raw = localStorage.getItem(AUTOSAVE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw Error('Invalid autosave payload.');
+      }
+      const validScene = C.validate(parsed.scene);
+      const presetName = VALID_PRESETS.has(parsed.preset) ? parsed.preset : 'pendulum';
+      const integ = Object.hasOwn(INTEGRATOR_LABELS, parsed.integrator) ? parsed.integrator : 'semi-implicit';
+      return { preset: presetName, integrator: integ, scene: validScene };
+    } catch {
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.removeItem(AUTOSAVE_KEY);
+      } catch {}
+      return null;
+    }
+  }
+
+  const restoredDraft = loadDraft();
+  let currentPreset = restoredDraft ? restoredDraft.preset : 'pendulum';
+  let integratorMethod = restoredDraft ? restoredDraft.integrator : 'semi-implicit';
+  let scene = restoredDraft ? C.validate(restoredDraft.scene) : C.preset(currentPreset);
   let initial = C.validate(scene);
   let running = true;
   let t = 0;
@@ -243,11 +280,53 @@
   let stepCount = 0;
   let placing = false;
   let drag = null;
+  let dragStartSnapshot = null;
   let serial = 0;
   let graphMode = 'work-energy'; // 'work-energy' or 'classic'
-  let integratorMethod = 'semi-implicit';
 
   const dt = 1 / 240;
+
+  function snapshotState() {
+    return JSON.stringify({
+      preset: currentPreset,
+      integrator: integratorMethod,
+      scene: C.validate(scene)
+    });
+  }
+
+  function saveDraft() {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      localStorage.setItem(AUTOSAVE_KEY, snapshotState());
+    } catch {}
+  }
+
+  function syncHistoryButtons() {
+    const u = $('undo');
+    const r = $('redo');
+    if (u) u.disabled = undoStack.length === 0;
+    if (r) r.disabled = redoStack.length === 0;
+  }
+
+  function pushHistory(preSnapshot) {
+    let snap;
+    try {
+      snap = preSnapshot || snapshotState();
+    } catch {
+      return;
+    }
+    if (undoStack.length && undoStack[undoStack.length - 1] === snap) return;
+    undoStack.push(snap);
+    if (undoStack.length > MAX_HISTORY) undoStack.shift();
+    redoStack.length = 0;
+    syncHistoryButtons();
+  }
+
+  function isEditableTarget(target) {
+    if (!target) return false;
+    const tag = String(target.tagName || '').toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
+  }
 
   // Initialize Ghost Trail and Work-Energy Tracker
   const ghostTrail = G ? G.createGhostTrail({
@@ -325,31 +404,122 @@
     () => { accumulatedStepWork = 0; }
   );
 
-  const presetSelect = $('preset');
-  if (presetSelect) {
-    presetSelect.onchange = () => resetScene(C.preset(presetSelect.value));
+  let pendingParamSnapshot = null;
+  for (const id of ['gravity', 'attraction', 'bounce']) {
+    const input = $(id);
+    if (input && typeof input.addEventListener === 'function') {
+      const capturePre = () => {
+        if (!pendingParamSnapshot) {
+          try { pendingParamSnapshot = snapshotState(); } catch {}
+        }
+      };
+      input.addEventListener('pointerdown', capturePre);
+      input.addEventListener('focus', capturePre);
+      input.addEventListener('input', () => {
+        if (pendingParamSnapshot) {
+          pushHistory(pendingParamSnapshot);
+          pendingParamSnapshot = null;
+        }
+        saveDraft();
+      });
+      input.addEventListener('change', () => {
+        if (pendingParamSnapshot) {
+          pushHistory(pendingParamSnapshot);
+          pendingParamSnapshot = null;
+        }
+        saveDraft();
+      });
+    }
   }
 
-  const INTEGRATOR_LABELS = {
-    'semi-implicit': 'Semi-implicit Euler (240 Hz)',
-    verlet: 'Velocity Verlet (Order 2 symplectic)',
-    yoshida4: 'Yoshida 4th-order symplectic',
-    rk4: 'Classical RK4 (Order 4)'
-  };
+  const presetSelect = $('preset');
+  if (presetSelect) {
+    presetSelect.value = currentPreset;
+    presetSelect.onchange = () => {
+      pushHistory();
+      currentPreset = VALID_PRESETS.has(presetSelect.value) ? presetSelect.value : 'pendulum';
+      resetScene(C.preset(currentPreset));
+      saveDraft();
+    };
+  }
+
   const integratorSelect = $('integrator');
   const integratorStatusEl = $('integrator-status');
   const modelCaptionEl = $('model-caption');
+  function syncIntegratorUI() {
+    const label = INTEGRATOR_LABELS[integratorMethod] || INTEGRATOR_LABELS['semi-implicit'];
+    if (integratorSelect) integratorSelect.value = integratorMethod;
+    if (integratorStatusEl) integratorStatusEl.textContent = `Active: ${label}`;
+    if (modelCaptionEl) {
+      modelCaptionEl.textContent = `Rigorous two-dimensional Newtonian model · ${label} · Work-Energy theorem conservation balance: E(t) - W_diss(t) = E(0).`;
+    }
+  }
+  syncIntegratorUI();
   if (integratorSelect) {
     integratorSelect.onchange = () => {
+      pushHistory();
       const next = integratorSelect.value;
       integratorMethod = Object.hasOwn(INTEGRATOR_LABELS, next) ? next : 'semi-implicit';
-      const label = INTEGRATOR_LABELS[integratorMethod];
-      if (integratorStatusEl) integratorStatusEl.textContent = `Active: ${label}`;
-      if (modelCaptionEl) {
-        modelCaptionEl.textContent = `Rigorous two-dimensional Newtonian model · ${label} · Work-Energy theorem conservation balance: E(t) - W_diss(t) = E(0).`;
-      }
-      setStatus(`Integrator set to ${label}.`);
+      syncIntegratorUI();
+      saveDraft();
+      setStatus(`Integrator set to ${INTEGRATOR_LABELS[integratorMethod]}.`);
     };
+  }
+
+  function applyHistorySnapshot(raw) {
+    const parsed = JSON.parse(raw);
+    const validScene = C.validate(parsed.scene);
+    currentPreset = VALID_PRESETS.has(parsed.preset) ? parsed.preset : 'pendulum';
+    integratorMethod = Object.hasOwn(INTEGRATOR_LABELS, parsed.integrator) ? parsed.integrator : 'semi-implicit';
+    if (presetSelect) presetSelect.value = currentPreset;
+    syncIntegratorUI();
+    resetScene(validScene);
+    saveDraft();
+    syncHistoryButtons();
+  }
+
+  function undo() {
+    if (!undoStack.length) return;
+    try {
+      redoStack.push(snapshotState());
+      if (redoStack.length > MAX_HISTORY) redoStack.shift();
+      applyHistorySnapshot(undoStack.pop());
+      setStatus('Undid last change.');
+    } catch (err) {
+      setStatus(err.message);
+    }
+  }
+
+  function redo() {
+    if (!redoStack.length) return;
+    try {
+      undoStack.push(snapshotState());
+      if (undoStack.length > MAX_HISTORY) undoStack.shift();
+      applyHistorySnapshot(redoStack.pop());
+      setStatus('Redid change.');
+    } catch (err) {
+      setStatus(err.message);
+    }
+  }
+
+  const undoBtn = $('undo');
+  if (undoBtn) undoBtn.onclick = undo;
+  const redoBtn = $('redo');
+  if (redoBtn) redoBtn.onclick = redo;
+
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', e => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (isEditableTarget(e.target)) return;
+      const key = String(e.key || '').toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        redo();
+      }
+    });
   }
 
   const playBtn = $('play');
@@ -372,7 +542,11 @@
 
   const resetBtn = $('reset');
   if (resetBtn) {
-    resetBtn.onclick = () => resetScene(initial);
+    resetBtn.onclick = () => {
+      pushHistory();
+      resetScene(initial);
+      saveDraft();
+    };
   }
 
   const addBtn = $('add');
@@ -470,6 +644,7 @@
           id = 'body-' + (++serial);
         } while (scene.bodies.some(b => b.id === id));
 
+        pushHistory();
         scene.bodies.push({
           id,
           x: p.x,
@@ -484,13 +659,17 @@
         accumulatedStepWork = 0;
         if (workEnergyTracker) workEnergyTracker.reset(initial);
         placing = false;
+        saveDraft();
         setStatus('Body added.');
         return;
       }
 
       drag = scene.bodies.find(b => Math.hypot(b.x - p.x, b.y - p.y) < b.r + 0.15);
-      if (drag && typeof viewCanvas.setPointerCapture === 'function') {
-        viewCanvas.setPointerCapture(e.pointerId);
+      if (drag) {
+        try { dragStartSnapshot = snapshotState(); } catch { dragStartSnapshot = null; }
+        if (typeof viewCanvas.setPointerCapture === 'function') {
+          viewCanvas.setPointerCapture(e.pointerId);
+        }
       }
     };
 
@@ -506,10 +685,15 @@
     viewCanvas.onpointerup = viewCanvas.onpointercancel = () => {
       if (drag) {
         drag = null;
+        if (dragStartSnapshot) {
+          pushHistory(dragStartSnapshot);
+          dragStartSnapshot = null;
+        }
         initial = C.validate(scene);
         accumulatedStepWork = 0;
         if (ghostTrail) ghostTrail.clear();
         if (workEnergyTracker) workEnergyTracker.reset(initial);
+        saveDraft();
       }
     };
   }
@@ -786,7 +970,10 @@
         const f = e.target.files[0];
         if (!f) return;
         if (f.size > 250000) throw Error('Scene too large.');
-        resetScene(JSON.parse(await f.text()));
+        const nextScene = C.validate(JSON.parse(await f.text()));
+        pushHistory();
+        resetScene(nextScene);
+        saveDraft();
       } catch (err) {
         setStatus(err.message);
       }
@@ -924,6 +1111,7 @@
 
   // Initial startup
   syncControls();
+  syncHistoryButtons();
   if (typeof requestAnimationFrame === 'function') {
     requestAnimationFrame(loop);
   }
