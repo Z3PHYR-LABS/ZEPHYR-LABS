@@ -426,6 +426,236 @@ async function runLinuxSmoke(distDir, product) {
   };
 }
 
+function findMacDmgArtifact(distDir, { arch = process.arch, minBytes = MIN_EXE_BYTES } = {}) {
+  assert(fs.existsSync(distDir), `Missing dist directory: ${distDir}`);
+  const dmgs = fs.readdirSync(distDir).filter(f => /\.dmg$/i.test(f)).sort();
+  assert(dmgs.length >= 1, `No .dmg artifact found in ${distDir}`);
+
+  let selected = null;
+  if (arch) {
+    const archSuffixRe = new RegExp(`macos-${String(arch).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.dmg$`, 'i');
+    selected = dmgs.find(f => archSuffixRe.test(f)) || null;
+  }
+  if (!selected) {
+    assert(dmgs.length === 1, `Multiple .dmg artifacts found in ${distDir} (${dmgs.join(', ')}) and none matched macos-${arch}.dmg`);
+    selected = dmgs[0];
+  }
+
+  const dmgPath = path.join(distDir, selected);
+  const dmgLstat = fs.lstatSync(dmgPath);
+  assert(!dmgLstat.isSymbolicLink() && dmgLstat.isFile(), `DMG artifact must be a regular file: ${dmgPath}`);
+  assert(dmgLstat.size >= minBytes, `Packaged DMG suspiciously small (${dmgLstat.size} bytes): ${dmgPath}`);
+
+  return {
+    dmgPath,
+    dmgName: selected,
+    dmgSize: dmgLstat.size
+  };
+}
+
+function findMacAppInDir(mountDir, product) {
+  assert(fs.existsSync(mountDir), `Mounted DMG directory does not exist: ${mountDir}`);
+  const realRoot = fs.realpathSync(mountDir);
+  const productName = PRODUCT_NAMES[product];
+  assert(productName, `Unknown product for macOS .app discovery: ${product}`);
+
+  const entries = fs.readdirSync(mountDir, { withFileTypes: true });
+  const expectedAppName = `${productName}.app`;
+  let appEntry = entries.find(e => e.name === expectedAppName);
+  if (!appEntry) {
+    const appEntries = entries.filter(e => /\.app$/i.test(e.name)).sort((a, b) => a.name.localeCompare(b.name));
+    assert(appEntries.length === 1, `Expected ${expectedAppName} inside mounted DMG ${mountDir}, found: ${appEntries.map(e => e.name).join(', ') || 'none'}`);
+    appEntry = appEntries[0];
+  }
+
+  const rawAppPath = path.join(mountDir, appEntry.name);
+  const appLstat = fs.lstatSync(rawAppPath);
+  assert(!appLstat.isSymbolicLink() && appLstat.isDirectory(), `Mounted .app bundle must be a real directory: ${rawAppPath}`);
+  const appBundlePath = fs.realpathSync(rawAppPath);
+  if (appBundlePath !== realRoot && !appBundlePath.startsWith(realRoot + path.sep)) {
+    throw new Error(`Mounted macOS .app bundle escapes mount root: ${rawAppPath}`);
+  }
+
+  const rawExecPath = path.join(appBundlePath, 'Contents', 'MacOS', productName);
+  assert(fs.existsSync(rawExecPath), `Missing macOS app executable inside bundle: ${rawExecPath}`);
+  const executablePath = fs.realpathSync(rawExecPath);
+  if (executablePath !== appBundlePath && !executablePath.startsWith(appBundlePath + path.sep)) {
+    throw new Error(`macOS app executable symlink escapes .app bundle: ${rawExecPath}`);
+  }
+  assert(fs.statSync(executablePath).isFile(), `macOS app executable is not a regular file: ${executablePath}`);
+
+  const resourcesDir = path.join(appBundlePath, 'Contents', 'Resources');
+  assert(fs.existsSync(path.join(resourcesDir, 'app.asar')), `Missing Contents/Resources/app.asar inside ${appBundlePath}`);
+
+  const frameworkCandidates = [
+    path.join(appBundlePath, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework'),
+    path.join(appBundlePath, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Electron Framework'),
+    executablePath
+  ];
+  let fuseBinaryPath = null;
+  for (const candidate of frameworkCandidates) {
+    if (!fs.existsSync(candidate)) continue;
+    const realCandidate = fs.realpathSync(candidate);
+    if (realCandidate !== appBundlePath && !realCandidate.startsWith(appBundlePath + path.sep)) {
+      throw new Error(`macOS fuse binary candidate escapes .app bundle: ${candidate}`);
+    }
+    if (fs.statSync(realCandidate).isFile()) {
+      fuseBinaryPath = realCandidate;
+      break;
+    }
+  }
+  assert(fuseBinaryPath, `Could not locate macOS fuse binary inside ${appBundlePath}`);
+
+  return {
+    appBundlePath,
+    appName: appEntry.name,
+    executablePath,
+    resourcesDir,
+    fuseBinaryPath
+  };
+}
+
+async function runMacBinarySmoke(executablePath, product, { extraArgs = [], timeoutMs = SMOKE_TOTAL_TIMEOUT_MS } = {}) {
+  const reportDir = fs.mkdtempSync(path.join(os.tmpdir(), `zephyr-mac-smoke-${product}-`));
+  const reportPath = path.join(reportDir, 'report.json');
+  const spawnStart = performance.now();
+  const child = spawn(executablePath, extraArgs, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: true,
+    env: {
+      ...process.env,
+      ZEPHYR_PACKAGED_SMOKE: '1',
+      ZEPHYR_SMOKE_MODE: '1',
+      ZEPHYR_SMOKE_PRODUCT: product,
+      ZEPHYR_SMOKE_REPORT: reportPath,
+      ZEPHYR_SMOKE_SETTLE_MS: '1500'
+    }
+  });
+
+  let stderrTail = '';
+  if (child.stderr) {
+    child.stderr.on('data', chunk => {
+      stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000);
+    });
+  }
+  let exited = null;
+  let spawnError = null;
+  child.on('error', err => { spawnError = err; });
+  child.on('exit', (code, signal) => { exited = { code, signal, atMs: Math.round(performance.now() - spawnStart) }; });
+
+  try {
+    let report = null;
+    const deadline = spawnStart + timeoutMs;
+
+    while (performance.now() < deadline) {
+      if (spawnError) throw spawnError;
+
+      if (fs.existsSync(reportPath)) {
+        try {
+          const text = fs.readFileSync(reportPath, 'utf8').trim();
+          if (text) {
+            report = JSON.parse(text);
+            break;
+          }
+        } catch {
+          // Wait briefly if write is still flushing.
+        }
+      }
+
+      if (exited && !report) {
+        await new Promise(r => setTimeout(r, 250));
+        if (fs.existsSync(reportPath)) {
+          const text = fs.readFileSync(reportPath, 'utf8').trim();
+          if (text) {
+            report = JSON.parse(text);
+            break;
+          }
+        }
+        throw new Error(
+          `Packaged macOS binary (${path.basename(executablePath)}) exited after ${exited.atMs}ms without producing a smoke report ` +
+          `(code=${exited.code}, signal=${exited.signal})${stderrTail ? `\nstderr: ${stderrTail.trim()}` : ''}`
+        );
+      }
+
+      await new Promise(r => setTimeout(r, 250));
+    }
+
+    if (!report) {
+      throw new Error(
+        `Timed out after ${timeoutMs}ms waiting for macOS renderer smoke report from ${path.basename(executablePath)}` +
+        `${stderrTail ? `\nstderr: ${stderrTail.trim()}` : ''}`
+      );
+    }
+
+    validateSmokeReport(report, product);
+
+    const exitWaitDeadline = performance.now() + 5000;
+    while (!exited && performance.now() < exitWaitDeadline) {
+      await new Promise(r => setTimeout(r, 150));
+    }
+    if (exited && exited.code !== 0 && exited.code !== null) {
+      throw new Error(`Packaged macOS binary exited with non-zero code ${exited.code} (signal=${exited.signal})`);
+    }
+
+    return {
+      binary: path.basename(executablePath),
+      smokeElapsedMs: Math.round(performance.now() - spawnStart),
+      rendererSmokePassed: true,
+      functionalCheck: report.functionalCheck,
+      offlineBlockingVerified: true,
+      probeInterceptedByWebRequest: true,
+      consoleErrorCount: report.consoleErrors.length,
+      didFailLoadCount: report.didFailLoadErrors.length,
+      crashed: false
+    };
+  } finally {
+    killTree(child.pid);
+    try {
+      fs.rmSync(reportDir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+async function runMacDmgSmoke(distDir, product, { arch = process.arch } = {}) {
+  const { dmgPath, dmgName, dmgSize } = findMacDmgArtifact(distDir, { arch });
+  const tmpMountDir = fs.mkdtempSync(path.join(os.tmpdir(), `zephyr-dmg-mount-${product}-`));
+  let mounted = false;
+  try {
+    execFileSync('hdiutil', ['attach', dmgPath, '-nobrowse', '-readonly', '-mountpoint', tmpMountDir], {
+      stdio: 'pipe',
+      timeout: EXTRACTION_TIMEOUT_MS
+    });
+    mounted = true;
+
+    const { appName, executablePath, resourcesDir, fuseBinaryPath } = findMacAppInDir(tmpMountDir, product);
+    const fuseVerification = verifyElectronFuses(fuseBinaryPath);
+    const artifactContainment = verifyNoWaivedPackagesInResources(resourcesDir);
+    const smoke = await runMacBinarySmoke(executablePath, product);
+    return {
+      product,
+      platform: 'darwin',
+      arch,
+      format: 'dmg',
+      artifact: dmgName,
+      sizeBytes: dmgSize,
+      appBundle: appName,
+      securityInvariantsPassed: true,
+      fuseVerification,
+      artifactContainment,
+      ...smoke
+    };
+  } finally {
+    if (mounted) {
+      try {
+        execFileSync('hdiutil', ['detach', tmpMountDir, '-force'], { stdio: 'ignore', timeout: 15000 });
+      } catch {}
+    }
+    try {
+      fs.rmSync(tmpMountDir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
 async function runWindowsExeSmoke(exePath, product, workDir) {
   const stat = fs.statSync(exePath);
   assert(stat.size >= MIN_EXE_BYTES, `Packaged EXE suspiciously small (${stat.size} bytes): ${exePath}`);
@@ -594,7 +824,13 @@ async function main() {
     return;
   }
 
-  throw new Error(`Live packaged smoke is supported on win32 and linux (found ${process.platform}; pass --dry-run to verify prepared bundle & security invariants).`);
+  if (process.platform === 'darwin') {
+    const summary = await runMacDmgSmoke(distDir, product);
+    console.log(JSON.stringify(summary));
+    return;
+  }
+
+  throw new Error(`Live packaged smoke is supported on win32, linux, and darwin (found ${process.platform}; pass --dry-run to verify prepared bundle & security invariants).`);
 }
 
 module.exports = {
@@ -612,6 +848,10 @@ module.exports = {
   runLinuxDebSmoke,
   runLinuxAppImageSmoke,
   runLinuxSmoke,
+  findMacDmgArtifact,
+  findMacAppInDir,
+  runMacBinarySmoke,
+  runMacDmgSmoke,
   runWindowsExeSmoke
 };
 

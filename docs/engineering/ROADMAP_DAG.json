@@ -28,8 +28,8 @@
         "motionscope-7"
       ],
       "totalMilestones": 6,
-      "completedMilestones": 1,
-      "completionPercent": 16.7,
+      "completedMilestones": 2,
+      "completionPercent": 33.3,
       "zeroCostPolicy": "Free public-repository GitHub Actions, GitHub Releases, and GitHub Pages only; no paid Apple Developer memberships, certificates, hosting, subscriptions, or commercial services."
     },
     "honestProgressBreakdown": {
@@ -37,7 +37,7 @@
       "historicallyAcceptedMilestones": 28,
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
-      "releaseMilestonesCompleted": 1,
+      "releaseMilestonesCompleted": 2,
       "governanceMergesExcluded": 15
     }
   },
@@ -583,7 +583,7 @@
         "Actual build, startup, offline, rendering, security and functional tests pass",
         "Preserves Electron sandbox/contextIsolation security and zero-cost policy"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "release-ios-web",

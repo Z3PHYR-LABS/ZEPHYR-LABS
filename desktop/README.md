@@ -1,8 +1,8 @@
-# Offline Desktop Apps (Windows x64 & Linux x64)
+# Offline Desktop Apps (Windows x64, Linux x64 & macOS DMG)
 
 Each product (`reality`, `foundry`, `dimension`) has an independent Electron desktop wrapper bundled with its own offline HTML/JS/CSS, Web Workers, and example JSON fixtures. No external network access is needed. The desktop shell blocks all outbound network requests (`http:`, `https:`, `ws:`, `wss:`, `ftp:`, and out-of-bundle `file:` URLs) and popups, disables Node integration in the renderer, and enables `contextIsolation`, `sandbox`, and `webSecurity`.
 
-## Download Windows x64 & Linux x64 releases
+## Download Windows x64, Linux x64 & macOS releases
 
 Phase 5 cross-platform release distribution is authorized under `HD-2026-12-26-01` via free GitHub Releases:
 
@@ -11,6 +11,8 @@ Phase 5 cross-platform release distribution is authorized under `HD-2026-12-26-0
    - **Windows x64 (portable EXE):** `Zephyr-foundry-<version>-win-x64.exe`, `Zephyr-dimension-<version>-win-x64.exe`, or `Zephyr-reality-<version>-win-x64.exe`.
    - **Linux x64 (AppImage):** `Zephyr-foundry-<version>-linux-x86_64.AppImage`, `Zephyr-dimension-<version>-linux-x86_64.AppImage`, or `Zephyr-reality-<version>-linux-x86_64.AppImage` (architecture suffix as emitted by `electron-builder`).
    - **Linux x64 (Debian/Ubuntu DEB):** `Zephyr-foundry-<version>-linux-amd64.deb`, `Zephyr-dimension-<version>-linux-amd64.deb`, or `Zephyr-reality-<version>-linux-amd64.deb`.
+   - **macOS Apple Silicon (`arm64` DMG):** `Zephyr-foundry-<version>-macos-arm64.dmg`, `Zephyr-dimension-<version>-macos-arm64.dmg`, or `Zephyr-reality-<version>-macos-arm64.dmg`.
+   - **macOS Intel (`x64` DMG):** `Zephyr-foundry-<version>-macos-x64.dmg`, `Zephyr-dimension-<version>-macos-x64.dmg`, or `Zephyr-reality-<version>-macos-x64.dmg`.
 3. For pre-release CI previews, open the **Actions** tab, select a successful **Zephyr CI and Smoke** workflow run, and download the Windows artifact (`zephyr-foundry-preview`, `zephyr-dimension-preview`, or `zephyr-reality-preview`).
 
 ## Verify SHA-256 checksums before running
@@ -24,8 +26,11 @@ Get-Content .\SHA256SUMS.txt
 ```
 
 ```bash
-# Linux / macOS / Git Bash / WSL
+# Linux / Git Bash / WSL
 sha256sum -c --ignore-missing SHA256SUMS.txt
+
+# macOS
+shasum -a 256 -c --ignore-missing SHA256SUMS.txt
 ```
 
 Do not run or install an artifact if its SHA-256 digest does not match `SHA256SUMS.txt`.
@@ -69,9 +74,17 @@ Because Zephyr Labs operates strictly under a zero-cost policy (`HD-2026-12-24-0
 - Prefer building locally from source when higher provenance is required.
 - Note that Electron's bundled Chromium runtime makes the portable EXE and Linux packages substantially larger than the standalone web files.
 
+## Unsigned / ad-hoc-signed macOS DMG (Apple Silicon `arm64` & Intel `x64`)
+
+Because Zephyr Labs operates strictly under a zero-cost policy with no paid Apple Developer membership or notarization, macOS `.dmg` builds are **unsigned / ad-hoc-signed** (`mac.identity: null`, `hardenedRuntime: false`, `gatekeeperAssess: false`). After hardening Electron Fuses, `desktop/after-pack.cjs` re-applies an ad-hoc signature (`codesign --force --deep --sign -`) so Apple Silicon (`arm64`) can run the bundle cleanly.
+
+- Verify the `.dmg` with `shasum -a 256 -c --ignore-missing SHA256SUMS.txt`, mount it, and drag the `.app` into `/Applications`.
+- Clear quarantine on that specific app with `xattr -dr com.apple.quarantine "/Applications/Zephyr <Product>.app"` or allow it via **System Settings -> Privacy & Security -> Open Anyway**.
+- See [`docs/engineering/MACOS_INSTALLATION.md`](../docs/engineering/MACOS_INSTALLATION.md) for complete macOS Gatekeeper and architecture instructions.
+
 ## Electron Fuses hardening
 
-During packaging, `desktop/after-pack.cjs` uses `@electron/fuses` (MIT, pinned in `desktop/package-lock.json`) to harden the unpacked Electron binary (Windows `.exe` and Linux ELF) before portable/AppImage/DEB wrapping, and `desktop/packaged-smoke.cjs` re-reads the binary fuse wire directly:
+During packaging, `desktop/after-pack.cjs` uses `@electron/fuses` (MIT, pinned in `desktop/package-lock.json`) to harden the unpacked Electron binary (Windows `.exe`, Linux ELF, and macOS `.app` bundle with ad-hoc re-signing) before portable/AppImage/DEB/DMG wrapping, and `desktop/packaged-smoke.cjs` re-reads the binary fuse wire directly:
 
 - `RunAsNode`: **disabled**
 - `EnableNodeOptionsEnvironmentVariable`: **disabled**
@@ -84,7 +97,7 @@ Two fuses intentionally remain at defaults under the current zero-cost unsigned 
 - `EnableEmbeddedAsarIntegrityValidation`: requires embedding a Windows PE `INTEGRITY` resource, which is skipped when `signAndEditExecutable: false`.
 - `GrantFileProtocolExtraPrivileges`: required by `file://` Web Workers (such as `reality/sweep-worker.js`) until a custom privileged `app://` protocol replaces `file://`.
 
-## Build locally (Windows x64 & Linux x64)
+## Build locally (Windows x64, Linux x64 & macOS)
 
 Install Node 22 or newer. From the repository root:
 
@@ -96,6 +109,10 @@ npm ci
 npm run dist:win
 # On Linux x64 (produces both .AppImage and .deb):
 npm run dist:linux
+# On macOS Apple Silicon (arm64):
+CSC_IDENTITY_AUTO_DISCOVERY=false npm run dist:mac:arm64
+# On macOS Intel (x64):
+CSC_IDENTITY_AUTO_DISCOVERY=false npm run dist:mac:x64
 ```
 
 Repeat using `foundry` or `dimension` for separate builds (`npm run dist` is preserved as an alias for `npm run dist:win`). Run `npm start` to launch the development desktop window.
