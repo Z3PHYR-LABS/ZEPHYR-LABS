@@ -1078,9 +1078,18 @@
       "prNumber": 55,
       "kind": "governance",
       "decisionRef": "HD-2026-12-26-02",
+      "headSha": "613c0051a850175d43e31be4697003552e07b10b",
+      "mergeCommit": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-26-02 Final Adversarial Audit, Autonomous Remediation & Release Perfection Program: record HD-2026-12-26-02, create AUDIT_PROGRAM_REGISTER.json, enforce 4-auditor governance in verify-review-gate.cjs / zephyr-review-gate.yml / orchestrator.cjs, synchronize governance docs & verify-governance-sync.cjs, add quad-auditor regression tests, and backfill PR #54 exact SHAs"
+    },
+    {
+      "prNumber": 56,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-26-02",
       "excludedFromProductMilestones": true,
       "mergeCommitResolution": "git_history_by_pr_number",
-      "scope": "HD-2026-12-26-02 Final Adversarial Audit, Autonomous Remediation & Release Perfection Program: record HD-2026-12-26-02, create AUDIT_PROGRAM_REGISTER.json, enforce 4-auditor governance in verify-review-gate.cjs / zephyr-review-gate.yml / orchestrator.cjs, synchronize governance docs & verify-governance-sync.cjs, add quad-auditor regression tests, and backfill PR #54 exact SHAs"
+      "scope": "HD-2026-12-26-02 Round 1 remediation (Apple Silicon & infra): record Baseline Audit Round 1 (25 deduplicated findings) in AUDIT_PROGRAM_REGISTER.json, fix ARB-R1-003 (macOS Mach-O lipo/file & codesign verification closing Rosetta 2 blind spot), fix ARB-R1-004 (1-slot sequential Apple Silicon arm64 DMG job with macos_arm64_runner choice), fix ARB-R1-005 (repair mutate-motionscope-storage.cjs and wire all 21 mutation scripts into test:core), fix ARB-R1-006 & UX-R1-004 (honest macOS release docs and root README.md), and backfill PR #55 exact SHAs"
     }
   ],
   "rotation": {
@@ -1158,7 +1167,7 @@
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
       "releaseMilestonesCompleted": 6,
-      "governanceMergesExcluded": 19
+      "governanceMergesExcluded": 20
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",

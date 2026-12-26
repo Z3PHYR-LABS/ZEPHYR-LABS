@@ -39,8 +39,8 @@ const mutations = [
   },
   {
     name: 'Bypass recovery of interrupted session prior to acquiring journal in saveReport',
-    find: "  // 3. Write-Ahead Journaling: recover any pending interrupted session before acquiring journal\n  await recoverInterruptedSession(engine);",
-    replace: "  // 3. Write-Ahead Journaling: recover any pending interrupted session before acquiring journal"
+    find: "  // 4. Write-Ahead Journaling: recover any pending interrupted session first (frees orphaned chunks)\n  await recoverInterruptedSession(engine);",
+    replace: "  // 4. Write-Ahead Journaling: recover any pending interrupted session first (frees orphaned chunks)"
   }
 ];
 

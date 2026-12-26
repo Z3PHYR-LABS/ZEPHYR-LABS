@@ -12,7 +12,7 @@ Under Zephyr Labs' strict zero-cost policy (`HD-2026-12-24-01`, `HD-2026-12-25-0
 
 ## 1. Choose the Right Architecture
 
-- **Apple Silicon (M1, M2, M3, M4 — `arm64`):**
+- **Apple Silicon (M1, M2, M3, M4 — `arm64`, included only in releases where `build-macos-arm64-dmg` succeeded):**
   - `Zephyr-foundry-<version>-macos-arm64.dmg`
   - `Zephyr-dimension-<version>-macos-arm64.dmg`
   - `Zephyr-reality-<version>-macos-arm64.dmg`
@@ -20,6 +20,8 @@ Under Zephyr Labs' strict zero-cost policy (`HD-2026-12-24-01`, `HD-2026-12-25-0
   - `Zephyr-foundry-<version>-macos-x64.dmg`
   - `Zephyr-dimension-<version>-macos-x64.dmg`
   - `Zephyr-reality-<version>-macos-x64.dmg`
+
+> **Release availability notice:** Always check the release's `RELEASE_NOTES.md` and `SHA256SUMS.txt` first. Native Apple Silicon (`arm64`) `.dmg` binaries are attached only to releases where the `build-macos-arm64-dmg` job succeeded on GitHub's hosted ARM64 runner pool. For releases where `arm64` was omitted (such as `v1.0.0`), only Intel `x64` `.dmg` binaries were published; Apple Silicon users can either build native `arm64` locally from source (Step 5) or use the offline web app directly in Safari/Chrome.
 
 You can check your Mac's architecture in Terminal with `uname -m` (`arm64` = Apple Silicon, `x86_64` = Intel `x64`).
 
@@ -31,11 +33,11 @@ Download the `.dmg` and `SHA256SUMS.txt` from the GitHub Release, then verify th
 shasum -a 256 -c --ignore-missing SHA256SUMS.txt
 ```
 
-Or check a single file:
+Or check a single file (replace `<version>` and `<arch>` with the exact asset listed in `SHA256SUMS.txt`, e.g. `macos-x64.dmg` or `macos-arm64.dmg` when present):
 
 ```bash
-shasum -a 256 Zephyr-foundry-1.0.0-macos-arm64.dmg
-grep Zephyr-foundry-1.0.0-macos-arm64.dmg SHA256SUMS.txt
+shasum -a 256 Zephyr-foundry-<version>-macos-<arch>.dmg
+grep Zephyr-foundry-<version>-macos-<arch>.dmg SHA256SUMS.txt
 ```
 
 Do **not** open or install a `.dmg` if its SHA-256 digest does not match `SHA256SUMS.txt`.

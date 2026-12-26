@@ -17,10 +17,18 @@ on:
         default: false
         type: boolean
       include_macos_arm64:
-        description: 'Include Apple Silicon (macos-15 arm64) DMG builds (set false only if GitHub hosted ARM64 macOS runners are unavailable)'
+        description: 'Include Apple Silicon (arm64) DMG builds (set false only if GitHub hosted ARM64 macOS runners are unavailable)'
         required: false
         default: true
         type: boolean
+      macos_arm64_runner:
+        description: 'GitHub hosted Apple Silicon runner label for sequential arm64 DMG build'
+        required: false
+        default: 'macos-15'
+        type: choice
+        options:
+          - macos-15
+          - macos-26
 
 permissions:
   contents: read
@@ -267,66 +275,63 @@ jobs:
           retention-days: 7
 
   build-macos-arm64-dmg:
-    needs: preflight
+    needs: [preflight, build-macos-x64-dmg]
     if: github.event_name != 'workflow_dispatch' || inputs.include_macos_arm64 == true
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            arch: arm64
-            product: foundry
-          - os: macos-15
-            arch: arm64
-            product: dimension
-          - os: macos-15
-            arch: arm64
-            product: reality
+    runs-on: ${{ inputs.macos_arm64_runner || 'macos-15' }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - name: Prepare desktop bundle
+      - name: Install lockfile-pinned desktop dependencies once (reused across all 3 apps)
+        working-directory: desktop
+        run: npm ci
+      - name: Sequentially prepare, build, smoke-test, and verify all 3 Apple Silicon (arm64) DMGs
         env:
           ZEPHYR_RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
-        run: node desktop/prepare.cjs ${{ matrix.product }}
-      - name: Install lockfile-pinned desktop dependencies
-        working-directory: desktop/work/${{ matrix.product }}
-        run: npm ci
-      - name: Build unsigned/ad-hoc macOS DMG (${{ matrix.arch }})
-        working-directory: desktop/work/${{ matrix.product }}
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm run dist:mac:${{ matrix.arch }}
-      - name: Run live mounted macOS DMG smoke & security verification
-        run: node desktop/packaged-smoke.cjs ${{ matrix.product }} desktop/work/${{ matrix.product }}/dist
-      - name: Verify built macOS DMG artifact exists and is non-empty
-        env:
-          PRODUCT: ${{ matrix.product }}
-          ARCH: ${{ matrix.arch }}
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
-          node -e "
-            const fs = require('node:fs');
-            const path = require('node:path');
-            const expected = 'Zephyr-' + process.env.PRODUCT + '-' + process.env.RELEASE_VERSION + '-macos-' + process.env.ARCH + '.dmg';
-            const full = path.join('desktop', 'work', process.env.PRODUCT, 'dist', expected);
-            if (!fs.existsSync(full)) {
-              throw new Error('Expected built macOS DMG not found: ' + full);
-            }
-            const stat = fs.lstatSync(full);
-            if (stat.isSymbolicLink() || !stat.isFile() || stat.size < 10 * 1024 * 1024) {
-              throw new Error('Built macOS DMG missing, symlink, or unexpectedly small (' + stat.size + ' bytes): ' + full);
-            }
-            console.log('Verified ' + expected + ' (' + stat.size + ' bytes)');
-          "
+          set -euo pipefail
+          for PRODUCT in foundry dimension reality; do
+            echo "=== Building Apple Silicon arm64 DMG for ${PRODUCT} ==="
+            node desktop/prepare.cjs "$PRODUCT"
+            rm -rf "desktop/work/${PRODUCT}/node_modules"
+            ln -sfn "$(pwd)/desktop/node_modules" "desktop/work/${PRODUCT}/node_modules"
+            (cd "desktop/work/${PRODUCT}" && npm run dist:mac:arm64)
+            node desktop/packaged-smoke.cjs --app "$PRODUCT" --macos-dmg --arch arm64
+            PRODUCT="$PRODUCT" node -e "
+              const fs = require('node:fs');
+              const path = require('node:path');
+              const expected = 'Zephyr-' + process.env.PRODUCT + '-' + process.env.RELEASE_VERSION + '-macos-arm64.dmg';
+              const full = path.join('desktop', 'work', process.env.PRODUCT, 'dist', expected);
+              if (!fs.existsSync(full)) {
+                throw new Error('Expected built macOS arm64 DMG not found: ' + full);
+              }
+              const stat = fs.lstatSync(full);
+              if (stat.isSymbolicLink() || !stat.isFile() || stat.size < 10 * 1024 * 1024) {
+                throw new Error('Built macOS arm64 DMG missing, symlink, or unexpectedly small (' + stat.size + ' bytes): ' + full);
+              }
+              console.log('Verified ' + expected + ' (' + stat.size + ' bytes)');
+            "
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: zephyr-${{ matrix.product }}-macos-${{ matrix.arch }}
-          path: desktop/work/${{ matrix.product }}/dist/Zephyr-${{ matrix.product }}-${{ needs.preflight.outputs.version }}-macos-${{ matrix.arch }}.dmg
+          name: zephyr-foundry-macos-arm64
+          path: desktop/work/foundry/dist/Zephyr-foundry-${{ needs.preflight.outputs.version }}-macos-arm64.dmg
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: zephyr-dimension-macos-arm64
+          path: desktop/work/dimension/dist/Zephyr-dimension-${{ needs.preflight.outputs.version }}-macos-arm64.dmg
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: zephyr-reality-macos-arm64
+          path: desktop/work/reality/dist/Zephyr-reality-${{ needs.preflight.outputs.version }}-macos-arm64.dmg
           if-no-files-found: error
           retention-days: 7
 

@@ -233,6 +233,103 @@ async function main() {
     }
   });
 
+  await test('ARB-R1-003 falsification: Mach-O architecture & codesign verification closes Rosetta 2 blind spot', () => {
+    assert.equal(typeof smoke.assertMacBinaryArchOutput, 'function', 'packaged-smoke.cjs must export assertMacBinaryArchOutput');
+    assert.equal(typeof smoke.verifyMacBinaryArch, 'function', 'packaged-smoke.cjs must export verifyMacBinaryArch');
+    assert.equal(typeof smoke.verifyMacAppCodesign, 'function', 'packaged-smoke.cjs must export verifyMacAppCodesign');
+    assert.equal(typeof smoke.parseCliArgs, 'function', 'packaged-smoke.cjs must export parseCliArgs');
+
+    // x86_64-only MUST fail when arm64 is expected (Rosetta 2 blind spot!)
+    assert.throws(
+      () => smoke.assertMacBinaryArchOutput('x86_64\n', 'arm64', 'Zephyr Foundry'),
+      /arm64|mismatch|rosetta/i
+    );
+    assert.throws(
+      () => smoke.assertMacBinaryArchOutput('Zephyr Foundry: Mach-O 64-bit executable x86_64\n', 'arm64', 'Zephyr Foundry'),
+      /arm64|mismatch|rosetta/i
+    );
+
+    // arm64-only passes arm64 and fails x64
+    const armRes = smoke.assertMacBinaryArchOutput('arm64\n', 'arm64', 'Zephyr Foundry');
+    assert.equal(armRes.expectedArch, 'arm64');
+    assert.deepEqual(armRes.detectedArchs, ['arm64']);
+    assert.equal(armRes.universal, false);
+    assert.throws(
+      () => smoke.assertMacBinaryArchOutput('arm64\n', 'x64', 'Zephyr Foundry'),
+      /x86_64|mismatch/i
+    );
+
+    // universal (x86_64 arm64) passes both arm64 and x64
+    const uniArm = smoke.assertMacBinaryArchOutput('x86_64 arm64\n', 'arm64', 'Electron Framework');
+    assert.equal(uniArm.universal, true);
+    assert(uniArm.detectedArchs.includes('arm64') && uniArm.detectedArchs.includes('x86_64'));
+    const uniX64 = smoke.assertMacBinaryArchOutput('x86_64 arm64\n', 'x64', 'Electron Framework');
+    assert.equal(uniX64.expectedArch, 'x86_64');
+    assert.equal(uniX64.universal, true);
+
+    // Empty / unrecognized output fails closed
+    assert.throws(() => smoke.assertMacBinaryArchOutput('', 'arm64', 'bad'), /unrecognized|no mach-o|mismatch/i);
+    assert.throws(() => smoke.assertMacBinaryArchOutput('ASCII text', 'arm64', 'bad'), /unrecognized|no mach-o|mismatch/i);
+    assert.throws(() => smoke.assertMacBinaryArchOutput('arm64', 'ppc64', 'bad'), /unsupported/i);
+
+    // verifyMacBinaryArch uses lipo -archs first, falls back to file if lipo fails
+    const calls = [];
+    const resLipo = smoke.verifyMacBinaryArch('/tmp/Zephyr Foundry', 'arm64', {
+      execFileSync(cmd, args) {
+        calls.push({ cmd, args });
+        return 'arm64\n';
+      }
+    });
+    assert.equal(resLipo.tool, 'lipo');
+    assert.equal(calls[0].cmd, 'lipo');
+    assert.deepEqual(calls[0].args, ['-archs', '/tmp/Zephyr Foundry']);
+
+    const fallbackCalls = [];
+    const resFile = smoke.verifyMacBinaryArch('/tmp/Electron Framework', 'arm64', {
+      execFileSync(cmd, args) {
+        fallbackCalls.push({ cmd, args });
+        if (cmd === 'lipo') throw new Error('lipo not found');
+        return '/tmp/Electron Framework: Mach-O 64-bit dynamically linked shared library arm64\n';
+      }
+    });
+    assert.equal(resFile.tool, 'file');
+    assert.equal(fallbackCalls.length, 2);
+    assert.equal(fallbackCalls[1].cmd, 'file');
+
+    // verifyMacAppCodesign runs codesign --verify --deep --strict and fails closed on non-zero exit
+    const csCalls = [];
+    const csOk = smoke.verifyMacAppCodesign('/Volumes/Zephyr/Zephyr Foundry.app', {
+      execFileSync(cmd, args) {
+        csCalls.push({ cmd, args });
+        return '';
+      }
+    });
+    assert.equal(csOk.verified, true);
+    assert.equal(csCalls[0].cmd, 'codesign');
+    assert.deepEqual(csCalls[0].args, ['--verify', '--deep', '--strict', '/Volumes/Zephyr/Zephyr Foundry.app']);
+
+    assert.throws(
+      () => smoke.verifyMacAppCodesign('/Volumes/Zephyr/Zephyr Foundry.app', {
+        execFileSync() {
+          const err = new Error('code object is not signed at all');
+          err.status = 1;
+          throw err;
+        }
+      }),
+      /codesign verification failed/i
+    );
+
+    // CLI argument parsing supports both --app/--macos-dmg/--arch flags and legacy positional args
+    const flagParsed = smoke.parseCliArgs(['--app', 'foundry', '--macos-dmg', '--arch', 'arm64']);
+    assert.equal(flagParsed.product, 'foundry');
+    assert.equal(flagParsed.forceMacDmg, true);
+    assert.equal(flagParsed.arch, 'arm64');
+    const posParsed = smoke.parseCliArgs(['dimension', 'desktop/work/dimension/dist', '--dry-run']);
+    assert.equal(posParsed.product, 'dimension');
+    assert.equal(posParsed.distDirArg, 'desktop/work/dimension/dist');
+    assert.equal(posParsed.dryRun, true);
+  });
+
   await test('Static security & policy audit of build-macos-x64-dmg, build-macos-arm64-dmg & publish-release in .github/workflows/zephyr-release.yml', () => {
     const wfPath = path.join(ROOT, '.github', 'workflows', 'zephyr-release.yml');
     const yml = fs.readFileSync(wfPath, 'utf8');
@@ -244,11 +341,13 @@ async function main() {
       assert(/^[^@]+@[0-9a-f]{40}$/.test(ref), `Unpinned Action in zephyr-release.yml: ${ref}`);
     }
 
-    // Top-level permissions must remain contents: read, and include_macos_arm64 dispatch input must default to true
+    // Top-level permissions must remain contents: read, include_macos_arm64 must default to true, and macos_arm64_runner choice must be present
     const beforeJobs = yml.split(/^jobs:/m)[0];
     assert(/permissions:\s*\n\s+contents:\s*read\b/.test(beforeJobs), 'Top-level workflow permissions must be contents: read');
     assert(!/contents:\s*write\b/.test(beforeJobs), 'Top-level workflow permissions must NOT grant contents: write');
     assert(/include_macos_arm64:\s*\n(?:[^\n]*\n){1,4}\s+default:\s*true\b/.test(beforeJobs), 'workflow_dispatch input include_macos_arm64 must default to true');
+    assert(/macos_arm64_runner:\s*\n/.test(beforeJobs), 'workflow_dispatch must define macos_arm64_runner choice input');
+    assert(beforeJobs.includes('macos-15') && beforeJobs.includes('macos-26'), 'macos_arm64_runner must offer macos-15 and macos-26 options');
     assert(!/\bmacos-14\b/.test(yml), 'zephyr-release.yml must NOT use retired macos-14 runner');
 
     // Split build-macos-x64-dmg job checks (always required)
@@ -260,31 +359,35 @@ async function main() {
     assert(/fail-fast:\s*false\b/.test(macX64Section), 'build-macos-x64-dmg must set fail-fast: false');
     assert(macX64Section.includes('os: macos-15-intel') && macX64Section.includes('arch: x64'), 'build-macos-x64-dmg must include macos-15-intel x64');
     assert(!/\bmacos-14\b/.test(macX64Section), 'build-macos-x64-dmg must NOT use retired macos-14 runner');
+    for (const product of ['foundry', 'dimension', 'reality']) {
+      assert(macX64Section.includes(`product: ${product}`), `build-macos-x64-dmg matrix missing product: ${product}`);
+    }
+    assert(!/contents:\s*write\b/.test(macX64Section), 'build-macos-x64-dmg must NOT request contents: write');
+    assert(macX64Section.includes("CSC_IDENTITY_AUTO_DISCOVERY: 'false'"), 'build-macos-x64-dmg must disable paid code signing');
+    assert(macX64Section.includes('npm run dist:mac:${{ matrix.arch }}'), 'build-macos-x64-dmg must run npm run dist:mac:${{ matrix.arch }}');
+    assert(macX64Section.includes('node desktop/packaged-smoke.cjs'), 'build-macos-x64-dmg must run live packaged-smoke.cjs');
+    assert(macX64Section.includes('.dmg'), 'build-macos-x64-dmg must verify and upload .dmg artifacts');
+    assert(macX64Section.includes('if-no-files-found: error'), 'build-macos-x64-dmg upload-artifact must fail on missing files');
 
-    // Split build-macos-arm64-dmg job checks (runs by default & on tag pushes; skippable only via workflow_dispatch include_macos_arm64=false)
+    // ARB-R1-004: Consolidated sequential 1-slot build-macos-arm64-dmg job checks
     const macArm64Section = yml.split(/^\s{2}build-macos-arm64-dmg:/m)[1]?.split(/^\s{2}(?:build-motionscope-chromium|publish-release):/m)[0] || '';
     assert(macArm64Section.length > 0, 'Missing build-macos-arm64-dmg job in .github/workflows/zephyr-release.yml');
-    assert(/needs:\s*preflight\b/.test(macArm64Section), 'build-macos-arm64-dmg must need preflight');
+    assert(/needs:\s*\[\s*preflight\s*,\s*build-macos-x64-dmg\s*\]/.test(macArm64Section), 'build-macos-arm64-dmg must need [preflight, build-macos-x64-dmg] to stay within 5-runner cap');
     assert(
       /if:\s*github\.event_name\s*!=\s*'workflow_dispatch'\s*\|\|\s*inputs\.include_macos_arm64\s*==\s*true\b/.test(macArm64Section),
       'build-macos-arm64-dmg must run unless workflow_dispatch explicitly sets include_macos_arm64=false'
     );
-    assert(/timeout-minutes:\s*25\b/.test(macArm64Section), 'build-macos-arm64-dmg must set timeout-minutes: 25');
-    assert(/fail-fast:\s*false\b/.test(macArm64Section), 'build-macos-arm64-dmg must set fail-fast: false');
-    assert(macArm64Section.includes('os: macos-15') && macArm64Section.includes('arch: arm64'), 'build-macos-arm64-dmg must include macos-15 arm64');
+    assert(macArm64Section.includes("runs-on: ${{ inputs.macos_arm64_runner || 'macos-15' }}"), 'build-macos-arm64-dmg must use inputs.macos_arm64_runner with macos-15 default');
+    assert(/timeout-minutes:\s*45\b/.test(macArm64Section), 'build-macos-arm64-dmg must set timeout-minutes: 45');
+    assert(!/^\s{4}strategy:/m.test(macArm64Section) && !/^\s{6}matrix:/m.test(macArm64Section), 'build-macos-arm64-dmg must be a single sequential 1-slot job (no matrix)');
     assert(!/\bmacos-14\b/.test(macArm64Section), 'build-macos-arm64-dmg must NOT use retired macos-14 runner');
-
-    for (const [label, section] of [['build-macos-x64-dmg', macX64Section], ['build-macos-arm64-dmg', macArm64Section]]) {
-      for (const product of ['foundry', 'dimension', 'reality']) {
-        assert(section.includes(`product: ${product}`), `${label} matrix missing product: ${product}`);
-      }
-      assert(!/contents:\s*write\b/.test(section), `${label} must NOT request contents: write`);
-      assert(section.includes("CSC_IDENTITY_AUTO_DISCOVERY: 'false'"), `${label} must disable paid code signing`);
-      assert(section.includes('npm run dist:mac:${{ matrix.arch }}'), `${label} must run npm run dist:mac:\${{ matrix.arch }}`);
-      assert(section.includes('node desktop/packaged-smoke.cjs'), `${label} must run live packaged-smoke.cjs`);
-      assert(section.includes('.dmg'), `${label} must verify and upload .dmg artifacts`);
-      assert(section.includes('if-no-files-found: error'), `${label} upload-artifact must fail on missing files`);
-    }
+    assert(!/contents:\s*write\b/.test(macArm64Section), 'build-macos-arm64-dmg must NOT request contents: write');
+    assert(macArm64Section.includes("CSC_IDENTITY_AUTO_DISCOVERY: 'false'") || macArm64Section.includes('CSC_IDENTITY_AUTO_DISCOVERY=false'), 'build-macos-arm64-dmg must disable paid code signing');
+    assert(macArm64Section.includes('foundry') && macArm64Section.includes('dimension') && macArm64Section.includes('reality'), 'build-macos-arm64-dmg must build foundry, dimension, and reality sequentially');
+    assert(macArm64Section.includes('npm run dist:mac:arm64'), 'build-macos-arm64-dmg must run npm run dist:mac:arm64');
+    assert(macArm64Section.includes('node desktop/packaged-smoke.cjs --app') && macArm64Section.includes('--macos-dmg') && macArm64Section.includes('--arch arm64'), 'build-macos-arm64-dmg must run live packaged-smoke.cjs with --app --macos-dmg --arch arm64');
+    assert(macArm64Section.includes('.dmg'), 'build-macos-arm64-dmg must verify and upload .dmg artifacts');
+    assert(macArm64Section.includes('if-no-files-found: error'), 'build-macos-arm64-dmg upload-artifact must fail on missing files');
 
     // Zero Apple signing secrets anywhere in workflow
     for (const secret of ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID', 'CSC_LINK', 'CSC_KEY_PASSWORD']) {
@@ -313,7 +416,7 @@ async function main() {
     );
   });
 
-  await test('docs/engineering/MACOS_INSTALLATION.md and desktop/README.md honestly document unsigned/ad-hoc DMG & Gatekeeper steps', () => {
+  await test('docs/engineering/MACOS_INSTALLATION.md and desktop/README.md honestly document unsigned/ad-hoc DMG, Gatekeeper steps, and arm64 release availability', () => {
     const macDocPath = path.join(ROOT, 'docs', 'engineering', 'MACOS_INSTALLATION.md');
     assert(fs.existsSync(macDocPath), 'Missing docs/engineering/MACOS_INSTALLATION.md');
     const macDoc = fs.readFileSync(macDocPath, 'utf8');
@@ -322,10 +425,12 @@ async function main() {
     assert(macDoc.includes('Privacy & Security') && macDoc.includes('Open Anyway'), 'MACOS_INSTALLATION.md must document System Settings -> Privacy & Security -> Open Anyway');
     assert(macDoc.includes('shasum -a 256'), 'MACOS_INSTALLATION.md must document shasum -a 256 checksum verification');
     assert(macDoc.includes('arm64') && macDoc.includes('x64'), 'MACOS_INSTALLATION.md must document both arm64 and x64 builds');
+    assert(macDoc.includes('RELEASE_NOTES.md') && macDoc.includes('build-macos-arm64-dmg'), 'MACOS_INSTALLATION.md must honestly disclose that arm64 DMGs are included only when build-macos-arm64-dmg succeeded');
 
     const readme = fs.readFileSync(path.join(ROOT, 'desktop', 'README.md'), 'utf8');
     assert(readme.includes('MACOS_INSTALLATION.md'), 'desktop/README.md must link to MACOS_INSTALLATION.md');
     assert(readme.includes('dist:mac:arm64') && readme.includes('dist:mac:x64'), 'desktop/README.md must document dist:mac:arm64 and dist:mac:x64');
+    assert(readme.includes('RELEASE_NOTES.md') && readme.includes('build-macos-arm64-dmg'), 'desktop/README.md must honestly note arm64 DMG availability per RELEASE_NOTES.md and SHA256SUMS.txt');
   });
 
   console.log(`\nRelease macOS DMG tests finished: ${passed} passed, ${failed} failed.`);
