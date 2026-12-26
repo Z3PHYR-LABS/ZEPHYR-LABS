@@ -242,6 +242,45 @@ async function main() {
     }
   });
 
+  await test('AUD-PR49-001 falsification: extractExtensionZip rejects pre-existing dangling symlink without creating outside target', () => {
+    const tmp = makeTempDir('zephyr-ms-dangling-');
+    try {
+      const distDir = path.join(tmp, 'dist');
+      const res = packager.packageExtension({ outDir: distDir, version: '1.0.0' });
+      const extractDir = path.join(tmp, 'extracted');
+      fs.mkdirSync(extractDir, { recursive: true });
+      const outsideNonExistent = path.join(tmp, 'outside-never-create.json');
+      fs.symlinkSync(outsideNonExistent, path.join(extractDir, 'manifest.json'));
+
+      assert.throws(
+        () => packager.extractExtensionZip(res.zipPath, extractDir),
+        /symlink/i
+      );
+      assert.equal(
+        fs.existsSync(outsideNonExistent),
+        false,
+        'Dangling symlink target outside extractDir must never be created'
+      );
+    } finally {
+      rmrf(tmp);
+    }
+  });
+
+  await test('AUD-PR49-002 falsification: validateManifest rejects duplicate CSP directives (W3C first-wins bypass)', () => {
+    const baseManifest = JSON.parse(
+      fs.readFileSync(path.join(ROOT, 'motionscope', 'extension', 'manifest.json'), 'utf8')
+    );
+    assert.throws(
+      () => packager.validateManifest({
+        ...baseManifest,
+        content_security_policy: {
+          extension_pages: "default-src 'self'; script-src 'self'; object-src 'none'; connect-src 'self'; connect-src 'none'"
+        }
+      }),
+      /duplicate/i
+    );
+  });
+
   await test('installed.test.cjs resolves MOTIONSCOPE_EXTENSION_DIR override and defaults to motionscope/extension', () => {
     const defaultDir = installedTest.resolveExtensionDir({});
     assert.equal(defaultDir, path.resolve(ROOT, 'motionscope', 'extension'));

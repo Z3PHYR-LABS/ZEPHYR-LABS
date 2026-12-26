@@ -115,6 +115,9 @@ function validateManifest(manifest, packagedFiles = null) {
     if (!trimmed) continue;
     const tokens = trimmed.split(/\s+/);
     const key = tokens[0].toLowerCase();
+    if (directives.has(key)) {
+      throw new Error(`Invalid manifest.json CSP: duplicate directive "${key}"`);
+    }
     directives.set(key, tokens.slice(1));
   }
   const mustHave = [
@@ -331,8 +334,9 @@ function extractExtensionZip(zipPath, outDir) {
     if (realParent !== realOutDir && !realParent.startsWith(realOutDir + path.sep)) {
       throw new Error(`Refusing to extract through symlinked parent directory: ${name}`);
     }
-    if (fs.existsSync(targetPath) && fs.lstatSync(targetPath).isSymbolicLink()) {
-      throw new Error(`Refusing to overwrite symlink at extraction target: ${targetPath}`);
+    const existing = fs.lstatSync(targetPath, { throwIfNoEntry: false });
+    if (existing && (existing.isSymbolicLink() || !existing.isFile())) {
+      throw new Error(`Refusing to overwrite symlink or non-regular file at extraction target: ${targetPath}`);
     }
     fs.writeFileSync(targetPath, data);
   }
