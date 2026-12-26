@@ -1619,3 +1619,25 @@ test('SEC-R1-002 falsification: extractZip rejects path traversal, absolute path
   }
 });
 
+test('SCI-R2-001 falsification: exportKiCad and checkKiCadKeepoutDrc succeed across all valid boardWidth values [28..100]', () => {
+  const FoundryCore = require('./core.js');
+  const widths = [28, 32, 36, 40, 44, 50, 60, 100];
+  for (const bw of widths) {
+    const proj = {
+      ...FoundryCore.defaults(),
+      boardWidth: bw,
+      boardLength: 52,
+      parts: [
+        { id: 'led1', type: 'led', pin: 18, resistance: 330 },
+        { id: 'btn1', type: 'button', pin: 19 },
+        { id: 'oled1', type: 'i2c', address: 60 }
+      ]
+    };
+    const pcb = FoundryFabrication.exportKiCad(proj);
+    assert.ok(pcb.includes('(kicad_pcb'), `exportKiCad must produce valid PCB for boardWidth=${bw}`);
+    const drc = FoundryFabrication.checkKiCadKeepoutDrc(pcb);
+    assert.equal(drc.pass, true, `checkKiCadKeepoutDrc must pass for boardWidth=${bw}`);
+  }
+});
+
+

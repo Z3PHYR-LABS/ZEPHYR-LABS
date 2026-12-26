@@ -261,6 +261,11 @@
         preserveDrawingBuffer: options.preserveDrawingBuffer ?? true
       };
 
+      if (typeof canvas.addEventListener === 'function') {
+        this._onContextLost = e => e.preventDefault();
+        canvas.addEventListener('webglcontextlost', this._onContextLost);
+      }
+
       this.gl = canvas.getContext('webgl', glOpts) || canvas.getContext('experimental-webgl', glOpts);
       if (!this.gl) {
         throw new Error('WebGL is unavailable on this device.');

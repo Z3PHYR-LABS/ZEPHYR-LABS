@@ -424,40 +424,58 @@ function createDimensionCurves() {
     if (opts.positionMode === 'linear') {
       pos = p0.map((v, i) => v + (p1[i] - v) * segT);
     } else {
-      // Cubic Hermite / Catmull-Rom with boundary conditions
+      // Time-interval-aware Cubic Hermite tangents preserving C¹ velocity continuity across non-uniform tick intervals
+      const getPos = k => k.position || k.pose?.slice(0, 3) || [0, 0, 0];
+      const scaleTangent = (pA, pB, dtTotal) => {
+        if (dtTotal < EPSILON) return [0, 0, 0];
+        const factor = segSpan / dtTotal;
+        return pB.map((v, i) => (v - pA[i]) * factor);
+      };
+
       let m0, m1;
       if (opts.endpoints === 'clamped') {
         // Clamped: boundary endpoints have zero velocity derivative
         if (segIdx === 0) {
           m0 = [0, 0, 0];
         } else {
-          const pPrev = sorted[segIdx - 1].position || sorted[segIdx - 1].pose?.slice(0, 3) || [0, 0, 0];
-          m0 = p1.map((v, i) => (v - pPrev[i]) * 0.5);
+          const kPrev = sorted[segIdx - 1];
+          const pPrev = getPos(kPrev);
+          m0 = scaleTangent(pPrev, p1, k1.tick - kPrev.tick);
         }
 
         if (segIdx + 1 === count - 1) {
           m1 = [0, 0, 0];
         } else {
-          const pNext = sorted[segIdx + 2].position || sorted[segIdx + 2].pose?.slice(0, 3) || [0, 0, 0];
-          m1 = pNext.map((v, i) => (v - p0[i]) * 0.5);
+          const kNext = sorted[segIdx + 2];
+          const pNext = getPos(kNext);
+          m1 = scaleTangent(p0, pNext, kNext.tick - k0.tick);
         }
       } else if (opts.endpoints === 'loop') {
         const kPrev = segIdx === 0 ? sorted[count - 2] : sorted[segIdx - 1];
         const kNext = segIdx + 2 >= count ? sorted[1] : sorted[segIdx + 2];
-        const pPrev = kPrev.position || kPrev.pose?.slice(0, 3) || [0, 0, 0];
-        const pNext = kNext.position || kNext.pose?.slice(0, 3) || [0, 0, 0];
-        m0 = p1.map((v, i) => (v - pPrev[i]) * 0.5);
-        m1 = pNext.map((v, i) => (v - p0[i]) * 0.5);
+        const pPrev = getPos(kPrev);
+        const pNext = getPos(kNext);
+        const dtPrev = segIdx === 0 ? (sorted[count - 1].tick - sorted[count - 2].tick) : (k0.tick - kPrev.tick);
+        const dtNext = segIdx + 2 >= count ? (sorted[1].tick - sorted[0].tick) : (kNext.tick - k1.tick);
+        m0 = scaleTangent(pPrev, p1, dtPrev + segSpan);
+        m1 = scaleTangent(p0, pNext, segSpan + dtNext);
       } else {
-        // Natural: finite difference extrapolation at boundaries
-        const pPrev = segIdx > 0
-          ? (sorted[segIdx - 1].position || sorted[segIdx - 1].pose?.slice(0, 3) || [0, 0, 0])
-          : p0.map((v, i) => v - (p1[i] - v));
-        const pNext = segIdx + 2 < count
-          ? (sorted[segIdx + 2].position || sorted[segIdx + 2].pose?.slice(0, 3) || [0, 0, 0])
-          : p1.map((v, i) => v + (v - p0[i]));
-        m0 = p1.map((v, i) => (v - pPrev[i]) * 0.5);
-        m1 = pNext.map((v, i) => (v - p0[i]) * 0.5);
+        // Natural: one-sided finite difference at boundaries, time-scaled central difference at interior knots
+        if (segIdx === 0) {
+          m0 = p1.map((v, i) => v - p0[i]);
+        } else {
+          const kPrev = sorted[segIdx - 1];
+          const pPrev = getPos(kPrev);
+          m0 = scaleTangent(pPrev, p1, k1.tick - kPrev.tick);
+        }
+
+        if (segIdx + 1 === count - 1) {
+          m1 = p1.map((v, i) => v - p0[i]);
+        } else {
+          const kNext = sorted[segIdx + 2];
+          const pNext = getPos(kNext);
+          m1 = scaleTangent(p0, pNext, kNext.tick - k0.tick);
+        }
       }
       pos = hermite(p0, m0, p1, m1, segT);
     }

@@ -364,7 +364,25 @@ function verifyAssetManifest(id, bundleDir, { repoRoot = REPO_ROOT } = {}) {
   };
 }
 
-function copyFileEnsuringDir(src, dest) {
+function assertSafeSourceFile(src, allowedRoot) {
+  const lstat = fs.lstatSync(src);
+  if (lstat.isSymbolicLink()) {
+    throw new Error(`Symlink rejected in desktop bundle source: ${src}`);
+  }
+  if (!lstat.isFile()) {
+    throw new Error(`Desktop bundle source is not a regular file: ${src}`);
+  }
+  if (allowedRoot) {
+    const realRoot = fs.realpathSync(allowedRoot);
+    const realSrc = fs.realpathSync(src);
+    if (realSrc !== realRoot && !realSrc.startsWith(realRoot + path.sep)) {
+      throw new Error(`Desktop bundle source escapes allowed root (${allowedRoot}): ${src}`);
+    }
+  }
+}
+
+function copyFileEnsuringDir(src, dest, allowedRoot = null) {
+  assertSafeSourceFile(src, allowedRoot);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(src, dest);
 }
@@ -413,23 +431,23 @@ function prepareProduct(id, { repoRoot = REPO_ROOT, desktopDir = __dirname, outD
     if (!fs.existsSync(src)) {
       throw new Error(`Source asset missing for ${id}: ${src}`);
     }
-    copyFileEnsuringDir(src, path.join(out, name));
+    copyFileEnsuringDir(src, path.join(out, name), repoRoot);
   }
 
   const extraBundledFiles = [];
   const desktopReadmeSrc = path.join(desktopDir, 'README.md');
   if (fs.existsSync(desktopReadmeSrc)) {
-    copyFileEnsuringDir(desktopReadmeSrc, path.join(out, 'DESKTOP_README.md'));
+    copyFileEnsuringDir(desktopReadmeSrc, path.join(out, 'DESKTOP_README.md'), desktopDir);
     extraBundledFiles.push('DESKTOP_README.md');
   }
   const noticesSrc = path.join(repoRoot, 'THIRD_PARTY_NOTICES.md');
   if (fs.existsSync(noticesSrc)) {
-    copyFileEnsuringDir(noticesSrc, path.join(out, 'THIRD_PARTY_NOTICES.md'));
+    copyFileEnsuringDir(noticesSrc, path.join(out, 'THIRD_PARTY_NOTICES.md'), repoRoot);
     extraBundledFiles.push('THIRD_PARTY_NOTICES.md');
   }
 
-  copyFileEnsuringDir(path.join(desktopDir, 'main.cjs'), path.join(out, 'main.cjs'));
-  copyFileEnsuringDir(path.join(desktopDir, 'after-pack.cjs'), path.join(out, 'after-pack.cjs'));
+  copyFileEnsuringDir(path.join(desktopDir, 'main.cjs'), path.join(out, 'main.cjs'), desktopDir);
+  copyFileEnsuringDir(path.join(desktopDir, 'after-pack.cjs'), path.join(out, 'after-pack.cjs'), desktopDir);
 
   const pkg = {
     name: `zephyr-${id}`,

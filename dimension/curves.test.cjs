@@ -474,4 +474,31 @@ test('Falsification (SYS-035): Squad trajectory uses reflected geodesic phantom 
   assert.ok(Math.abs(yawDegSecond - 45.0) < 0.05, `Squad uniform-velocity midpoint 30->60 deg must be 45.0°, got ${yawDegSecond.toFixed(4)}°`);
 });
 
-console.log('All 19 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');
+// 20. Falsification (SCI-R2-003): Non-uniform keyframe intervals preserve C1 velocity continuity across interior keyframes
+test('Falsification (SCI-R2-003): evaluateTrajectory preserves C1 velocity continuity on non-uniform tick intervals', () => {
+  // Constant velocity v = 0.01 units/tick across ticks [0, 100, 1100] -> positions [0, 1, 11].
+  // Note: evaluateTrajectory maps normalized t in [0, 1] via targetTick = t * 1000, so use ticks [0, 100, 1000] or [0, 100, 1100].
+  // Using ticks [0, 100, 1100] with t = 0.1 (tick 100): left/right finite-difference velocities in tick-space MUST match!
+  const keys = [
+    { tick: 0, position: [0, 0, 0] },
+    { tick: 100, position: [1, 0, 0] },
+    { tick: 1100, position: [11, 0, 0] }
+  ];
+  const eps = 1e-4; // 0.1 ticks
+  const tJoin = 0.1; // tick 100
+  const pLeft = DimensionCurves.evaluateTrajectory(keys, tJoin - eps, { endpoints: 'natural', positionMode: 'cubic' }).position[0];
+  const pMid = DimensionCurves.evaluateTrajectory(keys, tJoin, { endpoints: 'natural', positionMode: 'cubic' }).position[0];
+  const pRight = DimensionCurves.evaluateTrajectory(keys, tJoin + eps, { endpoints: 'natural', positionMode: 'cubic' }).position[0];
+  const vLeft = (pMid - pLeft) / (eps * 1000);
+  const vRight = (pRight - pMid) / (eps * 1000);
+  assert.ok(
+    Math.abs(vLeft - vRight) < 1e-3,
+    `C1 velocity discontinuity at interior keyframe tick=100: vLeft=${vLeft.toFixed(6)}, vRight=${vRight.toFixed(6)}`
+  );
+  assert.ok(
+    Math.abs(vLeft - 0.01) < 1e-3 && Math.abs(vRight - 0.01) < 1e-3,
+    `Linear ramp [0,1,11] over [0,100,1100] must preserve constant velocity 0.01/tick: got vLeft=${vLeft.toFixed(6)}, vRight=${vRight.toFixed(6)}`
+  );
+});
+
+console.log('All 20 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');

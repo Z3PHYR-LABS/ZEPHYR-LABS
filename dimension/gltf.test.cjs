@@ -778,4 +778,83 @@ assert.throws(() => {
   assert.throws(() => parseGLB(glb), /divisible by 3/i);
 }
 
-console.log('Passed all 28 Dimension glTF 2.0 falsification checks cleanly.');
+// Check 29 (ARB-R2-001): POSITION with NaN or Infinity coordinate throws
+for (const badVal of [NaN, Infinity, -Infinity]) {
+  const bin = Buffer.alloc(36); // 3 vertices * 3 floats * 4 bytes
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  [0, 0, 0, badVal, 0, 0, 0, 1, 0].forEach((v, i) => view.setFloat32(i * 4, v, true));
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    buffers: [{ byteLength: 36 }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }]
+  }, bin);
+
+  assert.throws(() => parseGLB(glb), /non-finite|finite/i);
+}
+
+// Check 30 (ARB-R2-001): prim.indices with FLOAT (5126) componentType throws per glTF 2.0 §3.7.2.1
+{
+  const bin = Buffer.alloc(48); // 36 bytes positions + 12 bytes float indices
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  [0, 0, 0, 1, 0, 0, 0, 1, 0].forEach((v, i) => view.setFloat32(i * 4, v, true));
+  [0, 1.5, 2].forEach((v, i) => view.setFloat32(36 + i * 4, v, true));
+
+  const glb = createGLB({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: 48 }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 36 },
+      { buffer: 0, byteOffset: 36, byteLength: 12 }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+      { bufferView: 1, componentType: 5126, count: 3, type: 'SCALAR' }
+    ]
+  }, bin);
+
+  assert.throws(() => parseGLB(glb), /unsigned integer|componentType|indices/i);
+}
+
+// Check 31 (ARB-R2-001): negative bufferView.byteOffset, accessor.byteOffset, and bufferView.byteLength throw validation Error (not RangeError)
+{
+  const bin = Buffer.alloc(36);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  [0, 0, 0, 1, 0, 0, 0, 1, 0].forEach((v, i) => view.setFloat32(i * 4, v, true));
+
+  const badCases = [
+    { bv: { buffer: 0, byteOffset: -4, byteLength: 36 }, acc: { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' } },
+    { bv: { buffer: 0, byteOffset: 0, byteLength: 36 }, acc: { bufferView: 0, byteOffset: -4, componentType: 5126, count: 3, type: 'VEC3' } },
+    { bv: { buffer: 0, byteOffset: 0, byteLength: -12 }, acc: { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' } },
+    { bv: { buffer: 0, byteOffset: 0, byteLength: 20 }, acc: { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' } }
+  ];
+
+  for (const c of badCases) {
+    const glb = createGLB({
+      asset: { version: '2.0' },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0 }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+      buffers: [{ byteLength: 36 }],
+      bufferViews: [c.bv],
+      accessors: [c.acc]
+    }, bin);
+
+    assert.throws(
+      () => parseGLB(glb),
+      err => err instanceof Error && !(err instanceof RangeError) && /offset|byteLength|bounds/i.test(err.message)
+    );
+  }
+}
+
+console.log('Passed all 31 Dimension glTF 2.0 falsification checks cleanly.');

@@ -266,6 +266,19 @@ function runUnitVerification(outDir) {
     swSource.includes("key.startsWith('zephyr-pages-') && key !== CACHE_NAME"),
     'sw.js activate cleanup must be scoped strictly to zephyr-pages-* caches'
   );
+  // SEC-R2-003: Scoped cache reads, registration scope prefix check, and strict 200 basic response guard
+  assert.ok(
+    !swSource.includes('caches.match('),
+    'sw.js must scope cache reads via caches.open(CACHE_NAME).then(c => c.match(...)) instead of global caches.match()'
+  );
+  assert.ok(
+    swSource.includes('new URL(self.registration.scope).pathname'),
+    'sw.js must restrict runtime caching to requests within self.registration.scope pathname'
+  );
+  assert.ok(
+    swSource.includes("response.status === 200 && response.type === 'basic'"),
+    'sw.js must require response.status === 200 && response.type === "basic" before caching'
+  );
 
   // 7. Verify no tests or node_modules staged
   for (const rel of actualFiles) {

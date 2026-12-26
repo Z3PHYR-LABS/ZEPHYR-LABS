@@ -307,7 +307,72 @@ console.log('--- Foundry Board Rules & Electrical Falsification Tests ---');
     );
   }
   console.log('PASS: Falsification 13: SCI-R1-007 LED resistance, duplicate GPIO, and ADC2 Wi-Fi analog-only verified across all 3 modules');
-  console.log('All 13/13 Foundry board rules tests passed successfully.');
+
+  // Falsification 14 (SCI-R2-002): currentMa/voltage validation, strict boolean levelShifted, and I2C GPIO21/22 collisions
+  for (const [modName, mod] of [['ESM', esmRules], ['Browser', browserRules], ['CJS', BoardRules]]) {
+    // 1. Non-finite or negative currentMa rejected
+    for (const badCurrent of [NaN, Infinity, -Infinity, -5, '10']) {
+      const pBadI = FoundryCore.defaults();
+      pBadI.parts = [{ id: 'i2c_bad_i', type: 'i2c', address: 60, currentMa: badCurrent }];
+      const rBadI = mod.checkRules(pBadI);
+      assert.equal(rBadI.pass, false, `${modName}: invalid currentMa (${String(badCurrent)}) must fail ERC`);
+      assert.ok(rBadI.errors.some(e => e.code === 'INVALID_CURRENT_MA'), `${modName}: invalid currentMa (${String(badCurrent)}) must emit INVALID_CURRENT_MA`);
+    }
+
+    // 2. Non-finite or non-positive voltage rejected
+    for (const badV of [NaN, Infinity, -Infinity, 0, -3.3, '5']) {
+      const pBadV = FoundryCore.defaults();
+      pBadV.parts = [{ id: 'sens_bad_v', type: 'button', pin: 18, voltage: badV }];
+      const rBadV = mod.checkRules(pBadV);
+      assert.equal(rBadV.pass, false, `${modName}: invalid voltage (${String(badV)}) must fail ERC`);
+      assert.ok(rBadV.errors.some(e => e.code === 'INVALID_VOLTAGE'), `${modName}: invalid voltage (${String(badV)}) must emit INVALID_VOLTAGE`);
+    }
+
+    // 3. String 'false' for levelShifted must NOT suppress VOLTAGE_DOMAIN_INCOMPATIBILITY
+    const pStrFalse = FoundryCore.defaults();
+    pStrFalse.parts = [{ id: 'sens_5v', type: 'button', pin: 18, voltage: 5.0, levelShifted: 'false' }];
+    const rStrFalse = mod.checkRules(pStrFalse);
+    assert.equal(rStrFalse.pass, false, `${modName}: levelShifted='false' must NOT suppress 5V voltage error`);
+    assert.ok(
+      rStrFalse.errors.some(e => e.code === 'VOLTAGE_DOMAIN_INCOMPATIBILITY'),
+      `${modName}: levelShifted='false' must emit VOLTAGE_DOMAIN_INCOMPATIBILITY`
+    );
+
+    // Strict boolean true DOES suppress VOLTAGE_DOMAIN_INCOMPATIBILITY
+    const pBoolTrue = FoundryCore.defaults();
+    pBoolTrue.parts = [{ id: 'sens_5v_ok', type: 'button', pin: 18, voltage: 5.0, levelShifted: true }];
+    const rBoolTrue = mod.checkRules(pBoolTrue);
+    assert.equal(rBoolTrue.pass, true, `${modName}: levelShifted===true must pass 5V check`);
+
+    // 4. I2C GPIO21 (SDA) / GPIO22 (SCL) collisions flagged regardless of part order
+    for (const collisionPin of [21, 22]) {
+      const pOrder1 = FoundryCore.defaults();
+      pOrder1.parts = [
+        { id: 'oled1', type: 'i2c', address: 60 },
+        { id: 'led_i2c', type: 'led', pin: collisionPin, resistance: 330 }
+      ];
+      const rOrder1 = mod.checkRules(pOrder1);
+      assert.equal(rOrder1.pass, false, `${modName}: I2C + non-I2C on GPIO ${collisionPin} must fail`);
+      assert.ok(
+        rOrder1.errors.some(e => e.code === 'I2C_PIN_COLLISION' && e.pin === collisionPin),
+        `${modName}: I2C before non-I2C on GPIO ${collisionPin} must emit I2C_PIN_COLLISION`
+      );
+
+      const pOrder2 = FoundryCore.defaults();
+      pOrder2.parts = [
+        { id: 'led_i2c', type: 'led', pin: collisionPin, resistance: 330 },
+        { id: 'oled1', type: 'i2c', address: 60 }
+      ];
+      const rOrder2 = mod.checkRules(pOrder2);
+      assert.equal(rOrder2.pass, false, `${modName}: non-I2C on GPIO ${collisionPin} + I2C must fail`);
+      assert.ok(
+        rOrder2.errors.some(e => e.code === 'I2C_PIN_COLLISION' && e.pin === collisionPin),
+        `${modName}: non-I2C before I2C on GPIO ${collisionPin} must emit I2C_PIN_COLLISION`
+      );
+    }
+  }
+  console.log('PASS: Falsification 14: SCI-R2-002 currentMa/voltage validation, strict levelShifted, and I2C GPIO21/22 collisions verified across all 3 modules');
+  console.log('All 14/14 Foundry board rules tests passed successfully.');
 })().catch(err => {
   console.error(err);
   process.exit(1);

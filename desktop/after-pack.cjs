@@ -60,38 +60,72 @@ const FUSE_CONFIG = {
   [FUSE_V1_INDICES.OnlyLoadAppFromAsar]: true
 };
 
+function validateSafeFilenameSegment(value, label) {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new Error(`afterPack: invalid ${label}: must be a non-empty string`);
+  }
+  if (value === '.' || value === '..' || value.includes('..') || value.includes('/') || value.includes('\\') || value.includes('\0')) {
+    throw new Error(`afterPack: invalid ${label} "${value}": path separators and traversal segments are forbidden`);
+  }
+  return value;
+}
+
+function assertInsideAppOutDir(appOutDir, targetPath, label) {
+  const absOut = path.resolve(appOutDir);
+  const absTarget = path.resolve(targetPath);
+  if (absTarget === absOut || !absTarget.startsWith(absOut + path.sep)) {
+    throw new Error(`afterPack: resolved ${label} escapes appOutDir (${absOut}): ${absTarget}`);
+  }
+  return targetPath;
+}
+
 function resolveTargetBinary(context) {
   const platform = context.electronPlatformName;
   const appOutDir = context.appOutDir;
-  const productFilename = context.packager.appInfo.productFilename;
+  const productFilename = validateSafeFilenameSegment(context.packager.appInfo.productFilename, 'productFilename');
   if (platform === 'win32') {
-    return path.join(appOutDir, `${productFilename}.exe`);
+    return assertInsideAppOutDir(appOutDir, path.join(appOutDir, `${productFilename}.exe`), 'win32 target binary');
   }
   if (platform === 'darwin') {
-    return path.join(appOutDir, `${productFilename}.app`);
+    return assertInsideAppOutDir(appOutDir, path.join(appOutDir, `${productFilename}.app`), 'darwin app bundle');
   }
-  const candidates = [
-    context.packager.executableName,
-    context.packager.appInfo && context.packager.appInfo.name,
-    productFilename
-  ].filter(Boolean);
+  const rawCandidates = [
+    ['executableName', context.packager.executableName],
+    ['name', context.packager.appInfo && context.packager.appInfo.name],
+    ['productFilename', productFilename]
+  ];
+  const candidates = [];
+  for (const [label, val] of rawCandidates) {
+    if (val !== undefined && val !== null && val !== '') {
+      candidates.push(validateSafeFilenameSegment(val, label));
+    }
+  }
   for (const candidate of candidates) {
-    const full = path.join(appOutDir, candidate);
+    const full = assertInsideAppOutDir(appOutDir, path.join(appOutDir, candidate), 'linux target binary');
     if (fs.existsSync(full)) return full;
   }
-  return path.join(appOutDir, candidates[0] || productFilename);
+  return assertInsideAppOutDir(appOutDir, path.join(appOutDir, candidates[0] || productFilename), 'linux target binary');
 }
 
 function resolveResourcesDir(context) {
   if (context.electronPlatformName === 'darwin') {
-    return path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Resources');
+    const productFilename = validateSafeFilenameSegment(context.packager.appInfo.productFilename, 'productFilename');
+    return assertInsideAppOutDir(
+      context.appOutDir,
+      path.join(context.appOutDir, `${productFilename}.app`, 'Contents', 'Resources'),
+      'darwin resources dir'
+    );
   }
-  return path.join(context.appOutDir, 'resources');
+  return assertInsideAppOutDir(context.appOutDir, path.join(context.appOutDir, 'resources'), 'resources dir');
 }
 
 function resolveDarwinExecutable(context) {
-  const productFilename = context.packager.appInfo.productFilename;
-  return path.join(context.appOutDir, `${productFilename}.app`, 'Contents', 'MacOS', productFilename);
+  const productFilename = validateSafeFilenameSegment(context.packager.appInfo.productFilename, 'productFilename');
+  return assertInsideAppOutDir(
+    context.appOutDir,
+    path.join(context.appOutDir, `${productFilename}.app`, 'Contents', 'MacOS', productFilename),
+    'darwin executable'
+  );
 }
 
 function readAsarFileList(asarPath) {
