@@ -1,18 +1,21 @@
-# Portable Windows apps
+# Offline Desktop Apps (Windows x64 & Linux x64)
 
 Each product (`reality`, `foundry`, `dimension`) has an independent Electron desktop wrapper bundled with its own offline HTML/JS/CSS, Web Workers, and example JSON fixtures. No external network access is needed. The desktop shell blocks all outbound network requests (`http:`, `https:`, `ws:`, `wss:`, `ftp:`, and out-of-bundle `file:` URLs) and popups, disables Node integration in the renderer, and enables `contextIsolation`, `sandbox`, and `webSecurity`.
 
-## Download Windows x64 portable releases
+## Download Windows x64 & Linux x64 releases
 
 Phase 5 cross-platform release distribution is authorized under `HD-2026-12-26-01` via free GitHub Releases:
 
 1. Open the repository's **Releases** page and select the desired release tag (`vX.Y.Z`).
-2. Download the portable Windows x64 executable (`Zephyr-foundry-<version>-win-x64.exe`, `Zephyr-dimension-<version>-win-x64.exe`, or `Zephyr-reality-<version>-win-x64.exe`) together with `SHA256SUMS.txt`.
+2. Download the package for your platform together with `SHA256SUMS.txt`:
+   - **Windows x64 (portable EXE):** `Zephyr-foundry-<version>-win-x64.exe`, `Zephyr-dimension-<version>-win-x64.exe`, or `Zephyr-reality-<version>-win-x64.exe`.
+   - **Linux x64 (AppImage):** `Zephyr-foundry-<version>-linux-x86_64.AppImage`, `Zephyr-dimension-<version>-linux-x86_64.AppImage`, or `Zephyr-reality-<version>-linux-x86_64.AppImage` (architecture suffix as emitted by `electron-builder`).
+   - **Linux x64 (Debian/Ubuntu DEB):** `Zephyr-foundry-<version>-linux-amd64.deb`, `Zephyr-dimension-<version>-linux-amd64.deb`, or `Zephyr-reality-<version>-linux-amd64.deb`.
 3. For pre-release CI previews, open the **Actions** tab, select a successful **Zephyr CI and Smoke** workflow run, and download the Windows artifact (`zephyr-foundry-preview`, `zephyr-dimension-preview`, or `zephyr-reality-preview`).
 
 ## Verify SHA-256 checksums before running
 
-Always verify downloaded executables against the published `SHA256SUMS.txt` (and `release-manifest.json`):
+Always verify downloaded executables and packages against the published `SHA256SUMS.txt` (and `release-manifest.json`):
 
 ```powershell
 # PowerShell (Windows)
@@ -21,11 +24,40 @@ Get-Content .\SHA256SUMS.txt
 ```
 
 ```bash
-# Git Bash / WSL / Linux / macOS
-sha256sum -c SHA256SUMS.txt
+# Linux / macOS / Git Bash / WSL
+sha256sum -c --ignore-missing SHA256SUMS.txt
 ```
 
-Do not run an executable if its SHA-256 digest does not match `SHA256SUMS.txt`.
+Do not run or install an artifact if its SHA-256 digest does not match `SHA256SUMS.txt`.
+
+## Linux x64 installation (AppImage & DEB)
+
+### AppImage (portable, distro-independent)
+
+After verifying the SHA-256 digest:
+
+```bash
+chmod +x ./Zephyr-foundry-1.0.0-linux-*.AppImage
+./Zephyr-foundry-1.0.0-linux-*.AppImage
+```
+
+- **FUSE-free fallback:** On minimal containers or systems without `libfuse2`, extract and run without FUSE:
+
+```bash
+./Zephyr-foundry-1.0.0-linux-*.AppImage --appimage-extract
+./squashfs-root/AppRun
+```
+
+### Debian / Ubuntu `.deb` package
+
+After verifying the SHA-256 digest:
+
+```bash
+sudo apt install ./Zephyr-foundry-1.0.0-linux-*.deb
+```
+
+- Launches from your desktop application menu under **Science**, or via `zephyr-foundry`, `zephyr-dimension`, or `zephyr-reality`.
+- Note for Ubuntu 24.04+ AppArmor environments: unprivileged extracted AppImages may require `--no-sandbox` if AppArmor restricts unprivileged user namespaces; `.deb` installs configure the standard Electron binary layout under `/opt/`. Electron's renderer `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`, `webSecurity: true`, and hardened Electron Fuses remain enabled in all builds.
 
 ## Unsigned Windows SmartScreen caveat
 
@@ -35,11 +67,11 @@ Because Zephyr Labs operates strictly under a zero-cost policy (`HD-2026-12-24-0
 - After verifying the SHA-256 checksum against `SHA256SUMS.txt`, you can launch the unsigned portable app by clicking **More info** -> **Run anyway**.
 - Do **not** disable Windows Defender, SmartScreen, or OS security protections globally.
 - Prefer building locally from source when higher provenance is required.
-- Note that Electron's bundled Chromium runtime makes the portable EXE substantially larger than the standalone web files.
+- Note that Electron's bundled Chromium runtime makes the portable EXE and Linux packages substantially larger than the standalone web files.
 
 ## Electron Fuses hardening
 
-During packaging, `desktop/after-pack.cjs` uses `@electron/fuses` (MIT, pinned in `desktop/package-lock.json`) to harden the unpacked Electron binary before portable wrapping, and `desktop/packaged-smoke.cjs` re-reads the binary fuse wire directly:
+During packaging, `desktop/after-pack.cjs` uses `@electron/fuses` (MIT, pinned in `desktop/package-lock.json`) to harden the unpacked Electron binary (Windows `.exe` and Linux ELF) before portable/AppImage/DEB wrapping, and `desktop/packaged-smoke.cjs` re-reads the binary fuse wire directly:
 
 - `RunAsNode`: **disabled**
 - `EnableNodeOptionsEnvironmentVariable`: **disabled**
@@ -52,7 +84,7 @@ Two fuses intentionally remain at defaults under the current zero-cost unsigned 
 - `EnableEmbeddedAsarIntegrityValidation`: requires embedding a Windows PE `INTEGRITY` resource, which is skipped when `signAndEditExecutable: false`.
 - `GrantFileProtocolExtraPrivileges`: required by `file://` Web Workers (such as `reality/sweep-worker.js`) until a custom privileged `app://` protocol replaces `file://`.
 
-## Build locally on Windows x64
+## Build locally (Windows x64 & Linux x64)
 
 Install Node 22 or newer. From the repository root:
 
@@ -60,7 +92,10 @@ Install Node 22 or newer. From the repository root:
 ZEPHYR_RELEASE_VERSION=1.0.0 node desktop/prepare.cjs reality
 cd desktop/work/reality
 npm ci
+# On Windows x64:
 npm run dist:win
+# On Linux x64 (produces both .AppImage and .deb):
+npm run dist:linux
 ```
 
 Repeat using `foundry` or `dimension` for separate builds (`npm run dist` is preserved as an alias for `npm run dist:win`). Run `npm start` to launch the development desktop window.

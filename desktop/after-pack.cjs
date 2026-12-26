@@ -69,7 +69,16 @@ function resolveTargetBinary(context) {
   if (platform === 'darwin') {
     return path.join(appOutDir, `${productFilename}.app`);
   }
-  return path.join(appOutDir, context.packager.executableName || productFilename);
+  const candidates = [
+    context.packager.executableName,
+    context.packager.appInfo && context.packager.appInfo.name,
+    productFilename
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    const full = path.join(appOutDir, candidate);
+    if (fs.existsSync(full)) return full;
+  }
+  return path.join(appOutDir, candidates[0] || productFilename);
 }
 
 function resolveResourcesDir(context) {

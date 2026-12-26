@@ -160,11 +160,270 @@ function killTree(pid) {
     if (process.platform === 'win32') {
       execFileSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true });
     } else {
-      process.kill(pid, 'SIGTERM');
+      try {
+        process.kill(-pid, 'SIGTERM');
+      } catch {
+        process.kill(pid, 'SIGTERM');
+      }
     }
   } catch {
     // Process already exited.
   }
+}
+
+function findLinuxArtifacts(distDir, { minBytes = MIN_EXE_BYTES } = {}) {
+  assert(fs.existsSync(distDir), `Missing dist directory: ${distDir}`);
+  const entries = fs.readdirSync(distDir);
+  const appImages = entries.filter(f => /\.AppImage$/i.test(f)).sort();
+  const debs = entries.filter(f => /\.deb$/i.test(f)).sort();
+
+  assert(appImages.length >= 1, `No .AppImage artifact found in ${distDir}`);
+  assert(debs.length >= 1, `No .deb artifact found in ${distDir}`);
+
+  const appImagePath = path.join(distDir, appImages[0]);
+  const debPath = path.join(distDir, debs[0]);
+
+  const appImgLstat = fs.lstatSync(appImagePath);
+  assert(!appImgLstat.isSymbolicLink() && appImgLstat.isFile(), `AppImage artifact must be a regular file: ${appImagePath}`);
+  assert(appImgLstat.size >= minBytes, `Packaged AppImage suspiciously small (${appImgLstat.size} bytes): ${appImagePath}`);
+
+  const debLstat = fs.lstatSync(debPath);
+  assert(!debLstat.isSymbolicLink() && debLstat.isFile(), `DEB artifact must be a regular file: ${debPath}`);
+  assert(debLstat.size >= minBytes, `Packaged DEB suspiciously small (${debLstat.size} bytes): ${debPath}`);
+
+  return {
+    appImagePath,
+    appImageName: appImages[0],
+    appImageSize: appImgLstat.size,
+    debPath,
+    debName: debs[0],
+    debSize: debLstat.size
+  };
+}
+
+function findLinuxBinaryInDir(rootDir, product) {
+  const realRoot = fs.realpathSync(rootDir);
+  const expectedNames = new Set([`zephyr-${product}`, PRODUCT_NAMES[product]].filter(Boolean));
+  const queue = [rootDir];
+
+  while (queue.length > 0) {
+    const dir = queue.shift();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    const resourcesDir = path.join(dir, 'resources');
+    const asarPath = path.join(resourcesDir, 'app.asar');
+    if (fs.existsSync(asarPath)) {
+      for (const entry of entries) {
+        if (!expectedNames.has(entry.name)) continue;
+        const full = path.join(dir, entry.name);
+        let realFull;
+        try {
+          realFull = fs.realpathSync(full);
+        } catch {
+          continue;
+        }
+        if (realFull !== realRoot && !realFull.startsWith(realRoot + path.sep)) {
+          throw new Error(`Extracted Linux binary symlink escapes extraction root: ${full}`);
+        }
+        if (fs.statSync(realFull).isFile()) {
+          return { binaryPath: realFull, appDir: dir, resourcesDir };
+        }
+      }
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory() && !entry.isSymbolicLink()) {
+        queue.push(path.join(dir, entry.name));
+      }
+    }
+  }
+  throw new Error(`Could not locate extracted Linux binary (${[...expectedNames].join(' or ')}) alongside resources/app.asar under ${rootDir}`);
+}
+
+async function runLinuxBinarySmoke(binaryPath, product, { extraArgs = ['--no-sandbox'], timeoutMs = SMOKE_TOTAL_TIMEOUT_MS } = {}) {
+  const reportDir = fs.mkdtempSync(path.join(os.tmpdir(), `zephyr-linux-smoke-${product}-`));
+  const reportPath = path.join(reportDir, 'report.json');
+  const spawnStart = performance.now();
+  // Note: --no-sandbox is passed only to bypass Ubuntu 24.04 AppArmor unprivileged userns
+  // restrictions on extracted CI test binaries; desktop/main.cjs still enforces BrowserWindow
+  // sandbox:true, contextIsolation:true, nodeIntegration:false, webSecurity:true, and hardened fuses.
+  const child = spawn(binaryPath, extraArgs, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: true,
+    env: {
+      ...process.env,
+      ZEPHYR_PACKAGED_SMOKE: '1',
+      ZEPHYR_SMOKE_MODE: '1',
+      ZEPHYR_SMOKE_PRODUCT: product,
+      ZEPHYR_SMOKE_REPORT: reportPath,
+      ZEPHYR_SMOKE_SETTLE_MS: '1500'
+    }
+  });
+
+  let stderrTail = '';
+  if (child.stderr) {
+    child.stderr.on('data', chunk => {
+      stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000);
+    });
+  }
+  let exited = null;
+  let spawnError = null;
+  child.on('error', err => { spawnError = err; });
+  child.on('exit', (code, signal) => { exited = { code, signal, atMs: Math.round(performance.now() - spawnStart) }; });
+
+  try {
+    let report = null;
+    const deadline = spawnStart + timeoutMs;
+
+    while (performance.now() < deadline) {
+      if (spawnError) throw spawnError;
+
+      if (fs.existsSync(reportPath)) {
+        try {
+          const text = fs.readFileSync(reportPath, 'utf8').trim();
+          if (text) {
+            report = JSON.parse(text);
+            break;
+          }
+        } catch {
+          // Wait briefly if write is still flushing.
+        }
+      }
+
+      if (exited && !report) {
+        await new Promise(r => setTimeout(r, 250));
+        if (fs.existsSync(reportPath)) {
+          const text = fs.readFileSync(reportPath, 'utf8').trim();
+          if (text) {
+            report = JSON.parse(text);
+            break;
+          }
+        }
+        throw new Error(
+          `Packaged Linux binary (${path.basename(binaryPath)}) exited after ${exited.atMs}ms without producing a smoke report ` +
+          `(code=${exited.code}, signal=${exited.signal})${stderrTail ? `\nstderr: ${stderrTail.trim()}` : ''}`
+        );
+      }
+
+      await new Promise(r => setTimeout(r, 250));
+    }
+
+    if (!report) {
+      throw new Error(
+        `Timed out after ${timeoutMs}ms waiting for Linux renderer smoke report from ${path.basename(binaryPath)}` +
+        `${stderrTail ? `\nstderr: ${stderrTail.trim()}` : ''}`
+      );
+    }
+
+    validateSmokeReport(report, product);
+
+    const exitWaitDeadline = performance.now() + 5000;
+    while (!exited && performance.now() < exitWaitDeadline) {
+      await new Promise(r => setTimeout(r, 150));
+    }
+    if (exited && exited.code !== 0 && exited.code !== null) {
+      throw new Error(`Packaged Linux binary exited with non-zero code ${exited.code} (signal=${exited.signal})`);
+    }
+
+    return {
+      binary: path.basename(binaryPath),
+      smokeElapsedMs: Math.round(performance.now() - spawnStart),
+      rendererSmokePassed: true,
+      functionalCheck: report.functionalCheck,
+      offlineBlockingVerified: true,
+      probeInterceptedByWebRequest: true,
+      consoleErrorCount: report.consoleErrors.length,
+      didFailLoadCount: report.didFailLoadErrors.length,
+      crashed: false
+    };
+  } finally {
+    killTree(child.pid);
+    try {
+      fs.rmSync(reportDir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+async function runLinuxDebSmoke(debPath, product) {
+  const debInfo = execFileSync('dpkg-deb', ['--info', debPath], { encoding: 'utf8', timeout: EXTRACTION_TIMEOUT_MS });
+  assert(
+    new RegExp(`Package:\\s*zephyr-${product}\\b`, 'i').test(debInfo),
+    `dpkg-deb --info missing Package: zephyr-${product} in ${path.basename(debPath)}`
+  );
+
+  const debContents = execFileSync('dpkg-deb', ['--contents', debPath], { encoding: 'utf8', timeout: EXTRACTION_TIMEOUT_MS });
+  assert(debContents.includes('resources/app.asar'), `dpkg-deb --contents missing resources/app.asar in ${path.basename(debPath)}`);
+  assert(debContents.includes(`zephyr-${product}`), `dpkg-deb --contents missing zephyr-${product} binary in ${path.basename(debPath)}`);
+
+  const tmpDebDir = fs.mkdtempSync(path.join(os.tmpdir(), `zephyr-deb-extract-${product}-`));
+  try {
+    execFileSync('dpkg-deb', ['-x', debPath, tmpDebDir], { stdio: 'pipe', timeout: EXTRACTION_TIMEOUT_MS });
+    const { binaryPath, resourcesDir } = findLinuxBinaryInDir(tmpDebDir, product);
+    const fuseVerification = verifyElectronFuses(binaryPath);
+    const artifactContainment = verifyNoWaivedPackagesInResources(resourcesDir);
+    const smoke = await runLinuxBinarySmoke(binaryPath, product);
+    return {
+      format: 'deb',
+      artifact: path.basename(debPath),
+      sizeBytes: fs.statSync(debPath).size,
+      fuseVerification,
+      artifactContainment,
+      ...smoke
+    };
+  } finally {
+    try {
+      fs.rmSync(tmpDebDir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+async function runLinuxAppImageSmoke(appImagePath, product) {
+  fs.chmodSync(appImagePath, 0o755);
+  const tmpAppImgDir = fs.mkdtempSync(path.join(os.tmpdir(), `zephyr-appimage-extract-${product}-`));
+  try {
+    execFileSync(appImagePath, ['--appimage-extract'], {
+      cwd: tmpAppImgDir,
+      stdio: 'pipe',
+      timeout: EXTRACTION_TIMEOUT_MS
+    });
+    const squashfsRoot = path.join(tmpAppImgDir, 'squashfs-root');
+    assert(fs.existsSync(squashfsRoot), `AppImage --appimage-extract did not create squashfs-root for ${path.basename(appImagePath)}`);
+    const { binaryPath, resourcesDir } = findLinuxBinaryInDir(squashfsRoot, product);
+    const fuseVerification = verifyElectronFuses(binaryPath);
+    const artifactContainment = verifyNoWaivedPackagesInResources(resourcesDir);
+    const smoke = await runLinuxBinarySmoke(binaryPath, product);
+    return {
+      format: 'AppImage',
+      artifact: path.basename(appImagePath),
+      sizeBytes: fs.statSync(appImagePath).size,
+      fuseVerification,
+      artifactContainment,
+      ...smoke
+    };
+  } finally {
+    try {
+      fs.rmSync(tmpAppImgDir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+async function runLinuxSmoke(distDir, product) {
+  const { appImagePath, debPath } = findLinuxArtifacts(distDir);
+  const debResult = await runLinuxDebSmoke(debPath, product);
+  const appImageResult = await runLinuxAppImageSmoke(appImagePath, product);
+  return {
+    product,
+    platform: 'linux',
+    securityInvariantsPassed: true,
+    rendererSmokePassed: true,
+    offlineBlockingVerified: true,
+    probeInterceptedByWebRequest: true,
+    deb: debResult,
+    appImage: appImageResult
+  };
 }
 
 async function runWindowsExeSmoke(exePath, product, workDir) {
@@ -317,17 +576,25 @@ async function main() {
     return;
   }
 
-  if (process.platform !== 'win32') {
-    throw new Error('Windows EXE launch smoke requires win32 (pass --dry-run on Linux/macOS to verify prepared bundle & security invariants).');
-  }
-
   const distDir = distDirArg ? path.resolve(distDirArg) : path.join(workDir, 'dist');
   assert(fs.existsSync(distDir), `Missing dist directory: ${distDir}`);
-  const exes = fs.readdirSync(distDir).filter(f => /\.exe$/i.test(f));
-  assert(exes.length >= 1, `No .exe artifact found in ${distDir}`);
-  const exePath = path.join(distDir, exes[0]);
-  const summary = await runWindowsExeSmoke(exePath, product, workDir);
-  console.log(JSON.stringify(summary));
+
+  if (process.platform === 'win32') {
+    const exes = fs.readdirSync(distDir).filter(f => /\.exe$/i.test(f));
+    assert(exes.length >= 1, `No .exe artifact found in ${distDir}`);
+    const exePath = path.join(distDir, exes[0]);
+    const summary = await runWindowsExeSmoke(exePath, product, workDir);
+    console.log(JSON.stringify(summary));
+    return;
+  }
+
+  if (process.platform === 'linux') {
+    const summary = await runLinuxSmoke(distDir, product);
+    console.log(JSON.stringify(summary));
+    return;
+  }
+
+  throw new Error(`Live packaged smoke is supported on win32 and linux (found ${process.platform}; pass --dry-run to verify prepared bundle & security invariants).`);
 }
 
 module.exports = {
@@ -339,6 +606,12 @@ module.exports = {
   verifyPreparedBundle,
   verifyNoWaivedPackagesInResources,
   validateSmokeReport,
+  findLinuxArtifacts,
+  findLinuxBinaryInDir,
+  runLinuxBinarySmoke,
+  runLinuxDebSmoke,
+  runLinuxAppImageSmoke,
+  runLinuxSmoke,
   runWindowsExeSmoke
 };
 
