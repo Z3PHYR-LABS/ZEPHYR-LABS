@@ -1,4 +1,4 @@
-name: Zephyr Release (Windows x64)
+name: Zephyr Release (Windows x64 & Linux x64)
 
 on:
   push:
@@ -129,8 +129,77 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-linux-x64:
+    needs: preflight
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [foundry, dimension, reality]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Ensure Xvfb is available for headless Electron smoke testing
+        run: |
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb
+          fi
+      - name: Prepare desktop bundle
+        env:
+          ZEPHYR_RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: node desktop/prepare.cjs ${{ matrix.product }}
+      - name: Install lockfile-pinned desktop dependencies
+        working-directory: desktop/work/${{ matrix.product }}
+        run: npm ci
+      - name: Build Linux x64 AppImage and DEB packages
+        working-directory: desktop/work/${{ matrix.product }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:linux
+      - name: Run live packaged Linux AppImage & DEB smoke & security verification
+        run: xvfb-run -a node desktop/packaged-smoke.cjs ${{ matrix.product }} desktop/work/${{ matrix.product }}/dist
+      - name: Verify built AppImage and DEB artifacts exist and are non-empty
+        env:
+          PRODUCT: ${{ matrix.product }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const distDir = path.join('desktop', 'work', process.env.PRODUCT, 'dist');
+            const prefix = 'Zephyr-' + process.env.PRODUCT + '-' + process.env.RELEASE_VERSION + '-linux-';
+            const entries = fs.readdirSync(distDir);
+            const appImages = entries.filter(f => f.startsWith(prefix) && f.endsWith('.AppImage'));
+            const debs = entries.filter(f => f.startsWith(prefix) && f.endsWith('.deb'));
+            if (appImages.length !== 1) {
+              throw new Error('Expected exactly 1 AppImage matching ' + prefix + '*.AppImage, found: ' + JSON.stringify(appImages));
+            }
+            if (debs.length !== 1) {
+              throw new Error('Expected exactly 1 DEB matching ' + prefix + '*.deb, found: ' + JSON.stringify(debs));
+            }
+            for (const file of [appImages[0], debs[0]]) {
+              const full = path.join(distDir, file);
+              const stat = fs.lstatSync(full);
+              if (stat.isSymbolicLink() || !stat.isFile() || stat.size < 10 * 1024 * 1024) {
+                throw new Error('Built Linux artifact missing, symlink, or unexpectedly small (' + stat.size + ' bytes): ' + full);
+              }
+              console.log('Verified ' + file + ' (' + stat.size + ' bytes)');
+            }
+          "
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: zephyr-${{ matrix.product }}-linux-x64
+          path: |
+            desktop/work/${{ matrix.product }}/dist/Zephyr-${{ matrix.product }}-${{ needs.preflight.outputs.version }}-linux-*.AppImage
+            desktop/work/${{ matrix.product }}/dist/Zephyr-${{ matrix.product }}-${{ needs.preflight.outputs.version }}-linux-*.deb
+          if-no-files-found: error
+          retention-days: 7
+
   publish-release:
-    needs: [preflight, build-win-x64]
+    needs: [preflight, build-win-x64, build-linux-x64]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
     runs-on: ubuntu-latest
     permissions:
@@ -140,7 +209,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - name: Download built Windows x64 executables
+      - name: Download built Windows x64 and Linux x64 release artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: release-assets
@@ -174,12 +243,13 @@ jobs:
           if [[ "$RELEASE_TAG" == *-* ]]; then
             PRERELEASE_FLAG="--prerelease"
           fi
-          NOTES="Zephyr Labs ${RELEASE_TAG} — Offline-First Windows x64 Portable Releases (Foundry, Dimension, Reality).
+          NOTES="Zephyr Labs ${RELEASE_TAG} — Offline-First Windows x64 Portable & Linux x64 (AppImage + DEB) Releases (Foundry, Dimension, Reality).
 
           Zero-cost unsigned release (HD-2026-12-26-01):
-          - Verify SHA-256 digests against SHA256SUMS.txt before running.
-          - Windows SmartScreen may show 'Windows protected your PC — Unknown publisher'; after verifying SHA-256, click 'More info' -> 'Run anyway'.
-          - Electron Fuses hardened (RunAsNode/NodeOptions/CliInspect disabled; CookieEncryption & OnlyLoadAppFromAsar enabled) and verified by live Windows smoke tests."
+          - Verify SHA-256 digests against SHA256SUMS.txt before running or installing.
+          - Windows: SmartScreen may show 'Windows protected your PC — Unknown publisher'; after verifying SHA-256, click 'More info' -> 'Run anyway'.
+          - Linux: run AppImage with 'chmod +x Zephyr-*.AppImage && ./Zephyr-*.AppImage' (or '--appimage-extract' if FUSE is unavailable), or install DEB via 'sudo apt install ./Zephyr-*.deb'.
+          - Electron Fuses hardened (RunAsNode/NodeOptions/CliInspect disabled; CookieEncryption & OnlyLoadAppFromAsar enabled) and verified by live Windows & Linux smoke tests."
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" release-assets/* --clobber
           else

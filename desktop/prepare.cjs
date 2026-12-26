@@ -442,7 +442,8 @@ function prepareProduct(id, { repoRoot = REPO_ROOT, desktopDir = __dirname, outD
     scripts: {
       start: 'electron .',
       dist: 'electron-builder --win portable --x64 --publish never',
-      'dist:win': 'electron-builder --win portable --x64 --publish never'
+      'dist:win': 'electron-builder --win portable --x64 --publish never',
+      'dist:linux': 'electron-builder --linux AppImage deb --x64 --publish never'
     },
     devDependencies: {
       electron: '45.8.2',
@@ -458,6 +459,14 @@ function prepareProduct(id, { repoRoot = REPO_ROOT, desktopDir = __dirname, outD
         target: ['portable'],
         signAndEditExecutable: false,
         artifactName: `Zephyr-${id}-\${version}-win-\${arch}.\${ext}`
+      },
+      linux: {
+        target: ['AppImage', 'deb'],
+        category: 'Science',
+        maintainer: 'Zephyr Labs <opensource@zephyrlabs.org>',
+        synopsis: `${PRODUCT_NAMES[id]} — Offline Desktop Studio`,
+        description: 'Zero-cost, offline-first scientific and engineering studio by Zephyr Labs.',
+        artifactName: `Zephyr-${id}-\${version}-linux-\${arch}.\${ext}`
       },
       artifactName: `Zephyr-${id}-\${version}-win-\${arch}.\${ext}`,
       npmRebuild: false

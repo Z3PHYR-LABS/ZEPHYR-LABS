@@ -2005,8 +2005,18 @@ test('Falsification (AUD-PR40-R3-P2-001): heartbeat polls increment totalPolls/e
 // 65. Regression (HD-2026-12-26-01): Phase 5 task selection when phase5Authorized=true and 28/28 core complete, plus open PR deduplication
 test('Regression (HD-2026-12-26-01): selectNextEligibleTask selects Phase 5 release-win-x64 only when phase5Authorized=true, never re-selects completed core, and deduplicates open Phase 5 PRs', () => {
   assert.equal(typeof orch.selectNextEligibleTask, 'function', 'selectNextEligibleTask must be exported');
-  const dag = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../docs/engineering/ROADMAP_DAG.json'), 'utf8'));
-  const ledger = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../docs/engineering/LEDGER.json'), 'utf8'));
+  const liveDag = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../docs/engineering/ROADMAP_DAG.json'), 'utf8'));
+  const liveLedger = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../docs/engineering/LEDGER.json'), 'utf8'));
+  // Use a deterministic snapshot with all 6 Phase 5 tasks pending so future Phase 5 completions do not break this unit test
+  const dag = {
+    ...liveDag,
+    tasks: liveDag.tasks.map(t => (t.phase === 5 ? { ...t, status: 'pending' } : t))
+  };
+  const phase5Ids = new Set(dag.tasks.filter(t => t.phase === 5).map(t => t.id));
+  const ledger = {
+    ...liveLedger,
+    rounds: (liveLedger.rounds || []).filter(r => !phase5Ids.has(r.taskId))
+  };
 
   // 1. When 28/28 core are complete and phase5Authorized=true with 0 open PRs -> selects release-win-x64
   const nextP5 = orch.selectNextEligibleTask({
