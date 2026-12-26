@@ -1,4 +1,4 @@
-name: Zephyr Release (Windows x64, Linux x64 & macOS DMG)
+name: Zephyr Release (Windows x64, Linux x64, macOS DMG & MotionScope Chromium)
 
 on:
   push:
@@ -270,8 +270,56 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-motionscope-chromium:
+    needs: preflight
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Install root devDependencies
+        run: npm ci
+      - name: Install Playwright Chromium (Linux with system deps)
+        if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chromium
+      - name: Install Playwright Chromium (Windows & macOS)
+        if: runner.os != 'Linux'
+        run: npx playwright install chromium
+      - name: Package, verify, extract, and test MotionScope Chromium MV3 release ZIP
+        env:
+          ZEPHYR_RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          node -e "
+            const path = require('node:path');
+            const { execFileSync } = require('node:child_process');
+            const version = process.env.ZEPHYR_RELEASE_VERSION;
+            const zipPath = path.resolve('motionscope', 'dist', 'Zephyr-motionscope-' + version + '-chromium-mv3.zip');
+            const extractDir = path.resolve('motionscope', 'dist', 'extracted');
+            execFileSync(process.execPath, ['motionscope/package-extension.cjs', '--out', 'motionscope/dist'], { stdio: 'inherit' });
+            execFileSync(process.execPath, ['motionscope/package-extension.cjs', '--verify', zipPath], { stdio: 'inherit' });
+            execFileSync(process.execPath, ['motionscope/package-extension.cjs', '--extract', zipPath, extractDir], { stdio: 'inherit' });
+            execFileSync(process.execPath, ['motionscope/tests/installed.test.cjs'], {
+              stdio: 'inherit',
+              env: { ...process.env, MOTIONSCOPE_EXTENSION_DIR: extractDir }
+            });
+          "
+      - name: Upload verified MotionScope Chromium MV3 ZIP artifact
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: zephyr-motionscope-chromium-mv3
+          path: motionscope/dist/Zephyr-motionscope-${{ needs.preflight.outputs.version }}-chromium-mv3.zip
+          if-no-files-found: error
+          retention-days: 7
+
   publish-release:
-    needs: [preflight, build-win-x64, build-linux-x64, build-macos-dmg]
+    needs: [preflight, build-win-x64, build-linux-x64, build-macos-dmg, build-motionscope-chromium]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
     runs-on: ubuntu-latest
     permissions:
@@ -281,18 +329,19 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - name: Download built Windows x64, Linux x64, and macOS DMG release artifacts
+      - name: Download built Windows x64, Linux x64, macOS DMG, and MotionScope Chromium release artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: release-assets
           merge-multiple: true
-      - name: Stage license, compliance notices, SBOM & desktop installation docs
+      - name: Stage license, compliance notices, SBOM & installation docs
         run: |
           cp LICENSE release-assets/LICENSE
           cp THIRD_PARTY_NOTICES.md release-assets/THIRD_PARTY_NOTICES.md
           cp SBOM.spdx.json release-assets/SBOM.spdx.json
           cp desktop/README.md release-assets/DESKTOP_README.md
           cp docs/engineering/MACOS_INSTALLATION.md release-assets/MACOS_INSTALLATION.md
+          cp docs/engineering/MOTIONSCOPE_INSTALLATION.md release-assets/MOTIONSCOPE_INSTALLATION.md
       - name: Generate deterministic SHA256SUMS.txt and release-manifest.json
         env:
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
@@ -316,13 +365,14 @@ jobs:
           if [[ "$RELEASE_TAG" == *-* ]]; then
             PRERELEASE_FLAG="--prerelease"
           fi
-          NOTES="Zephyr Labs ${RELEASE_TAG} — Offline-First Windows x64, Linux x64 (AppImage + DEB) & macOS (arm64 + x64 DMG) Releases (Foundry, Dimension, Reality).
+          NOTES="Zephyr Labs ${RELEASE_TAG} — Offline-First Windows x64, Linux x64 (AppImage + DEB), macOS (arm64 + x64 DMG) & MotionScope Chromium MV3 Releases (Foundry, Dimension, Reality, MotionScope).
 
           Zero-cost unsigned/ad-hoc release (HD-2026-12-26-01):
           - Verify SHA-256 digests against SHA256SUMS.txt before running or installing.
           - Windows: SmartScreen may show 'Windows protected your PC — Unknown publisher'; after verifying SHA-256, click 'More info' -> 'Run anyway'.
           - Linux: run AppImage with 'chmod +x Zephyr-*.AppImage && ./Zephyr-*.AppImage' (or '--appimage-extract' if FUSE is unavailable), or install DEB via 'sudo apt install ./Zephyr-*.deb'.
           - macOS (Apple Silicon arm64 & Intel x64): unsigned/ad-hoc-signed DMG (no paid Apple Developer notarization). Drag app to /Applications, then run 'xattr -dr com.apple.quarantine \"/Applications/Zephyr <Product>.app\"' or allow in System Settings -> Privacy & Security -> Open Anyway (see MACOS_INSTALLATION.md).
+          - MotionScope (Chromium MV3 extension): extract Zephyr-motionscope-${RELEASE_VERSION}-chromium-mv3.zip and load unpacked via chrome://extensions (or edge://extensions / brave://extensions) with Developer mode enabled (see MOTIONSCOPE_INSTALLATION.md). Verified across Linux, Windows, and macOS Chromium with minimal permissions (activeTab, scripting, storage), zero PII, and zero network requests.
           - Electron Fuses hardened (RunAsNode/NodeOptions/CliInspect disabled; CookieEncryption & OnlyLoadAppFromAsar enabled) and verified by live Windows, Linux & macOS smoke tests."
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" release-assets/* --clobber

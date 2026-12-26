@@ -9,8 +9,15 @@ const assert = require('node:assert/strict');
 const { readPortableZip } = require('../portable-zip.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const EXT_DIR = path.resolve(__dirname, '..', 'extension');
+const DEFAULT_EXT_DIR = path.resolve(__dirname, '..', 'extension');
 const DEMO_HTML_PATH = path.resolve(__dirname, 'demo.html');
+
+function resolveExtensionDir(env = process.env) {
+  const raw = env && typeof env.MOTIONSCOPE_EXTENSION_DIR === 'string'
+    ? env.MOTIONSCOPE_EXTENSION_DIR.trim()
+    : '';
+  return raw ? path.resolve(raw) : DEFAULT_EXT_DIR;
+}
 
 function computeUnpackedExtensionId(dirPath, platform = process.platform) {
   let real = dirPath;
@@ -160,8 +167,10 @@ async function waitForPopupCondition(evalInTarget, sessionId, expression, label,
 
 async function main() {
   const { chromium } = require('playwright');
+  const extDir = resolveExtensionDir(process.env);
+  assert(fs.existsSync(extDir) && fs.statSync(extDir).isDirectory(), `MotionScope extension directory not found: ${extDir}`);
   // Verify minimal MV3 permissions statically before launching browser
-  const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(extDir, 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3, 'MotionScope must remain Manifest V3');
   assert.deepEqual(
     [...(manifest.permissions || [])].sort(),
@@ -169,6 +178,7 @@ async function main() {
     'MotionScope must retain strictly minimal MV3 permissions'
   );
   assert(!manifest.host_permissions || manifest.host_permissions.length === 0, 'MotionScope must not request host_permissions');
+  assert(!manifest.optional_host_permissions || manifest.optional_host_permissions.length === 0, 'MotionScope must not request optional_host_permissions');
   const extCsp = manifest.content_security_policy?.extension_pages || '';
   assert.match(extCsp, /default-src 'self'/, 'MV3 extension_pages CSP must declare default-src self');
   assert.match(extCsp, /script-src 'self'/, 'MV3 extension_pages CSP must declare script-src self');
@@ -196,13 +206,13 @@ async function main() {
     viewport: { width: 1440, height: 900 },
     acceptDownloads: true,
     args: [
-      `--disable-extensions-except=${EXT_DIR}`,
-      `--load-extension=${EXT_DIR}`,
+      `--disable-extensions-except=${extDir}`,
+      `--load-extension=${extDir}`,
       '--no-sandbox'
     ]
   });
 
-  let extId = computeUnpackedExtensionId(EXT_DIR);
+  let extId = computeUnpackedExtensionId(extDir);
   const extensionNetworkRequests = [];
   const pageErrors = [];
   context.on('request', req => {
@@ -220,7 +230,7 @@ async function main() {
     await demoPage.bringToFront();
 
     const browserCdp = await context.browser().newBrowserCDPSession();
-    extId = await discoverExtensionId(browserCdp, EXT_DIR, { userDataDir });
+    extId = await discoverExtensionId(browserCdp, extDir, { userDataDir });
     const { evalInTarget } = createPopupMessenger(browserCdp);
 
     const { targetInfos } = await browserCdp.send('Target.getTargets', { filter: [{ type: 'tab' }] });
@@ -449,6 +459,8 @@ async function main() {
 
     console.log(JSON.stringify({
       pass: true,
+      platform: process.platform,
+      extensionDir: extDir,
       extensionId: extId,
       frames: storedReport.frames.length,
       maxDtMs: Math.max(...storedReport.frames.map(f => f.dt)),
@@ -459,12 +471,13 @@ async function main() {
     }));
   } finally {
     await context.close();
-    server.close();
-    await fsp.rm(userDataDir, { recursive: true, force: true });
+    await new Promise(resolve => server.close(() => resolve()));
+    await fsp.rm(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
 
 module.exports = {
+  resolveExtensionDir,
   computeUnpackedExtensionId,
   discoverExtensionId
 };

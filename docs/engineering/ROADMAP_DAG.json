@@ -28,8 +28,8 @@
         "motionscope-7"
       ],
       "totalMilestones": 6,
-      "completedMilestones": 2,
-      "completionPercent": 33.3,
+      "completedMilestones": 3,
+      "completionPercent": 50,
       "zeroCostPolicy": "Free public-repository GitHub Actions, GitHub Releases, and GitHub Pages only; no paid Apple Developer memberships, certificates, hosting, subscriptions, or commercial services."
     },
     "honestProgressBreakdown": {
@@ -37,7 +37,7 @@
       "historicallyAcceptedMilestones": 28,
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
-      "releaseMilestonesCompleted": 2,
+      "releaseMilestonesCompleted": 3,
       "governanceMergesExcluded": 15
     }
   },
@@ -558,7 +558,7 @@
         "Documented Gatekeeper and installation limitations with zero paid Apple Developer enrollment",
         "Actual build, startup, offline, rendering, security and functional tests pass"
       ],
-      "status": "pending"
+      "status": "completed"
     },
     {
       "id": "release-linux-x64",
