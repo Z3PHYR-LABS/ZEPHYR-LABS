@@ -1,4 +1,4 @@
-# Role Router (`HD-2026-12-24-04`, `HD-2026-12-25-05`, `HD-2026-12-25-06`, `HD-2026-12-25-07`)
+# Role Router (`HD-2026-12-24-04`..`HD-2026-12-26-01`)
 - Single autonomous orchestrator (`a9fa2f09-ddf4-508c-902a-ca8e55dbc978`, `flash_lite` router + `scripts/orchestrator.cjs`) coordinates exactly 1 developer (`zephyr-principal-builder`) and 2 independent read-only auditors (`zephyr-adversarial-auditor`, `zephyr-final-arbiter`) in isolated sessions (`docs/engineering/AGENTS_TRIAD.md`).
 - `chatgpt-codex-connector[bot]` and `chatgpt-principal-auditor` are **optional** external reviewers when available, never mandatory dependencies or writers. Do not post `@codex review` while Codex quota is exhausted.
 ## Code Review Rules
@@ -16,14 +16,14 @@ Every PR merge MUST pass `node scripts/orchestrator.cjs merge --pr <n> --allow-t
 - Optional Codex Path A: exact-head clean `codex-review-state:v1` remains valid when available; any unresolved exact-head P0/P1 finding from Codex or any auditor blocks merge. Quota-limit overrides are strictly temporally bound.
 - CI required: ALL required and executed checks (`core`, `accounting`, `browser`, `unit`, `monitor`, `windows (foundry)`, `windows (dimension)`, `windows (reality)`) plus `zephyr-review-gate` must be `completed`/`success` on exact `headSha` (no skipped required checks, no 3-hour fallback).
 - Adaptive remediation: deeper root-cause analysis after 2 failed cycles; escalate deadlocks to `HUMAN_DECISIONS.md`; never weaken criteria; fresh dual reverification after every commit.
-## Cross-Platform Release Amendment & HD-06 Containment (`HD-2026-12-24-01`, `HD-2026-12-25-06`)
-- Ordinary feature merges and Phase 5 cross-platform release work (Windows EXE, macOS Intel/arm64 unsigned/ad-hoc DMG, Linux AppImage/DEB, offline iPad/iPhone web apps, cross-platform MotionScope, Safari feasibility) are **paused** until `REMEDIATION_REGISTER_HD06.json` Stages 1–7 close (`phase5Authorized: false`) and all 28 core milestones complete.
+## Cross-Platform Release Phase 5 (`HD-2026-12-24-01`, `HD-2026-12-25-06`, `HD-2026-12-26-01`)
+- Phase 5 cross-platform release is **authorized** (`phase5Authorized: true` per `HD-2026-12-26-01`) after 28/28 core milestones, 64/64 `REMEDIATION_REGISTER_HD06.json` issues, and Stage 9 dual regression audit closed: Windows x64 EXE, macOS Intel/arm64 unsigned/ad-hoc DMG, Linux x64 AppImage/DEB, offline iPad/iPhone web apps, cross-platform MotionScope Chromium, and Safari feasibility. Deliver usable downloadable apps via free GitHub Releases/Pages with live per-platform verification; never claim compatibility without evidence.
 - Zero-cost only: free GitHub Actions/Releases/Pages. No paid certificates, memberships, hosting, or credits.
 - Quality & accounting: track merged vs. historically accepted vs. currently reverified vs. open-defect milestones with full 40-char SHAs, keep governance PRs in `governanceMerges[]`, preserve failed-merge history honestly, and run `node scripts/verify-progress-accounting.cjs --require-full-history` and `node scripts/verify-governance-sync.cjs`.
-- Stateless PR context (`HD-2026-12-24-02`): cite `AGENTS.md`/`HUMAN_DECISIONS.md` refs, milestone criteria, deferred Phase 5 notice, and all 5 epistemic tiers.
+- Stateless PR context (`HD-2026-12-24-02`): cite `AGENTS.md`/`HUMAN_DECISIONS.md` refs, milestone criteria, Phase 5 authorization status, and all 5 epistemic tiers.
 ## Instruction Hierarchy
 1. Hard floor (never bypassed): security, permissive licenses, exact-head green CI, fail-closed review gate (`scripts/verify-review-gate.cjs`).
-2. Latest owner decisions in `docs/engineering/HUMAN_DECISIONS.md` (`HD-2026-12-25-07` > `06` > `05` > `04` > `03` > `02` > `01`).
+2. Latest owner decisions in `docs/engineering/HUMAN_DECISIONS.md` (`HD-2026-12-26-01` > `HD-2026-12-25-08` > `07` > `06` > `05` > `04` > `03` > `02` > `01`).
 3. Governance docs: `AGENTS.md`, `GEMINI.md`, `docs/engineering/AGENTS_TRIAD.md`, `.agents/skills/zephyr-engineering/SKILL.md`.
 4. Live repo/GitHub state (`LEDGER.json`, `ROADMAP_DAG.json`, `METRICS.json`, `ORCHESTRATION_STATE.json` snapshot, `.zephyr-cache/runtime-state.json` runtime cache, `gh`).
 5. Trigger prompt. Conflicts with Level 1 stop and log in `HUMAN_DECISIONS.md`.

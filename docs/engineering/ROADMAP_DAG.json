@@ -19,6 +19,8 @@
     "crossPlatformReleaseReadiness": {
       "track": "cross-platform-release",
       "phase": 5,
+      "phase5Authorized": true,
+      "phase5AuthorizationDecision": "HD-2026-12-26-01",
       "deferredUntil": [
         "foundry-7",
         "dimension-7",
@@ -36,7 +38,7 @@
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
       "releaseMilestonesCompleted": 0,
-      "governanceMergesExcluded": 14
+      "governanceMergesExcluded": 15
     }
   },
   "tasks": [
