@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-26T03:46:31.668Z",
-  "lastStateDigest": "f357cc7e8ed06fd831b1d49502799f83011fadfbb8d32b0e7093ecd0caae0b9a",
+  "updatedAt": "2026-12-26T04:24:53.377Z",
+  "lastStateDigest": "6cce746e9daac3918f7da73c83d4e0acc8e1450f91c1e2e5afea2f7fd7c0b125",
   "providers": {
     "codex": {
       "id": "codex",
@@ -260,16 +260,28 @@
       "prNumber": null,
       "taskId": null,
       "digest": "f357cc7e8ed06fd831b1d49502799f83011fadfbb8d32b0e7093ecd0caae0b9a"
+    },
+    {
+      "timestamp": "2026-12-26T04:24:53.377Z",
+      "owner": "vm:2844:30a92156",
+      "heartbeat": true,
+      "mainSha": "36c4063ad2630a1b0d49f8684577d92f715ef2b8",
+      "mainCiState": "pending",
+      "action": "NOOP",
+      "stage": null,
+      "prNumber": null,
+      "taskId": null,
+      "digest": "6cce746e9daac3918f7da73c83d4e0acc8e1450f91c1e2e5afea2f7fd7c0b125"
     }
   ],
   "metrics": {
-    "totalPolls": 20,
-    "noopPollsSkipped": 2,
+    "totalPolls": 21,
+    "noopPollsSkipped": 3,
     "aiInvocationsTriggered": 4,
     "duplicateRunsBlocked": 0
   },
   "decisionRef": "HD-2026-12-25-06",
   "triggerId": "a9fa2f09-ddf4-508c-902a-ca8e55dbc978",
-  "mainSha": "7ddf1e15e173d25ad2293d9b54ffd83efa861455",
+  "mainSha": "36c4063ad2630a1b0d49f8684577d92f715ef2b8",
   "openPrSummary": []
 }
