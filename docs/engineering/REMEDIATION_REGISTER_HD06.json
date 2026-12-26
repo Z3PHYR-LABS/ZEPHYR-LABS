@@ -11,6 +11,21 @@
   },
   "containmentActive": false,
   "phase5Authorized": false,
+  "stageCompletion": {
+    "stages1To7": "VERIFIED_CLOSED (64/64 issues closed via PRs #33-#42)",
+    "stage8": "COMPLETED (motionscope-7 PR #31 & foundry-7 PR #43 merged; 28/28 core milestones complete)",
+    "stage9": {
+      "status": "VERIFIED_CLEAN",
+      "auditedMainSha": "f562ef8e634a8f7886a8654eedeea0db5fd9f300",
+      "auditorReportId": "AUD-STAGE9-f562ef8e-1",
+      "arbiterVerdictId": "ARB-STAGE9-f562ef8e-1",
+      "dimension7DefectsRemediated": true,
+      "reality7DefectsRemediated": true,
+      "phase5ReadinessGateMet": true,
+      "phase5Authorized": false,
+      "note": "Phase 5 remains strictly unauthorized until explicit owner sign-off."
+    }
+  },
   "issues": [
     {
       "id": "SYS-001",
