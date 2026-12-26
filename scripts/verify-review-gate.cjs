@@ -3,6 +3,7 @@
 // never from PR files or unverified builder ledger entries.
 
 const fs = require('node:fs');
+const path = require('node:path');
 
 const TRUSTED_BOT_LOGINS = new Set([
   'chatgpt-codex-connector[bot]',
@@ -10,6 +11,35 @@ const TRUSTED_BOT_LOGINS = new Set([
 ]);
 
 const BLOCKING_SEVERITIES = new Set(['BLOCKER', 'MAJOR', 'P0', 'P1']);
+
+const QUAD_AUDITOR_ROLE_TO_IDENTITY = {
+  scientific: 'zephyr-scientific-auditor',
+  security: 'zephyr-security-auditor',
+  product: 'zephyr-product-auditor'
+};
+const QUAD_REQUIRED_ROLES = ['scientific', 'security', 'product'];
+const QUAD_AUDITOR_IDENTITIES = new Set(Object.values(QUAD_AUDITOR_ROLE_TO_IDENTITY));
+const QUAD_MIN_PR_NUMBER = 56;
+const DEFAULT_AUDIT_REGISTER_PATH = path.resolve(__dirname, '..', 'docs', 'engineering', 'AUDIT_PROGRAM_REGISTER.json');
+
+function shouldRequireQuadAuditors(x) {
+  if (!x || typeof x !== 'object') return false;
+  if (x.requireQuadAuditors === true) return true;
+  if (x.requireQuadAuditors === false) return false;
+  if (!Number.isInteger(x.prNumber) || x.prNumber < QUAD_MIN_PR_NUMBER) return false;
+  const regPath = typeof x.auditProgramRegisterPath === 'string' && x.auditProgramRegisterPath.trim()
+    ? x.auditProgramRegisterPath
+    : DEFAULT_AUDIT_REGISTER_PATH;
+  try {
+    if (!fs.existsSync(regPath)) return false;
+    const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
+    if (!reg || typeof reg !== 'object' || Array.isArray(reg)) return true;
+    return reg.active === true;
+  } catch {
+    // ARB-PR55-001: If register exists on PR #56+ but cannot be read/parsed, fail closed to stricter quad mode.
+    return true;
+  }
+}
 
 function extractLogin(item) {
   return item?.login || item?.user?.login || item?.author?.login || '';
@@ -278,10 +308,13 @@ function gate(x) {
   }
 
   // 4. Independent auditor reports (ZEPHYR_AUDIT_REPORT_V1), verdicts (ZEPHYR_AI_VERDICT_V3) & independentAuditFindings
+  const quadMode = shouldRequireQuadAuditors(x);
   const exactHeadOwnerVerified = [];
   const exactHeadAnyVerified = [];
   const exactHeadAuditorClean = [];
   const exactHeadTriadArbiterVerified = [];
+  const exactHeadQuadAuditorByRole = new Map();
+  const exactHeadQuadArbiterVerified = [];
   const priorBlockingVerdicts = [];
   const priorBlockingAuditorReports = [];
   const seenAuditorReportIds = new Set();
@@ -310,6 +343,21 @@ function gate(x) {
     if (r.schema !== 'ZEPHYR_AUDIT_REPORT_V1') return false;
     if (typeof r.reportId !== 'string' || !r.reportId.trim()) return false;
     if (r.auditorIdentity !== 'zephyr-adversarial-auditor') return false;
+    if (r.reviewedHeadSha !== headSha) return false;
+    if (r.status !== 'clean') return false;
+    if (!Array.isArray(r.findings) || r.findings.some(f => f && isBlockingFindingSeverity(f.severity))) return false;
+    if (!isValidAttestationType(r.attestationType, comment, x)) return false;
+    return true;
+  }
+
+  function isValidQuadAuditorReport(r, headSha, comment, x) {
+    if (!r || typeof r !== 'object') return false;
+    if (r.schema !== 'ZEPHYR_AUDIT_REPORT_V1') return false;
+    if (typeof r.reportId !== 'string' || !r.reportId.trim()) return false;
+    if (typeof r.auditorRole !== 'string' || !Object.prototype.hasOwnProperty.call(QUAD_AUDITOR_ROLE_TO_IDENTITY, r.auditorRole)) {
+      return false;
+    }
+    if (r.auditorIdentity !== QUAD_AUDITOR_ROLE_TO_IDENTITY[r.auditorRole]) return false;
     if (r.reviewedHeadSha !== headSha) return false;
     if (r.status !== 'clean') return false;
     if (!Array.isArray(r.findings) || r.findings.some(f => f && isBlockingFindingSeverity(f.severity))) return false;
@@ -351,6 +399,41 @@ function gate(x) {
     return true;
   }
 
+  function isValidQuadArbiterVerdict(v, headSha, comment, x) {
+    if (!v || typeof v !== 'object') return false;
+    // HD-2026-12-26-02: Quad-auditor arbiter verdict requires exact protocolVersion '3.5' and matching auditorReportIds
+    if (v.protocolVersion !== '3.5') return false;
+    if (!Array.isArray(v.clearedFindingIds) || v.clearedFindingIds.some(id => typeof id !== 'string' && typeof id !== 'number')) return false;
+    if (v.auditorReviewedHeadSha !== undefined && v.auditorReviewedHeadSha !== headSha) return false;
+    if (typeof v.verdictId !== 'string' || !v.verdictId.trim()) return false;
+    if (v.reviewerIdentity !== 'zephyr-final-arbiter') return false;
+    if (v.verdict !== 'VERIFIED') return false;
+    if (v.reviewedHeadSha !== headSha) return false;
+    if (!Array.isArray(v.findings) || v.findings.some(f => f && isBlockingFindingSeverity(f.severity))) return false;
+    const builder = typeof v.builderIdentity === 'string' ? v.builderIdentity.trim() : '';
+    if (builder !== 'zephyr-principal-builder') return false;
+    if (!v.auditorReportIds || typeof v.auditorReportIds !== 'object' || Array.isArray(v.auditorReportIds)) return false;
+    const refIds = new Set();
+    for (const role of QUAD_REQUIRED_ROLES) {
+      const refId = v.auditorReportIds[role];
+      if (typeof refId !== 'string' || !refId.trim()) return false;
+      refIds.add(refId.trim());
+    }
+    if (refIds.size !== QUAD_REQUIRED_ROLES.length) return false;
+    const provider = typeof v.modelProvider === 'string' ? v.modelProvider.trim() : '';
+    const family = typeof v.modelFamily === 'string' ? v.modelFamily.trim() : '';
+    const level = v.independenceLevel;
+    if (!provider || !family) return false;
+    if (level !== 'cross_provider_verified' && level !== 'same_provider_isolated_context') return false;
+    if (level === 'cross_provider_verified') {
+      if (v.attestationType !== 'authenticated_external') return false;
+      const builderProvider = typeof v.builderModelProvider === 'string' ? v.builderModelProvider.trim() : '';
+      if (!builderProvider || builderProvider === provider) return false;
+    }
+    if (!isValidAttestationType(v.attestationType, comment, x)) return false;
+    return true;
+  }
+
   for (let idx = 0; idx < allComments.length; idx += 1) {
     const c = allComments[idx];
     if (!isTrustedAuditorComment(c, x)) continue;
@@ -383,7 +466,19 @@ function gate(x) {
       if (!r || typeof r !== 'object') return false;
 
       // Reject self-approval or fabricated auditor identity
-      if (r.auditorIdentity === 'zephyr-principal-builder' || (typeof r.auditorIdentity === 'string' && r.auditorIdentity !== 'zephyr-adversarial-auditor')) {
+      if (quadMode) {
+        if (
+          r.auditorIdentity === 'zephyr-principal-builder' ||
+          typeof r.auditorRole !== 'string' ||
+          !Object.prototype.hasOwnProperty.call(QUAD_AUDITOR_ROLE_TO_IDENTITY, r.auditorRole) ||
+          r.auditorIdentity !== QUAD_AUDITOR_ROLE_TO_IDENTITY[r.auditorRole]
+        ) {
+          return false;
+        }
+      } else if (
+        r.auditorIdentity === 'zephyr-principal-builder' ||
+        (typeof r.auditorIdentity === 'string' && r.auditorIdentity !== 'zephyr-adversarial-auditor')
+      ) {
         return false;
       }
 
@@ -407,9 +502,17 @@ function gate(x) {
 
       if (r.reviewedHeadSha === x.headSha) {
         if (rHasBlocking || r.status !== 'clean' || !Array.isArray(r.findings)) {
-          return false; // Any non-clean or blocking Agent B report on exact headSha fails closed immediately
+          return false; // Any non-clean or blocking auditor report on exact headSha fails closed immediately
         }
-        if (isPinnedAuditor(c, x) && Number.isFinite(ts) && isValidTriadAuditorReport(r, x.headSha, c, x)) {
+        if (quadMode) {
+          if (exactHeadQuadAuditorByRole.has(r.auditorRole)) {
+            return false; // Duplicate auditor role/identity on exact headSha fails closed
+          }
+          if (!isPinnedAuditor(c, x) || !Number.isFinite(ts) || !isValidQuadAuditorReport(r, x.headSha, c, x)) {
+            return false;
+          }
+          exactHeadQuadAuditorByRole.set(r.auditorRole, { r, ts, commentKey });
+        } else if (isPinnedAuditor(c, x) && Number.isFinite(ts) && isValidTriadAuditorReport(r, x.headSha, c, x)) {
           exactHeadAuditorClean.push({ r, ts, commentKey });
         }
       } else if (rHasBlocking) {
@@ -453,7 +556,17 @@ function gate(x) {
       if (v.verdict === 'CHANGES_REQUIRED' || !Array.isArray(v.findings) || v.findings.some(f => f && isBlockingFindingSeverity(f.severity))) {
         return false;
       }
-      if (v.verdict === 'VERIFIED' && v.reviewerIdentity === 'chatgpt-principal-auditor') {
+      if (quadMode) {
+        if (v.verdict === 'VERIFIED' && v.reviewerIdentity === 'zephyr-final-arbiter') {
+          if (exactHeadQuadArbiterVerified.length > 0) {
+            return false; // Duplicate exact-head arbiter verdict fails closed
+          }
+          if (!isPinnedAuditor(c, x) || !Number.isFinite(ts) || !isValidQuadArbiterVerdict(v, x.headSha, c, x)) {
+            return false;
+          }
+          exactHeadQuadArbiterVerified.push({ v, ts, commentKey });
+        }
+      } else if (v.verdict === 'VERIFIED' && v.reviewerIdentity === 'chatgpt-principal-auditor') {
         if (isPinnedAuditor(c, x)) {
           exactHeadAnyVerified.push({ v, ts, commentKey });
         }
@@ -470,45 +583,82 @@ function gate(x) {
     }
   }
 
-  // Dual-artifact requirement (HD-2026-12-24-04): BOTH Agent B's separate exact-head ZEPHYR_AUDIT_REPORT_V1
-  // AND Agent C's separate exact-head ZEPHYR_AI_VERDICT_V3 must exist in distinct PR comments.
-  // Agent C's embedded claims about Agent B NEVER substitute for Agent B's original report.
+  // Dual-artifact requirement (HD-2026-12-24-04) vs Quad-auditor requirement (HD-2026-12-26-02)
   const hasDistinctDualAuditorPair = exactHeadAuditorClean.some(aud =>
     exactHeadTriadArbiterVerified.some(arb => arb.commentKey !== aud.commentKey)
   );
 
-  // If Agent B raised blocking findings on a prior SHA, BOTH Agent B and Agent C must have strictly newer
+  let hasValidQuadAuditorSet = false;
+  let quadEntries = [];
+  if (quadMode && exactHeadQuadArbiterVerified.length === 1 && QUAD_REQUIRED_ROLES.every(role => exactHeadQuadAuditorByRole.has(role))) {
+    const sci = exactHeadQuadAuditorByRole.get('scientific');
+    const sec = exactHeadQuadAuditorByRole.get('security');
+    const prod = exactHeadQuadAuditorByRole.get('product');
+    const arb = exactHeadQuadArbiterVerified[0];
+    const distinctCommentKeys = new Set([sci.commentKey, sec.commentKey, prod.commentKey, arb.commentKey]);
+    const reportIdsMatch = (
+      arb.v.auditorReportIds.scientific.trim() === sci.r.reportId.trim() &&
+      arb.v.auditorReportIds.security.trim() === sec.r.reportId.trim() &&
+      arb.v.auditorReportIds.product.trim() === prod.r.reportId.trim()
+    );
+    if (distinctCommentKeys.size === 4 && reportIdsMatch) {
+      hasValidQuadAuditorSet = true;
+      quadEntries = [sci, sec, prod, arb];
+    }
+  }
+
+  // If any auditor raised blocking findings on a prior SHA, ALL required auditors must have strictly newer
   // exact-head clean/verified reports (reverification after remediation).
   let priorAuditorReportsClearedByTriad = true;
   if (priorBlockingAuditorReports.length > 0) {
-    const maxAudTs = exactHeadAuditorClean.length > 0
-      ? Math.max(...exactHeadAuditorClean.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity)))
-      : -Infinity;
-    const maxArbTs = exactHeadTriadArbiterVerified.length > 0
-      ? Math.max(...exactHeadTriadArbiterVerified.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity)))
-      : -Infinity;
-    for (const pbr of priorBlockingAuditorReports) {
-      if (!Number.isFinite(pbr.ts) || maxAudTs <= pbr.ts || maxArbTs <= pbr.ts) {
-        priorAuditorReportsClearedByTriad = false;
+    if (quadMode) {
+      const minQuadTs = hasValidQuadAuditorSet
+        ? Math.min(...quadEntries.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity)))
+        : -Infinity;
+      for (const pbr of priorBlockingAuditorReports) {
+        if (!Number.isFinite(pbr.ts) || minQuadTs <= pbr.ts) {
+          priorAuditorReportsClearedByTriad = false;
+        }
+      }
+    } else {
+      const maxAudTs = exactHeadAuditorClean.length > 0
+        ? Math.max(...exactHeadAuditorClean.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity)))
+        : -Infinity;
+      const maxArbTs = exactHeadTriadArbiterVerified.length > 0
+        ? Math.max(...exactHeadTriadArbiterVerified.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity)))
+        : -Infinity;
+      for (const pbr of priorBlockingAuditorReports) {
+        if (!Number.isFinite(pbr.ts) || maxAudTs <= pbr.ts || maxArbTs <= pbr.ts) {
+          priorAuditorReportsClearedByTriad = false;
+        }
       }
     }
   }
 
   // 3b. Codex Usage-Limit Exhaustion Check (Fail Closed unless strictly newer clean completion metadata on headSha,
-  // OR explicitly authorized HD-2026-12-24-04 dual-artifact Triad verification on exact headSha)
+  // OR explicitly authorized HD-2026-12-24-04 / HD-2026-12-26-02 isolated auditor verification on exact headSha)
   const triadFailoverAuthorized = (
     x.allowTriadArbiterAttestation === true &&
     x.auditorQuotaExhausted !== true &&
     x.arbiterQuotaExhausted !== true &&
-    hasDistinctDualAuditorPair &&
+    (quadMode ? hasValidQuadAuditorSet : hasDistinctDualAuditorPair) &&
     priorAuditorReportsClearedByTriad
   );
 
+  const activeAuditorCleanEntries = quadMode
+    ? QUAD_REQUIRED_ROLES.map(role => exactHeadQuadAuditorByRole.get(role)).filter(Boolean)
+    : exactHeadAuditorClean;
+  const activeArbiterVerifiedEntries = quadMode
+    ? exactHeadQuadArbiterVerified
+    : exactHeadTriadArbiterVerified;
+
   const triadClearanceTs = triadFailoverAuthorized
-    ? Math.min(
-        Math.max(...exactHeadAuditorClean.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity))),
-        Math.max(...exactHeadTriadArbiterVerified.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity)))
-      )
+    ? (quadMode
+        ? Math.min(...quadEntries.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity)))
+        : Math.min(
+            Math.max(...exactHeadAuditorClean.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity))),
+            Math.max(...exactHeadTriadArbiterVerified.map(e => (Number.isFinite(e.ts) ? e.ts : -Infinity)))
+          ))
     : -Infinity;
 
   // SYS-043: Quota-period Codex security_review failure requires explicit enumeration in clearedFindingIds.
@@ -516,7 +666,7 @@ function gate(x) {
     const secKey = `security_review:${x.headSha}`;
     const secEnumerated = (
       triadFailoverAuthorized &&
-      exactHeadTriadArbiterVerified.some(entry =>
+      activeArbiterVerifiedEntries.some(entry =>
         entry.v.clearedFindingIds.map(String).includes(secKey)
       )
     );
@@ -560,17 +710,24 @@ function gate(x) {
 
   // Prior-SHA blocking verdicts must be cleared by a strictly newer exact-head clean review/verdict
   if (priorBlockingVerdicts.length > 0) {
-    const cleanCodexReady = (
-      codexCodeReviewForHead !== null &&
-      codexCodeReviewForHead.status === 'completed' &&
-      codexCodeReviewForHead.has_unresolved_findings === false &&
-      codexCodeReviewForHead.has_any_findings === false
-    );
-    const maxClearanceTs = Math.max(
-      cleanCodexReady && Number.isFinite(codexCodeReviewTs) ? codexCodeReviewTs : -Infinity,
-      triadClearanceTs,
-      ...exactHeadAnyVerified.map(entry => (Number.isFinite(entry.ts) ? entry.ts : -Infinity))
-    );
+    let maxClearanceTs;
+    if (quadMode) {
+      // ARB-PR55-002 / SEC-PR55-001 / SCI-PR55-003: In quadMode, ONLY full 4-auditor exact-head clearance
+      // (triadClearanceTs = min timestamp of all 4 exact-head quad comments) may clear a prior blocking verdict.
+      maxClearanceTs = triadClearanceTs;
+    } else {
+      const cleanCodexReady = (
+        codexCodeReviewForHead !== null &&
+        codexCodeReviewForHead.status === 'completed' &&
+        codexCodeReviewForHead.has_unresolved_findings === false &&
+        codexCodeReviewForHead.has_any_findings === false
+      );
+      maxClearanceTs = Math.max(
+        cleanCodexReady && Number.isFinite(codexCodeReviewTs) ? codexCodeReviewTs : -Infinity,
+        triadClearanceTs,
+        ...exactHeadAnyVerified.map(entry => (Number.isFinite(entry.ts) ? entry.ts : -Infinity))
+      );
+    }
     for (const pb of priorBlockingVerdicts) {
       if (!Number.isFinite(pb.ts) || !Number.isFinite(maxClearanceTs) || maxClearanceTs <= pb.ts) {
         return false;
@@ -645,8 +802,12 @@ function gate(x) {
       const clearedByTriadAfterLimit = (
         quotaActiveForReview &&
         triadFailoverAuthorized &&
-        exactHeadAuditorClean.some(entry => Number.isFinite(entry.ts) && entry.ts > pr.rTs) &&
-        exactHeadTriadArbiterVerified.some(entry => Number.isFinite(entry.ts) && entry.ts > pr.rTs)
+        (quadMode
+          ? (Number.isFinite(triadClearanceTs) && triadClearanceTs > pr.rTs)
+          : (
+              activeAuditorCleanEntries.some(entry => Number.isFinite(entry.ts) && entry.ts > pr.rTs) &&
+              activeArbiterVerifiedEntries.some(entry => Number.isFinite(entry.ts) && entry.ts > pr.rTs)
+            ))
       );
       if (!clearedByNewerCodex && !clearedByTriadAfterLimit) return false;
     } else {
@@ -700,8 +861,10 @@ function gate(x) {
         quotaActiveForInline &&
         triadFailoverAuthorized &&
         rcIdStr !== null &&
-        exactHeadAuditorClean.some(entry => Number.isFinite(entry.ts) && entry.ts > rcTs) &&
-        exactHeadTriadArbiterVerified.some(entry =>
+        (quadMode
+          ? (Number.isFinite(triadClearanceTs) && triadClearanceTs > rcTs)
+          : activeAuditorCleanEntries.some(entry => Number.isFinite(entry.ts) && entry.ts > rcTs)) &&
+        activeArbiterVerifiedEntries.some(entry =>
           Number.isFinite(entry.ts) &&
           entry.ts > rcTs &&
           Array.isArray(entry.v.clearedFindingIds) &&
@@ -726,7 +889,12 @@ function gate(x) {
 
   // 6. Authorization Paths (reached only after all fail-closed checks above pass)
 
-  // Path A: Authenticated clean Codex review on exact headSha
+  // HD-2026-12-26-02 Quad-Auditor Mode: ONLY full 4-auditor exact-head verification authorizes merge
+  if (quadMode) {
+    return triadFailoverAuthorized;
+  }
+
+  // Path A: Authenticated clean Codex review on exact headSha (legacy PRs #1..#55)
   const botStateClean = (
     codexCodeReviewForHead !== null &&
     codexCodeReviewForHead.status === 'completed' &&
@@ -822,6 +990,10 @@ function extractMarkerJson(body, marker) {
 }
 
 gate.TRUSTED_BOT_LOGINS = TRUSTED_BOT_LOGINS;
+gate.QUAD_AUDITOR_ROLE_TO_IDENTITY = QUAD_AUDITOR_ROLE_TO_IDENTITY;
+gate.QUAD_REQUIRED_ROLES = QUAD_REQUIRED_ROLES;
+gate.QUAD_MIN_PR_NUMBER = QUAD_MIN_PR_NUMBER;
+gate.shouldRequireQuadAuditors = shouldRequireQuadAuditors;
 gate.isTrustedBot = isTrustedBot;
 gate.isTrustedOwner = isTrustedOwner;
 gate.isTrustedAuditorComment = isTrustedAuditorComment;
@@ -835,7 +1007,12 @@ module.exports = gate;
 
 if (require.main === module) {
   try {
-    if (!gate(JSON.parse(fs.readFileSync(process.argv[2], 'utf8')))) process.exitCode = 1;
+    const args = process.argv.slice(2);
+    const requireQuad = args.includes('--require-quad');
+    const filePath = args.find(a => !a.startsWith('-'));
+    const payload = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (requireQuad) payload.requireQuadAuditors = true;
+    if (!gate(payload)) process.exitCode = 1;
   } catch (e) {
     console.error(e.message);
     process.exitCode = 1;

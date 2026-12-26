@@ -2263,6 +2263,7 @@ check('SYS-059: quoted ZEPHYR markers inside JSON strings or code fences do not 
     baseRefName: 'main',
     ownerId: 1,
     allowTriadArbiterAttestation: true,
+    requireQuadAuditors: false,
     ciPassed: true,
     ciHeadSha: headSha,
     requiredCiChecks: ['core'],
@@ -2417,6 +2418,480 @@ check('AUD-PR40-001 / ARB-PR40-001: inline ```note``` at line start cannot hide 
   };
   assert.equal(gate.countStandaloneMarkers(smuggledPair.body, '<!-- ZEPHYR_AI_VERDICT_V3 -->'), 2, 'Must detect both verdict markers after inline ```note```');
   assert.equal(gate({ ...basePayload, comments: [cleanB, smuggledPair] }), false, 'Smuggled second marker after inline ```note``` MUST fail closed');
+});
+
+// 32. HD-2026-12-26-02 Quad-Auditor Governance Suite (positive + negative regressions)
+const QUAD_HEAD_SHA = 'd'.repeat(40);
+const QUAD_PRIOR_SHA = 'e'.repeat(40);
+const QUAD_REQUIRED_CI = [
+  'core',
+  'accounting',
+  'browser',
+  'unit',
+  'monitor',
+  'windows (foundry)',
+  'windows (dimension)',
+  'windows (reality)'
+];
+
+function makeQuadCiChecks(sha, overrides = {}) {
+  return QUAD_REQUIRED_CI.map(name => ({
+    name,
+    status: 'completed',
+    conclusion: 'success',
+    head_sha: sha,
+    app: { id: 15368 },
+    ...(overrides[name] || {})
+  }));
+}
+
+function makeQuadReport(role, reportId, sha = QUAD_HEAD_SHA, reportOverrides = {}, commentOverrides = {}) {
+  const roleToIdentity = {
+    scientific: 'zephyr-scientific-auditor',
+    security: 'zephyr-security-auditor',
+    product: 'zephyr-product-auditor'
+  };
+  const roleToId = { scientific: 61001, security: 61002, product: 61003 };
+  const payload = {
+    schema: 'ZEPHYR_AUDIT_REPORT_V1',
+    reportId,
+    auditorRole: role,
+    auditorIdentity: roleToIdentity[role],
+    attestationType: 'same_account_attestation',
+    prNumber: 56,
+    reviewedHeadSha: sha,
+    status: 'clean',
+    findings: [],
+    summary: `Independent ${role} audit clean.`,
+    ...reportOverrides
+  };
+  return {
+    id: roleToId[role] || 61099,
+    user: ownerUser(),
+    author_association: 'OWNER',
+    created_at: '2026-12-26T12:00:00Z',
+    updated_at: '2026-12-26T12:00:00Z',
+    body: `<!-- ZEPHYR_AUDIT_REPORT_V1 -->\n\`\`\`json\n${JSON.stringify(payload, null, 2)}\n\`\`\``,
+    ...commentOverrides
+  };
+}
+
+function makeQuadArbiter(sha = QUAD_HEAD_SHA, verdictOverrides = {}, commentOverrides = {}) {
+  const payload = {
+    protocolVersion: '3.5',
+    verdictId: 'ARB-PR56-1',
+    reviewerIdentity: 'zephyr-final-arbiter',
+    builderIdentity: 'zephyr-principal-builder',
+    modelProvider: 'google-antigravity',
+    builderModelProvider: 'google-antigravity',
+    modelFamily: 'gemini-4',
+    independenceLevel: 'same_provider_isolated_context',
+    attestationType: 'same_account_attestation',
+    prNumber: 56,
+    reviewedHeadSha: sha,
+    auditorReportIds: {
+      scientific: 'SCI-PR56-1',
+      security: 'SEC-PR56-1',
+      product: 'PRD-PR56-1'
+    },
+    clearedFindingIds: [],
+    verdict: 'VERIFIED',
+    findings: [],
+    summary: 'Independent final arbiter synthesis clean.',
+    ...verdictOverrides
+  };
+  return {
+    id: 61004,
+    user: ownerUser(),
+    author_association: 'OWNER',
+    created_at: '2026-12-26T12:01:00Z',
+    updated_at: '2026-12-26T12:01:00Z',
+    body: `<!-- ZEPHYR_AI_VERDICT_V3 -->\n\`\`\`json\n${JSON.stringify(payload, null, 2)}\n\`\`\``,
+    ...commentOverrides
+  };
+}
+
+function makeQuadPayload(overrides = {}) {
+  return {
+    prNumber: 56,
+    headSha: QUAD_HEAD_SHA,
+    prHeadSha: QUAD_HEAD_SHA,
+    currentHeadSha: QUAD_HEAD_SHA,
+    baseRefName: 'main',
+    requireBaseMain: true,
+    ciPassed: true,
+    ciHeadSha: QUAD_HEAD_SHA,
+    trustedCiAppId: 15368,
+    requiredCiChecks: QUAD_REQUIRED_CI,
+    ciChecks: makeQuadCiChecks(QUAD_HEAD_SHA),
+    trustedBotId: TRUSTED_BOT_ID,
+    ownerId: OWNER_ID,
+    allowSameAccountAttestation: false,
+    allowTriadArbiterAttestation: true,
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1'),
+      makeQuadReport('security', 'SEC-PR56-1'),
+      makeQuadReport('product', 'PRD-PR56-1'),
+      makeQuadArbiter()
+    ],
+    reviews: [],
+    reviewComments: [],
+    ...overrides
+  };
+}
+
+check('HD-2026-12-26-02: quad-auditor happy path auto-enabled on PR #56+ with 4 distinct unedited comments + 8/8 CI passes', () => {
+  assert.equal(gate.shouldRequireQuadAuditors({ prNumber: 56 }), true, 'PR #56 must auto-enable quad mode when AUDIT_PROGRAM_REGISTER.json is active');
+  assert.equal(gate.shouldRequireQuadAuditors({ prNumber: 55 }), false, 'PR #55 must preserve legacy triad bootstrap');
+  assert.equal(gate(makeQuadPayload()), true);
+});
+
+check('HD-2026-12-26-02: PR #55 legacy triad bootstrap passes, while explicit requireQuadAuditors:true on PR #55 rejects 2-auditor triad', () => {
+  const legacyB = {
+    id: 61101,
+    user: ownerUser(),
+    author_association: 'OWNER',
+    created_at: '2026-12-26T12:00:00Z',
+    updated_at: '2026-12-26T12:00:00Z',
+    body: '<!-- ZEPHYR_AUDIT_REPORT_V1 -->\n```json\n' + JSON.stringify({
+      schema: 'ZEPHYR_AUDIT_REPORT_V1',
+      reportId: 'AUD-PR55-1',
+      auditorIdentity: 'zephyr-adversarial-auditor',
+      attestationType: 'same_account_attestation',
+      prNumber: 55,
+      reviewedHeadSha: QUAD_HEAD_SHA,
+      status: 'clean',
+      findings: []
+    }) + '\n```'
+  };
+  const legacyC = {
+    id: 61102,
+    user: ownerUser(),
+    author_association: 'OWNER',
+    created_at: '2026-12-26T12:00:05Z',
+    updated_at: '2026-12-26T12:00:05Z',
+    body: '<!-- ZEPHYR_AI_VERDICT_V3 -->\n```json\n' + JSON.stringify({
+      protocolVersion: '3.4',
+      verdictId: 'ARB-PR55-1',
+      reviewerIdentity: 'zephyr-final-arbiter',
+      builderIdentity: 'zephyr-principal-builder',
+      auditorIdentity: 'zephyr-adversarial-auditor',
+      modelProvider: 'google-antigravity',
+      modelFamily: 'gemini-4',
+      independenceLevel: 'same_provider_isolated_context',
+      attestationType: 'same_account_attestation',
+      prNumber: 55,
+      reviewedHeadSha: QUAD_HEAD_SHA,
+      clearedFindingIds: [],
+      verdict: 'VERIFIED',
+      findings: []
+    }) + '\n```'
+  };
+  const pr55Payload = makeQuadPayload({ prNumber: 55, comments: [legacyB, legacyC] });
+  assert.equal(gate(pr55Payload), true, 'PR #55 legacy triad bootstrap must pass');
+  assert.equal(gate({ ...pr55Payload, requireQuadAuditors: true }), false, 'Explicit requireQuadAuditors:true must reject 2-auditor triad');
+});
+
+check('HD-2026-12-26-02: missing Agent B (scientific) fails closed', () => {
+  const payload = makeQuadPayload({
+    comments: [
+      makeQuadReport('security', 'SEC-PR56-1'),
+      makeQuadReport('product', 'PRD-PR56-1'),
+      makeQuadArbiter()
+    ]
+  });
+  assert.equal(gate(payload), false);
+});
+
+check('HD-2026-12-26-02: missing Agent C (security) fails closed', () => {
+  const payload = makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1'),
+      makeQuadReport('product', 'PRD-PR56-1'),
+      makeQuadArbiter()
+    ]
+  });
+  assert.equal(gate(payload), false);
+});
+
+check('HD-2026-12-26-02: missing Agent D (product) fails closed', () => {
+  const payload = makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1'),
+      makeQuadReport('security', 'SEC-PR56-1'),
+      makeQuadArbiter()
+    ]
+  });
+  assert.equal(gate(payload), false);
+});
+
+check('HD-2026-12-26-02: missing Agent E (arbiter) fails closed', () => {
+  const payload = makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1'),
+      makeQuadReport('security', 'SEC-PR56-1'),
+      makeQuadReport('product', 'PRD-PR56-1')
+    ]
+  });
+  assert.equal(gate(payload), false);
+});
+
+check('HD-2026-12-26-02: duplicate auditor role/identity (2 scientific, 0 security OR extra duplicate scientific) fails closed', () => {
+  const twoSciNoSec = makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1', QUAD_HEAD_SHA, {}, { id: 62001 }),
+      makeQuadReport('scientific', 'SCI-PR56-2', QUAD_HEAD_SHA, {}, { id: 62002 }),
+      makeQuadReport('product', 'PRD-PR56-1', QUAD_HEAD_SHA, {}, { id: 62003 }),
+      makeQuadArbiter()
+    ]
+  });
+  assert.equal(gate(twoSciNoSec), false);
+
+  const extraDupSci = makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1', QUAD_HEAD_SHA, {}, { id: 62011 }),
+      makeQuadReport('scientific', 'SCI-PR56-DUP', QUAD_HEAD_SHA, {}, { id: 62012 }),
+      makeQuadReport('security', 'SEC-PR56-1', QUAD_HEAD_SHA, {}, { id: 62013 }),
+      makeQuadReport('product', 'PRD-PR56-1', QUAD_HEAD_SHA, {}, { id: 62014 }),
+      makeQuadArbiter()
+    ]
+  });
+  assert.equal(gate(extraDupSci), false);
+});
+
+check('HD-2026-12-26-02: edited comment on any of the 4 auditors fails closed', () => {
+  for (let i = 0; i < 4; i += 1) {
+    const base = makeQuadPayload();
+    base.comments[i] = { ...base.comments[i], updated_at: '2026-12-26T12:05:00Z' };
+    assert.equal(gate(base), false, `Edited comment at index ${i} must fail closed`);
+  }
+});
+
+check('HD-2026-12-26-02: stale reviewedHeadSha on any of the 4 auditors fails closed', () => {
+  assert.equal(gate(makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1', QUAD_PRIOR_SHA),
+      makeQuadReport('security', 'SEC-PR56-1'),
+      makeQuadReport('product', 'PRD-PR56-1'),
+      makeQuadArbiter()
+    ]
+  })), false);
+  assert.equal(gate(makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1'),
+      makeQuadReport('security', 'SEC-PR56-1', QUAD_PRIOR_SHA),
+      makeQuadReport('product', 'PRD-PR56-1'),
+      makeQuadArbiter()
+    ]
+  })), false);
+  assert.equal(gate(makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1'),
+      makeQuadReport('security', 'SEC-PR56-1'),
+      makeQuadReport('product', 'PRD-PR56-1', QUAD_PRIOR_SHA),
+      makeQuadArbiter()
+    ]
+  })), false);
+  assert.equal(gate(makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1'),
+      makeQuadReport('security', 'SEC-PR56-1'),
+      makeQuadReport('product', 'PRD-PR56-1'),
+      makeQuadArbiter(QUAD_PRIOR_SHA)
+    ]
+  })), false);
+});
+
+check('HD-2026-12-26-02: unresolved P0/P1 finding in any of the 4 auditors fails closed', () => {
+  assert.equal(gate(makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1', QUAD_HEAD_SHA, { status: 'findings_raised', findings: [{ id: 'SCI-1', severity: 'P1' }] }),
+      makeQuadReport('security', 'SEC-PR56-1'),
+      makeQuadReport('product', 'PRD-PR56-1'),
+      makeQuadArbiter()
+    ]
+  })), false);
+  assert.equal(gate(makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1'),
+      makeQuadReport('security', 'SEC-PR56-1', QUAD_HEAD_SHA, { status: 'clean', findings: [{ id: 'SEC-0', severity: 'P0' }] }),
+      makeQuadReport('product', 'PRD-PR56-1'),
+      makeQuadArbiter()
+    ]
+  })), false);
+  assert.equal(gate(makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1'),
+      makeQuadReport('security', 'SEC-PR56-1'),
+      makeQuadReport('product', 'PRD-PR56-1', QUAD_HEAD_SHA, { status: 'findings_raised', findings: [{ id: 'PRD-1', severity: 'P1' }] }),
+      makeQuadArbiter()
+    ]
+  })), false);
+  assert.equal(gate(makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1'),
+      makeQuadReport('security', 'SEC-PR56-1'),
+      makeQuadReport('product', 'PRD-PR56-1'),
+      makeQuadArbiter(QUAD_HEAD_SHA, { verdict: 'CHANGES_REQUIRED', findings: [{ id: 'ARB-1', severity: 'P1' }] })
+    ]
+  })), false);
+});
+
+check('HD-2026-12-26-02: mismatched auditorReportIds or wrong protocolVersion fails closed', () => {
+  assert.equal(gate(makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1'),
+      makeQuadReport('security', 'SEC-PR56-1'),
+      makeQuadReport('product', 'PRD-PR56-1'),
+      makeQuadArbiter(QUAD_HEAD_SHA, {
+        auditorReportIds: { scientific: 'SCI-PR56-1', security: 'SEC-WRONG', product: 'PRD-PR56-1' }
+      })
+    ]
+  })), false);
+  assert.equal(gate(makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1'),
+      makeQuadReport('security', 'SEC-PR56-1'),
+      makeQuadReport('product', 'PRD-PR56-1'),
+      makeQuadArbiter(QUAD_HEAD_SHA, { protocolVersion: '3.4' })
+    ]
+  })), false);
+});
+
+check('HD-2026-12-26-02: replayed reportId across commits fails closed', () => {
+  const payload = makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1', QUAD_PRIOR_SHA, {}, { id: 62100, created_at: '2026-12-26T11:00:00Z', updated_at: '2026-12-26T11:00:00Z' }),
+      makeQuadReport('scientific', 'SCI-PR56-1', QUAD_HEAD_SHA, {}, { id: 62101 }),
+      makeQuadReport('security', 'SEC-PR56-1'),
+      makeQuadReport('product', 'PRD-PR56-1'),
+      makeQuadArbiter()
+    ]
+  });
+  assert.equal(gate(payload), false);
+});
+
+check('HD-2026-12-26-02: fabricated authenticated_external on same-account OWNER comment fails closed', () => {
+  assert.equal(gate(makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1', QUAD_HEAD_SHA, { attestationType: 'authenticated_external' }),
+      makeQuadReport('security', 'SEC-PR56-1'),
+      makeQuadReport('product', 'PRD-PR56-1'),
+      makeQuadArbiter()
+    ]
+  })), false);
+  assert.equal(gate(makeQuadPayload({
+    comments: [
+      makeQuadReport('scientific', 'SCI-PR56-1'),
+      makeQuadReport('security', 'SEC-PR56-1'),
+      makeQuadReport('product', 'PRD-PR56-1'),
+      makeQuadArbiter(QUAD_HEAD_SHA, { attestationType: 'authenticated_external' })
+    ]
+  })), false);
+});
+
+check('HD-2026-12-26-02: skipped or missing required CI check fails closed in quad mode', () => {
+  assert.equal(gate(makeQuadPayload({
+    ciChecks: makeQuadCiChecks(QUAD_HEAD_SHA, { 'windows (reality)': { conclusion: 'skipped' } })
+  })), false);
+  assert.equal(gate(makeQuadPayload({
+    ciChecks: makeQuadCiChecks(QUAD_HEAD_SHA).filter(c => c.name !== 'browser')
+  })), false);
+});
+
+check('Falsification (ARB-PR55-001): corrupt AUDIT_PROGRAM_REGISTER.json on PR #56+ fails closed to quad mode instead of downgrading to legacy triad', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zephyr-corrupt-reg-'));
+  const corruptRegPath = path.join(tmpDir, 'AUDIT_PROGRAM_REGISTER.json');
+  fs.writeFileSync(corruptRegPath, '{not-valid-json', 'utf8');
+  try {
+    assert.equal(
+      gate.shouldRequireQuadAuditors({ prNumber: 56, auditProgramRegisterPath: corruptRegPath }),
+      true,
+      'Corrupt register on PR #56+ must fail closed to quad mode'
+    );
+    const legacyB = {
+      id: 62901,
+      user: ownerUser(),
+      author_association: 'OWNER',
+      created_at: '2026-12-26T12:00:00Z',
+      updated_at: '2026-12-26T12:00:00Z',
+      body: '<!-- ZEPHYR_AUDIT_REPORT_V1 -->\n```json\n' + JSON.stringify({
+        schema: 'ZEPHYR_AUDIT_REPORT_V1',
+        reportId: 'AUD-PR56-CORRUPT-1',
+        auditorIdentity: 'zephyr-adversarial-auditor',
+        attestationType: 'same_account_attestation',
+        prNumber: 56,
+        reviewedHeadSha: QUAD_HEAD_SHA,
+        status: 'clean',
+        findings: []
+      }) + '\n```'
+    };
+    const legacyC = {
+      id: 62902,
+      user: ownerUser(),
+      author_association: 'OWNER',
+      created_at: '2026-12-26T12:00:05Z',
+      updated_at: '2026-12-26T12:00:05Z',
+      body: '<!-- ZEPHYR_AI_VERDICT_V3 -->\n```json\n' + JSON.stringify({
+        protocolVersion: '3.4',
+        verdictId: 'ARB-PR56-CORRUPT-1',
+        reviewerIdentity: 'zephyr-final-arbiter',
+        builderIdentity: 'zephyr-principal-builder',
+        auditorIdentity: 'zephyr-adversarial-auditor',
+        modelProvider: 'google-antigravity',
+        modelFamily: 'gemini-4',
+        independenceLevel: 'same_provider_isolated_context',
+        attestationType: 'same_account_attestation',
+        prNumber: 56,
+        reviewedHeadSha: QUAD_HEAD_SHA,
+        clearedFindingIds: [],
+        verdict: 'VERIFIED',
+        findings: []
+      }) + '\n```'
+    };
+    assert.equal(
+      gate(makeQuadPayload({
+        prNumber: 56,
+        auditProgramRegisterPath: corruptRegPath,
+        comments: [legacyB, legacyC]
+      })),
+      false,
+      'Legacy 2-auditor triad must NOT pass on PR #56 when register is corrupt'
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+check('Falsification (ARB-PR55-002/SEC-PR55-001/SCI-PR55-003): in quadMode, newer clean Codex review cannot clear prior-SHA CHANGES_REQUIRED verdict when a quad auditor comment predates it', () => {
+  const priorBlocker = makeQuadArbiter(
+    QUAD_PRIOR_SHA,
+    {
+      verdictId: 'ARB-PR56-PRIOR-BLOCK',
+      verdict: 'CHANGES_REQUIRED',
+      findings: [{ id: 'ARB-OLD-P1', severity: 'P1' }]
+    },
+    {
+      id: 62910,
+      created_at: '2026-12-26T12:05:00Z',
+      updated_at: '2026-12-26T12:05:00Z'
+    }
+  );
+  // Scientific report predates priorBlocker (12:00:00Z < 12:05:00Z), while Codex is newer (12:10:00Z)
+  const payload = makeQuadPayload({
+    comments: [
+      priorBlocker,
+      botStateComment(QUAD_HEAD_SHA, { has_any_findings: false, has_unresolved_findings: false, status: 'completed' }, '2026-12-26T12:10:00Z'),
+      makeQuadReport('scientific', 'SCI-PR56-1', QUAD_HEAD_SHA, {}, { id: 62911, created_at: '2026-12-26T12:00:00Z', updated_at: '2026-12-26T12:00:00Z' }),
+      makeQuadReport('security', 'SEC-PR56-1', QUAD_HEAD_SHA, {}, { id: 62912, created_at: '2026-12-26T12:06:00Z', updated_at: '2026-12-26T12:06:00Z' }),
+      makeQuadReport('product', 'PRD-PR56-1', QUAD_HEAD_SHA, {}, { id: 62913, created_at: '2026-12-26T12:06:30Z', updated_at: '2026-12-26T12:06:30Z' }),
+      makeQuadArbiter(QUAD_HEAD_SHA, {}, { id: 62914, created_at: '2026-12-26T12:07:00Z', updated_at: '2026-12-26T12:07:00Z' })
+    ]
+  });
+  assert.equal(gate(payload), false, 'Newer Codex clean review must NOT clear prior blocking verdict when quadClearanceTs <= priorBlocker.ts');
 });
 
 console.log(`All ${passed} gate regression tests passed cleanly.`);

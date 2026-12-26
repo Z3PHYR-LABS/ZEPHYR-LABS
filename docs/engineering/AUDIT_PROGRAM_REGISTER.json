@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "programId": "HD-2026-12-26-02",
+  "active": true,
+  "baselineSha": "c817fe1f7c485eb174da5fbca2be2959c9045719",
+  "consecutiveCleanRounds": 0,
+  "requiredConsecutiveCleanRounds": 3,
+  "appleSiliconRecovery": {
+    "status": "investigating",
+    "nativeArm64Verified": false,
+    "ownerAcceptedLimitation": false,
+    "evidenceRuns": [
+      "51882228303",
+      "51892344205",
+      "51894217083"
+    ]
+  },
+  "rounds": [],
+  "findings": [],
+  "unattendedScheduledExecutions": []
+}

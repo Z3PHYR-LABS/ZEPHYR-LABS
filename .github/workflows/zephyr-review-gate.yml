@@ -133,8 +133,9 @@ jobs:
               process.exit(1);
             }
 
+            const modeLabel = result.requireQuadAuditors === true ? 'quad-auditor' : 'dual-auditor';
             let state = 'failure';
-            let description = 'Blocked: dual-auditor exact-head gate failed';
+            let description = `Blocked: ${modeLabel} exact-head gate failed`;
 
             if (result.prState !== 'OPEN') {
               description = `Blocked: PR state must be OPEN (got ${String(result.prState || 'unknown')})`;
@@ -148,7 +149,7 @@ jobs:
               description = 'Blocked: required exact-head CI checks not all passing';
             } else if (result.prState === 'OPEN' && result.gatePassed === true) {
               state = 'success';
-              description = 'Verified: exact-head CI + independent dual-auditor gate passed';
+              description = `Verified: exact-head CI + independent ${modeLabel} gate passed`;
             }
 
             description = description.slice(0, 140);
