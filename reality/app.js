@@ -281,6 +281,7 @@
   let placing = false;
   let drag = null;
   let dragStartSnapshot = null;
+  let pendingParamSnapshot = null;
   let serial = 0;
   let graphMode = 'work-energy'; // 'work-energy' or 'classic'
 
@@ -309,6 +310,7 @@
   }
 
   function pushHistory(preSnapshot) {
+    pendingParamSnapshot = null;
     let snap;
     try {
       snap = preSnapshot || snapshotState();
@@ -381,6 +383,7 @@
   }
 
   function resetScene(newScene) {
+    pendingParamSnapshot = null;
     scene = C.validate(newScene);
     initial = C.validate(newScene);
     t = 0;
@@ -404,7 +407,6 @@
     () => { accumulatedStepWork = 0; }
   );
 
-  let pendingParamSnapshot = null;
   for (const id of ['gravity', 'attraction', 'bounce']) {
     const input = $(id);
     if (input && typeof input.addEventListener === 'function') {
@@ -415,17 +417,18 @@
       };
       input.addEventListener('pointerdown', capturePre);
       input.addEventListener('focus', capturePre);
+      input.addEventListener('blur', () => {
+        pendingParamSnapshot = null;
+      });
       input.addEventListener('input', () => {
         if (pendingParamSnapshot) {
           pushHistory(pendingParamSnapshot);
-          pendingParamSnapshot = null;
         }
         saveDraft();
       });
       input.addEventListener('change', () => {
         if (pendingParamSnapshot) {
           pushHistory(pendingParamSnapshot);
-          pendingParamSnapshot = null;
         }
         saveDraft();
       });
@@ -479,6 +482,7 @@
   }
 
   function undo() {
+    pendingParamSnapshot = null;
     if (!undoStack.length) return;
     try {
       redoStack.push(snapshotState());
@@ -491,6 +495,7 @@
   }
 
   function redo() {
+    pendingParamSnapshot = null;
     if (!redoStack.length) return;
     try {
       undoStack.push(snapshotState());
