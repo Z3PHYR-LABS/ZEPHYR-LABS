@@ -1368,6 +1368,51 @@ test('Falsification (UX-R2-002): All .story-card chapters stay keyboard-reachabl
   assert.ok(/\.story-card:focus-visible\s*\{[^}]*outline\s*:/i.test(css), 'buildStoryCSS must include a high-contrast .story-card:focus-visible outline rule');
 });
 
+test('Falsification (SCI-PR58-001 / ARB-PR58-002): sampleCamera honors mobileCamera on portrait viewports when reducedMotion is true', () => {
+  const story = DimensionStory.defaultStory();
+  story.chapters[0].mobileCamera = { yaw: -1.25, pitch: 0.55, distance: 12.5, fov: 55, target: [1, 2, -1] };
+  const pose = DimensionStory.sampleCamera(story, 0.05, {
+    viewportWidth: 390,
+    viewportHeight: 844,
+    reducedMotion: true
+  });
+  assert.equal(pose.yaw, -1.25, `Portrait reducedMotion must honor mobileCamera.yaw (-1.25), got ${pose.yaw}`);
+  assert.equal(pose.pitch, 0.55, `Portrait reducedMotion must honor mobileCamera.pitch (0.55), got ${pose.pitch}`);
+  assert.equal(pose.distance, 12.5, `Portrait reducedMotion must honor mobileCamera.distance (12.5), got ${pose.distance}`);
+  assert.equal(pose.fov, 55, `Portrait reducedMotion must honor mobileCamera.fov (55), got ${pose.fov}`);
+  assert.deepEqual(pose.target, [1, 2, -1], `Portrait reducedMotion must honor mobileCamera.target`);
+});
+
+test('Falsification (ARB-PR58-001): removeChapter throws RangeError for out-of-range or non-integer index instead of silently clamping', () => {
+  const story = DimensionStory.defaultStory();
+  for (const badIdx of [-1, 3, 99, 1.5, NaN, '1', undefined, null]) {
+    assert.throws(
+      () => DimensionStory.removeChapter(story, badIdx),
+      err => err instanceof RangeError,
+      `removeChapter must throw RangeError for invalid index ${String(badIdx)}`
+    );
+  }
+});
+
+test('Falsification (ARB-PR58-003): validateStory/sanitizeString rejects prohibited HTML markup even past maxLen truncation', () => {
+  const storyTitle = DimensionStory.defaultStory();
+  storyTitle.chapters[0].title = 'A'.repeat(90) + '<script>alert(1)</script>';
+  assert.throws(
+    () => DimensionStory.validateStory(storyTitle),
+    /prohibited HTML markup/i,
+    'validateStory must reject >80-char title with trailing <script>'
+  );
+
+  const storyDesc = DimensionStory.defaultStory();
+  storyDesc.chapters[0].description = 'B'.repeat(310) + '<img src=x onerror=alert(1)>';
+  assert.throws(
+    () => DimensionStory.validateStory(storyDesc),
+    /prohibited HTML markup/i,
+    'validateStory must reject >300-char description with trailing HTML tag'
+  );
+});
+
+
 
 
 

@@ -2225,6 +2225,15 @@ ${mcuPads.join('\n')}
 
     const gltfJson = {
       asset: { version: '2.0', generator: 'Zephyr Foundry' },
+      extras: {
+        zephyr: {
+          schema: 'zephyr.interop.v1',
+          source: 'foundry',
+          units: 'mm',
+          board: typeof project?.board === 'string' ? project.board : 'esp32-devkit',
+          partCount: Array.isArray(project?.parts) ? project.parts.length : 0
+        }
+      },
       scene: 0,
       scenes: [{ nodes: [0, 1] }],
       nodes: [

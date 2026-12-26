@@ -38,11 +38,10 @@ function createDimensionStory() {
 
   function sanitizeString(str, maxLen = 300) {
     if (typeof str !== 'string') return '';
-    const trimmed = str.slice(0, maxLen);
-    if (/[<>]/.test(trimmed)) {
+    if (/[<>]/.test(str)) {
       throw new Error('Chapter text contains prohibited HTML markup.');
     }
-    return trimmed;
+    return str.slice(0, maxLen);
   }
 
   function curve(u, mode = 'smooth') {
@@ -342,11 +341,12 @@ function createDimensionStory() {
       // WCAG 2.1 SC 2.3.3: Clamps directly to the active chapter's canonical framing
       // eliminating continuous rotational fly-throughs that induce vestibular motion sickness.
       const snapCh = chapters[activeChapterIndex];
-      yaw = snapCh.camera.yaw;
-      pitch = snapCh.camera.pitch;
-      distance = snapCh.camera.distance;
-      fov = snapCh.camera.fov || 45.0;
-      target = snapCh.camera.target ? snapCh.camera.target.slice() : [0, 0, 0];
+      const snapCam = (width < height && snapCh.mobileCamera) ? snapCh.mobileCamera : snapCh.camera;
+      yaw = snapCam.yaw;
+      pitch = snapCam.pitch;
+      distance = snapCam.distance;
+      fov = snapCam.fov || 45.0;
+      target = snapCam.target ? snapCam.target.slice() : [0, 0, 0];
     } else {
       const span = chB.progress - chA.progress;
       const u = span <= EPSILON ? 0 : (t - chA.progress) / span;
@@ -576,11 +576,13 @@ function createDimensionStory() {
     if (!Array.isArray(next.chapters) || next.chapters.length <= 2) {
       throw new Error('Story must keep at least 2 chapters.');
     }
-    const idx = Math.max(0, Math.min(next.chapters.length - 1, Number.isInteger(index) ? index : next.chapters.length - 1));
-    next.chapters.splice(idx, 1);
+    if (!Number.isInteger(index) || index < 0 || index >= next.chapters.length) {
+      throw new RangeError(`Chapter index ${index} is out of range [0, ${next.chapters.length - 1}].`);
+    }
+    next.chapters.splice(index, 1);
     rebalanceProgress(next.chapters);
     const validated = validateStory(next);
-    return { story: validated, index: Math.min(idx, validated.chapters.length - 1) };
+    return { story: validated, index: Math.min(index, validated.chapters.length - 1) };
   }
 
   function updateChapterCopy(story, index, copy = {}) {

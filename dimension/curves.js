@@ -193,6 +193,32 @@ function createDimensionCurves() {
       cosTheta = -cosTheta;
     }
 
+    // Non-shortest-path 180° antipodal case: cosTheta ~ -1 (n1 ~ -n0)
+    // Construct a deterministic unit quaternion orthogonal to n0 on S³ so t=0.5 does not collapse via NLERP cancellation.
+    if (!shortestPath && cosTheta < -1 + NLERP_THRESHOLD) {
+      const a0 = Math.abs(n0[0]), a1 = Math.abs(n0[1]), a2 = Math.abs(n0[2]), a3 = Math.abs(n0[3]);
+      let basis = [1, 0, 0, 0];
+      if (a1 <= a0 && a1 <= a2 && a1 <= a3) basis = [0, 1, 0, 0];
+      else if (a2 <= a0 && a2 <= a1 && a2 <= a3) basis = [0, 0, 1, 0];
+      else if (a3 <= a0 && a3 <= a1 && a3 <= a2) basis = [0, 0, 0, 1];
+      const proj = dot(basis, n0);
+      const qPerp = normalize([
+        basis[0] - proj * n0[0],
+        basis[1] - proj * n0[1],
+        basis[2] - proj * n0[2],
+        basis[3] - proj * n0[3]
+      ]);
+      const angle = t * Math.PI;
+      const c = Math.cos(angle);
+      const s = Math.sin(angle);
+      return normalize([
+        c * n0[0] + s * qPerp[0],
+        c * n0[1] + s * qPerp[1],
+        c * n0[2] + s * qPerp[2],
+        c * n0[3] + s * qPerp[3]
+      ]);
+    }
+
     // Numerical stability fallback: when cosTheta ~ 1, sinTheta ~ 0, use NLERP
     if (1 - Math.abs(cosTheta) < NLERP_THRESHOLD) {
       return nlerp(n0, n1, t, false);

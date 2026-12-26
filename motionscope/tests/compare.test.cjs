@@ -317,3 +317,13 @@ test('Falsification (UX-R1-003, SCI-R1-008, SEC-R1-004): CJS metrics.cjs and com
   assert(csv.includes("Baseline Page,' =1+1,"), `Expected space-prefixed formula neutralized in CSV, got:\n${csv}`);
   assert(csv.includes('Current Page,"\'\n=1+1",'), `Expected newline-prefixed formula neutralized in CSV, got:\n${csv}`);
 });
+
+test('Falsification (ARB-PR58-004): motionscope/compare.cjs exports sanitizeCSVCell matching ESM compare.js', () => {
+  const compareMod = require('../compare.cjs');
+  assert.equal(typeof compareMod.sanitizeCSVCell, 'function', 'compare.cjs must export sanitizeCSVCell');
+  assert.equal(compareMod.sanitizeCSVCell('=1+1'), "'=1+1");
+  assert.equal(compareMod.sanitizeCSVCell(' =1+1'), "' =1+1");
+  assert.equal(compareMod.sanitizeCSVCell('a,b'), '"a,b"');
+  assert.equal(compareMod.sanitizeCSVCell(null), '');
+});
+

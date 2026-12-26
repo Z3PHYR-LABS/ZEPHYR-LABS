@@ -1114,9 +1114,18 @@
       "prNumber": 59,
       "kind": "governance",
       "decisionRef": "HD-2026-12-26-02",
+      "headSha": "526f7fbca31825d21e8ef205de3a20be40312df0",
+      "mergeCommit": "ceaac667db85d0011590b3ea4b40d289915e55d3",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-26-02 Round 2 remediation: fix SCI-R2-001 (Foundry exportKiCad U1-centered peripheral placement across boardWidth 28..100mm), SCI-R2-002 (Foundry board-rules currentMa/voltage validation, strict boolean levelShifted, I2C GPIO21/22 collisions across all 3 modules), ARB-R2-001 (Dimension GLTFParser finite POSITION, unsigned int indices, non-negative integer offset/byteLength bounds), UX-R2-002 (Dimension story cards tabindex='0' and :focus-visible outline), SEC-R2-001 (desktop/prepare.cjs symlink/realpath source containment), SEC-R2-002 (desktop/after-pack.cjs path traversal/appOutDir containment), SEC-R2-003 (Pages SW scoped cache reads, scope pathname guard, status===200 basic), UX-R2-003 (MotionScope 90/120/144 Hz threshold presets), UX-R2-004 (Foundry 20-part limit status feedback), SCI-R2-003 (Dimension time-interval-aware cubic Hermite tangents for C1 continuity), ARB-R2-002 (WebGL webglcontextlost preventDefault handlers), and ARB-R2-003 (Round 2 register + PR #58 SHA backfill)"
+    },
+    {
+      "prNumber": 60,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-26-02",
       "excludedFromProductMilestones": true,
       "mergeCommitResolution": "git_history_by_pr_number",
-      "scope": "HD-2026-12-26-02 Round 2 remediation: fix SCI-R2-001 (Foundry exportKiCad U1-centered peripheral placement across boardWidth 28..100mm), SCI-R2-002 (Foundry board-rules currentMa/voltage validation, strict boolean levelShifted, I2C GPIO21/22 collisions across all 3 modules), ARB-R2-001 (Dimension GLTFParser finite POSITION, unsigned int indices, non-negative integer offset/byteLength bounds), UX-R2-002 (Dimension story cards tabindex='0' and :focus-visible outline), SEC-R2-001 (desktop/prepare.cjs symlink/realpath source containment), SEC-R2-002 (desktop/after-pack.cjs path traversal/appOutDir containment), SEC-R2-003 (Pages SW scoped cache reads, scope pathname guard, status===200 basic), UX-R2-003 (MotionScope 90/120/144 Hz threshold presets), UX-R2-004 (Foundry 20-part limit status feedback), SCI-R2-003 (Dimension time-interval-aware cubic Hermite tangents for C1 continuity), ARB-R2-002 (WebGL webglcontextlost preventDefault handlers), and ARB-R2-003 (Round 2 register + PR #58 SHA backfill)"
+      "scope": "HD-2026-12-26-02 P2/P3 remediation & standalone ARM64 recovery probe: fix SCI-R2-004 (Reality 1000:1 mass-ratio joint chain NGS stabilization & substepping), SCI-R2-005 (Dimension antipodal non-shortest-path slerp), SCI-PR58-001/ARB-PR58-002 (Dimension portrait mobileCamera under reducedMotion), ARB-PR58-001 (removeChapter RangeError), ARB-PR58-003 (sanitizeString pre-truncation HTML check), ARB-PR58-004 (motionscope/compare.cjs sanitizeCSVCell export parity), ARB-PR59-001 (ProceduralRendererAdapter.dispose webglcontextlost cleanup), ARB-R1-009-INTEROP (Foundry->Dimension extras.zephyr metadata & W3C performance marks), decouple build-macos-arm64-dmg with arm64_only & xcode-27 runner pool, reconcile PR #59 findings & SHAs"
     }
   ],
   "rotation": {
@@ -1194,7 +1203,7 @@
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
       "releaseMilestonesCompleted": 6,
-      "governanceMergesExcluded": 23
+      "governanceMergesExcluded": 24
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",
