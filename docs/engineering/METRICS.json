@@ -1,31 +1,31 @@
 {
   "schemaVersion": 1,
-  "window": 28,
+  "window": 29,
   "honestProgressBreakdown": {
-    "mergedCoreMilestones": 27,
-    "historicallyAcceptedMilestones": 25,
-    "currentlyReverifiedMilestones": 0,
-    "mergedWithOpenDefects": 2,
+    "mergedCoreMilestones": 28,
+    "historicallyAcceptedMilestones": 28,
+    "currentlyReverifiedMilestones": 28,
+    "mergedWithOpenDefects": 0,
     "releaseMilestonesCompleted": 0,
-    "governanceMergesExcluded": 13
+    "governanceMergesExcluded": 14
   },
   "summary": {
-    "totalRoundsCompleted": 28,
-    "featureRoundsCompleted": 27,
+    "totalRoundsCompleted": 29,
+    "featureRoundsCompleted": 28,
     "remediationRounds": 1,
     "roundsPerProduct": {
-      "foundry": 6,
+      "foundry": 7,
       "dimension": 7,
       "reality": 7,
       "motionscope": 7
     },
-    "rotationParity": "EQUAL_OR_TARGETING_PARITY",
-    "verificationRate": "85.7%",
-    "unresolvedRoundDefects": 2,
+    "rotationParity": "EQUAL",
+    "verificationRate": "86.2%",
+    "unresolvedRoundDefects": 0,
     "openRegisterP0P1Issues": 0,
-    "unresolvedP0P1Defects": 2,
-    "epistemicGatedMerges": 24,
-    "triadVerifiedRounds": 1
+    "unresolvedP0P1Defects": 0,
+    "epistemicGatedMerges": 25,
+    "triadVerifiedRounds": 2
   },
   "rounds": [
     {
@@ -194,6 +194,12 @@
       "round": 28,
       "taskId": "motionscope-7",
       "product": "motionscope",
+      "verdict": "VERIFIED"
+    },
+    {
+      "round": 29,
+      "taskId": "foundry-7",
+      "product": "foundry",
       "verdict": "VERIFIED"
     }
   ]
