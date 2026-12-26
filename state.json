@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-26T19:04:36.440Z",
-  "lastStateDigest": "602c1a60a1f4523088ae36f8cef4411d9da2f45f9abce9db903fb3b1ad3b7534",
+  "updatedAt": "2026-12-26T19:52:13.351Z",
+  "lastStateDigest": "c9666d987de542e96214c308c73818ae3e45336bb615fde64d75ca52ca0a5801",
   "providers": {
     "codex": {
       "id": "codex",
@@ -47,18 +47,6 @@
   "activeRounds": {},
   "handoffs": [],
   "executionLog": [
-    {
-      "timestamp": "2026-12-25T21:36:59.707Z",
-      "owner": "vm:2367:9ddf3c55",
-      "heartbeat": true,
-      "mainSha": "f562ef8e634a8f7886a8654eedeea0db5fd9f300",
-      "mainCiState": "pending",
-      "action": "BUILD_MILESTONE",
-      "stage": null,
-      "prNumber": null,
-      "taskId": "foundry-7",
-      "digest": "5ff30c30b0a75ba45aa52cd68d9a29fdefbf81171fcccb1eeaad2f745185dae3"
-    },
     {
       "timestamp": "2026-12-25T22:18:41.884Z",
       "owner": "vm:2324:320fecdd",
@@ -406,16 +394,36 @@
       "prNumber": null,
       "taskId": null,
       "digest": "602c1a60a1f4523088ae36f8cef4411d9da2f45f9abce9db903fb3b1ad3b7534"
+    },
+    {
+      "timestamp": "2026-12-26T19:52:13.351Z",
+      "owner": "vm:2158:355b1877",
+      "heartbeat": true,
+      "mainSha": "c817fe1f7c485eb174da5fbca2be2959c9045719",
+      "mainCiState": "pending",
+      "action": "NOOP",
+      "stage": null,
+      "prNumber": null,
+      "taskId": null,
+      "digest": "c9666d987de542e96214c308c73818ae3e45336bb615fde64d75ca52ca0a5801"
     }
   ],
   "metrics": {
-    "totalPolls": 40,
-    "noopPollsSkipped": 22,
+    "totalPolls": 41,
+    "noopPollsSkipped": 23,
     "aiInvocationsTriggered": 4,
     "duplicateRunsBlocked": 0
   },
   "decisionRef": "HD-2026-12-25-06",
   "triggerId": "a9fa2f09-ddf4-508c-902a-ca8e55dbc978",
   "mainSha": "c817fe1f7c485eb174da5fbca2be2959c9045719",
-  "openPrSummary": []
+  "openPrSummary": [
+    {
+      "number": 55,
+      "headSha": "613c0051a850175d43e31be4697003552e07b10b",
+      "ciState": "pending",
+      "auditorStatus": "none",
+      "arbiterVerdict": "none"
+    }
+  ]
 }
