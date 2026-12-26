@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-26T09:15:47.173Z",
+  "updatedAt": "2026-12-26T09:56:35.204Z",
   "lastStateDigest": "602c1a60a1f4523088ae36f8cef4411d9da2f45f9abce9db903fb3b1ad3b7534",
   "providers": {
     "codex": {
@@ -332,11 +332,23 @@
       "prNumber": null,
       "taskId": null,
       "digest": "602c1a60a1f4523088ae36f8cef4411d9da2f45f9abce9db903fb3b1ad3b7534"
+    },
+    {
+      "timestamp": "2026-12-26T09:56:35.204Z",
+      "owner": "vm:2323:3ca80e8f",
+      "heartbeat": true,
+      "mainSha": "c817fe1f7c485eb174da5fbca2be2959c9045719",
+      "mainCiState": "pending",
+      "action": "NOOP",
+      "stage": null,
+      "prNumber": null,
+      "taskId": null,
+      "digest": "602c1a60a1f4523088ae36f8cef4411d9da2f45f9abce9db903fb3b1ad3b7534"
     }
   ],
   "metrics": {
-    "totalPolls": 26,
-    "noopPollsSkipped": 8,
+    "totalPolls": 27,
+    "noopPollsSkipped": 9,
     "aiInvocationsTriggered": 4,
     "duplicateRunsBlocked": 0
   },
