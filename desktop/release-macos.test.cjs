@@ -253,8 +253,9 @@ async function main() {
     const macSection = yml.split(/^\s{2}build-macos-dmg:/m)[1]?.split(/^\s{2}publish-release:/m)[0] || '';
     assert(macSection.length > 0, 'Missing build-macos-dmg job in .github/workflows/zephyr-release.yml');
     assert(/needs:\s*preflight\b/.test(macSection), 'build-macos-dmg must need preflight');
+    assert(/timeout-minutes:\s*25\b/.test(macSection), 'build-macos-dmg must set timeout-minutes: 25');
     assert(/fail-fast:\s*false\b/.test(macSection), 'build-macos-dmg must set fail-fast: false');
-    assert(macSection.includes('os: macos-latest') && macSection.includes('arch: arm64'), 'build-macos-dmg must include macos-latest arm64');
+    assert(/os:\s*macos-(?:14|15|latest)\b/.test(macSection) && macSection.includes('os: macos-14') && macSection.includes('arch: arm64'), 'build-macos-dmg must include macos-14 arm64');
     assert(macSection.includes('os: macos-15-intel') && macSection.includes('arch: x64'), 'build-macos-dmg must include macos-15-intel x64');
     for (const product of ['foundry', 'dimension', 'reality']) {
       assert(macSection.includes(`product: ${product}`), `build-macos-dmg matrix missing product: ${product}`);

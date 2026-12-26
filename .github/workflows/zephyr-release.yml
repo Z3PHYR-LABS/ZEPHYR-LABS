@@ -201,17 +201,18 @@ jobs:
   build-macos-dmg:
     needs: preflight
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-14
             arch: arm64
             product: foundry
-          - os: macos-latest
+          - os: macos-14
             arch: arm64
             product: dimension
-          - os: macos-latest
+          - os: macos-14
             arch: arm64
             product: reality
           - os: macos-15-intel
