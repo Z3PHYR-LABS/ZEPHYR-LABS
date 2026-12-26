@@ -71,6 +71,7 @@ async function main() {
         assert.equal(res.verification.ok, true);
 
         const pkg = JSON.parse(fs.readFileSync(path.join(outDir, 'package.json'), 'utf8'));
+        assert(typeof pkg.homepage === 'string' && /^https:\/\/\S+/.test(pkg.homepage), `${product} package.json must specify https:// homepage for electron-builder FpmTarget (.deb)`);
         assert.equal(pkg.scripts.dist, 'electron-builder --win portable --x64 --publish never');
         assert.equal(pkg.scripts['dist:win'], 'electron-builder --win portable --x64 --publish never');
         assert.equal(pkg.scripts['dist:linux'], 'electron-builder --linux AppImage deb --x64 --publish never');

@@ -436,6 +436,7 @@ function prepareProduct(id, { repoRoot = REPO_ROOT, desktopDir = __dirname, outD
     version: releaseVersion,
     description: `${PRODUCT_NAMES[id]} — Offline Desktop Studio`,
     author: 'Zephyr Labs',
+    homepage: 'https://github.com/Z3PHYR-LABS/ZEPHYR-LABS',
     license: 'MIT',
     private: true,
     main: 'main.cjs',
