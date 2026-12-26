@@ -11,7 +11,7 @@ Phase 5 cross-platform release distribution is authorized under `HD-2026-12-26-0
    - **Windows x64 (portable EXE):** `Zephyr-foundry-<version>-win-x64.exe`, `Zephyr-dimension-<version>-win-x64.exe`, or `Zephyr-reality-<version>-win-x64.exe`.
    - **Linux x64 (AppImage):** `Zephyr-foundry-<version>-linux-x86_64.AppImage`, `Zephyr-dimension-<version>-linux-x86_64.AppImage`, or `Zephyr-reality-<version>-linux-x86_64.AppImage` (architecture suffix as emitted by `electron-builder`).
    - **Linux x64 (Debian/Ubuntu DEB):** `Zephyr-foundry-<version>-linux-amd64.deb`, `Zephyr-dimension-<version>-linux-amd64.deb`, or `Zephyr-reality-<version>-linux-amd64.deb`.
-   - **macOS Apple Silicon (`arm64` DMG):** `Zephyr-foundry-<version>-macos-arm64.dmg`, `Zephyr-dimension-<version>-macos-arm64.dmg`, or `Zephyr-reality-<version>-macos-arm64.dmg`.
+   - **macOS Apple Silicon (`arm64` DMG — included only in releases where `build-macos-arm64-dmg` succeeded; verify in `RELEASE_NOTES.md` and `SHA256SUMS.txt`):** `Zephyr-foundry-<version>-macos-arm64.dmg`, `Zephyr-dimension-<version>-macos-arm64.dmg`, or `Zephyr-reality-<version>-macos-arm64.dmg`.
    - **macOS Intel (`x64` DMG):** `Zephyr-foundry-<version>-macos-x64.dmg`, `Zephyr-dimension-<version>-macos-x64.dmg`, or `Zephyr-reality-<version>-macos-x64.dmg`.
 3. For pre-release CI previews, open the **Actions** tab, select a successful **Zephyr CI and Smoke** workflow run, and download the Windows artifact (`zephyr-foundry-preview`, `zephyr-dimension-preview`, or `zephyr-reality-preview`).
 

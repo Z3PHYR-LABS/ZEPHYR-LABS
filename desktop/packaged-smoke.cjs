@@ -616,18 +616,124 @@ async function runMacBinarySmoke(executablePath, product, { extraArgs = [], time
   }
 }
 
-async function runMacDmgSmoke(distDir, product, { arch = process.arch } = {}) {
+function normalizeExpectedMacArch(expectedArch) {
+  const raw = String(expectedArch || '').trim().toLowerCase();
+  if (raw === 'arm64' || raw === 'arm64e') return 'arm64';
+  if (raw === 'x64' || raw === 'x86_64' || raw === 'x86_64h') return 'x86_64';
+  throw new Error(`Unsupported expected macOS architecture: ${expectedArch}`);
+}
+
+function assertMacBinaryArchOutput(output, expectedArch, label = 'macOS binary') {
+  const expectedToken = normalizeExpectedMacArch(expectedArch);
+  const raw = String(output || '').trim();
+  const isPureLipoTokens = /^(?:arm64e?|x86_64h?|i386|ppc(?:64)?|armv7s?)(?:\s+(?:arm64e?|x86_64h?|i386|ppc(?:64)?|armv7s?))*$/i.test(raw);
+  let body = raw;
+  if (!isPureLipoTokens) {
+    if (!/^Mach-O\b/i.test(body) && body.includes(':')) {
+      body = body.replace(/^[^:\n]+:\s*/, '');
+    }
+    if (!/\bMach-O\b/i.test(body)) {
+      throw new Error(`Unrecognized non-Mach-O architecture output for ${label}: ${JSON.stringify(raw)}`);
+    }
+  }
+  const detected = new Set();
+  if (/\barm64e?\b/i.test(body)) detected.add('arm64');
+  if (/\bx86_64h?\b/i.test(body)) detected.add('x86_64');
+
+  const detectedList = [...detected];
+  if (detectedList.length === 0) {
+    throw new Error(`Unrecognized Mach-O architecture output for ${label}: ${JSON.stringify(raw)}`);
+  }
+  if (!detected.has(expectedToken)) {
+    const rosettaNote = expectedToken === 'arm64' && detected.has('x86_64')
+      ? ' (refusing Rosetta 2 x86_64-only execution on arm64 verification)'
+      : '';
+    throw new Error(
+      `Mach-O architecture mismatch for ${label}: expected ${expectedToken}, found [${detectedList.join(', ')}]${rosettaNote}`
+    );
+  }
+  return {
+    expectedArch: expectedToken,
+    detectedArchs: detectedList,
+    universal: detectedList.length > 1
+  };
+}
+
+function verifyMacBinaryArch(binaryPath, expectedArch, { execFileSync: execFn = execFileSync } = {}) {
+  const label = path.basename(binaryPath);
+  let tool = 'lipo';
+  let output = '';
+  try {
+    output = execFn('lipo', ['-archs', binaryPath], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 15000
+    });
+  } catch (lipoErr) {
+    tool = 'file';
+    try {
+      output = execFn('file', ['-b', binaryPath], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 15000
+      });
+    } catch (fileErr) {
+      throw new Error(
+        `Failed to inspect Mach-O architecture for ${label} via lipo (${lipoErr.message}) or file (${fileErr.message})`
+      );
+    }
+  }
+  const verified = assertMacBinaryArchOutput(output, expectedArch, label);
+  return {
+    binary: label,
+    tool,
+    ...verified
+  };
+}
+
+function verifyMacAppCodesign(appBundlePath, { execFileSync: execFn = execFileSync } = {}) {
+  try {
+    execFn('codesign', ['--verify', '--deep', '--strict', appBundlePath], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 30000
+    });
+  } catch (err) {
+    const stderr = err && err.stderr ? String(err.stderr).trim() : '';
+    throw new Error(
+      `codesign verification failed for ${path.basename(appBundlePath)} (--verify --deep --strict): ` +
+      `${stderr || (err && err.message) || String(err)}`
+    );
+  }
+  return {
+    verified: true,
+    appBundle: path.basename(appBundlePath)
+  };
+}
+
+async function runMacDmgSmoke(distDir, product, { arch = process.arch, execFileSync: execFn = execFileSync } = {}) {
   const { dmgPath, dmgName, dmgSize } = findMacDmgArtifact(distDir, { arch });
   const tmpMountDir = fs.mkdtempSync(path.join(os.tmpdir(), `zephyr-dmg-mount-${product}-`));
   let mounted = false;
   try {
-    execFileSync('hdiutil', ['attach', dmgPath, '-nobrowse', '-readonly', '-mountpoint', tmpMountDir], {
+    execFn('hdiutil', ['attach', dmgPath, '-nobrowse', '-readonly', '-mountpoint', tmpMountDir], {
       stdio: 'pipe',
       timeout: EXTRACTION_TIMEOUT_MS
     });
     mounted = true;
 
-    const { appName, executablePath, resourcesDir, fuseBinaryPath } = findMacAppInDir(tmpMountDir, product);
+    const { appBundlePath, appName, executablePath, resourcesDir, fuseBinaryPath } = findMacAppInDir(tmpMountDir, product);
+    const archTargets = [executablePath];
+    const frameworkExplicit = path.join(appBundlePath, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Electron Framework');
+    for (const candidate of [frameworkExplicit, fuseBinaryPath]) {
+      if (!candidate || !fs.existsSync(candidate)) continue;
+      const realCandidate = fs.realpathSync(candidate);
+      if (!archTargets.includes(realCandidate)) {
+        archTargets.push(realCandidate);
+      }
+    }
+    const archVerification = archTargets.map(target => verifyMacBinaryArch(target, arch, { execFileSync: execFn }));
+    const codesignVerification = verifyMacAppCodesign(appBundlePath, { execFileSync: execFn });
     const fuseVerification = verifyElectronFuses(fuseBinaryPath);
     const artifactContainment = verifyNoWaivedPackagesInResources(resourcesDir);
     const smoke = await runMacBinarySmoke(executablePath, product);
@@ -640,6 +746,8 @@ async function runMacDmgSmoke(distDir, product, { arch = process.arch } = {}) {
       sizeBytes: dmgSize,
       appBundle: appName,
       securityInvariantsPassed: true,
+      archVerification,
+      codesignVerification,
       fuseVerification,
       artifactContainment,
       ...smoke
@@ -647,7 +755,7 @@ async function runMacDmgSmoke(distDir, product, { arch = process.arch } = {}) {
   } finally {
     if (mounted) {
       try {
-        execFileSync('hdiutil', ['detach', tmpMountDir, '-force'], { stdio: 'ignore', timeout: 15000 });
+        execFn('hdiutil', ['detach', tmpMountDir, '-force'], { stdio: 'ignore', timeout: 15000 });
       } catch {}
     }
     try {
@@ -781,14 +889,41 @@ async function runWindowsExeSmoke(exePath, product, workDir) {
   }
 }
 
+function parseCliArgs(argv) {
+  let product = null;
+  let distDirArg = null;
+  let arch = null;
+  let dryRun = false;
+  let forceMacDmg = false;
+  const positional = [];
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--dry-run') {
+      dryRun = true;
+    } else if (arg === '--macos-dmg') {
+      forceMacDmg = true;
+    } else if (arg === '--app' && i + 1 < argv.length) {
+      product = argv[++i];
+    } else if (arg === '--dist' && i + 1 < argv.length) {
+      distDirArg = argv[++i];
+    } else if (arg === '--arch' && i + 1 < argv.length) {
+      arch = argv[++i];
+    } else if (!arg.startsWith('--')) {
+      positional.push(arg);
+    }
+  }
+
+  if (!product && positional.length > 0) product = positional[0];
+  if (!distDirArg && positional.length > 1) distDirArg = positional[1];
+
+  return { product, distDirArg, arch, dryRun, forceMacDmg };
+}
+
 async function main() {
-  const args = process.argv.slice(2);
-  const dryRun = args.includes('--dry-run');
-  const positional = args.filter(a => !a.startsWith('--'));
-  const product = positional[0];
-  const distDirArg = positional[1];
+  const { product, distDirArg, arch, dryRun, forceMacDmg } = parseCliArgs(process.argv.slice(2));
   if (!VALID_PRODUCTS.has(product)) {
-    throw new Error('Usage: node desktop/packaged-smoke.cjs <foundry|dimension|reality> [distDir] [--dry-run]');
+    throw new Error('Usage: node desktop/packaged-smoke.cjs <foundry|dimension|reality> [distDir] [--dry-run] [--arch <arm64|x64>] | --app <product> [--macos-dmg] [--arch <arm64|x64>]');
   }
 
   const workDir = path.join(__dirname, 'work', product);
@@ -809,6 +944,13 @@ async function main() {
   const distDir = distDirArg ? path.resolve(distDirArg) : path.join(workDir, 'dist');
   assert(fs.existsSync(distDir), `Missing dist directory: ${distDir}`);
 
+  if (forceMacDmg) {
+    assert(process.platform === 'darwin', `--macos-dmg requires darwin platform (found ${process.platform})`);
+    const summary = await runMacDmgSmoke(distDir, product, { arch: arch || process.arch });
+    console.log(JSON.stringify(summary));
+    return;
+  }
+
   if (process.platform === 'win32') {
     const exes = fs.readdirSync(distDir).filter(f => /\.exe$/i.test(f));
     assert(exes.length >= 1, `No .exe artifact found in ${distDir}`);
@@ -825,7 +967,7 @@ async function main() {
   }
 
   if (process.platform === 'darwin') {
-    const summary = await runMacDmgSmoke(distDir, product);
+    const summary = await runMacDmgSmoke(distDir, product, { arch: arch || process.arch });
     console.log(JSON.stringify(summary));
     return;
   }
@@ -850,9 +992,13 @@ module.exports = {
   runLinuxSmoke,
   findMacDmgArtifact,
   findMacAppInDir,
+  assertMacBinaryArchOutput,
+  verifyMacBinaryArch,
+  verifyMacAppCodesign,
   runMacBinarySmoke,
   runMacDmgSmoke,
-  runWindowsExeSmoke
+  runWindowsExeSmoke,
+  parseCliArgs
 };
 
 if (require.main === module) {
