@@ -1876,20 +1876,23 @@ check('HD-2026-12-25-06 [remediation AUD-PR33-002..005, ARB-PR33-001..008]: curr
     }
     l28.rotation = { foundry: 7, dimension: 7, reality: 7, motionscope: 7 };
     l28.currentState.deferredReleasePhaseStatus = 'READY';
-    l28.progressAccounting.originalFeatureRoadmap = { totalMilestones: 28, completedMilestones: 28, completionPercent: 100 };
-    l28.progressAccounting.crossPlatformReleaseReadiness.completedMilestones = 1;
-    l28.progressAccounting.crossPlatformReleaseReadiness.completionPercent = 16.7;
     d28.tasks.find(t => t.phase === 5).status = 'completed';
+    const phase5Tasks = d28.tasks.filter(t => t.phase === 5);
+    const phase5Done = phase5Tasks.filter(t => t.status === 'completed').length;
+    const phase5Pct = Math.round((phase5Done / phase5Tasks.length) * 1000) / 10;
+    l28.progressAccounting.originalFeatureRoadmap = { totalMilestones: 28, completedMilestones: 28, completionPercent: 100 };
+    l28.progressAccounting.crossPlatformReleaseReadiness.completedMilestones = phase5Done;
+    l28.progressAccounting.crossPlatformReleaseReadiness.completionPercent = phase5Pct;
     d28.progressAccounting.originalFeatureRoadmap = { ...d28.progressAccounting.originalFeatureRoadmap, completedMilestones: 28, completionPercent: 100 };
-    d28.progressAccounting.crossPlatformReleaseReadiness.completedMilestones = 1;
-    d28.progressAccounting.crossPlatformReleaseReadiness.completionPercent = 16.7;
+    d28.progressAccounting.crossPlatformReleaseReadiness.completedMilestones = phase5Done;
+    d28.progressAccounting.crossPlatformReleaseReadiness.completionPercent = phase5Pct;
     const govCount = l28.governanceMerges.length;
     const bd = {
       mergedCoreMilestones: 28,
       historicallyAcceptedMilestones: 28,
       currentlyReverifiedMilestones: 0,
       mergedWithOpenDefects: 0,
-      releaseMilestonesCompleted: 1,
+      releaseMilestonesCompleted: phase5Done,
       governanceMergesExcluded: govCount
     };
     l28.progressAccounting.honestProgressBreakdown = { ...bd };

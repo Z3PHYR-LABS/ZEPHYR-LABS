@@ -436,6 +436,7 @@ function prepareProduct(id, { repoRoot = REPO_ROOT, desktopDir = __dirname, outD
     version: releaseVersion,
     description: `${PRODUCT_NAMES[id]} — Offline Desktop Studio`,
     author: 'Zephyr Labs',
+    homepage: 'https://github.com/Z3PHYR-LABS/ZEPHYR-LABS',
     license: 'MIT',
     private: true,
     main: 'main.cjs',
@@ -443,7 +444,9 @@ function prepareProduct(id, { repoRoot = REPO_ROOT, desktopDir = __dirname, outD
       start: 'electron .',
       dist: 'electron-builder --win portable --x64 --publish never',
       'dist:win': 'electron-builder --win portable --x64 --publish never',
-      'dist:linux': 'electron-builder --linux AppImage deb --x64 --publish never'
+      'dist:linux': 'electron-builder --linux AppImage deb --x64 --publish never',
+      'dist:mac:arm64': 'electron-builder --mac dmg --arm64 --publish never',
+      'dist:mac:x64': 'electron-builder --mac dmg --x64 --publish never'
     },
     devDependencies: {
       electron: '45.8.2',
@@ -467,6 +470,14 @@ function prepareProduct(id, { repoRoot = REPO_ROOT, desktopDir = __dirname, outD
         synopsis: `${PRODUCT_NAMES[id]} — Offline Desktop Studio`,
         description: 'Zero-cost, offline-first scientific and engineering studio by Zephyr Labs.',
         artifactName: `Zephyr-${id}-\${version}-linux-\${arch}.\${ext}`
+      },
+      mac: {
+        target: [{ target: 'dmg', arch: ['arm64', 'x64'] }],
+        category: 'public.app-category.developer-tools',
+        identity: null,
+        hardenedRuntime: false,
+        gatekeeperAssess: false,
+        artifactName: `Zephyr-${id}-\${version}-macos-\${arch}.\${ext}`
       },
       artifactName: `Zephyr-${id}-\${version}-win-\${arch}.\${ext}`,
       npmRebuild: false

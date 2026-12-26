@@ -20,6 +20,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const FUSE_V1_INDICES = {
   RunAsNode: 0,
@@ -86,6 +87,11 @@ function resolveResourcesDir(context) {
     return path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Resources');
   }
   return path.join(context.appOutDir, 'resources');
+}
+
+function resolveDarwinExecutable(context) {
+  const productFilename = context.packager.appInfo.productFilename;
+  return path.join(context.appOutDir, `${productFilename}.app`, 'Contents', 'MacOS', productFilename);
 }
 
 function readAsarFileList(asarPath) {
@@ -190,9 +196,16 @@ function verifyAppliedFuseWire(wire) {
 }
 
 async function afterPack(context, options = {}) {
+  const isDarwin = context.electronPlatformName === 'darwin';
   const targetPath = resolveTargetBinary(context);
   if (!fs.existsSync(targetPath)) {
     throw new Error(`afterPack: expected packed Electron binary not found: ${targetPath}`);
+  }
+  if (isDarwin) {
+    const darwinExec = resolveDarwinExecutable(context);
+    if (!fs.existsSync(darwinExec)) {
+      throw new Error(`afterPack: expected macOS app executable not found: ${darwinExec}`);
+    }
   }
   const fusesMod = options.fusesModule || require('@electron/fuses');
   const { flipFuses, getCurrentFuseWire, FuseVersion, FuseV1Options } = fusesMod;
@@ -204,11 +217,23 @@ async function afterPack(context, options = {}) {
     [FuseV1Options.EnableNodeCliInspectArguments]: false,
     [FuseV1Options.OnlyLoadAppFromAsar]: true
   };
+  if (isDarwin) {
+    config.resetAdHocDarwinSignature = true;
+  }
   await flipFuses(targetPath, config);
   const wire = await getCurrentFuseWire(targetPath);
   const check = verifyAppliedFuseWire(wire);
   if (!check.ok) {
     throw new Error(`afterPack: Electron fuse hardening verification failed for ${targetPath}: ${check.errors.join('; ')}`);
+  }
+
+  if (isDarwin) {
+    // Apple Silicon (arm64) requires a valid ad-hoc signature after modifying binary bytes with @electron/fuses;
+    // otherwise macOS kills the process with SIGKILL (Code Signature Invalid).
+    const execFn = options.execFileSync || (process.platform === 'darwin' ? execFileSync : null);
+    if (execFn) {
+      execFn('codesign', ['--force', '--deep', '--sign', '-', targetPath], { stdio: 'pipe' });
+    }
   }
 
   const resourcesDir = resolveResourcesDir(context);
@@ -226,6 +251,7 @@ afterPack.verifyNoWaivedPackagesInResources = verifyNoWaivedPackagesInResources;
 afterPack.verifyAppliedFuseWire = verifyAppliedFuseWire;
 afterPack.resolveTargetBinary = resolveTargetBinary;
 afterPack.resolveResourcesDir = resolveResourcesDir;
+afterPack.resolveDarwinExecutable = resolveDarwinExecutable;
 afterPack.default = afterPack;
 
 module.exports = afterPack;

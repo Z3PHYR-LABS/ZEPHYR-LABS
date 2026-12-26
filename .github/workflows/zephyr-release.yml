@@ -1,4 +1,4 @@
-name: Zephyr Release (Windows x64 & Linux x64)
+name: Zephyr Release (Windows x64, Linux x64 & macOS DMG)
 
 on:
   push:
@@ -198,8 +198,80 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-macos-dmg:
+    needs: preflight
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            arch: arm64
+            product: foundry
+          - os: macos-14
+            arch: arm64
+            product: dimension
+          - os: macos-14
+            arch: arm64
+            product: reality
+          - os: macos-15-intel
+            arch: x64
+            product: foundry
+          - os: macos-15-intel
+            arch: x64
+            product: dimension
+          - os: macos-15-intel
+            arch: x64
+            product: reality
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Prepare desktop bundle
+        env:
+          ZEPHYR_RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: node desktop/prepare.cjs ${{ matrix.product }}
+      - name: Install lockfile-pinned desktop dependencies
+        working-directory: desktop/work/${{ matrix.product }}
+        run: npm ci
+      - name: Build unsigned/ad-hoc macOS DMG (${{ matrix.arch }})
+        working-directory: desktop/work/${{ matrix.product }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:mac:${{ matrix.arch }}
+      - name: Run live mounted macOS DMG smoke & security verification
+        run: node desktop/packaged-smoke.cjs ${{ matrix.product }} desktop/work/${{ matrix.product }}/dist
+      - name: Verify built macOS DMG artifact exists and is non-empty
+        env:
+          PRODUCT: ${{ matrix.product }}
+          ARCH: ${{ matrix.arch }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const expected = 'Zephyr-' + process.env.PRODUCT + '-' + process.env.RELEASE_VERSION + '-macos-' + process.env.ARCH + '.dmg';
+            const full = path.join('desktop', 'work', process.env.PRODUCT, 'dist', expected);
+            if (!fs.existsSync(full)) {
+              throw new Error('Expected built macOS DMG not found: ' + full);
+            }
+            const stat = fs.lstatSync(full);
+            if (stat.isSymbolicLink() || !stat.isFile() || stat.size < 10 * 1024 * 1024) {
+              throw new Error('Built macOS DMG missing, symlink, or unexpectedly small (' + stat.size + ' bytes): ' + full);
+            }
+            console.log('Verified ' + expected + ' (' + stat.size + ' bytes)');
+          "
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: zephyr-${{ matrix.product }}-macos-${{ matrix.arch }}
+          path: desktop/work/${{ matrix.product }}/dist/Zephyr-${{ matrix.product }}-${{ needs.preflight.outputs.version }}-macos-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+          retention-days: 7
+
   publish-release:
-    needs: [preflight, build-win-x64, build-linux-x64]
+    needs: [preflight, build-win-x64, build-linux-x64, build-macos-dmg]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
     runs-on: ubuntu-latest
     permissions:
@@ -209,17 +281,18 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - name: Download built Windows x64 and Linux x64 release artifacts
+      - name: Download built Windows x64, Linux x64, and macOS DMG release artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: release-assets
           merge-multiple: true
-      - name: Stage license, compliance notices, SBOM & desktop README
+      - name: Stage license, compliance notices, SBOM & desktop installation docs
         run: |
           cp LICENSE release-assets/LICENSE
           cp THIRD_PARTY_NOTICES.md release-assets/THIRD_PARTY_NOTICES.md
           cp SBOM.spdx.json release-assets/SBOM.spdx.json
           cp desktop/README.md release-assets/DESKTOP_README.md
+          cp docs/engineering/MACOS_INSTALLATION.md release-assets/MACOS_INSTALLATION.md
       - name: Generate deterministic SHA256SUMS.txt and release-manifest.json
         env:
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
@@ -243,13 +316,14 @@ jobs:
           if [[ "$RELEASE_TAG" == *-* ]]; then
             PRERELEASE_FLAG="--prerelease"
           fi
-          NOTES="Zephyr Labs ${RELEASE_TAG} — Offline-First Windows x64 Portable & Linux x64 (AppImage + DEB) Releases (Foundry, Dimension, Reality).
+          NOTES="Zephyr Labs ${RELEASE_TAG} — Offline-First Windows x64, Linux x64 (AppImage + DEB) & macOS (arm64 + x64 DMG) Releases (Foundry, Dimension, Reality).
 
-          Zero-cost unsigned release (HD-2026-12-26-01):
+          Zero-cost unsigned/ad-hoc release (HD-2026-12-26-01):
           - Verify SHA-256 digests against SHA256SUMS.txt before running or installing.
           - Windows: SmartScreen may show 'Windows protected your PC — Unknown publisher'; after verifying SHA-256, click 'More info' -> 'Run anyway'.
           - Linux: run AppImage with 'chmod +x Zephyr-*.AppImage && ./Zephyr-*.AppImage' (or '--appimage-extract' if FUSE is unavailable), or install DEB via 'sudo apt install ./Zephyr-*.deb'.
-          - Electron Fuses hardened (RunAsNode/NodeOptions/CliInspect disabled; CookieEncryption & OnlyLoadAppFromAsar enabled) and verified by live Windows & Linux smoke tests."
+          - macOS (Apple Silicon arm64 & Intel x64): unsigned/ad-hoc-signed DMG (no paid Apple Developer notarization). Drag app to /Applications, then run 'xattr -dr com.apple.quarantine \"/Applications/Zephyr <Product>.app\"' or allow in System Settings -> Privacy & Security -> Open Anyway (see MACOS_INSTALLATION.md).
+          - Electron Fuses hardened (RunAsNode/NodeOptions/CliInspect disabled; CookieEncryption & OnlyLoadAppFromAsar enabled) and verified by live Windows, Linux & macOS smoke tests."
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" release-assets/* --clobber
           else
