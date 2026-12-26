@@ -173,3 +173,24 @@ Durable owner directive governing recovery of unattended autonomous execution wh
 5. **Consecutive Unattended Execution Proof:** Autonomous recovery may only be declared complete after demonstrating **3 consecutive unattended executions** backed by durable GitHub evidence (`zephyr-state` `executionLog`, check runs, or PR records).
 6. **Continuous In-Session Remediation:** Continue executing HD-06 remediation Stages 7–9 in the current session without waiting idle for scheduler repairs.
 7. **No Premature Phase 5 Authorization:** Never authorize Phase 5 cross-platform release work prematurely; `phase5Authorized` must remain `false` until Stages 1–7 close under dual-auditor verification and explicit owner authorization is recorded.
+
+## HD-2026-12-26-01 — Phase 5 Cross-Platform Release Authorization (Owner Decision — AUTHORIZED, 2026-12-26)
+Explicit owner decision superseding the `HD-2026-12-25-06` §15 / `HD-2026-12-25-08` §7 Phase 5 pause now that all 28/28 core feature milestones (Phases 0–4), all 64/64 `REMEDIATION_REGISTER_HD06.json` issues (Stages 1–7), and the Stage 9 independent dual regression audit (`AUD-STAGE9-f562ef8e-1` / `ARB-STAGE9-f562ef8e-1` on `f562ef8e634a8f7886a8654eedeea0db5fd9f300`, reconciled in PR #44) have passed:
+
+1. **Authorized Scope (All 6 Phase 5 Cross-Platform Release Milestones):**
+   - Sets `phase5Authorized: true` (`phase5AuthorizationDecision: "HD-2026-12-26-01"`) and authorizes execution of all 6 Phase 5 milestones in `docs/engineering/ROADMAP_DAG.json`:
+     - `release-win-x64` — Windows x64 EXE distribution.
+     - `release-macos-dmg` — macOS Intel (`x64`) and Apple Silicon (`arm64`) unsigned/ad-hoc DMG distribution with documented Gatekeeper instructions.
+     - `release-linux-x64` — Linux x64 AppImage and DEB distribution.
+     - `release-ios-web` — Offline-capable iPhone and iPad web applications (where technically feasible, published via free GitHub Pages).
+     - `release-motionscope-chromium` — Cross-platform Chromium MV3 extension packaging and verification for MotionScope.
+     - `release-safari-assessment` — Evidence-based Safari compatibility feasibility assessment.
+2. **Usable Downloadable Applications (Not Merely Build Scripts):**
+   - Deliverables must be real, usable downloadable applications and offline web bundles — not merely packaging scripts — with verified installation/unpacking, startup, offline operation, exports, and core product functionality on supported platforms, distributed exclusively via free **GitHub Releases** and **GitHub Pages**.
+3. **Preserved Engineering, Security, Licensing & Review Hard Floors:**
+   - Strictly preserves every existing Level 1 security boundary (`no eval`/`new Function`, strict CSP, Electron `sandbox: true` / `contextIsolation: true` / `nodeIntegration: false`, MV3 zero-PII/zero-network), permissive runtime license allowlist (`MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `CC0-1.0`, `zlib`) with the exact 12 pinned build-only unbundled `dev:true` exceptions under `HD-2026-12-25-07`, independent dual-auditor verification (`ZEPHYR_AUDIT_REPORT_V1` + `ZEPHYR_AI_VERDICT_V3`), mandatory exact-head CI, and fail-closed gated merges (`node scripts/orchestrator.cjs merge --pr <n> --allow-triad`).
+4. **Architecture, Zero-Cost & Autonomous Execution Discipline:**
+   - Strictly preserves the existing 3-agent architecture (1 orchestrator + 1 developer `zephyr-principal-builder` + 2 read-only auditors `zephyr-adversarial-auditor` and `zephyr-final-arbiter`), zero paid services/certificates/memberships/hosting/credits, zero duplicate AI triggers, and honest separation between unattended GitHub Actions heartbeat monitoring and AI execution.
+5. **Honest Compatibility Claims & Escalation:**
+   - Never claim platform compatibility, signing, or offline support without live reproducible verification evidence. Escalate only genuine external or platform limitations to `docs/engineering/HUMAN_DECISIONS.md`.
+

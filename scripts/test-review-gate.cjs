@@ -1915,14 +1915,16 @@ check('HD-2026-12-25-06 [remediation AUD-PR33-002..005, ARB-PR33-001..008]: curr
     return { l28, d28, m28 };
   };
 
-  // Blocked by open remediationRegister even though core is 28/28, mergedWithOpenDefects===0, deferredReleasePhaseStatus==='READY'
+  // Blocked by unauthorized remediationRegister even though core is 28/28, mergedWithOpenDefects===0, deferredReleasePhaseStatus==='READY'
   const blocked28 = makeClean28Fixture();
-  const openP0P1Count = remediationRegister.issues.filter(i => (i.severity === 'P0' || i.severity === 'P1') && i.status !== 'CLOSED' && i.status !== 'VERIFIED_CLOSED').length;
+  const blockedReg = JSON.parse(JSON.stringify(remediationRegister));
+  blockedReg.phase5Authorized = false;
+  const openP0P1Count = blockedReg.issues.filter(i => (i.severity === 'P0' || i.severity === 'P1') && i.status !== 'CLOSED' && i.status !== 'VERIFIED_CLOSED').length;
   blocked28.m28.summary.openRegisterP0P1Issues = openP0P1Count;
   blocked28.m28.summary.unresolvedP0P1Defects = openP0P1Count;
   const blockedRes = validateAccounting({
     ledger: blocked28.l28, dag: blocked28.d28, metrics: blocked28.m28,
-    remediationRegister, checkGitHistory: false
+    remediationRegister: blockedReg, checkGitHistory: false
   });
   assert.equal(blockedRes.ok, false);
   assert(blockedRes.errors.some(e => e.includes('remediation register') || e.includes('phase5Authorized')));
