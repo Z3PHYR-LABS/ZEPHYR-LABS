@@ -346,6 +346,45 @@
           "summary": "Independently verified all 5 Round 9 findings (0 P0, 0 P1, 2 P2, 3 P3) against main 53ff182a6a3b612e8309c9ff237f3829048de716 and directed zero-deferral remediation in PR #68."
         }
       ]
+    },
+    {
+      "round": 10,
+      "auditedSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
+      "recordedAt": "2026-12-27T05:29:00Z",
+      "clean": false,
+      "deduplicatedFindingsCount": 6,
+      "auditorReportIds": {
+        "scientific": "AUD-SCI-R10-dfb80ad5",
+        "security": "AUD-SEC-R10-dfb80ad5",
+        "product": "AUD-UX-R10-dfb80ad5",
+        "arbiter": "ARB-R10-dfb80ad5"
+      },
+      "auditors": [
+        {
+          "role": "scientific",
+          "agentId": "zephyr-scientific-auditor",
+          "reportId": "AUD-SCI-R10-dfb80ad5",
+          "summary": "Audited Dimension ProceduralRendererAdapter translucent draw sorting, Reality RealityExpressions evaluate() vs compile() scale validation, Foundry EnclosureMesh validateMechanical() invalid-dimensions error reporting, and Foundry Slicer estimatePrint() physical bounds; reported 4 findings (SCI-R10-001 P2, SCI-R10-002 P2, SCI-R10-003 P3, SCI-R10-004 P3)."
+        },
+        {
+          "role": "security",
+          "agentId": "zephyr-security-auditor",
+          "reportId": "AUD-SEC-R10-dfb80ad5",
+          "summary": "Audited security boundaries across all 4 apps, desktop packaging, and release scripts on dfb80ad525c27307a22758a261d96486f3e01a8a; reported 0 security findings."
+        },
+        {
+          "role": "product",
+          "agentId": "zephyr-product-auditor",
+          "reportId": "AUD-UX-R10-dfb80ad5",
+          "summary": "Audited UX, accessibility, responsive layout, and keyboard/contrast hygiene across all 4 apps on dfb80ad525c27307a22758a261d96486f3e01a8a; reported 0 product/UX findings."
+        },
+        {
+          "role": "arbiter",
+          "agentId": "zephyr-final-arbiter",
+          "reportId": "ARB-R10-dfb80ad5",
+          "summary": "Independently audited Foundry placement mutation harness syntax validity and Reality SpatialCore.migrate() duplicate body ID spring binding (ARB-R10-001 P2, ARB-R10-002 P3), verified all 6 Round 10 findings (0 P0, 0 P1, 3 P2, 3 P3) against main dfb80ad525c27307a22758a261d96486f3e01a8a, and directed zero-deferral remediation in PR #69."
+        }
+      ]
     }
   ],
   "findings": [
@@ -2399,8 +2438,16 @@
       "affectedCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
       "codeLocation": "desktop/after-pack.cjs:131,205",
       "title": "verifyNoWaivedPackagesInResources() and readAsarFileList() follow symlinked resources/app.asar and symlinked resourcesDir without fs.lstatSync rejection",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 68
+      "status": "verified_closed",
+      "remediationPr": 68,
+      "reviewedHeadSha": "28e5bef56e7e8a964fbd2fa904f737e4f3975b94",
+      "mergeCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
+      "auditorReportIds": [
+        "AUD-SCI-PR68-28e5bef5",
+        "AUD-SEC-PR68-28e5bef5",
+        "AUD-UX-PR68-28e5bef5",
+        "ARB-PR68-28e5bef5"
+      ]
     },
     {
       "id": "UX-R9-001",
@@ -2410,8 +2457,16 @@
       "affectedCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
       "codeLocation": "dimension/style.css:1",
       "title": "Hovering button#export.primary in Dimension drops contrast to 1.80:1 because button:hover:not(:disabled) sets background:#4d3b68 over #20132d text",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 68
+      "status": "verified_closed",
+      "remediationPr": 68,
+      "reviewedHeadSha": "28e5bef56e7e8a964fbd2fa904f737e4f3975b94",
+      "mergeCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
+      "auditorReportIds": [
+        "AUD-SCI-PR68-28e5bef5",
+        "AUD-SEC-PR68-28e5bef5",
+        "AUD-UX-PR68-28e5bef5",
+        "ARB-PR68-28e5bef5"
+      ]
     },
     {
       "id": "UX-R9-002",
@@ -2421,8 +2476,16 @@
       "affectedCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
       "codeLocation": "motionscope/extension/popup.html:1",
       "title": "motionscope/extension/popup.html lacks a <main> ARIA landmark wrapping primary interactive controls",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 68
+      "status": "verified_closed",
+      "remediationPr": 68,
+      "reviewedHeadSha": "28e5bef56e7e8a964fbd2fa904f737e4f3975b94",
+      "mergeCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
+      "auditorReportIds": [
+        "AUD-SCI-PR68-28e5bef5",
+        "AUD-SEC-PR68-28e5bef5",
+        "AUD-UX-PR68-28e5bef5",
+        "ARB-PR68-28e5bef5"
+      ]
     },
     {
       "id": "SCI-R9-01",
@@ -2432,8 +2495,16 @@
       "affectedCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
       "codeLocation": "foundry/enclosure-mesh.js:32",
       "title": "validateMechanical() accepts non-positive (-6, 0) and sub-epsilon (5e-5) buttonAperture diameters, silently building an unperforated lid",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 68
+      "status": "verified_closed",
+      "remediationPr": 68,
+      "reviewedHeadSha": "28e5bef56e7e8a964fbd2fa904f737e4f3975b94",
+      "mergeCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
+      "auditorReportIds": [
+        "AUD-SCI-PR68-28e5bef5",
+        "AUD-SEC-PR68-28e5bef5",
+        "AUD-UX-PR68-28e5bef5",
+        "ARB-PR68-28e5bef5"
+      ]
     },
     {
       "id": "SCI-R9-02",
@@ -2443,8 +2514,82 @@
       "affectedCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
       "codeLocation": "reality/expressions.js:982,1130-1143",
       "title": "RealityExpressions.compile() gives entry.unit precedence over entry.scale, diverging from evaluate() and normalizeSignature() when both are supplied",
+      "status": "verified_closed",
+      "remediationPr": 68,
+      "reviewedHeadSha": "28e5bef56e7e8a964fbd2fa904f737e4f3975b94",
+      "mergeCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
+      "auditorReportIds": [
+        "AUD-SCI-PR68-28e5bef5",
+        "AUD-SEC-PR68-28e5bef5",
+        "AUD-UX-PR68-28e5bef5",
+        "ARB-PR68-28e5bef5"
+      ]
+    },
+    {
+      "id": "ARB-R10-001",
+      "severity": "P2",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
+      "codeLocation": "scripts/mutate-foundry-placement.cjs:33-45,61-66",
+      "title": "Mutants 4, 5, and 8 in mutate-foundry-placement.cjs use non-greedy block regexes that stop at inner object literal braces and generate SyntaxError parse-time kills",
       "status": "fixed_pending_reaudit",
-      "remediationPr": 68
+      "remediationPr": 69
+    },
+    {
+      "id": "ARB-R10-002",
+      "severity": "P3",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
+      "codeLocation": "reality/spatial-core.js:152-155",
+      "title": "SpatialCore.migrate() unconditionally overwrites bodyIdToIndex for duplicate body IDs, binding springs to the last renamed duplicate instead of the canonical first body",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 69
+    },
+    {
+      "id": "SCI-R10-001",
+      "severity": "P2",
+      "product": "dimension",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
+      "codeLocation": "dimension/renderer.js:442",
+      "title": "ProceduralRendererAdapter.render() draws translucent objects in raw array order without back-to-front sorting by distance from camera eye",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 69
+    },
+    {
+      "id": "SCI-R10-002",
+      "severity": "P2",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
+      "codeLocation": "reality/expressions.js:982,1130-1143",
+      "title": "RealityExpressions.evaluate() and compile() diverge on non-positive/non-finite entry.scale instead of rejecting invalid scales identically",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 69
+    },
+    {
+      "id": "SCI-R10-003",
+      "severity": "P3",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
+      "codeLocation": "foundry/enclosure-mesh.js:32",
+      "title": "validateMechanical() gates port and buttonAperture checks behind if (dimsOk) without recording an error when !dimsOk, returning ok: true on invalid dimensions + negative diameter",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 69
+    },
+    {
+      "id": "SCI-R10-004",
+      "severity": "P3",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
+      "codeLocation": "foundry/slicer.js:475-509",
+      "title": "Slicer.estimatePrint() does not validate finiteness or physical bounds on volumeMm3, infillPercent, and filamentDiameter",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 69
     }
   ],
   "unattendedScheduledExecutions": []

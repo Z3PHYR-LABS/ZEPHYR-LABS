@@ -473,16 +473,26 @@
    * Calculates slicer print estimates (time, mass, length, layer count).
    */
   function estimatePrint(volumeMm3, options = {}) {
-    const material = (options.material || 'PLA').toUpperCase();
+    if (typeof volumeMm3 !== 'number' || !Number.isFinite(volumeMm3) || volumeMm3 < 0) {
+      throw new Error(`Invalid volumeMm3: expected finite non-negative number (got ${String(volumeMm3)}).`);
+    }
+    const opts = options && typeof options === 'object' ? options : {};
+    const material = (opts.material || 'PLA').toUpperCase();
     const density = DENSITIES[material] || DENSITIES.PLA;
-    const filamentDiameterMm = options.filamentDiameter || 1.75;
-    const infillPercent = typeof options.infillPercent === 'number' ? options.infillPercent : 20;
+    const filamentDiameterMm = opts.filamentDiameter !== undefined ? opts.filamentDiameter : 1.75;
+    if (typeof filamentDiameterMm !== 'number' || !Number.isFinite(filamentDiameterMm) || filamentDiameterMm <= 0) {
+      throw new Error(`Invalid filamentDiameter: expected finite positive number (got ${String(filamentDiameterMm)}).`);
+    }
+    const infillPercent = opts.infillPercent !== undefined ? opts.infillPercent : 20;
+    if (typeof infillPercent !== 'number' || !Number.isFinite(infillPercent) || infillPercent < 0 || infillPercent > 100) {
+      throw new Error(`Invalid infillPercent: expected finite number between 0 and 100 (got ${String(infillPercent)}).`);
+    }
 
     // Shell vs infill volume modeling:
     // Outer shells (3 perimeters, 4 top/bottom layers) account for ~65% of volume in thin-walled enclosures,
     // interior infill fills the remaining core at infillPercent.
-    const effectiveInfillFactor = 0.65 + 0.35 * (infillPercent / 100);
-    const printedVolumeMm3 = volumeMm3 * effectiveInfillFactor;
+    const effectiveInfillFactor = Math.min(1, 0.65 + 0.35 * (infillPercent / 100));
+    const printedVolumeMm3 = Math.min(volumeMm3, volumeMm3 * effectiveInfillFactor);
     const volumeCm3 = printedVolumeMm3 / 1000;
     const massGrams = Math.round(volumeCm3 * density * 10) / 10;
 

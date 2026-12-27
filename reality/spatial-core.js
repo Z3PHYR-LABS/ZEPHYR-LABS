@@ -150,7 +150,7 @@ const SpatialCore = (function spatialCore() {
       const color = hex(b.color) ? b.color : (fixed ? '#dfb36f' : colors[idx % 4]);
 
       bodyIdToIndex.set(id, bodies.length);
-      if (b.id && typeof b.id === 'string') {
+      if (b.id && typeof b.id === 'string' && !bodyIdToIndex.has(b.id)) {
         bodyIdToIndex.set(b.id, bodies.length);
       }
 

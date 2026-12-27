@@ -978,8 +978,13 @@
           return entry;
         }
         if (entry && typeof entry === 'object' && typeof entry.value === 'number' && Number.isFinite(entry.value)) {
+          if (entry.scale !== undefined) {
+            if (typeof entry.scale !== 'number' || !Number.isFinite(entry.scale) || entry.scale <= 0) {
+              throw new Error(`Invalid scale factor for context variable "${name}": expected finite positive number, got ${String(entry.scale)}.`);
+            }
+          }
           // If unit is attached, convert to SI base
-          const scale = typeof entry.scale === 'number' ? entry.scale : (typeof entry.unit === 'string' ? parseCompoundUnit(entry.unit).scale : 1.0);
+          const scale = entry.scale !== undefined ? entry.scale : (typeof entry.unit === 'string' ? parseCompoundUnit(entry.unit).scale : 1.0);
           const res = entry.value * scale;
           if (!Number.isFinite(res)) {
             throw new Error(`Context variable "${name}" scaled value produced non-finite or overflowing result: ${res}`);
@@ -1127,7 +1132,12 @@
 
             function resolveObjectValue(entry) {
               let sc = sigScale;
-              const hasExplicitScale = typeof entry.scale === 'number' && Number.isFinite(entry.scale) && entry.scale > 0;
+              const hasExplicitScale = entry.scale !== undefined;
+              if (hasExplicitScale) {
+                if (typeof entry.scale !== 'number' || !Number.isFinite(entry.scale) || entry.scale <= 0) {
+                  throw new Error(`Invalid scale factor for context variable "${name}": expected finite positive number, got ${String(entry.scale)}.`);
+                }
+              }
               if (typeof entry.unit === 'string') {
                 const u = parseCompoundUnit(entry.unit);
                 if (!dimsEqual(u.dimensions, sigDims)) {
@@ -1138,8 +1148,8 @@
                 if (!dimsEqual(entry.dimensions, sigDims)) {
                   throw new Error(`Context variable "${name}" supplied dimensions [${formatDimensions(entry.dimensions)}], which does not match signature dimensions [${formatDimensions(sigDims)}].`);
                 }
-                if (typeof entry.scale === 'number') sc = entry.scale;
-              } else if (typeof entry.scale === 'number') {
+                if (hasExplicitScale) sc = entry.scale;
+              } else if (hasExplicitScale) {
                 sc = entry.scale;
               }
               const res = entry.value * sc;
