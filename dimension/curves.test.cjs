@@ -519,5 +519,57 @@ test('Falsification (SCI-R2-005): slerp(q0, -q0, 0.5, false) returns orthogonal 
   }
 });
 
-console.log('All 21 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');
+// 22. Falsification (SCI-R4-002): Non-uniform Squad preserves C1 angular velocity continuity across interior knots
+test('Falsification (SCI-R4-002): evaluateTrajectory squad preserves C1 angular velocity across non-uniform ticks', () => {
+  const keys = [
+    { tick: 0, quaternion: DimensionCurves.fromAxisAngle([0, 1, 0], 0) },
+    { tick: 100, quaternion: DimensionCurves.fromAxisAngle([0, 1, 0], Math.PI / 4) },
+    { tick: 600, quaternion: DimensionCurves.fromAxisAngle([1, 1, 0], Math.PI / 2) },
+    { tick: 750, quaternion: DimensionCurves.fromAxisAngle([0, 0, 1], Math.PI / 3) },
+    { tick: 1000, quaternion: DimensionCurves.fromAxisAngle([0, 1, 0], Math.PI / 2) }
+  ];
+
+  const angularVelocity = (qA, qB, dt) => {
+    let rel = DimensionCurves.multiply(DimensionCurves.inverse(qA), qB);
+    if (rel[3] < 0) rel = [-rel[0], -rel[1], -rel[2], -rel[3]];
+    const lv = DimensionCurves.log(rel);
+    return [2 * lv[0] / dt, 2 * lv[1] / dt, 2 * lv[2] / dt];
+  };
+
+  const h = 1e-6;
+  for (const knotTick of [100, 600, 750]) {
+    const tKnot = knotTick / 1000;
+    const qL = DimensionCurves.evaluateTrajectory(keys, tKnot - h, { rotationMode: 'squad', endpoints: 'natural' }).quaternion;
+    const qM = DimensionCurves.evaluateTrajectory(keys, tKnot, { rotationMode: 'squad', endpoints: 'natural' }).quaternion;
+    const qR = DimensionCurves.evaluateTrajectory(keys, tKnot + h, { rotationMode: 'squad', endpoints: 'natural' }).quaternion;
+    const wL = angularVelocity(qL, qM, h);
+    const wR = angularVelocity(qM, qR, h);
+    const jump = Math.hypot(wR[0] - wL[0], wR[1] - wL[1], wR[2] - wL[2]);
+    assert.ok(
+      jump < 0.05,
+      `Squad C1 angular velocity jump at tick=${knotTick} must be < 0.05 rad/s, got ${jump.toFixed(4)} rad/s (wL=${JSON.stringify(wL)}, wR=${JSON.stringify(wR)})`
+    );
+  }
+});
+
+// 23. Falsification (ARB-R4-004): evaluateTrajectory rejects non-finite t (NaN, Infinity, -Infinity) in clamp and loop modes
+test('Falsification (ARB-R4-004): evaluateTrajectory rejects non-finite t without propagating NaN', () => {
+  const keys = [
+    { tick: 0, position: [0, 0, 0] },
+    { tick: 500, position: [5, 0, 0] },
+    { tick: 1000, position: [10, 0, 0] }
+  ];
+  for (const badT of [NaN, Infinity, -Infinity]) {
+    for (const endpoints of ['natural', 'clamped', 'loop']) {
+      assert.throws(
+        () => DimensionCurves.evaluateTrajectory(keys, badT, { endpoints }),
+        err => err instanceof RangeError && /finite/i.test(err.message),
+        `evaluateTrajectory must throw RangeError for t=${badT} in ${endpoints} mode`
+      );
+    }
+  }
+});
+
+console.log('All 23 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');
+
 

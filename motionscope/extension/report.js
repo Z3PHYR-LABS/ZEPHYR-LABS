@@ -610,7 +610,11 @@ async function readFile(input, callback) {
     const f = input.files[0];
     if (!f) return;
     if (f.size > 8_000_000) throw new Error('File exceeds 8 MB limit.');
-    callback(migrate(JSON.parse(await f.text())));
+    const raw = JSON.parse(await f.text());
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.frames)) {
+      throw new Error('Invalid recording JSON: expected object with frames array.');
+    }
+    callback(migrate(raw));
   } catch (e) {
     $('notice').textContent = `Import failed: ${e.message}`;
   } finally {

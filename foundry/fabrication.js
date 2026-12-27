@@ -453,7 +453,13 @@
       for (const [a, b, c] of tris) {
         const triIdxs = [];
         for (const p of [a, b, c]) {
+          if (!Array.isArray(p) || p.length < 3 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) {
+            throw new Error('Non-finite vertex coordinate in 3MF mesh');
+          }
           const scaled = [p[0] * sx, p[1] * sy, p[2] * sz];
+          if (!Number.isFinite(scaled[0]) || !Number.isFinite(scaled[1]) || !Number.isFinite(scaled[2])) {
+            throw new Error('Non-finite scaled vertex coordinate in 3MF mesh');
+          }
           // Quantize at 1e-4 to match serialized toFixed(4) precision in 3MF XML
           const key = qKey(scaled, 1e-4);
           let idx = vertMap.get(key);
@@ -806,14 +812,23 @@ ${buildXml}  </build>
     }
     const { x: sx, y: sy, z: sz } = resolveCaliperScale(options.caliperScale);
 
-    let scaledTris = tris;
-    if (sx !== 1 || sy !== 1 || sz !== 1) {
-      scaledTris = tris.map(tri => [
-        [tri[0][0] * sx, tri[0][1] * sy, tri[0][2] * sz],
-        [tri[1][0] * sx, tri[1][1] * sy, tri[1][2] * sz],
-        [tri[2][0] * sx, tri[2][1] * sy, tri[2][2] * sz]
-      ]);
-    }
+    const scaledTris = tris.map(tri => {
+      if (!Array.isArray(tri) || tri.length < 3) {
+        throw new Error('Invalid triangle in STL mesh');
+      }
+      return tri.slice(0, 3).map(pt => {
+        if (!Array.isArray(pt) || pt.length < 3 || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1]) || !Number.isFinite(pt[2])) {
+          throw new Error('Non-finite vertex coordinate in STL mesh');
+        }
+        const sxv = pt[0] * sx;
+        const syv = pt[1] * sy;
+        const szv = pt[2] * sz;
+        if (!Number.isFinite(Math.fround(sxv)) || !Number.isFinite(Math.fround(syv)) || !Number.isFinite(Math.fround(szv))) {
+          throw new Error('Non-finite float32 vertex coordinate in STL mesh');
+        }
+        return [sxv, syv, szv];
+      });
+    });
 
     const name = options.name || 'ZephyrFoundry';
     const out = new ArrayBuffer(84 + 50 * scaledTris.length);
@@ -1835,11 +1850,15 @@ ${mcuPads.join('\n')}
       }
     }
     let pos = 0;
-    function readList() {
+    const MAX_SEXPR_DEPTH = 64;
+    function readList(depth = 0) {
+      if (depth > MAX_SEXPR_DEPTH) {
+        throw new Error('Maximum S-expression nesting depth exceeded');
+      }
       const list = [];
       pos++; // skip lparen
       while (pos < tokens.length && tokens[pos].type !== 'rparen') {
-        if (tokens[pos].type === 'lparen') list.push(readList());
+        if (tokens[pos].type === 'lparen') list.push(readList(depth + 1));
         else list.push(tokens[pos++].value);
       }
       if (pos >= tokens.length || tokens[pos].type !== 'rparen') {
@@ -1851,7 +1870,7 @@ ${mcuPads.join('\n')}
     const roots = [];
     while (pos < tokens.length) {
       if (tokens[pos].type === 'lparen') {
-        roots.push(readList());
+        roots.push(readList(0));
       } else if (tokens[pos].type === 'rparen') {
         throw new Error('Unbalanced KiCad S-expression: unexpected closing parenthesis');
       } else {

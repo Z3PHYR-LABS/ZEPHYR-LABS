@@ -52,7 +52,7 @@ const FoundryCore = (function makeFoundry() {
       clearance: typeof cloned.clearance === 'number' ? cloned.clearance : base.clearance,
       wall: typeof cloned.wall === 'number' ? cloned.wall : base.wall,
       height: typeof cloned.height === 'number' ? cloned.height : base.height,
-      parts: Array.isArray(cloned.parts) ? cloned.parts.map(safeClone) : base.parts
+      parts: Array.isArray(cloned.parts) ? cloned.parts.map(item => safeClone(item)) : base.parts
     };
     if (cloned.mechanical && typeof cloned.mechanical === 'object') {
       migrated.mechanical = safeClone(cloned.mechanical);

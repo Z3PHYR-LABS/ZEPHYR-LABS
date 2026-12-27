@@ -1716,3 +1716,118 @@ test('SEC-R3-004 falsification: exportGLB rejects non-finite vertex coordinates 
     );
   }
 });
+
+test('SCI-R4-001 falsification: sliceMesh half-open edge-plane intersection avoids double-counting at horizontal mesh transitions', () => {
+  const FoundrySlicer = require('./slicer.js');
+  const proj = {
+    ...FoundryCore.defaults(),
+    wall: 2.125,
+    mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4.125, portOffset: 0, fit: 0.35 }
+  };
+  const mesh = EnclosureMesh.build(proj);
+  const outerW = proj.boardWidth + 2 * proj.clearance + 2 * proj.wall;
+  const outerL = proj.boardLength + 2 * proj.clearance + 2 * proj.wall;
+  const innerW = proj.boardWidth + 2 * proj.clearance;
+  const innerL = proj.boardLength + 2 * proj.clearance;
+  const maxFootprintArea = outerW * outerL;
+  const ringArea = maxFootprintArea - innerW * innerL;
+  const portCutArea = proj.mechanical.portWidth * proj.wall;
+
+  const sliced = FoundrySlicer.sliceMesh(mesh.base.tris, { layerHeight: 0.25 });
+  assert.ok(sliced.layerCount > 0, 'Must produce sliced layers');
+  for (const layer of sliced.layers) {
+    assert.ok(
+      layer.area <= maxFootprintArea + 1e-3,
+      `Layer z=${layer.z} area (${layer.area.toFixed(2)} mm^2) must not exceed outer footprint (${maxFootprintArea.toFixed(2)} mm^2)`
+    );
+  }
+
+  const transitionLayer = sliced.layers.find(l => Math.abs(l.z - 4.125) < 1e-6);
+  assert.ok(transitionLayer, 'Must contain layer at z=4.125');
+  assert.ok(
+    transitionLayer.area >= (ringArea - portCutArea) - 0.1 && transitionLayer.area <= ringArea + 0.1,
+    `Layer at z=4.125 area (${transitionLayer.area.toFixed(2)} mm^2) must lie within [${(ringArea - portCutArea).toFixed(2)}, ${ringArea.toFixed(2)}] mm^2`
+  );
+});
+
+test('SCI-R4-003 falsification: auditOverhangs honors explicit 0 thresholds for maxOverhangDeg and maxBridgeSpan', () => {
+  const FoundrySlicer = require('./slicer.js');
+  // Downward-facing horizontal bridge triangle spanning 10 mm at z=5
+  const tri10mm = [
+    [
+      [0, 0, 5],
+      [0, 10, 5],
+      [10, 0, 5]
+    ]
+  ];
+  const res = FoundrySlicer.auditOverhangs(tri10mm, { maxBridgeSpan: 0 });
+  assert.equal(res.maxBridgeSpanMm, 0, 'maxBridgeSpan: 0 must be preserved (not defaulted to 20)');
+  assert.equal(res.pass, false, '10mm bridge must fail when maxBridgeSpan is 0');
+
+  // Gently sloped downward facet (~20 deg overhang < default 45 deg) must be flagged when maxOverhangDeg is 0
+  const gentleSlope = [
+    [
+      [0, 0, 5],
+      [0, 10, 5],
+      [4, 0, 15]
+    ]
+  ];
+  const resDefault = FoundrySlicer.auditOverhangs(gentleSlope, { maxBridgeSpan: 0 });
+  assert.equal(resDefault.pass, true, '20-deg overhang should pass with default 45-deg threshold');
+  const resZeroAngle = FoundrySlicer.auditOverhangs(gentleSlope, { maxOverhangDeg: 0, maxBridgeSpan: 0 });
+  assert.equal(resZeroAngle.pass, false, '20-deg overhang must fail when maxOverhangDeg is explicitly 0');
+  assert.equal(resZeroAngle.steepOverhangFacets, 1, 'maxOverhangDeg: 0 must flag 20-deg overhang facet');
+});
+
+test('SEC-R4-004 falsification: KiCad S-expression parser rejects deeply nested input with controlled Error (not RangeError)', () => {
+  const deepSExpr = '('.repeat(15000) + ')'.repeat(15000);
+  assert.throws(
+    () => FoundryFabrication.checkKiCadKeepoutDrc(deepSExpr),
+    err => err instanceof Error && !(err instanceof RangeError) && /depth|nesting/i.test(err.message),
+    'checkKiCadKeepoutDrc must throw a controlled nesting-depth Error (not RangeError)'
+  );
+});
+
+test('ARB-R4-001 falsification: FoundryLayout.pack guards recursion depth and strips prototype pollution keys', () => {
+  const FoundryLayout = require('./layout.js');
+  let deep = { leaf: 1 };
+  for (let i = 0; i < 120; i++) {
+    deep = { nested: deep };
+  }
+  const deepProj = { ...FoundryCore.defaults(), layoutSettings: deep };
+  assert.throws(
+    () => FoundryLayout.pack(deepProj),
+    err => err instanceof Error && !(err instanceof RangeError) && /depth/i.test(err.message),
+    'FoundryLayout.pack must throw clean depth-guard Error on deeply nested payload'
+  );
+
+  const pollutedSettings = { gap: 1 };
+  Object.defineProperty(pollutedSettings, '__proto__', {
+    value: { polluted: true },
+    enumerable: true,
+    configurable: true
+  });
+  pollutedSettings.constructor = { polluted: true };
+  const pollutedProj = { ...FoundryCore.defaults(), layoutSettings: pollutedSettings };
+  const packed = FoundryLayout.pack(pollutedProj);
+  assert.equal(Object.prototype.polluted, undefined, 'Object.prototype must not be polluted');
+  assert.equal(Object.hasOwn(packed.project.layoutSettings, '__proto__'), false, '__proto__ must be stripped from layoutSettings');
+  assert.equal(Object.hasOwn(packed.project.layoutSettings, 'constructor'), false, 'constructor must be stripped from layoutSettings');
+});
+
+test('ARB-R4-003 falsification: build3MFFromTris and exportSTL reject non-finite vertex coordinates', () => {
+  for (const badVal of [NaN, Infinity, -Infinity]) {
+    const badTris = [[[badVal, 0, 0], [10, 0, 0], [0, 10, 0]]];
+    assert.throws(
+      () => FoundryFabrication.build3MFFromTris(badTris),
+      err => err instanceof Error && /finite|vertex|coordinate/i.test(err.message),
+      `build3MFFromTris must reject coordinate ${badVal}`
+    );
+    assert.throws(
+      () => FoundryFabrication.exportSTL(badTris),
+      err => err instanceof Error && /finite|vertex|coordinate/i.test(err.message),
+      `exportSTL must reject coordinate ${badVal}`
+    );
+  }
+});
+

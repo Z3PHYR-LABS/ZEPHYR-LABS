@@ -1141,9 +1141,18 @@
       "prNumber": 62,
       "kind": "governance",
       "decisionRef": "HD-2026-12-26-02",
+      "headSha": "3b823278b00af19693991e75b5f1c1061e20a6e8",
+      "mergeCommit": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-26-02 Round 3 zero-deferral remediation: fix SCI-R3-001 (Foundry slicer short-segment retention & nearest-neighbor contour chaining), SCI-R3-002 (Reality 1000:1 3D revolute angular NGS projection & Baumgarte zeroing under NGS), SCI-R3-003 (Foundry auditOverhangs max-z build-plate exclusion), SEC-R3-001 (generate-release-checksums.cjs lstatSync live/dangling symlink guards), SEC-R3-002 (desktop/packaged-smoke.cjs anchored Mach-O file -b regex & ENOENT-only lipo fallback), SEC-R3-003 (maxDepth=64 guard across all safeClone implementations), SEC-R3-004 (Foundry exportGLB finite vertex validation), and UX-3001 (MotionScope report.css #comparison responsive horizontal scroll container); reconcile PR #61 SHAs & findings and register Round 3"
+    },
+    {
+      "prNumber": 63,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-26-02",
       "excludedFromProductMilestones": true,
       "mergeCommitResolution": "git_history_by_pr_number",
-      "scope": "HD-2026-12-26-02 Round 3 zero-deferral remediation: fix SCI-R3-001 (Foundry slicer short-segment retention & nearest-neighbor contour chaining), SCI-R3-002 (Reality 1000:1 3D revolute angular NGS projection & Baumgarte zeroing under NGS), SCI-R3-003 (Foundry auditOverhangs max-z build-plate exclusion), SEC-R3-001 (generate-release-checksums.cjs lstatSync live/dangling symlink guards), SEC-R3-002 (desktop/packaged-smoke.cjs anchored Mach-O file -b regex & ENOENT-only lipo fallback), SEC-R3-003 (maxDepth=64 guard across all safeClone implementations), SEC-R3-004 (Foundry exportGLB finite vertex validation), and UX-3001 (MotionScope report.css #comparison responsive horizontal scroll container); reconcile PR #61 SHAs & findings and register Round 3"
+      "scope": "HD-2026-12-26-02 Round 4 zero-deferral remediation: fix SCI-R4-001 (Foundry slicer half-open edge-plane intersection), SCI-R4-002 (Dimension non-uniform Squad inner control points for C1 angular velocity), SCI-R4-003 (Foundry auditOverhangs explicit 0 thresholds), SEC-R4-001/002/003 (MotionScope ESM+CJS parseNDJSON size/line bounds, prototype-pollution stripping, null/primitive guards), SEC-R4-004 (Foundry KiCad S-expression maxDepth=64 guard), UX-R4-001 (Foundry auto-select unused 7-bit I2C address), UX-R4-002/003/004 (Reality 3D, Dimension, MotionScope invalid JSON import rejection preserving active state), ARB-R4-001 (Foundry layout.js depth-guarded prototype-safe safeClone), ARB-R4-002 (remove .map(safeClone) argument leakage in foundry/core.js & dimension/core.js), ARB-R4-003 (Foundry 3MF/STL finite vertex validation), and ARB-R4-004 (Dimension evaluateTrajectory finite t guard); reconcile PR #62 SHAs & findings and register Round 4"
     }
   ],
   "rotation": {
@@ -1221,7 +1230,7 @@
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
       "releaseMilestonesCompleted": 6,
-      "governanceMergesExcluded": 26
+      "governanceMergesExcluded": 27
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",

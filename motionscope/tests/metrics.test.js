@@ -416,3 +416,51 @@ test('Falsification (SEC-R1-004): sanitizeCSVCell neutralizes leading-whitespace
   assert.equal(sanitizeCSVCell(' -2+3'), "' -2+3", 'Space-prefixed - payload must be neutralized');
   assert.equal(sanitizeCSVCell('\n@SUM(A1)'), '"\'\n@SUM(A1)"', 'Newline-prefixed @ payload must be neutralized');
 });
+
+test('Falsification (SEC-R4-001): parseNDJSON rejects oversized (>8MB) payloads and excessive line counts', () => {
+  const oversized = '{"type":"metadata"}\n' + 'a'.repeat(8_000_100);
+  assert.throws(
+    () => parseNDJSON(oversized),
+    err => err instanceof Error && /size|limit|bytes|8/i.test(err.message),
+    'parseNDJSON must reject payloads exceeding MAX_JSON_BYTES (8,000,000 bytes)'
+  );
+  const tooManyLines = '{}\n'.repeat(250_005);
+  assert.throws(
+    () => parseNDJSON(tooManyLines),
+    err => err instanceof Error && /line|limit|exceed/i.test(err.message),
+    'parseNDJSON must reject payloads exceeding MAX_NDJSON_LINES'
+  );
+});
+
+test('Falsification (SEC-R4-002): parseNDJSON strips prototype pollution keys from event and animation records', () => {
+  const ndjson = [
+    JSON.stringify({
+      type: 'metadata',
+      schemaVersion: 1,
+      page: 'https://example.com',
+      recordedAt: '2026-12-27T00:00:00.000Z',
+      durationMs: 1000,
+      viewport: { width: 1440, height: 900, dpr: 1 }
+    }),
+    '{"type":"frame","time":16.67,"dt":16.67}',
+    '{"type":"event","index":0,"kind":"scroll","time":100,"y":50,"__proto__":{"polluted":true},"constructor":{"bad":1},"prototype":{"bad":2}}',
+    '{"type":"animation","index":0,"id":0,"name":"a","target":"div","start":0,"duration":500,"__proto__":{"polluted":true}}'
+  ].join('\n') + '\n';
+  const r = parseNDJSON(ndjson);
+  assert.equal(Object.prototype.polluted, undefined, 'Object.prototype must not be polluted');
+  assert.equal(Object.prototype.hasOwnProperty.call(r.events[0], '__proto__'), false, 'event must not retain own __proto__');
+  assert.equal(Object.prototype.hasOwnProperty.call(r.events[0], 'constructor'), false, 'event must not retain own constructor');
+  assert.equal(Object.prototype.hasOwnProperty.call(r.events[0], 'prototype'), false, 'event must not retain own prototype');
+  assert.equal(Object.prototype.hasOwnProperty.call(r.animations[0], '__proto__'), false, 'animation must not retain own __proto__');
+});
+
+test('Falsification (SEC-R4-003): parseNDJSON rejects null and primitive JSON lines with controlled Error (not TypeError)', () => {
+  for (const payload of ['null\n', '42\n', '"hello"\n', '[]\n']) {
+    assert.throws(
+      () => parseNDJSON(payload),
+      err => err instanceof Error && !(err instanceof TypeError) && /record|object|invalid/i.test(err.message),
+      `parseNDJSON(${JSON.stringify(payload)}) must throw a controlled Error (not TypeError)`
+    );
+  }
+});
+

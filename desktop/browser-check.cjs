@@ -310,6 +310,15 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     await page.locator('#load').setInputFiles({ name: 'experiment.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(spatial)) });
     await page.waitForFunction(() => document.querySelector('#metrics').textContent.includes('5 elastic links'));
     assert.equal(await page.locator('#error').textContent(), '');
+    // UX-R4-002: invalid JSON import must report error and preserve active 3D experiment
+    await page.locator('#load').setInputFiles({
+      name: 'bad.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ unexpected: 123, parts: 'not-an-array' }))
+    });
+    await page.waitForFunction(() => document.querySelector('#error').textContent.length > 0);
+    assert((await page.locator('#error').textContent()).includes('bodies'), 'UX-R4-002: Reality 3D invalid JSON import must report error in #error');
+    assert((await page.locator('#metrics').textContent()).includes('5 elastic links') && (await page.locator('#metrics').textContent()).includes('6 bodies'), 'UX-R4-002: Reality 3D invalid JSON import must preserve active experiment');
     await page.screenshot({ path: path.join(root, 'screenshots/reality-3d.png') });
     assertCleanPageDiagnostics(diagnostics);
 
@@ -367,6 +376,17 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     await page.screenshot({ path: path.join(root, 'screenshots/foundry-fit.png'), fullPage: true });
     await page.selectOption('#type', 'i2c');
     await page.click('#add');
+    // UX-R4-001: adding an i2c part must auto-select next unused 7-bit address and keep ERC passing
+    assert.equal(await page.locator('#valid').textContent(), 'RULE CHECK PASSED', 'UX-R4-001: adding i2c part must auto-select non-colliding address and keep ERC passing');
+    assert(!(await page.locator('#ino').isDisabled()), 'UX-R4-001: #ino must stay enabled when adding i2c part with auto-selected address');
+    const savedAfterI2c = JSON.parse(await download('#save'));
+    const addedI2c = savedAfterI2c.parts[savedAfterI2c.parts.length - 1];
+    assert.equal(addedI2c.type, 'i2c');
+    assert.notEqual(addedI2c.address, 60, 'UX-R4-001: new i2c part must not collide with default address 60');
+    // Explicitly setting a duplicate address (60) must still fail ERC and disable firmware/KiCad exports
+    const lastI2cInput = page.locator('#parts .part').last().locator('input[type="number"]');
+    await lastI2cInput.fill('60');
+    await lastI2cInput.press('Tab');
     assert.equal(await page.locator('#valid').textContent(), 'CHECK REQUIRED');
     assert(await page.locator('#ino').isDisabled());
     assert(await page.locator('#kicad').isDisabled());
@@ -467,6 +487,16 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert.equal(imported.roughness, 0.23);
     const exported = await download('#export');
     assert(exported.includes('"shape":"imported"') && exported.includes('"metalness":1'));
+    // UX-R4-003: invalid JSON import must report error in #status and preserve active Dimension scene
+    const objCountBeforeBadImport = await page.locator('#objects .object').count();
+    await page.locator('#import').setInputFiles({
+      name: 'bad-scene.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ unexpected: 123, parts: 'not-an-array' }))
+    });
+    await page.waitForFunction(() => document.querySelector('#status').textContent.includes('Invalid scene'));
+    assert.notEqual(await page.locator('#status').textContent(), 'Imported.', 'UX-R4-003: Dimension must not report Imported. on invalid JSON');
+    assert.equal(await page.locator('#objects .object').count(), objCountBeforeBadImport, 'UX-R4-003: Dimension invalid JSON import must preserve active scene objects');
     await page.screenshot({ path: path.join(root, 'screenshots/dimension-materials.png') });
     console.log('Dimension WebGL/editor/GLB/material/export passed');
 
@@ -502,6 +532,10 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     await page.selectOption('#type', 'i2c');
     await page.click('#add');
     assert.equal(await page.locator('#parts .part').count(), 5);
+    assert.equal(await page.locator('#valid').textContent(), 'RULE CHECK PASSED', 'UX-R4-001: new i2c part auto-selects unused address');
+    const reloadI2cInput = page.locator('#parts .part').last().locator('input[type="number"]');
+    await reloadI2cInput.fill('60');
+    await reloadI2cInput.press('Tab');
     assert.equal(await page.locator('#valid').textContent(), 'CHECK REQUIRED');
     await page.reload();
     await page.waitForSelector('#assembly-view[data-ready=true]');
@@ -656,6 +690,22 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
           'auto',
           `UX-3001: #comparison must use overflow-x: auto, got ${msOverflow.compOverflowX}`
         );
+        // UX-R4-004: invalid JSON import on #import and #baseline must report Import failed in #notice and preserve active report
+        const beforeMetrics = await msPage.locator('#metrics').textContent();
+        await msPage.locator('#import').setInputFiles({
+          name: 'bad-report.json',
+          mimeType: 'application/json',
+          buffer: Buffer.from(JSON.stringify({ unexpected: 123, parts: 'not-an-array' }))
+        });
+        await msPage.waitForFunction(() => document.querySelector('#notice').textContent.includes('Import failed'));
+        assert.equal(await msPage.locator('#metrics').textContent(), beforeMetrics, 'UX-R4-004: MotionScope invalid #import JSON must preserve active report');
+        await msPage.locator('#baseline').setInputFiles({
+          name: 'bad-baseline.json',
+          mimeType: 'application/json',
+          buffer: Buffer.from(JSON.stringify({ unexpected: 123, frames: 'not-an-array' }))
+        });
+        await msPage.waitForFunction(() => document.querySelector('#notice').textContent.includes('Import failed'));
+        assert.equal(await msPage.locator('#metrics').textContent(), beforeMetrics, 'UX-R4-004: MotionScope invalid #baseline JSON must preserve active report');
       } finally {
         await msPage.close();
       }
