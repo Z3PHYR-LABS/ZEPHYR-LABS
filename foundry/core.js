@@ -25,6 +25,13 @@ const FoundryCore = (function makeFoundry() {
     ]
   });
 
+  const isPlainObj = v =>
+    v !== null &&
+    typeof v === 'object' &&
+    !Array.isArray(v) &&
+    (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+  const safeStr = v => { try { return String(v); } catch { return Object.prototype.toString.call(v); } };
+
   function safeClone(obj, depth = 0, maxDepth = 64) {
     if (depth > maxDepth) {
       throw new Error('Maximum clone depth exceeded');
@@ -42,7 +49,7 @@ const FoundryCore = (function makeFoundry() {
   function migrate(p) {
     if (!p || typeof p !== 'object' || Array.isArray(p)) return defaults();
     if (p.schema !== undefined && p.schema !== 0 && p.schema !== 1) {
-      throw new Error(`Unsupported Foundry project schema version: ${String(p.schema)}`);
+      throw new Error(`Unsupported Foundry project schema version: ${safeStr(p.schema)}`);
     }
     const cloned = safeClone(p);
     const base = defaults();
@@ -57,14 +64,14 @@ const FoundryCore = (function makeFoundry() {
       height: typeof cloned.height === 'number' ? cloned.height : base.height,
       parts: Array.isArray(cloned.parts) ? cloned.parts.map(item => safeClone(item)) : base.parts
     };
-    if (cloned.mechanical && typeof cloned.mechanical === 'object' && !Array.isArray(cloned.mechanical)) {
-      migrated.mechanical = safeClone(cloned.mechanical);
+    if (isPlainObj(p.mechanical)) {
+      migrated.mechanical = safeClone(p.mechanical);
     }
-    if (cloned.layoutSettings && typeof cloned.layoutSettings === 'object' && !Array.isArray(cloned.layoutSettings)) {
-      migrated.layoutSettings = safeClone(cloned.layoutSettings);
+    if (isPlainObj(p.layoutSettings)) {
+      migrated.layoutSettings = safeClone(p.layoutSettings);
     }
-    if (cloned.caliperScale && typeof cloned.caliperScale === 'object' && !Array.isArray(cloned.caliperScale)) {
-      migrated.caliperScale = safeClone(cloned.caliperScale);
+    if (isPlainObj(p.caliperScale)) {
+      migrated.caliperScale = safeClone(p.caliperScale);
     }
     return migrated;
   }
@@ -88,16 +95,16 @@ const FoundryCore = (function makeFoundry() {
         throw Error("Invalid project file: missing or non-numeric enclosure dimension '" + k + "'.");
       }
     }
-    if (raw.caliperScale !== undefined && (typeof raw.caliperScale !== 'object' || raw.caliperScale === null || Array.isArray(raw.caliperScale))) {
+    if (raw.caliperScale !== undefined && !isPlainObj(raw.caliperScale)) {
       throw Error("Invalid project file: 'caliperScale' must be an object with finite x, y, z factors within [0.8, 1.2].");
     }
-    if (raw.mechanical !== undefined && (typeof raw.mechanical !== 'object' || raw.mechanical === null || Array.isArray(raw.mechanical))) {
+    if (raw.mechanical !== undefined && !isPlainObj(raw.mechanical)) {
       throw Error("Invalid project file: 'mechanical' must be a plain object.");
     }
     if (raw.mechanical && raw.mechanical.buttonApertures !== undefined && raw.mechanical.buttonApertures !== null && !Array.isArray(raw.mechanical.buttonApertures)) {
       throw Error("Invalid project file: 'mechanical.buttonApertures' must be an array.");
     }
-    if (raw.layoutSettings !== undefined && (typeof raw.layoutSettings !== 'object' || raw.layoutSettings === null || Array.isArray(raw.layoutSettings))) {
+    if (raw.layoutSettings !== undefined && !isPlainObj(raw.layoutSettings)) {
       throw Error("Invalid project file: 'layoutSettings' must be a plain object.");
     }
     const p = migrate(raw);
@@ -119,10 +126,10 @@ const FoundryCore = (function makeFoundry() {
       return { errors: ["Invalid project payload: must be a non-null object."], warnings: [] };
     }
     if (p.schema !== 1) {
-      errors.push("Unsupported schema version " + p.schema + " (expected schema 1).");
+      errors.push("Unsupported schema version " + safeStr(p.schema) + " (expected schema 1).");
     }
     if (p.board !== "esp32-devkit-classic") {
-      errors.push("Unsupported board '" + p.board + "': only classic ESP32 DevKit is currently supported.");
+      errors.push("Unsupported board '" + safeStr(p.board) + "': only classic ESP32 DevKit is currently supported.");
     }
     if (!Array.isArray(p.parts) || p.parts.length > 20) {
       errors.push("Project parts must be an array with 0 to 20 components.");
@@ -144,7 +151,7 @@ const FoundryCore = (function makeFoundry() {
     }
 
     if (p.caliperScale !== undefined) {
-      if (!p.caliperScale || typeof p.caliperScale !== 'object' || Array.isArray(p.caliperScale)) {
+      if (!isPlainObj(p.caliperScale)) {
         errors.push("Invalid caliperScale: expected an object with finite x, y, z factors within [0.8, 1.2].");
       } else {
         for (const axis of ['x', 'y', 'z']) {
@@ -157,14 +164,14 @@ const FoundryCore = (function makeFoundry() {
     }
 
     if (p.layoutSettings !== undefined) {
-      if (!p.layoutSettings || typeof p.layoutSettings !== 'object' || Array.isArray(p.layoutSettings)) {
+      if (!isPlainObj(p.layoutSettings)) {
         errors.push("Invalid layoutSettings: expected a plain object.");
       }
     }
 
     let mechanicalPlainOk = true;
     if (p.mechanical !== undefined) {
-      if (!p.mechanical || typeof p.mechanical !== 'object' || Array.isArray(p.mechanical)) {
+      if (!isPlainObj(p.mechanical)) {
         errors.push("Invalid mechanical: expected a plain object.");
         mechanicalPlainOk = false;
       }
@@ -182,29 +189,74 @@ const FoundryCore = (function makeFoundry() {
       for (const errMsg of mechRes.errors) {
         if (!errors.includes(errMsg)) errors.push(errMsg);
       }
-    } else if (p.mechanical !== undefined && mechanicalPlainOk) {
-      if (p.mechanical.buttonApertures !== undefined && p.mechanical.buttonApertures !== null && !Array.isArray(p.mechanical.buttonApertures)) {
-        errors.push("Invalid mechanical.buttonApertures: expected array.");
-      }
-      const m = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 0, fit: 0.35, ...p.mechanical };
-      if (typeof m.port !== 'boolean') errors.push("mechanical.port must be boolean.");
-      for (const [k, min, max] of [
-        ["portWidth", 4, 30],
-        ["portHeight", 3, 20],
-        ["portBottom", 0, 60],
-        ["portOffset", -40, 40],
-        ["fit", 0.15, 1]
-      ]) {
-        if (typeof m[k] !== "number" || !Number.isFinite(m[k]) || m[k] < min || m[k] > max) {
-          errors.push("Invalid mechanical." + k + ": expected finite number between " + min + " and " + max + " mm.");
+    } else {
+      const m = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 0, fit: 0.35, ...(p.mechanical !== undefined && mechanicalPlainOk ? p.mechanical : {}) };
+      if (p.mechanical !== undefined && mechanicalPlainOk) {
+        if (p.mechanical.buttonApertures !== undefined && p.mechanical.buttonApertures !== null && !Array.isArray(p.mechanical.buttonApertures)) {
+          errors.push("Invalid mechanical.buttonApertures: expected array.");
+        }
+        if (typeof m.port !== 'boolean') errors.push("mechanical.port must be boolean.");
+        for (const [k, min, max] of [
+          ["portWidth", 4, 30],
+          ["portHeight", 3, 20],
+          ["portBottom", 0, 60],
+          ["portOffset", -40, 40],
+          ["fit", 0.15, 1]
+        ]) {
+          if (typeof m[k] !== "number" || !Number.isFinite(m[k]) || m[k] < min || m[k] > max) {
+            errors.push("Invalid mechanical." + k + ": expected finite number between " + min + " and " + max + " mm.");
+          }
         }
       }
       const dimsOk = dimRanges.every(([k, min, max]) => typeof p[k] === "number" && Number.isFinite(p[k]) && p[k] >= min && p[k] <= max);
-      if (m.port === true && dimsOk && errors.length === 0) {
+      if (p.mechanical !== undefined && mechanicalPlainOk && m.port === true && dimsOk && errors.length === 0) {
         const t = p.wall, w = p.boardWidth + 2 * (p.clearance + t), h = p.height;
         const x = w / 2 + m.portOffset - m.portWidth / 2, z = m.portBottom;
         if (x < t + 1 || x + m.portWidth > w - t - 1 || z < t + 1 || z + m.portHeight > h - 1) {
           errors.push("Port opening must leave at least 1 mm of material beyond the floor, side walls and rim (check mechanical.portBottom, portHeight, portWidth, portOffset).");
+        }
+      }
+      // Unconditional fallback button aperture validation when EnclosureMesh is absent
+      const eps = 1e-4;
+      for (let i = 0; i < p.parts.length; i++) {
+        const part = p.parts[i];
+        if (!part || typeof part !== 'object' || part.type !== 'button' || !isPlainObj(part.placement) || !part.placement.inside) continue;
+        const pl = part.placement;
+        for (const field of ['actuatorPath', 'aperture']) {
+          const pv = pl[field];
+          if (pv === undefined || pv === null || pv === false) continue;
+          if (!isPlainObj(pv) && !(typeof pv === 'number' && Number.isFinite(pv) && pv > eps)) {
+            errors.push("Invalid part.placement." + field + " for button '" + safeStr(part.id || i) + "': expected object or finite positive number > 0.0001 mm.");
+          } else if (isPlainObj(pv)) {
+            for (const fk of ['diameter', 'width']) {
+              if (pv[fk] !== undefined && (typeof pv[fk] !== 'number' || !Number.isFinite(pv[fk]) || !(pv[fk] > eps))) {
+                errors.push("Invalid part.placement." + field + "." + fk + " for button '" + safeStr(part.id || i) + "': expected finite positive number > 0.0001 mm.");
+              }
+            }
+            if (pv.diameter !== undefined && pv.width !== undefined && typeof pv.diameter === 'number' && typeof pv.width === 'number' && Math.abs(pv.diameter - pv.width) > eps) {
+              errors.push("Invalid part.placement." + field + " for button '" + safeStr(part.id || i) + "': conflicting diameter and width.");
+            }
+            for (const ck of ['x', 'y']) {
+              if (pv[ck] !== undefined && (typeof pv[ck] !== 'number' || !Number.isFinite(pv[ck]))) {
+                errors.push("Invalid part.placement." + field + "." + ck + " for button '" + safeStr(part.id || i) + "': expected finite number.");
+              }
+            }
+          }
+          if (dimsOk && typeof m.fit === 'number' && Number.isFinite(m.fit) && m.fit >= 0.15 && m.fit <= 1) {
+            const t = p.wall, w = p.boardWidth + 2 * (p.clearance + t), l = p.boardLength + 2 * (p.clearance + t);
+            const a = t + m.fit, b = w - a, c = l - a, lip = Math.min(1.5, t);
+            const minX = a + lip + eps, maxX = b - lip - eps, minY = a + lip + eps, maxY = c - lip - eps;
+            const dia = typeof pv === 'number' ? pv : (pv.diameter !== undefined ? pv.diameter : (pv.width !== undefined ? pv.width : 6));
+            const px = pl.x !== undefined ? (typeof pl.x === 'number' ? pl.x : NaN) : 0;
+            const pyRaw = pl.z !== undefined ? pl.z : (pl.y !== undefined ? pl.y : 0);
+            const py = typeof pyRaw === 'number' ? pyRaw : NaN;
+            const bx = isPlainObj(pv) && pv.x !== undefined ? pv.x : (w / 2 + px);
+            const by = isPlainObj(pv) && pv.y !== undefined ? pv.y : (l / 2 + py);
+            const rad = typeof dia === 'number' ? dia / 2 : NaN;
+            if (!Number.isFinite(rad) || !(dia > eps) || !Number.isFinite(bx) || !Number.isFinite(by) || (bx - rad) < minX || (bx + rad) > maxX || (by - rad) < minY || (by + rad) > maxY) {
+              errors.push("buttonAperture '" + safeStr(part.id || i) + "' must stay strictly inside inner lid cavity without intersecting the lid locating lip.");
+            }
+          }
         }
       }
     }
@@ -215,6 +267,33 @@ const FoundryCore = (function makeFoundry() {
         continue;
       }
       ids.add(x.id);
+
+      if (x.placement !== undefined) {
+        if (!isPlainObj(x.placement)) {
+          errors.push(x.id + ": placement must be a plain object.");
+        } else {
+          const pl = x.placement;
+          if (pl.inside !== undefined && typeof pl.inside !== "boolean") {
+            errors.push(x.id + ": placement.inside must be a boolean.");
+          }
+          if (pl.turn !== undefined && typeof pl.turn !== "boolean") {
+            errors.push(x.id + ": placement.turn must be a boolean.");
+          }
+          for (const dk of ["w", "l", "h"]) {
+            if (pl[dk] !== undefined && (typeof pl[dk] !== "number" || !Number.isFinite(pl[dk]) || pl[dk] < 0.5 || pl[dk] > 150)) {
+              errors.push(x.id + ": invalid placement." + dk + " (expected finite number in [0.5, 150] mm).");
+            }
+          }
+          for (const ck of ["x", "y", "z"]) {
+            if (pl[ck] !== undefined && (typeof pl[ck] !== "number" || !Number.isFinite(pl[ck]) || pl[ck] < -250 || pl[ck] > 250)) {
+              errors.push(x.id + ": invalid placement." + ck + " (expected finite number in [-250, 250] mm).");
+            }
+          }
+          if (pl.z !== undefined && pl.y !== undefined && typeof pl.y === "number" && Number.isFinite(pl.y) && pl.y < 0) {
+            errors.push(x.id + ": placement.y vertical elevation must be >= 0 mm when placement.z is specified.");
+          }
+        }
+      }
 
       if (x.externalPull !== undefined && typeof x.externalPull !== "boolean") {
         errors.push(x.id + ": externalPull must be a boolean when specified.");

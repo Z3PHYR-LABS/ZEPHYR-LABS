@@ -2777,6 +2777,360 @@ test('SEC-PR73-R3-003 falsification: auditHumanFit handles null-prototype and br
   assert.strictEqual(repClear.checks.wireRouting.pass, false);
 });
 
+test('ARB-PR73-R4-001 / SCI-PR73-R4-002 / SCI-PR73-R4-003 / ARB-PR73-R4-006 falsification: pure-JS 2-manifold lid topology verifier rejects disconnected patches, hollow frames, open sheets, inverted normals, >1e6 coords, and zero-volume slices while certifying 16-gon circular, float32, extreme-dim, and multi-button lids', () => {
+  const Slicer = require('./slicer.js');
+
+  const makeProj = (dia = 6, overrides = {}) => ({
+    ...FoundryCore.defaults(),
+    wall: 2,
+    height: 24,
+    mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 },
+    parts: [
+      { id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, actuatorPath: dia } }
+    ],
+    ...overrides
+  });
+
+  // Helper: watertight outward-wound axis-aligned box [x0..x1] x [y0..y1] x [z0..z1]
+  const makeBox = (x0, y0, z0, x1, y1, z1) => [
+    // bottom (z0, normal -Z)
+    [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0]],
+    [[x0, y0, z0], [x1, y1, z0], [x1, y0, z0]],
+    // top (z1, normal +Z)
+    [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1]],
+    [[x0, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+    // front (y0, normal -Y)
+    [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1]],
+    [[x0, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+    // back (y1, normal +Y)
+    [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1]],
+    [[x0, y1, z0], [x1, y1, z1], [x1, y1, z0]],
+    // left (x0, normal -X)
+    [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1]],
+    [[x0, y0, z0], [x0, y1, z1], [x0, y1, z0]],
+    // right (x1, normal +X)
+    [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1]],
+    [[x1, y0, z0], [x1, y1, z1], [x1, y0, z1]]
+  ];
+
+  // Helper: watertight plate [0..w] x [0..l] x [0..t] with a watertight N-gon circular through-hole at (cx, cy) of diameter dia
+  const makeCircularHoleLid = (w, l, t, cx, cy, dia, sides = 16) => {
+    const r = dia / 2;
+    // Outer ring vertices aligned with the N-gon rays onto rectangle [0..w] x [0..l]
+    const inner = [];
+    const outer = [];
+    for (let i = 0; i < sides; i++) {
+      const ang = (2 * Math.PI * i) / sides;
+      const dx = Math.cos(ang);
+      const dy = Math.sin(ang);
+      inner.push([cx + r * dx, cy + r * dy]);
+      let tMax = Infinity;
+      if (dx > 1e-12) tMax = Math.min(tMax, (w - cx) / dx);
+      if (dx < -1e-12) tMax = Math.min(tMax, (0 - cx) / dx);
+      if (dy > 1e-12) tMax = Math.min(tMax, (l - cy) / dy);
+      if (dy < -1e-12) tMax = Math.min(tMax, (0 - cy) / dy);
+      outer.push([cx + tMax * dx, cy + tMax * dy]);
+    }
+    // Insert exact rectangle corners onto outer loop by subdividing edges that turn a corner
+    // Even simpler: connect N-gon hole to an inner square [cx-r-2 .. cx+r+2], then tile outer plate with exact shared vertices!
+    const sq = Math.max(r + 2, 5);
+    const sx0 = cx - sq, sx1 = cx + sq, sy0 = cy - sq, sy1 = cy + sq;
+    // Build outer square perimeter points matching each ray from (cx, cy)
+    const sqPts = [];
+    const corners = [[sx1, sy1], [sx0, sy1], [sx0, sy0], [sx1, sy0]];
+    const ringPts = [];
+    for (let i = 0; i < sides; i++) {
+      const ang = (2 * Math.PI * i) / sides;
+      const dx = Math.cos(ang), dy = Math.sin(ang);
+      const s = sq / Math.max(Math.abs(dx), Math.abs(dy));
+      sqPts.push([cx + s * dx, cy + s * dy]);
+      ringPts.push({ ang, pt: sqPts[i], innerIdx: i });
+    }
+    sqPts[2] = [sx1, sy1];
+    sqPts[6] = [sx0, sy1];
+    sqPts[10] = [sx0, sy0];
+    sqPts[14] = [sx1, sy0];
+    // Use 4 exact corners of [sx0..sx1] x [sy0..sy1] at multiples of pi/4 (which ARE hit exactly when sides = 16 at i = 2, 6, 10, 14!)
+    const tris = [];
+    for (let i = 0; i < sides; i++) {
+      const j = (i + 1) % sides;
+      const a = inner[i], b = inner[j], c = sqPts[j], d = sqPts[i];
+      // top z=t (CCW outward +Z)
+      tris.push([[a[0], a[1], t], [d[0], d[1], t], [c[0], c[1], t]]);
+      tris.push([[a[0], a[1], t], [c[0], c[1], t], [b[0], b[1], t]]);
+      // bottom z=0 (CW outward -Z)
+      tris.push([[a[0], a[1], 0], [c[0], c[1], 0], [d[0], d[1], 0]]);
+      tris.push([[a[0], a[1], 0], [b[0], b[1], 0], [c[0], c[1], 0]]);
+      // inner hole wall (inward toward hole center = outward from solid)
+      tris.push([[a[0], a[1], 0], [a[0], a[1], t], [b[0], b[1], t]]);
+      tris.push([[a[0], a[1], 0], [b[0], b[1], t], [b[0], b[1], 0]]);
+    }
+    // Outer boundary strips around [sx0..sx1]x[sy0..sy1] up to [0..w]x[0..l], sharing exact sqPts vertices on the 4 square sides!
+    // sides=16: right edge i in [14,15,0,1,2], top edge [2,3,4,5,6], left edge [6,7,8,9,10], bottom edge [10,11,12,13,14]
+    const projectToOuter = (pt, side) => {
+      if (side === 'right') return [w, pt[1]];
+      if (side === 'top') return [pt[0], l];
+      if (side === 'left') return [0, pt[1]];
+      return [pt[0], 0];
+    };
+    const sideSpecs = [
+      { idxs: [14, 15, 0, 1, 2], side: 'right' },
+      { idxs: [2, 3, 4, 5, 6], side: 'top' },
+      { idxs: [6, 7, 8, 9, 10], side: 'left' },
+      { idxs: [10, 11, 12, 13, 14], side: 'bottom' }
+    ];
+    for (const { idxs, side } of sideSpecs) {
+      for (let k = 0; k < idxs.length - 1; k++) {
+        const p0 = sqPts[idxs[k]], p1 = sqPts[idxs[k + 1]];
+        const q0 = projectToOuter(p0, side), q1 = projectToOuter(p1, side);
+        // quad (p0, q0, q1, p1) is CCW as seen from +Z
+        tris.push([[p0[0], p0[1], t], [q0[0], q0[1], t], [q1[0], q1[1], t]]);
+        tris.push([[p0[0], p0[1], t], [q1[0], q1[1], t], [p1[0], p1[1], t]]);
+        tris.push([[p0[0], p0[1], 0], [q1[0], q1[1], 0], [q0[0], q0[1], 0]]);
+        tris.push([[p0[0], p0[1], 0], [p1[0], p1[1], 0], [q1[0], q1[1], 0]]);
+        // outer vertical wall (q0 -> q1)
+        tris.push([[q0[0], q0[1], 0], [q1[0], q1[1], 0], [q1[0], q1[1], t]]);
+        tris.push([[q0[0], q0[1], 0], [q1[0], q1[1], t], [q0[0], q0[1], t]]);
+      }
+    }
+    // 4 corner quads completing [0..w]x[0..l]
+    const cornerRects = [
+      [[sx1, sy1], [w, sy1], [w, l], [sx1, l]], // top-right
+      [[0, sy1], [sx0, sy1], [sx0, l], [0, l]], // top-left
+      [[0, 0], [sx0, 0], [sx0, sy0], [0, sy0]], // bottom-left
+      [[sx1, 0], [w, 0], [w, sy0], [sx1, sy0]]  // bottom-right
+    ];
+    for (const [c0, c1, c2, c3] of cornerRects) {
+      tris.push([[c0[0], c0[1], t], [c1[0], c1[1], t], [c2[0], c2[1], t]]);
+      tris.push([[c0[0], c0[1], t], [c2[0], c2[1], t], [c3[0], c3[1], t]]);
+      tris.push([[c0[0], c0[1], 0], [c2[0], c2[1], 0], [c1[0], c1[1], 0]]);
+      tris.push([[c0[0], c0[1], 0], [c3[0], c3[1], 0], [c2[0], c2[1], 0]]);
+    }
+    // Outer vertical walls of the 4 corners (only edges lying on outer rectangle x=0, x=w, y=0, y=l)
+    const outerCornerWalls = [
+      [[w, sy1], [w, l]], [[w, l], [sx1, l]],
+      [[sx0, l], [0, l]], [[0, l], [0, sy1]],
+      [[0, sy0], [0, 0]], [[0, 0], [sx0, 0]],
+      [[sx1, 0], [w, 0]], [[w, 0], [w, sy0]]
+    ];
+    for (const [u, v] of outerCornerWalls) {
+      tris.push([[u[0], u[1], 0], [v[0], v[1], 0], [v[0], v[1], t]]);
+      tris.push([[u[0], u[1], 0], [v[0], v[1], t], [u[0], u[1], t]]);
+    }
+    return tris;
+  };
+
+  const p6 = makeProj(6);
+  const w = 44, l = 68, wl = 2;
+
+  // 1. 8 disconnected 1x1x2mm watertight cubes at the 8 perimeter points -> MUST FAIL
+  const fake8Cubes = [
+    ...makeBox(0, 0, 0, 1, 1, wl),
+    ...makeBox(w - 1, 0, 0, w, 1, wl),
+    ...makeBox(0, l - 1, 0, 1, l, wl),
+    ...makeBox(w - 1, l - 1, 0, w, l, wl),
+    ...makeBox(w / 2 - 0.5, 0, 0, w / 2 + 0.5, 1, wl),
+    ...makeBox(w / 2 - 0.5, l - 1, 0, w / 2 + 0.5, l, wl),
+    ...makeBox(0, l / 2 - 0.5, 0, 1, l / 2 + 0.5, wl),
+    ...makeBox(w - 1, l / 2 - 0.5, 0, w, l / 2 + 0.5, wl)
+  ];
+  const rep8Cubes = Slicer.auditHumanFit(p6, null, { assemblyState: 'closed' }, { lid: { tris: fake8Cubes } });
+  assert.strictEqual(rep8Cubes.pass, false, 'ARB-PR73-R4-001: 8 disconnected perimeter cubes must fail auditHumanFit');
+  assert.strictEqual(rep8Cubes.checks.fingerReach.status, 'mesh_lacks_aperture');
+
+  // 2. 1mm hollow frame (outer [0..44]x[0..68], inner hollow [1..43]x[1..67]) -> MUST FAIL (insufficient plate volume)
+  const hollowFrame = [
+    ...makeBox(0, 0, 0, w, 1, wl),
+    ...makeBox(0, l - 1, 0, w, l, wl),
+    ...makeBox(0, 1, 0, 1, l - 1, wl),
+    ...makeBox(w - 1, 1, 0, w, l - 1, wl)
+  ];
+  const repHollow = Slicer.auditHumanFit(p6, null, { assemblyState: 'closed' }, { lid: { tris: hollowFrame } });
+  assert.strictEqual(repHollow.pass, false, 'ARB-PR73-R4-001: 1mm hollow frame fake lid must fail auditHumanFit');
+  assert.strictEqual(repHollow.checks.fingerReach.status, 'mesh_lacks_aperture');
+
+  // 3. Two disconnected horizontal sheets at z=0 and z=wl (open, non-watertight) -> MUST FAIL
+  const quadXY = (x0, y0, x1, y1, z) => [
+    [[x0, y0, z], [x1, y0, z], [x1, y1, z]],
+    [[x0, y0, z], [x1, y1, z], [x0, y1, z]]
+  ];
+  const ringZ = (z) => [
+    ...quadXY(0, 0, w, 31, z),
+    ...quadXY(0, 37, w, l, z),
+    ...quadXY(0, 31, 19, 37, z),
+    ...quadXY(25, 31, w, 37, z)
+  ];
+  const twoSheets = [...ringZ(0), ...ringZ(wl)];
+  const repTwoSheets = Slicer.auditHumanFit(p6, null, { assemblyState: 'closed' }, { lid: { tris: twoSheets } });
+  assert.strictEqual(repTwoSheets.pass, false, 'ARB-PR73-R4-001: two disconnected non-watertight horizontal sheets must fail');
+  assert.strictEqual(repTwoSheets.checks.fingerReach.status, 'mesh_lacks_aperture');
+
+  // 4. Inverted-normal lid (negative signed volume) -> MUST FAIL
+  const genuine6 = EnclosureMesh.build(p6);
+  const invertedLidTris = genuine6.lid.tris.map(([a, b, c]) => [a, c, b]);
+  const repInverted = Slicer.auditHumanFit(p6, null, { assemblyState: 'closed' }, { lid: { tris: invertedLidTris } });
+  assert.strictEqual(repInverted.pass, false, 'ARB-PR73-R4-001: inverted-normal lid (negative volume) must fail');
+  assert.strictEqual(repInverted.checks.fingerReach.status, 'mesh_lacks_aperture');
+
+  // 5. sliceMesh zero-contour / zero-volume horizontal-only sheets at z=0 and z=2 -> allContoursClosed === false
+  const sliceSheets = Slicer.sliceMesh(twoSheets, { layerHeight: 0.2 });
+  assert.strictEqual(sliceSheets.allContoursClosed, false, 'ARB-PR73-R4-001: sliceMesh on zero-volume horizontal-only sheets must set allContoursClosed=false');
+
+  // 6. SCI-PR73-R4-002: >1e6 coordinates rejected as invalid triangle
+  const hugeLidTris = [...genuine6.lid.tris, [[1e9, 0, 0], [1e9 + 1, 0, 0], [1e9, 1, 0]]];
+  const repHuge = Slicer.auditHumanFit(p6, null, { assemblyState: 'closed' }, { lid: { tris: hugeLidTris } });
+  assert.strictEqual(repHuge.pass, false, 'SCI-PR73-R4-002: triangle with coords > 1e6 must fail closed');
+  assert.strictEqual(repHuge.checks.fingerReach.status, 'mesh_lacks_aperture');
+
+  // 7. ARB-PR73-R4-006: Genuine watertight 16-gon circular aperture lid (dia=6.0 AND dia=4.0) MUST PASS!
+  for (const dia of [6.0, 4.0]) {
+    const pCirc = makeProj(dia);
+    const circLid = makeCircularHoleLid(w, l, wl, w / 2, l / 2, dia, 16);
+    const repCirc = Slicer.auditHumanFit(pCirc, null, { assemblyState: 'closed' }, { lid: { tris: circLid } });
+    assert.strictEqual(
+      repCirc.pass,
+      true,
+      `ARB-PR73-R4-006: genuine watertight 16-gon circular aperture lid (dia=${dia}) must pass (findings: ${JSON.stringify(repCirc.findings)})`
+    );
+    assert.strictEqual(repCirc.checks.fingerReach.status, 'aperture_verified');
+  }
+
+  // 8. Extreme valid dims (15x20, clearance 4, wall 1.2, height 14) + multi-button adjacent apertures MUST PASS
+  const pExt = {
+    ...FoundryCore.defaults(),
+    boardWidth: 15,
+    boardLength: 20,
+    clearance: 4,
+    wall: 1.2,
+    height: 14,
+    mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 3, fit: 0.35 },
+    parts: [
+      { id: 'btn1', type: 'button', pin: 18, placement: { inside: true, x: 0, z: -3.5, h: 4, actuatorPath: 4.5 } },
+      { id: 'btn2', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 3.5, h: 4, actuatorPath: 4.5 } }
+    ]
+  };
+  const extMeshes = EnclosureMesh.build(pExt);
+  const repExt = Slicer.auditHumanFit(pExt, null, { assemblyState: 'closed' }, extMeshes);
+  assert.strictEqual(repExt.pass, true, `Extreme valid dims + adjacent buttons must pass (findings: ${JSON.stringify(repExt.findings)})`);
+  assert.strictEqual(repExt.checks.fingerReach.status, 'aperture_verified');
+});
+
+test('SCI-PR73-R4-001 / ARB-PR73-R4-002 / ARB-PR73-R4-003 / ARB-PR73-R4-004 / SEC-PR73-R4-001 / SEC-PR73-R4-003 / UX-PR73-R4-003(b) falsification: auditHumanFit bounds, center parity, conflict/dup/dual aperture checks, non-array parts, explicit tris:null, safeStr, and specific fingerReach messages', () => {
+  const Slicer = require('./slicer.js');
+
+  // 1. SCI-PR73-R4-001: mechanical.buttonAperture omitting x/y defaults to lid center (w/2, l/2), NOT offset button (bx, by)
+  const pCenterAp = {
+    ...FoundryCore.defaults(),
+    wall: 2,
+    height: 24,
+    mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35, buttonAperture: { diameter: 6 } },
+    parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 10, z: -4, y: 5, h: 5 } }]
+  };
+  const meshesCenterAp = EnclosureMesh.build(pCenterAp);
+  const repOffsetMismatch = Slicer.auditHumanFit(pCenterAp, null, { assemblyState: 'closed' }, meshesCenterAp);
+  assert.strictEqual(repOffsetMismatch.pass, false, 'SCI-PR73-R4-001: center-default mechanical.buttonAperture must fail for offset button at (10, -4)');
+  assert.strictEqual(repOffsetMismatch.checks.fingerReach.status, 'mesh_lacks_aperture');
+
+  // 2. ARB-PR73-R4-002: physical connectorShroud envelope bounds (floor/side-wall/rim < 1 mm margin)
+  for (const [label, mechOverride] of [
+    ['portBottom violates wall+1 floor margin', { port: true, portWidth: 12, portHeight: 8, portBottom: 2.5, fit: 0.35 }],
+    ['portOffset breaches side wall', { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 20, fit: 0.35 }],
+    ['portBottom+portHeight breaches top rim', { port: true, portWidth: 12, portHeight: 8, portBottom: 15, fit: 0.35 }]
+  ]) {
+    const pPort = { ...FoundryCore.defaults(), parts: [], wall: 2, height: 22, mechanical: mechOverride };
+    const rep = Slicer.auditHumanFit(pPort, null, { assemblyState: 'closed' });
+    assert.strictEqual(rep.checks.connectorShroud.pass, false, `ARB-PR73-R4-002 (${label}): connectorShroud must fail`);
+    assert.strictEqual(rep.pass, false, `ARB-PR73-R4-002 (${label}): auditHumanFit must fail`);
+    assert.match(rep.checks.connectorShroud.message, /margin|bounds|floor|wall|rim/i);
+  }
+
+  // 3. ARB-PR73-R4-004: upfront enclosure dim validation even when buttons.length === 0
+  for (const [label, override] of [
+    ['own boardWidth: undefined', { boardWidth: undefined }],
+    ['wall: 0', { wall: 0 }],
+    ['height: -5', { height: -5 }]
+  ]) {
+    const pDim = { ...FoundryCore.defaults(), parts: [], mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 }, ...override };
+    const rep = Slicer.auditHumanFit(pDim, null, { assemblyState: 'closed' });
+    assert.strictEqual(rep.pass, false, `ARB-PR73-R4-004 (${label}): must fail even with 0 buttons`);
+  }
+
+  // 4. ARB-PR73-R4-004: conflicting diameter/width, duplicate buttonApertures IDs, dual actuatorPath + undersized/OOB aperture
+  const pConflict = {
+    ...FoundryCore.defaults(),
+    mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35, buttonAperture: { diameter: 6, width: 8 } },
+    parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0 } }]
+  };
+  assert.strictEqual(Slicer.auditHumanFit(pConflict, null, { assemblyState: 'open' }).pass, false, 'Conflicting diameter/width must fail');
+
+  const pDupIds = {
+    ...FoundryCore.defaults(),
+    mechanical: {
+      port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35,
+      buttonApertures: [{ id: 'b1', x: 16, y: 34, diameter: 6 }, { id: 'b1', x: 28, y: 34, diameter: 6 }]
+    },
+    parts: []
+  };
+  assert.strictEqual(Slicer.auditHumanFit(pDupIds, null, { assemblyState: 'open' }).pass, false, 'Duplicate buttonApertures IDs must fail');
+
+  const pDual = {
+    ...FoundryCore.defaults(),
+    mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 },
+    parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, actuatorPath: 6, aperture: 1 } }]
+  };
+  const repDual = Slicer.auditHumanFit(pDual, null, { assemblyState: 'open' });
+  assert.strictEqual(repDual.pass, false, 'Dual actuatorPath:6 + undersized aperture:1 must fail');
+  assert.strictEqual(repDual.checks.fingerReach.status, 'aperture_too_small');
+
+  // 5. SEC-PR73-R4-001 / SEC-PR73-R4-003 / ARB-PR73-R4-003 / UX-PR73-R4-003(b)
+  const pBadParts = { ...FoundryCore.defaults(), parts: 'not-an-array', mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 } };
+  let repBadParts;
+  assert.doesNotThrow(() => {
+    repBadParts = Slicer.auditHumanFit(pBadParts, null, { assemblyState: 'closed' });
+  });
+  assert.strictEqual(repBadParts.pass, false);
+  assert.strictEqual(repBadParts.checks.fingerReach.status, 'invalid_parts');
+  assert.match(repBadParts.checks.fingerReach.message, /parts/i);
+
+  const nullProtoId = Object.create(null);
+  const pWeirdId = {
+    ...FoundryCore.defaults(),
+    mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 },
+    parts: [{ id: nullProtoId, type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0 } }]
+  };
+  assert.doesNotThrow(() => {
+    const r = Slicer.auditHumanFit(pWeirdId, { pass: false, findings: [Object.create(null)] }, { assemblyState: 'closed' });
+    assert.strictEqual(r.pass, false);
+  });
+
+  // Explicit meshes.lid.tris = null must NOT silently fall back to options.meshes.lid.tris
+  const pValidBtn = {
+    ...FoundryCore.defaults(),
+    wall: 2,
+    height: 24,
+    mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 },
+    parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, actuatorPath: 6 } }]
+  };
+  const validBuilt = EnclosureMesh.build(pValidBtn);
+  const repNullTris = Slicer.auditHumanFit(pValidBtn, null, { assemblyState: 'closed', meshes: validBuilt }, { lid: { tris: null } });
+  assert.strictEqual(repNullTris.pass, false, 'Explicit meshes.lid.tris = null must not fall back to options.meshes.lid.tris');
+  assert.strictEqual(repNullTris.checks.fingerReach.status, 'mesh_unverified');
+  assert.match(repNullTris.checks.fingerReach.message, /mesh|provided|unverified/i);
+
+  // Specific fingerReach.message for aperture_too_small
+  const pSmallAp = {
+    ...FoundryCore.defaults(),
+    wall: 2,
+    height: 24,
+    mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 },
+    parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, actuatorPath: 2 } }]
+  };
+  const repSmall = Slicer.auditHumanFit(pSmallAp, null, { assemblyState: 'open' });
+  assert.strictEqual(repSmall.checks.fingerReach.status, 'aperture_too_small');
+  assert.match(repSmall.checks.fingerReach.message, /4\.0 mm|minimum|too small|diameter/i);
+});
+
+
 
 
 

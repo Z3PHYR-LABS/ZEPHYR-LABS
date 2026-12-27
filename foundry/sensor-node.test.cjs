@@ -364,6 +364,21 @@ test('Falsification: open / unclosed mesh segment triggers slicer failure', () =
   ];
   const slice = Slicer.sliceMesh([openTri], { layerHeight: 0.5 });
   assert.equal(slice.allContoursClosed, false, 'Unclosed single triangle slice must flag allContoursClosed === false');
+
+  // An open 3-sided U-channel (missing the +X wall) has non-zero layer area/volume but unclosed contours (!c.closed)
+  const openChannel = [
+    // y=0 wall
+    [[0, 0, 0], [10, 0, 0], [10, 0, 2]],
+    [[0, 0, 0], [10, 0, 2], [0, 0, 2]],
+    // x=0 wall
+    [[0, 0, 0], [0, 0, 2], [0, 10, 2]],
+    [[0, 0, 0], [0, 10, 2], [0, 10, 0]],
+    // y=10 wall
+    [[0, 10, 0], [0, 10, 2], [10, 10, 2]],
+    [[0, 10, 0], [10, 10, 2], [10, 10, 0]]
+  ];
+  const openChannelSlice = Slicer.sliceMesh(openChannel, { layerHeight: 0.5 });
+  assert.equal(openChannelSlice.allContoursClosed, false, 'Open 3-sided non-zero-volume channel must flag allContoursClosed === false');
 });
 
 test('Falsification: steep unsupported overhang fails overhang audit', () => {

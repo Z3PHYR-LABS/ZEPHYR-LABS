@@ -739,7 +739,8 @@ test('SEC-PR73-R3-005 / ARB-PR73-R3-004 falsification: readAsarFileList validate
       { name: 'p0 !== 4', mutate: (b) => b.writeUInt32LE(5, 0) },
       { name: 'p2 !== p1 - 4', mutate: (b) => b.writeUInt32LE(b.readUInt32LE(4) - 8, 8) },
       { name: 'headerPickleSize > buf.length', mutate: (b) => { b.writeUInt32LE(999999, 4); b.writeUInt32LE(999995, 8); } },
-      { name: 'unaligned jsonLen/payloadPickleSize', mutate: (b) => { b.writeUInt32LE(b.readUInt32LE(12) - 4, 12); } }
+      { name: 'paddedJsonLen mismatch (jsonLen - 4)', mutate: (b) => { b.writeUInt32LE(b.readUInt32LE(12) - 4, 12); } },
+      { name: 'non-4-byte-aligned payloadPickleSize', mutate: (b) => { b.writeUInt32LE(13, 4); b.writeUInt32LE(9, 8); b.writeUInt32LE(5, 12); } }
     ];
     for (const c of corruptCases) {
       const mut = Buffer.from(baseValid);

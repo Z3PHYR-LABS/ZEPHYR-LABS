@@ -349,7 +349,89 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   }
 }
 
-console.log('Passed 19 schema falsification checks.');
+// 20. PR #73 R5 falsification (UX-PR73-R4-001, SEC-PR73-R4-002, SEC-PR73-R4-004, SCI-PR73-R4-004, ARB-PR73-R4-004/005):
+// Strict isPlainObj (rejects Date/RegExp/Map/Set), safeStr on null-proto schema/board, placement bounds, conflicting diameter/width, duplicate IDs, dual actuatorPath+OOB aperture
+{
+  const EnclosureMesh = require('./enclosure-mesh.js');
+  const base = FoundryCore.defaults();
+
+  // 1. Non-plain built-in object instances (Date, RegExp, Map, Set) rejected for mechanical, layoutSettings, caliperScale
+  for (const field of ['mechanical', 'layoutSettings', 'caliperScale']) {
+    for (const badObj of [new Date(), /abc/, new Map(), new Set()]) {
+      assert.throws(
+        () => FoundryCore.parseImport({ ...base, [field]: badObj }),
+        new RegExp(field, 'i'),
+        `SEC-PR73-R4-002: parseImport() must reject ${badObj.constructor.name} for ${field}`
+      );
+      const insp = FoundryCore.inspect({ ...base, [field]: badObj });
+      assert.ok(
+        insp.errors.some(e => new RegExp(field, 'i').test(e)),
+        `SEC-PR73-R4-002: inspect() must reject ${badObj.constructor.name} for ${field}`
+      );
+      const mig = FoundryCore.migrate({ ...base, [field]: badObj });
+      assert.strictEqual(
+        mig[field],
+        undefined,
+        `SEC-PR73-R4-002: migrate() must drop ${badObj.constructor.name} for ${field}`
+      );
+    }
+  }
+
+  // 2. Null-prototype schema/board must not throw TypeError in inspect()
+  assert.doesNotThrow(() => {
+    const r1 = FoundryCore.inspect({ ...base, schema: Object.create(null) });
+    assert.ok(r1.errors.length > 0);
+    const r2 = FoundryCore.inspect({ ...base, board: Object.create(null) });
+    assert.ok(r2.errors.length > 0);
+  }, 'SEC-PR73-R4-002: inspect() must safely format null-prototype schema/board');
+
+  // 3. Placement dimension validation in FoundryCore.inspect() (UX-PR73-R4-001)
+  const badPlacements = [
+    'not-an-object',
+    new Date(),
+    { inside: 'yes' },
+    { inside: true, turn: 'yes' },
+    { inside: true, w: 0.1 },
+    { inside: true, h: 200 },
+    { inside: true, x: 300 },
+    { inside: true, z: 0, y: -10 } // 3D negative elevation rejected
+  ];
+  for (const pl of badPlacements) {
+    const p = { ...base, parts: [{ id: 'btn1', type: 'button', pin: 19, placement: pl }] };
+    assert.ok(
+      FoundryCore.inspect(p).errors.length > 0,
+      `UX-PR73-R4-001: inspect() must reject invalid placement ${String(pl)}`
+    );
+  }
+  // Legacy 2D negative y offset (z omitted) MUST still be accepted
+  const p2D = { ...base, parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, y: -5, w: 6, l: 6, h: 5 } }] };
+  assert.strictEqual(FoundryCore.inspect(p2D).errors.length, 0, 'UX-PR73-R4-001: legacy 2D negative y offset (z omitted) must remain accepted');
+
+  // 4. ARB-PR73-R4-004: conflicting diameter/width, duplicate buttonApertures IDs, and dual actuatorPath + OOB aperture rejected in EnclosureMesh & FoundryCore
+  const pConflict = { ...base, mechanical: { port: true, buttonAperture: { diameter: 6, width: 8 } } };
+  assert.strictEqual(EnclosureMesh.validateMechanical(pConflict).ok, false, 'EnclosureMesh must reject conflicting diameter/width');
+  assert.ok(FoundryCore.inspect(pConflict).errors.length > 0, 'FoundryCore.inspect must reject conflicting diameter/width');
+
+  const pDup = {
+    ...base,
+    mechanical: {
+      port: true,
+      buttonApertures: [{ id: 'dup', x: 16, y: 34, diameter: 6 }, { id: 'dup', x: 28, y: 34, diameter: 6 }]
+    }
+  };
+  assert.strictEqual(EnclosureMesh.validateMechanical(pDup).ok, false, 'EnclosureMesh must reject duplicate buttonApertures IDs');
+  assert.ok(FoundryCore.inspect(pDup).errors.length > 0, 'FoundryCore.inspect must reject duplicate buttonApertures IDs');
+
+  const pDualOob = {
+    ...base,
+    parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, actuatorPath: 6, aperture: { x: 999, y: 999, diameter: 6 } } }]
+  };
+  assert.strictEqual(EnclosureMesh.validateMechanical(pDualOob).ok, false, 'EnclosureMesh must reject dual actuatorPath + out-of-cavity aperture');
+  assert.ok(FoundryCore.inspect(pDualOob).errors.length > 0, 'FoundryCore.inspect must reject dual actuatorPath + out-of-cavity aperture');
+}
+
+console.log('Passed 20 schema falsification checks.');
+
 
 
 

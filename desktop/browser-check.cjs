@@ -499,6 +499,37 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert.equal(await page.locator('#kicad').isDisabled(), true, 'UX-PR73-R3-003: #kicad must remain disabled while #mesh-check is in error state');
     await page.locator('#reset').click();
     assert.equal(await page.locator('#kicad').isDisabled(), false, 'UX-PR73-R3-003: #kicad re-enables once mesh and ERC pass');
+    // UX-PR73-R4-002: verify ESP32 SVG chip rect/text uses WCAG AA compliant #8aa197 / #0a1510
+    const svgChipColors = await page.evaluate(() => {
+      const texts = Array.from(document.querySelectorAll('#diagram text'));
+      const chipText = texts.find(t => /ESP32 \/ MCU/.test(t.textContent || ''));
+      const rects = Array.from(document.querySelectorAll('#diagram rect'));
+      const chipRect = rects.find(r => r.getAttribute('x') === '75' && r.getAttribute('y') === '80');
+      return { rectFill: chipRect?.getAttribute('fill'), textFill: chipText?.getAttribute('fill') };
+    });
+    assert.equal(svgChipColors.rectFill, '#8aa197', 'UX-PR73-R4-002: ESP32 SVG chip rect fill must be #8aa197');
+    assert.equal(svgChipColors.textFill, '#0a1510', 'UX-PR73-R4-002: ESP32 SVG chip text fill must be #0a1510');
+    // UX-PR73-R4-001: out-of-range caliperScale must disable scaled fabrication export buttons
+    await page.locator('#cal-x').fill('1.5');
+    await page.locator('#cal-x').press('Tab');
+    assert.equal(await page.locator('#stl-base').isDisabled(), true, 'UX-PR73-R4-001: out-of-range caliperScale must disable #stl-base');
+    assert.equal(await page.locator('#glb').isDisabled(), true, 'UX-PR73-R4-001: out-of-range caliperScale must disable #glb');
+    await page.locator('#reset').click();
+    assert.equal(await page.locator('#stl-base').isDisabled(), false, 'UX-PR73-R4-001: reset must re-enable #stl-base');
+    // UX-PR73-R4-003: corrupt autosave draft shows explicit recovery notice and resets to valid defaults
+    await page.evaluate(() => {
+      localStorage.setItem('zephyr.foundry.autosave.v1', JSON.stringify({
+        schema: 1, board: 'esp32-devkit-classic', boardWidth: 28, boardLength: 52, clearance: 6, wall: 2, height: 22, parts: [], mechanical: 'corrupt'
+      }));
+    });
+    await page.reload();
+    await page.waitForSelector('#assembly-view[data-ready=true]');
+    assert((await page.locator('#status').textContent()).includes('Recovered from corrupted autosave draft.'), 'UX-PR73-R4-003: corrupt autosave draft must display recovery notice in #status');
+    // UX-PR73-R4-003: verify 390x844 mobile viewport has zero horizontal overflow after checkbox target sizing
+    await page.setViewportSize({ width: 390, height: 844 });
+    const foundryMobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert(foundryMobileOverflow <= 1, `UX-PR73-R4-003: Foundry mobile 390x844 must have zero horizontal overflow, got ${foundryMobileOverflow}px`);
+    await page.setViewportSize({ width: 1440, height: 900 });
     assertCleanPageDiagnostics(diagnostics);
     console.log('Foundry browser validation/export passed');
 
