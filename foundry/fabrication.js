@@ -2077,11 +2077,19 @@ ${mcuPads.join('\n')}
 
     // Proper right-handed rotation from Foundry Z-up (x, y, z) to glTF 2.0 Y-up (x, z, -y) (det = +1)
     // Round via Math.fround() and normalize -0 -> 0 before min/max computation so accessor extrema match packed Float32Array bit-for-bit.
-    const toScaledYUp = p => [
-      Math.fround(p[0] * sx) || 0,
-      Math.fround(p[2] * sz) || 0,
-      Math.fround(-(p[1] * sy)) || 0
-    ];
+    const toScaledYUp = p => {
+      if (!Array.isArray(p) || p.length < 3 ||
+          !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) {
+        throw new Error('Invalid model for GLB export: vertex coordinates must be finite numbers');
+      }
+      const x = Math.fround(p[0] * sx) || 0;
+      const y = Math.fround(p[2] * sz) || 0;
+      const z = Math.fround(-(p[1] * sy)) || 0;
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+        throw new Error('Invalid model for GLB export: scaled float32 vertex coordinates must be finite numbers');
+      }
+      return [x, y, z];
+    };
 
     function processMesh(tris) {
       const vertices = [];

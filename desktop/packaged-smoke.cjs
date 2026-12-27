@@ -627,13 +627,34 @@ function assertMacBinaryArchOutput(output, expectedArch, label = 'macOS binary')
   const expectedToken = normalizeExpectedMacArch(expectedArch);
   const raw = String(output || '').trim();
   const isPureLipoTokens = /^(?:arm64e?|x86_64h?|i386|ppc(?:64)?|armv7s?)(?:\s+(?:arm64e?|x86_64h?|i386|ppc(?:64)?|armv7s?))*$/i.test(raw);
-  let body = raw;
+  const body = raw;
   if (!isPureLipoTokens) {
-    if (!/^Mach-O\b/i.test(body) && body.includes(':')) {
-      body = body.replace(/^[^:\n]+:\s*/, '');
+    const machTypePattern = '(?:executable|dynamically linked shared library|bundle|object|kext bundle|dSYM companion file)';
+    const archTokenPattern = '(?:arm64e?|x86_64h?|i386|ppc(?:64)?|armv7s?)';
+    const singleMachORe = new RegExp(`^Mach-O\\s+64-bit\\s+${machTypePattern}\\s+${archTokenPattern}$`, 'i');
+    const universalHeaderRe = new RegExp(
+      `^Mach-O\\s+universal\\s+binary\\s+with\\s+\\d+\\s+architectures?(?::\\s*(?:\\[${archTokenPattern}:Mach-O\\s+(?:64-bit\\s+)?${machTypePattern}\\s+${archTokenPattern}\\]\\s*)+)?$`,
+      'i'
+    );
+    const universalSliceRe = new RegExp(
+      `^\\(for architecture ${archTokenPattern}\\):\\s*Mach-O\\s+(?:64-bit\\s+)?${machTypePattern}\\s+${archTokenPattern}$`,
+      'i'
+    );
+
+    const lines = body.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    let validMachO = false;
+    if (lines.length === 1 && singleMachORe.test(lines[0])) {
+      validMachO = true;
+    } else if (lines.length >= 1 && universalHeaderRe.test(lines[0])) {
+      const hasInlineBrackets = lines[0].includes('[');
+      const sliceLines = lines.slice(1);
+      if ((hasInlineBrackets || sliceLines.length > 0) && sliceLines.every(l => universalSliceRe.test(l))) {
+        validMachO = true;
+      }
     }
-    if (!/\bMach-O\b/i.test(body)) {
-      throw new Error(`Unrecognized non-Mach-O architecture output for ${label}: ${JSON.stringify(raw)}`);
+
+    if (!validMachO) {
+      throw new Error(`Unrecognized non-Mach-O architecture output for ${label} (expected ${expectedToken}): ${JSON.stringify(raw)}`);
     }
   }
   const detected = new Set();
@@ -670,6 +691,12 @@ function verifyMacBinaryArch(binaryPath, expectedArch, { execFileSync: execFn = 
       timeout: 15000
     });
   } catch (lipoErr) {
+    if (!lipoErr || lipoErr.code !== 'ENOENT') {
+      const stderr = lipoErr && lipoErr.stderr ? String(lipoErr.stderr).trim() : '';
+      throw new Error(
+        `lipo failed to inspect Mach-O architecture for ${label}: ${stderr || (lipoErr && lipoErr.message) || String(lipoErr)}`
+      );
+    }
     tool = 'file';
     try {
       output = execFn('file', ['-b', binaryPath], {

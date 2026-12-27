@@ -838,8 +838,22 @@
     }
   }
 
+  function applyAngularPositionalImpulse(body, dTau) {
+    if (!body || body.fixed) return;
+    const dTheta = Inertia.transformVector(body.invI_world, dTau);
+    const ang = Vec3.mag(dTheta);
+    if (ang > EPSILON) {
+      const dq = Quaternion.fromAxisAngle(Vec3.scale(dTheta, 1.0 / ang), ang);
+      body.q = Quaternion.normalize(Quaternion.multiply(dq, body.q));
+      body.invI_world = Inertia.transformTensor(body.invI_body, body.q);
+      const I_world = Inertia.transformTensor(body.I_body, body.q);
+      body.L = Inertia.transformVector(I_world, body.omega);
+    }
+  }
+
   function solveJointPositionsNGS(joints, posIterations) {
     if (!joints || joints.length === 0 || posIterations <= 0) return;
+    const MAX_ANG_CORR = 0.2;
     for (let iter = 0; iter < posIterations; iter++) {
       let maxErr = 0;
       for (const j of joints) {
@@ -874,6 +888,33 @@
               applyPositionalImpulse(bA, Vec3.scale(dP, -1), rA);
             }
           }
+
+          if (j.type === 'revolute') {
+            const axisA = Quaternion.rotateVector(bA.q, j.localAxisA);
+            const axisB = Quaternion.rotateVector(bB.q, j.localAxisB || j.localAxisA);
+            const angCross = Vec3.cross(axisA, axisB);
+            const angCrossLen = Vec3.mag(angCross);
+            const angDot = Vec3.dot(axisA, axisB);
+            const angAngle = Math.atan2(angCrossLen, angDot);
+            if (angAngle > maxErr) maxErr = angAngle;
+            if (angAngle > 1e-7) {
+              const { t1: b1, t2: b2 } = computeTangentBasis(axisA);
+              const clampedAngle = Math.min(angAngle, MAX_ANG_CORR);
+              const angErrVec = angCrossLen > EPSILON
+                ? Vec3.scale(angCross, clampedAngle / angCrossLen)
+                : (angDot < 0 ? Vec3.scale(b1, clampedAngle) : [0, 0, 0]);
+              const e0 = Vec3.dot(angErrVec, b1);
+              const e1 = Vec3.dot(angErrVec, b2);
+              const { invK: angInvK } = computeAngularEffectiveMassMatrix2x2(bA, bB, b1, b2);
+              if (angInvK) {
+                const dL0 = -(angInvK[0][0] * e0 + angInvK[0][1] * e1);
+                const dL1 = -(angInvK[1][0] * e0 + angInvK[1][1] * e1);
+                const dTau = Vec3.add(Vec3.scale(b1, dL0), Vec3.scale(b2, dL1));
+                applyAngularPositionalImpulse(bB, dTau);
+                applyAngularPositionalImpulse(bA, Vec3.scale(dTau, -1));
+              }
+            }
+          }
         }
       }
       if (maxErr < 1e-6) break;
@@ -906,8 +947,9 @@
     }
 
     const joints = Array.isArray(scene.joints) ? scene.joints : [];
+    const hasRevolute = joints.some(j => j && j.type === 'revolute');
 
-    // Automatic substepping + increased solver budget for extreme mass-ratio joint chains (e.g., 1000:1)
+    // Automatic substepping + NGS stabilization for mass-ratio joint chains (massRatio > 2) and multi-joint revolute chains
     if (joints.length > 0 && !options._isSubstep) {
       let minM = Infinity;
       let maxM = 0;
@@ -922,15 +964,18 @@
         }
       }
       const massRatio = (minM < Infinity && maxM > 0) ? (maxM / minM) : 1;
-      if (massRatio > 10) {
-        const logR = Math.log10(massRatio);
-        const substeps = Math.min(12, Math.max(4, Math.ceil(logR * 3)));
+      if (massRatio > 2 || (hasRevolute && joints.length > 1)) {
+        const logR = Math.max(1, Math.log10(Math.max(1, massRatio)));
+        const substeps = massRatio > 10
+          ? Math.min(12, Math.max(4, Math.ceil(logR * 3)))
+          : Math.max(2, Math.ceil(logR * 2));
         const baseIters = Number.isInteger(options.iterations) && options.iterations > 0 ? options.iterations : 15;
         const subOptions = Object.assign({}, options, {
           _isSubstep: true,
           iterations: Math.max(baseIters, Math.min(80, Math.ceil(baseIters + 20 * logR))),
-          positionIterations: Math.max(Number.isInteger(options.positionIterations) ? options.positionIterations : 0, Math.min(80, Math.ceil(20 * logR))),
-          jointBaumgarte: isFiniteNumber(options.jointBaumgarte) ? options.jointBaumgarte : 0.05
+          positionIterations: Math.max(Number.isInteger(options.positionIterations) ? options.positionIterations : 0, Math.min(80, Math.max(20, Math.ceil(20 * logR)))),
+          jointBaumgarte: isFiniteNumber(options.jointBaumgarte) ? options.jointBaumgarte : 0,
+          angularBaumgarte: isFiniteNumber(options.angularBaumgarte) ? options.angularBaumgarte : 0
         });
         const subDt = dt / substeps;
         for (let s = 0; s < substeps; s++) {
@@ -941,11 +986,17 @@
     }
 
     const iterations = Number.isInteger(options.iterations) && options.iterations > 0 ? options.iterations : 15;
-    const positionIterations = Number.isInteger(options.positionIterations) && options.positionIterations >= 0 ? options.positionIterations : 0;
+    const positionIterations = Number.isInteger(options.positionIterations) && options.positionIterations >= 0
+      ? options.positionIterations
+      : (hasRevolute ? 16 : 0);
     const restitutionThreshold = isFiniteNumber(options.restitutionThreshold) ? options.restitutionThreshold : 0.25;
     const baumgarte = isFiniteNumber(options.baumgarte) ? clamp(options.baumgarte, 0, 1) : 0.2;
-    const jointBaumgarte = isFiniteNumber(options.jointBaumgarte) ? clamp(options.jointBaumgarte, 0, 1) : baumgarte;
-    const angularBaumgarte = isFiniteNumber(options.angularBaumgarte) ? clamp(options.angularBaumgarte, 0, 1) : baumgarte;
+    const jointBaumgarte = isFiniteNumber(options.jointBaumgarte)
+      ? clamp(options.jointBaumgarte, 0, 1)
+      : (positionIterations > 0 ? 0 : baumgarte);
+    const angularBaumgarte = isFiniteNumber(options.angularBaumgarte)
+      ? clamp(options.angularBaumgarte, 0, 1)
+      : (positionIterations > 0 ? 0 : baumgarte);
     const slop = isFiniteNumber(options.slop) ? Math.max(0, options.slop) : 0.005;
     const maxBias = isFiniteNumber(options.maxBias) ? Math.max(0, options.maxBias) : 2.0;
     const warmStarting = options.warmStarting !== false;

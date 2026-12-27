@@ -401,4 +401,17 @@ console.log('--- MotionScope Schema & Falsification Tests ---');
   assert.equal(migratedCls, rawCls, `Migrated CLS (${migratedCls}) must match raw CLS (${rawCls})`);
 }
 
-console.log('Passed 13 MotionScope schema falsification checks.');
+// 14. SEC-R3-003 falsification: safeClone enforces recursion depth guard
+{
+  let deep = { leaf: 1 };
+  for (let i = 0; i < 200; i++) {
+    deep = { nested: deep };
+  }
+  assert.throws(
+    () => MotionScopeSchema.safeClone(deep),
+    err => err instanceof Error && !(err instanceof RangeError) && /depth/i.test(err.message),
+    'MotionScopeSchema.safeClone must throw a clean depth-guard Error on 200-level nested payload'
+  );
+}
+
+console.log('Passed 14 MotionScope schema falsification checks.');

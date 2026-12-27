@@ -463,3 +463,28 @@ test('DimensionExport (AUD-PR38-056b2ffa-003): exportLaunchSite jumpToStage paus
   assert.ok(resizeMatch, 'exportLaunchSite must define onResize()');
   assert.ok(resizeMatch[0].includes('lastProgress'), 'onResize must reuse lastProgress in non-scroll mode');
 });
+
+test('SEC-R3-003 falsification (Dimension): deeply nested payloads throw clean depth-guard Error in core, export, and story safeClone', () => {
+  const DimensionStory = require('./story.js');
+  let deep = { leaf: 1 };
+  for (let i = 0; i < 200; i++) {
+    deep = { nested: deep };
+  }
+  const deepScene = { ...DimensionCore.defaults(), extra: deep };
+  assert.throws(
+    () => DimensionCore.migrate(deepScene),
+    err => err instanceof Error && !(err instanceof RangeError) && /depth/i.test(err.message),
+    'DimensionCore.migrate must throw clean depth-guard Error (not RangeError)'
+  );
+  assert.throws(
+    () => DimensionExport.validateExportScene(deepScene),
+    err => err instanceof Error && !(err instanceof RangeError) && /depth/i.test(err.message),
+    'DimensionExport.validateExportScene must throw clean depth-guard Error (not RangeError)'
+  );
+  assert.throws(
+    () => DimensionStory.safeClone(deep),
+    err => err instanceof Error && !(err instanceof RangeError) && /depth/i.test(err.message),
+    'DimensionStory.safeClone must throw clean depth-guard Error (not RangeError)'
+  );
+});
+

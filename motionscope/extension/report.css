@@ -456,6 +456,13 @@ canvas {
   border: 1px solid #d97706;
 }
 
+#comparison {
+  overflow-x: auto;
+  max-width: 100%;
+  min-width: 0;
+  -webkit-overflow-scrolling: touch;
+}
+
 table {
   border-collapse: collapse;
   width: 100%;

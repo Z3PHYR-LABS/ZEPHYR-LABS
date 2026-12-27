@@ -1132,9 +1132,18 @@
       "prNumber": 61,
       "kind": "governance",
       "decisionRef": "HD-2026-12-26-02",
+      "headSha": "7270c2357402131903dc306c596725c5296e866d",
+      "mergeCommit": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-26-02 UX-R2-001 & ARB-PR60-001 remediation: implement bounded Undo/Redo history stack (max 40), accessible #undo/#redo toolbar buttons, Ctrl/Cmd+Z/Y/Shift+Z shortcuts with isEditable guard, and localStorage crash-recovery autosave + corrupted-draft fallback across Foundry, Dimension, and Reality; add Playwright E2E regression tests; add ARB-PR60-001 inputs.arm64_only != true assertion in desktop/release-macos.test.cjs; reconcile PR #60 findings & SHAs"
+    },
+    {
+      "prNumber": 62,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-26-02",
       "excludedFromProductMilestones": true,
       "mergeCommitResolution": "git_history_by_pr_number",
-      "scope": "HD-2026-12-26-02 UX-R2-001 & ARB-PR60-001 remediation: implement bounded Undo/Redo history stack (max 40), accessible #undo/#redo toolbar buttons, Ctrl/Cmd+Z/Y/Shift+Z shortcuts with isEditable guard, and localStorage crash-recovery autosave + corrupted-draft fallback across Foundry, Dimension, and Reality; add Playwright E2E regression tests; add ARB-PR60-001 inputs.arm64_only != true assertion in desktop/release-macos.test.cjs; reconcile PR #60 findings & SHAs"
+      "scope": "HD-2026-12-26-02 Round 3 zero-deferral remediation: fix SCI-R3-001 (Foundry slicer short-segment retention & nearest-neighbor contour chaining), SCI-R3-002 (Reality 1000:1 3D revolute angular NGS projection & Baumgarte zeroing under NGS), SCI-R3-003 (Foundry auditOverhangs max-z build-plate exclusion), SEC-R3-001 (generate-release-checksums.cjs lstatSync live/dangling symlink guards), SEC-R3-002 (desktop/packaged-smoke.cjs anchored Mach-O file -b regex & ENOENT-only lipo fallback), SEC-R3-003 (maxDepth=64 guard across all safeClone implementations), SEC-R3-004 (Foundry exportGLB finite vertex validation), and UX-3001 (MotionScope report.css #comparison responsive horizontal scroll container); reconcile PR #61 SHAs & findings and register Round 3"
     }
   ],
   "rotation": {
@@ -1212,7 +1221,7 @@
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
       "releaseMilestonesCompleted": 6,
-      "governanceMergesExcluded": 25
+      "governanceMergesExcluded": 26
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",

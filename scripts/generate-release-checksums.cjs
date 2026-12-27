@@ -68,6 +68,23 @@ function assertSafeFilename(filename) {
   }
 }
 
+function assertNotSymlinkIfPresent(filePath, label) {
+  let lst;
+  try {
+    lst = fs.lstatSync(filePath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+  if (lst.isSymbolicLink()) {
+    throw new Error(`Refusing to use symlinked ${label}: ${filePath}`);
+  }
+  if (!lst.isFile()) {
+    throw new Error(`${label} must be a regular non-symlink file: ${filePath}`);
+  }
+  return lst;
+}
+
 function generateChecksums(inputDir, options = {}) {
   if (!inputDir) {
     throw new Error('Input directory is required');
@@ -83,6 +100,8 @@ function generateChecksums(inputDir, options = {}) {
 
   const outSumsPath = path.resolve(options.outSums || path.join(absDir, DEFAULT_SUMS_FILENAME));
   const outManifestPath = path.resolve(options.outManifest || path.join(absDir, DEFAULT_MANIFEST_FILENAME));
+  assertNotSymlinkIfPresent(outSumsPath, 'checksum output file');
+  assertNotSymlinkIfPresent(outManifestPath, 'manifest output file');
   const skipSet = new Set([outSumsPath, outManifestPath]);
 
   const rawNames = fs.readdirSync(absDir).sort(compareAscii);
@@ -186,13 +205,11 @@ function verifyChecksums(inputDir, options = {}) {
   const sumsPath = path.resolve(options.sums || path.join(absDir, DEFAULT_SUMS_FILENAME));
   const manifestPath = path.resolve(options.manifest || path.join(absDir, DEFAULT_MANIFEST_FILENAME));
 
-  if (!fs.existsSync(sumsPath)) {
+  const sumsStat = assertNotSymlinkIfPresent(sumsPath, 'checksum file');
+  if (!sumsStat) {
     throw new Error(`Missing checksum file: ${sumsPath}`);
   }
-  const sumsStat = fs.lstatSync(sumsPath);
-  if (sumsStat.isSymbolicLink() || !sumsStat.isFile()) {
-    throw new Error(`Checksum file must be a regular non-symlink file: ${sumsPath}`);
-  }
+  const manifestStat = assertNotSymlinkIfPresent(manifestPath, 'manifest file');
 
   const expectedEntries = parseSumsContent(fs.readFileSync(sumsPath, 'utf8'));
   const expectedByName = new Map(expectedEntries.map(e => [e.filename, e]));
@@ -232,11 +249,7 @@ function verifyChecksums(inputDir, options = {}) {
     verifiedFiles.push({ filename: entry.filename, sizeBytes, sha256 });
   }
 
-  if (fs.existsSync(manifestPath)) {
-    const manifestStat = fs.lstatSync(manifestPath);
-    if (manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
-      throw new Error(`Manifest file must be a regular non-symlink file: ${manifestPath}`);
-    }
+  if (manifestStat) {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     if (!manifest || !Array.isArray(manifest.files)) {
       throw new Error('Malformed release-manifest.json: missing files array');

@@ -619,6 +619,51 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     await page.evaluate(() => localStorage.clear());
     console.log('Cross-product Undo/Redo & autosave recovery passed (Foundry, Dimension, Reality)');
 
+    // UX-3001: MotionScope report.html A/B comparison table at 390x844 must scroll inside #comparison with zero page overflow
+    const msRoot = path.join(root, 'motionscope', 'extension');
+    const msServer = http.createServer((req, res) => {
+      const rel = String(req.url || '/').split('?')[0].replace(/^\/+/, '') || 'report.html';
+      const resolved = path.resolve(msRoot, rel);
+      if (!resolved.startsWith(msRoot + path.sep) || !fsSync.existsSync(resolved)) {
+        res.statusCode = 404;
+        res.end();
+        return;
+      }
+      const ext = path.extname(resolved).toLowerCase();
+      res.setHeader('Content-Type', CONTENT_TYPES[ext] || 'application/octet-stream');
+      fsSync.createReadStream(resolved).pipe(res);
+    });
+    await new Promise(r => msServer.listen(0, '127.0.0.1', r));
+    try {
+      const msPort = msServer.address().port;
+      const msPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      try {
+        await msPage.goto(`http://127.0.0.1:${msPort}/report.html`, { waitUntil: 'networkidle' });
+        await msPage.click('#demo');
+        await msPage.click('#compareDemo');
+        await msPage.waitForSelector('#comparison table');
+        const msOverflow = await msPage.evaluate(() => ({
+          innerWidth: window.innerWidth,
+          scrollWidth: document.documentElement.scrollWidth,
+          compOverflowX: getComputedStyle(document.getElementById('comparison')).overflowX
+        }));
+        assert(
+          msOverflow.scrollWidth <= msOverflow.innerWidth,
+          `UX-3001: MotionScope report.html at 390x844 must not horizontally overflow page: ${JSON.stringify(msOverflow)}`
+        );
+        assert.equal(
+          msOverflow.compOverflowX,
+          'auto',
+          `UX-3001: #comparison must use overflow-x: auto, got ${msOverflow.compOverflowX}`
+        );
+      } finally {
+        await msPage.close();
+      }
+    } finally {
+      msServer.close();
+    }
+    console.log('UX-3001 MotionScope mobile 390x844 A/B comparison overflow check passed');
+
     assertCleanPageDiagnostics(diagnostics);
     await page.close();
   } finally {

@@ -136,13 +136,16 @@ const DimensionFactory=(function makeDimension(){
   const num=(v,a,b)=>typeof v==="number"&&Number.isFinite(v)&&v>=a&&v<=b,hex=x=>typeof x==="string"&&/^#[0-9a-f]{6}$/i.test(x);
   const validScale=s=>(typeof s==="number"&&num(s,.1,3))||(Array.isArray(s)&&s.length===3&&s.every(v=>num(v,.1,3)));
 
-  function safeClone(obj) {
+  function safeClone(obj, depth = 0, maxDepth = 64) {
+    if (depth > maxDepth) {
+      throw new Error('Maximum clone depth exceeded');
+    }
     if (obj === null || typeof obj !== 'object') return obj;
-    if (Array.isArray(obj)) return obj.map(safeClone);
+    if (Array.isArray(obj)) return obj.map(item => safeClone(item, depth + 1, maxDepth));
     const out = Object.create(null);
     for (const key of Object.keys(obj)) {
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-      out[key] = safeClone(obj[key]);
+      out[key] = safeClone(obj[key], depth + 1, maxDepth);
     }
     return Object.assign({}, out);
   }

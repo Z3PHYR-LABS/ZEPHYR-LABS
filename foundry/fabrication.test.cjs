@@ -1640,4 +1640,79 @@ test('SCI-R2-001 falsification: exportKiCad and checkKiCadKeepoutDrc succeed acr
   }
 });
 
+test('SCI-R3-001 falsification: sliceMesh keeps all contours closed and volume within <1% on curved calibrationCoupon across segmentsPerEdge = 8, 24, 48, 64', () => {
+  const FoundrySlicer = require('./slicer.js');
+  for (const segs of [8, 24, 48, 64]) {
+    const coupon = FoundryFabrication.calibrationCoupon({ segmentsPerEdge: segs });
+    const meshVol = EnclosureMesh.auditTopology(coupon.tris).volume;
+    const sliced = FoundrySlicer.sliceMesh(coupon.tris, { layerHeight: 0.20 });
+    assert.equal(
+      sliced.allContoursClosed,
+      true,
+      `calibrationCoupon(segmentsPerEdge=${segs}) must have allContoursClosed=true (open layers: ${sliced.layers.filter(l => !l.closed).length}/${sliced.layerCount})`
+    );
+    const relErr = Math.abs(sliced.totalSlicedVolume - meshVol) / meshVol;
+    assert.ok(
+      relErr < 0.01,
+      `calibrationCoupon(segmentsPerEdge=${segs}) sliced volume ${sliced.totalSlicedVolume} must match mesh volume ${meshVol.toFixed(2)} within 1% (err=${(relErr * 100).toFixed(2)}%)`
+    );
+  }
+});
 
+test('SCI-R3-003 falsification: auditOverhangs flags steep overhanging facet anchored at z=0 while excluding flat build-plate facets', () => {
+  const FoundrySlicer = require('./slicer.js');
+  // Steep overhanging triangle anchored at z=0: two vertices at z=0, one vertex overhanging at z=5
+  // Normal of [0,0,0] -> [20,0,0] -> [10,-15,5]: ab=(20,0,0), ac=(10,-15,5), cross=(0,-100,-300)
+  // nz = -300 / hypot(100, 300) = -0.9487 -> overhang angle ~ 71.56 deg > 45 deg
+  const steepAnchoredTri = [
+    [0, 0, 0],
+    [20, 0, 0],
+    [10, -15, 5]
+  ];
+  const overhang = FoundrySlicer.auditOverhangs([steepAnchoredTri], { maxOverhangDeg: 45, maxBridgeSpan: 20 });
+  assert.ok(
+    overhang.steepOverhangFacets >= 1,
+    `Steep overhanging facet anchored at z=0 must be flagged, got steepOverhangFacets=${overhang.steepOverhangFacets}`
+  );
+
+  // Flat build-plate facet with all vertices at z <= 0.1 must still be excluded
+  const flatBottomTri = [
+    [0, 0, 0],
+    [0, 20, 0],
+    [20, 0, 0]
+  ];
+  const flatAudit = FoundrySlicer.auditOverhangs([flatBottomTri], { maxOverhangDeg: 45, maxBridgeSpan: 20 });
+  assert.equal(flatAudit.steepOverhangFacets, 0, 'Flat bottom facet resting on build plate (max z <= 0.1) must be excluded');
+  assert.equal(flatAudit.pass, true, 'Flat bottom facet should pass overhang audit');
+});
+
+test('SEC-R3-003 falsification (Foundry): deeply nested payload throws clean depth-guard Error instead of RangeError', () => {
+  const FoundryCore = require('./core.js');
+  let deep = { leaf: 1 };
+  for (let i = 0; i < 200; i++) {
+    deep = { nested: deep };
+  }
+  const payload = { ...FoundryCore.defaults(), mechanical: deep };
+  assert.throws(
+    () => FoundryCore.migrate(payload),
+    err => err instanceof Error && !(err instanceof RangeError) && /depth/i.test(err.message),
+    'FoundryCore.migrate must throw a clean depth-guard Error (not RangeError) on 200-level nested payload'
+  );
+});
+
+test('SEC-R3-004 falsification: exportGLB rejects non-finite vertex coordinates (NaN, Infinity, -Infinity)', () => {
+  const proj = FoundryCore.defaults();
+  const validTri = [[0, 0, 0], [10, 0, 0], [0, 10, 0]];
+  for (const badVal of [NaN, Infinity, -Infinity]) {
+    const badTri = [[badVal, 0, 0], [10, 0, 0], [0, 10, 0]];
+    const badModel = {
+      base: { tris: [badTri] },
+      lid: { tris: [validTri] }
+    };
+    assert.throws(
+      () => FoundryFabrication.exportGLB(proj, badModel),
+      err => err instanceof Error && /finite|vertex|coordinate/i.test(err.message),
+      `exportGLB must reject vertex coordinate ${badVal}`
+    );
+  }
+});
