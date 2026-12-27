@@ -2299,4 +2299,65 @@ test('SCI-R12-004 falsification: auditHumanFit handles mechanical.buttonAperture
   );
 });
 
+test('SCI-R13-01 / ARB-R13-005 falsification: auditHumanFit rejects NaN/malformed buttonAperture, non-array buttonApertures, and malformed part placement apertures, while accepting numeric buttonApertures', () => {
+  const Slicer = require('./slicer.js');
+
+  // Build a perforated lid mesh with a valid opening at center
+  const baseProj = FoundryCore.defaults();
+  baseProj.parts = [
+    { id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, y: 0 } }
+  ];
+  baseProj.mechanical = { port: true, buttonAperture: { diameter: 6 } };
+  const validMeshes = EnclosureMesh.build(baseProj);
+
+  // 1. NaN diameter/x/y on singular buttonAperture in closed assembly with perforated lid MUST fail
+  const nanProj = FoundryCore.defaults();
+  nanProj.parts = [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, y: 0 } }];
+  nanProj.mechanical = { port: true, buttonAperture: { diameter: NaN, x: NaN, y: NaN } };
+  const nanRep = Slicer.auditHumanFit(nanProj, null, { assemblyState: 'closed', meshes: validMeshes });
+  assert.equal(nanRep.pass, false, 'SCI-R13-01: NaN buttonAperture must fail auditHumanFit in closed assembly');
+
+  // 2. Malformed singular buttonAperture ('bad', [], true) MUST fail in BOTH closed and open assembly states
+  for (const badAp of ['bad', [], true]) {
+    for (const assemblyState of ['closed', 'open']) {
+      const p = FoundryCore.defaults();
+      p.parts = [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, y: 0 } }];
+      p.mechanical = { port: true, buttonAperture: badAp };
+      const rep = Slicer.auditHumanFit(p, null, { assemblyState, meshes: validMeshes });
+      assert.equal(
+        rep.pass,
+        false,
+        `SCI-R13-01: buttonAperture=${JSON.stringify(badAp)} must fail auditHumanFit in ${assemblyState} assembly`
+      );
+    }
+  }
+
+  // 3. Malformed part.placement.aperture / actuatorPath MUST fail
+  for (const field of ['aperture', 'actuatorPath']) {
+    const p = FoundryCore.defaults();
+    p.parts = [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, y: 0, [field]: 'bad' } }];
+    const rep = Slicer.auditHumanFit(p, null, { assemblyState: 'open', meshes: validMeshes });
+    assert.equal(rep.pass, false, `SCI-R13-01: part.placement.${field}='bad' must fail auditHumanFit`);
+  }
+
+  // 4. Non-array mechanical.buttonApertures MUST fail
+  const nonArrProj = FoundryCore.defaults();
+  nonArrProj.parts = [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, y: 0 } }];
+  nonArrProj.mechanical = { port: true, buttonApertures: { x: 22, y: 34, diameter: 6 } };
+  const nonArrRep = Slicer.auditHumanFit(nonArrProj, null, { assemblyState: 'open', meshes: validMeshes });
+  assert.equal(nonArrRep.pass, false, 'SCI-R13-01: non-array mechanical.buttonApertures must fail auditHumanFit');
+
+  // 5. Finite positive numeric entry in mechanical.buttonApertures ([6]) MUST be accepted (parity with EnclosureMesh)
+  const numApProj = FoundryCore.defaults();
+  numApProj.parts = [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, y: 0 } }];
+  numApProj.mechanical = { port: true, buttonApertures: [6] };
+  const numMeshes = EnclosureMesh.build(numApProj);
+  const numRep = Slicer.auditHumanFit(numApProj, null, { assemblyState: 'open', meshes: numMeshes });
+  assert.equal(
+    numRep.checks.fingerReach.pass,
+    true,
+    `SCI-R13-01: numeric buttonApertures: [6] must be accepted by auditHumanFit (findings: ${JSON.stringify(numRep.findings)})`
+  );
+});
+
 

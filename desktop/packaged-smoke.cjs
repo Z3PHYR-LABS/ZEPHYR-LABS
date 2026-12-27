@@ -750,11 +750,15 @@ async function runMacDmgSmoke(distDir, product, { arch = process.arch, execFileS
     mounted = true;
 
     const { appBundlePath, appName, executablePath, resourcesDir, fuseBinaryPath } = findMacAppInDir(tmpMountDir, product);
+    const realBundle = fs.realpathSync(appBundlePath);
     const archTargets = [executablePath];
     const frameworkExplicit = path.join(appBundlePath, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Electron Framework');
     for (const candidate of [frameworkExplicit, fuseBinaryPath]) {
       if (!candidate || !fs.existsSync(candidate)) continue;
       const realCandidate = fs.realpathSync(candidate);
+      if (realCandidate !== realBundle && !realCandidate.startsWith(realBundle + path.sep)) {
+        throw new Error(`Security violation: macOS binary target escapes .app bundle (${candidate} -> ${realCandidate})`);
+      }
       if (!archTargets.includes(realCandidate)) {
         archTargets.push(realCandidate);
       }

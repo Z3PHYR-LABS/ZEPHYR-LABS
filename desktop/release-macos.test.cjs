@@ -536,6 +536,63 @@ async function main() {
     assert(readme.includes('RELEASE_NOTES.md') && readme.includes('build-macos-arm64-dmg'), 'desktop/README.md must honestly note arm64 DMG availability per RELEASE_NOTES.md and SHA256SUMS.txt');
   });
 
+  await test('SEC-R13-001 falsification: runMacDmgSmoke rejects escaping Electron Framework symlink outside .app bundle before invoking lipo/file', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zephyr-sec-r13-001-'));
+    try {
+      const distDir = path.join(tmp, 'dist');
+      fs.mkdirSync(distDir, { recursive: true });
+      const dmgPath = path.join(distDir, 'Zephyr Foundry-1.0.0-macos-arm64.dmg');
+      fs.writeFileSync(dmgPath, Buffer.alloc(1));
+      fs.truncateSync(dmgPath, 10 * 1024 * 1024);
+
+      const outsideTarget = path.join(tmp, 'outside-binary');
+      fs.writeFileSync(outsideTarget, 'outside-binary-payload');
+
+      const archToolCalls = [];
+      const mockExecFileSync = (cmd, args) => {
+        if (cmd === 'hdiutil' && args[0] === 'attach') {
+          const mpIdx = args.indexOf('-mountpoint');
+          const mountDir = args[mpIdx + 1];
+          const appBundle = path.join(mountDir, 'Zephyr Foundry.app');
+          const macExec = path.join(appBundle, 'Contents', 'MacOS', 'Zephyr Foundry');
+          const resourcesDir = path.join(appBundle, 'Contents', 'Resources');
+          const fwVersionsA = path.join(appBundle, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework');
+          const fwExplicit = path.join(appBundle, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Electron Framework');
+          fs.mkdirSync(path.dirname(macExec), { recursive: true });
+          fs.mkdirSync(resourcesDir, { recursive: true });
+          fs.mkdirSync(path.dirname(fwVersionsA), { recursive: true });
+          fs.writeFileSync(macExec, 'exec-bin');
+          fs.writeFileSync(path.join(resourcesDir, 'app.asar'), 'asar-stub');
+          fs.writeFileSync(fwVersionsA, 'fw-bin');
+          // Escaping symlink at frameworkExplicit pointing outside .app bundle
+          fs.symlinkSync(outsideTarget, fwExplicit);
+          return '';
+        }
+        if (cmd === 'hdiutil' && args[0] === 'detach') {
+          return '';
+        }
+        if (cmd === 'lipo' || cmd === 'file') {
+          archToolCalls.push({ cmd, args });
+          return 'arm64\n';
+        }
+        throw new Error(`Unexpected execFileSync call: ${cmd} ${args.join(' ')}`);
+      };
+
+      await assert.rejects(
+        () => smoke.runMacDmgSmoke(distDir, 'foundry', { arch: 'arm64', execFileSync: mockExecFileSync }),
+        /escapes \.app bundle|bundle.*escape|outside.*bundle/i,
+        'SEC-R13-001: runMacDmgSmoke must reject escaping Electron Framework symlink outside .app bundle'
+      );
+      assert.equal(
+        archToolCalls.length,
+        0,
+        `SEC-R13-001: lipo/file must NOT be invoked on escaping symlink target (calls: ${JSON.stringify(archToolCalls)})`
+      );
+    } finally {
+      rmrf(tmp);
+    }
+  });
+
   console.log(`\nRelease macOS DMG tests finished: ${passed} passed, ${failed} failed.`);
   if (failed > 0) {
     console.error('Failed tests:', failures.join(', '));

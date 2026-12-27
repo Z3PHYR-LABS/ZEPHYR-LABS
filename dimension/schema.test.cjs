@@ -345,5 +345,21 @@ console.log('--- Dimension Schema & Falsification Tests ---');
   assert.doesNotThrow(() => DimensionCore.validate(migrated), 'ARB-R12-002: migrated scene must pass validate()');
 }
 
-console.log('Passed 17 Dimension schema falsification checks.');
+// 18. ARB-R13-002 falsification: DimensionCore.migrate must not let invalid-ID object steal later explicit obj_1 ID
+{
+  const base = DimensionCore.defaults();
+  const raw = {
+    ...base,
+    objects: [
+      { ...base.objects[0], id: 'bad id!', shape: 'cube' },
+      { ...base.objects[0], id: 'obj_1', shape: 'sphere' }
+    ]
+  };
+  const migrated = DimensionCore.migrate(raw);
+  assert.equal(migrated.objects[1].id, 'obj_1', `ARB-R13-002: second object must keep explicit 'obj_1', got ${JSON.stringify(migrated.objects.map(o => o.id))}`);
+  assert.notEqual(migrated.objects[0].id, 'obj_1', 'ARB-R13-002: first invalid-ID object must not steal obj_1');
+  assert.doesNotThrow(() => DimensionCore.validate(migrated), 'ARB-R13-002: migrated scene must pass validate()');
+}
+
+console.log('Passed 18 Dimension schema falsification checks.');
 

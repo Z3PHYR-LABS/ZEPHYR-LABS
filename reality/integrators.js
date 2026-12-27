@@ -895,7 +895,7 @@ const RealityIntegrators = (function makeIntegrators() {
           py += b.m * b.v[1];
           pz += b.m * b.v[2];
         }
-        gravity += b.m * (s.gravity ?? 0) * (b.p[1] + 2);
+        gravity += b.m * (isFiniteNumber(s.gravity) ? s.gravity : 0) * (b.p[1] + 2);
       }
 
       for (const j of s.springs ?? []) {
@@ -942,7 +942,7 @@ const RealityIntegrators = (function makeIntegrators() {
     const relativeEnergyDrift = isConservative ? Math.abs(deltaE) / Math.abs(e0.total) : 0;
 
     // Linear momentum conservation for isolated systems (zero gravity, all bodies free, and zero external fluid drag)
-    const g = stateBefore.gravity ?? 0;
+    const g = isFiniteNumber(stateBefore.gravity) ? stateBefore.gravity : 0;
     const isIsolated = (g === 0) && stateBefore.bodies.every(b => !b.fixed && !(b.drag > 0));
     const deltaP = Math.hypot(
       e1.momentum[0] - e0.momentum[0],

@@ -706,3 +706,24 @@ console.log('Passed test 18 (AUD-PR35-002 G/drag parity checks).');
   assert.equal(omitAudit.momentumConserved, true, 'SCI-R7-01: Isolated system with omitted gravity must conserve linear momentum');
   console.log('Passed test 22 (SCI-R7-01 workEnergyAudit drag & omitted-gravity isolation).');
 }
+
+// Test 23: SCI-R13-04 falsification — workEnergyAudit treats non-finite gravity (NaN) consistently as 0 (matching computeAccelerations)
+{
+  const sNan0 = {
+    gravity: NaN,
+    G: 0,
+    bodies: [
+      { id: 'a', p: [0, 1, 0], v: [1, 0, 0], m: 2, fixed: false }
+    ],
+    springs: []
+  };
+  const sNan1 = JSON.parse(JSON.stringify(sNan0));
+  sNan1.gravity = NaN;
+  RealityIntegrators.step(sNan1, 1 / 120, { method: 'rk4' });
+  const a = RealityIntegrators.workEnergyAudit(sNan0, sNan1);
+  assert.ok(Number.isFinite(a.initialEnergy.total), `SCI-R13-04: initialEnergy.total must be finite for gravity: NaN (got ${a.initialEnergy.total})`);
+  assert.ok(Number.isFinite(a.finalEnergy.total), `SCI-R13-04: finalEnergy.total must be finite for gravity: NaN (got ${a.finalEnergy.total})`);
+  assert.ok(Number.isFinite(a.deltaEnergy), `SCI-R13-04: deltaEnergy must be finite for gravity: NaN (got ${a.deltaEnergy})`);
+  assert.equal(a.isIsolated, true, 'SCI-R13-04: gravity: NaN treated as 0 must be isolated when bodies are free and undragged');
+  console.log('Passed test 23 (SCI-R13-04 workEnergyAudit finite gravity NaN parity).');
+}

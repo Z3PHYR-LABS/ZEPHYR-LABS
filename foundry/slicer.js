@@ -591,15 +591,59 @@
       if (buttonPass) buttonStatus = status;
       buttonPass = false;
     };
-    if (Array.isArray(mech.buttonApertures)) {
-      for (let i = 0; i < mech.buttonApertures.length; i++) {
-        const entry = mech.buttonApertures[i];
-        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    const isPlainObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+    const validateAperture = (ap, label) => {
+      if (typeof ap === 'number') {
+        if (!Number.isFinite(ap) || !(ap > 1e-4)) {
           failButton('invalid_aperture_entry');
-          findings.push(`Invalid mechanical.buttonApertures entry at index ${i}: expected object.`);
+          findings.push(`Invalid ${label}: expected finite positive diameter > 0.0001 mm.`);
+          return false;
+        }
+        return true;
+      }
+      if (!isPlainObj(ap)) {
+        failButton('invalid_aperture_entry');
+        findings.push(`Invalid ${label}: expected plain object or finite positive number.`);
+        return false;
+      }
+      if (ap.diameter !== undefined && (typeof ap.diameter !== 'number' || !Number.isFinite(ap.diameter) || !(ap.diameter > 1e-4))) {
+        failButton('invalid_aperture_entry');
+        findings.push(`Invalid ${label}.diameter: expected finite positive number > 0.0001 mm.`);
+        return false;
+      }
+      if (ap.width !== undefined && (typeof ap.width !== 'number' || !Number.isFinite(ap.width) || !(ap.width > 1e-4))) {
+        failButton('invalid_aperture_entry');
+        findings.push(`Invalid ${label}.width: expected finite positive number > 0.0001 mm.`);
+        return false;
+      }
+      if (ap.x !== undefined && (typeof ap.x !== 'number' || !Number.isFinite(ap.x))) {
+        failButton('invalid_aperture_entry');
+        findings.push(`Invalid ${label}.x: expected finite number.`);
+        return false;
+      }
+      if (ap.y !== undefined && (typeof ap.y !== 'number' || !Number.isFinite(ap.y))) {
+        failButton('invalid_aperture_entry');
+        findings.push(`Invalid ${label}.y: expected finite number.`);
+        return false;
+      }
+      return true;
+    };
+
+    if (mech.buttonApertures !== undefined && mech.buttonApertures !== null) {
+      if (!Array.isArray(mech.buttonApertures)) {
+        failButton('invalid_aperture_entry');
+        findings.push('Invalid mechanical.buttonApertures: expected array.');
+      } else {
+        for (let i = 0; i < mech.buttonApertures.length; i++) {
+          validateAperture(mech.buttonApertures[i], `mechanical.buttonApertures[${i}]`);
         }
       }
     }
+    let singularMechApValid = false;
+    if (mech.buttonAperture !== undefined && mech.buttonAperture !== null) {
+      singularMechApValid = validateAperture(mech.buttonAperture, 'mechanical.buttonAperture');
+    }
+
     for (const btn of buttons) {
       const pl = btn.placement || {};
       if (pl.inside) {
@@ -611,14 +655,25 @@
           continue;
         }
 
+        let placementApValid = true;
+        for (const field of ['actuatorPath', 'aperture']) {
+          const pv = pl[field];
+          if (pv !== undefined && pv !== null && pv !== false) {
+            if (!validateAperture(pv, `button '${btn.id}' placement.${field}`)) {
+              placementApValid = false;
+            }
+          }
+        }
+        if (!placementApValid) continue;
+
         // External actuation path verification (HD-2026-12-24-03 / AGENTS.md):
         // EnclosureMesh generates an unperforated solid lid by default. In the closed assembly,
         // enclosed buttons cannot be actuated externally unless a modeled access aperture/plunger path exists
         // AND produces an actual through-opening in the manufactured lid mesh (not metadata alone).
         const pathInfo = pl.actuatorPath || pl.aperture;
-        const mechAp = (Array.isArray(mech.buttonApertures) && mech.buttonApertures.find(a => a && typeof a === 'object' && !Array.isArray(a) && a.id === btn.id)) || mech.buttonAperture;
+        const mechAp = (Array.isArray(mech.buttonApertures) && mech.buttonApertures.find(a => isPlainObj(a) && a.id === btn.id)) || (singularMechApValid ? mech.buttonAperture : null);
         const ap = pathInfo || mechAp;
-        const hasAperture = Boolean(ap);
+        const hasAperture = Boolean(ap) && (typeof ap === 'number' || isPlainObj(ap));
         if (!hasAperture) {
           if (assemblyState === 'closed' && !allowLidOffService) {
             failButton('unverified_lid_off_only');
@@ -628,22 +683,25 @@
           }
         } else {
           let dia = 6.0;
-          if (typeof ap.diameter === 'number' && Number.isFinite(ap.diameter)) {
-            dia = ap.diameter;
-          } else if (typeof ap.width === 'number' && Number.isFinite(ap.width)) {
-            dia = ap.width;
-          } else if (typeof ap === 'number' && Number.isFinite(ap)) {
+          if (typeof ap === 'number') {
             dia = ap;
+          } else if (typeof ap.diameter === 'number') {
+            dia = ap.diameter;
+          } else if (typeof ap.width === 'number') {
+            dia = ap.width;
           }
           const w = (typeof project?.boardWidth === 'number' ? project.boardWidth : 28) + 2 * ((typeof project?.clearance === 'number' ? project.clearance : 6) + (typeof project?.wall === 'number' ? project.wall : 2));
           const l = (typeof project?.boardLength === 'number' ? project.boardLength : 52) + 2 * ((typeof project?.clearance === 'number' ? project.clearance : 6) + (typeof project?.wall === 'number' ? project.wall : 2));
-          const apBx = ap.x !== undefined ? ap.x : (w / 2 + (pl.x || 0));
-          const apBy = ap.y !== undefined ? ap.y : (l / 2 + (pl.z !== undefined ? pl.z : (pl.y || 0)));
+          const apBx = (isPlainObj(ap) && ap.x !== undefined) ? ap.x : (w / 2 + (pl.x || 0));
+          const apBy = (isPlainObj(ap) && ap.y !== undefined) ? ap.y : (l / 2 + (pl.z !== undefined ? pl.z : (pl.y || 0)));
           const apX1 = apBx - dia / 2;
           const apX2 = apBx + dia / 2;
           const apY1 = apBy - dia / 2;
           const apY2 = apBy + dia / 2;
-          if (apX1 < 0 || apX2 > w || apY1 < 0 || apY2 > l) {
+          if (!Number.isFinite(apX1) || !Number.isFinite(apX2) || !Number.isFinite(apY1) || !Number.isFinite(apY2) || !Number.isFinite(dia)) {
+            failButton('invalid_aperture_entry');
+            findings.push(`Button '${btn.id}' actuator aperture has non-finite coordinates or diameter.`);
+          } else if (apX1 < 0 || apX2 > w || apY1 < 0 || apY2 > l) {
             failButton('aperture_out_of_envelope');
             findings.push(`Button '${btn.id}' actuator aperture [${apX1.toFixed(1)}..${apX2.toFixed(1)}, ${apY1.toFixed(1)}..${apY2.toFixed(1)}] exceeds outer lid envelope [0..${w.toFixed(1)}, 0..${l.toFixed(1)}].`);
           } else if (dia < 4.0) {

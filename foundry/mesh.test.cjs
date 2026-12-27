@@ -442,6 +442,39 @@ endsolid tetrahedron`;
   }
 }
 
-console.log('Passed 22 Foundry raw STL topology falsification checks.');
+// Test 23: SCI-R13-02 / ARB-R13-003 falsification — validateMechanical rejects non-plain-object mechanical, non-array buttonApertures, and non-numeric diameter/width
+{
+  const FoundryCore = require('./core.js');
+  const validProject = FoundryCore.defaults();
+
+  for (const badMech of ['bad', [], null, 123, true]) {
+    const check = EnclosureMesh.validateMechanical({ ...validProject, mechanical: badMech });
+    assert.strictEqual(check.ok, false, `SCI-R13-02: validateMechanical must reject mechanical=${JSON.stringify(badMech)}`);
+  }
+
+  const nonArrCheck = EnclosureMesh.validateMechanical({
+    ...validProject,
+    mechanical: { port: true, buttonApertures: { x: 22, y: 34, diameter: 6 } }
+  });
+  assert.strictEqual(nonArrCheck.ok, false, 'SCI-R13-02: validateMechanical must reject non-array mechanical.buttonApertures');
+
+  for (const badApObj of [
+    { x: 22, y: 34, diameter: 'bad' },
+    { x: 22, y: 34, width: 'bad' },
+    { x: 22, y: 34, diameter: null }
+  ]) {
+    const check = EnclosureMesh.validateMechanical({
+      ...validProject,
+      mechanical: { port: true, buttonAperture: badApObj }
+    });
+    assert.strictEqual(
+      check.ok,
+      false,
+      `SCI-R13-02: validateMechanical must reject non-numeric diameter/width in buttonAperture=${JSON.stringify(badApObj)}`
+    );
+  }
+}
+
+console.log('Passed 23 Foundry raw STL topology falsification checks.');
 
 
