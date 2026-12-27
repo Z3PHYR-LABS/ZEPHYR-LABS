@@ -569,11 +569,16 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     await page.locator('#add').click();
     assert.equal(await page.locator('#status').textContent(), '', 'UX-PR73-R7-002: #add must clear stale #status error text');
     assert.equal(await page.locator('#status').getAttribute('class') || '', '', 'UX-PR73-R7-002: #add must clear #status error class');
+    await page.locator('#csg-check').click();
+    assert((await page.locator('#csg-status').textContent()).includes('solid-volume parity verified'), 'R11 Item 8: CSG status populates before #sensor-node');
     await page.locator('#sensor-node').click();
     assert.equal(await page.locator('#csg-status').textContent(), '', 'UX-PR73-R7-003: #sensor-node must clear stale #csg-status');
+    assert.equal(await page.locator('#csg-status').getAttribute('class') || '', '', 'R11 Item 8: #sensor-node must clear #csg-status class');
     await page.locator('#csg-check').click();
+    assert((await page.locator('#csg-status').textContent()).includes('solid-volume parity verified'), 'R11 Item 8: CSG status populates before #reset');
     await page.locator('#reset').click();
     assert.equal(await page.locator('#csg-status').textContent(), '', 'UX-PR73-R7-003: #reset must clear stale #csg-status');
+    assert.equal(await page.locator('#csg-status').getAttribute('class') || '', '', 'R11 Item 8: #reset must clear #csg-status class');
     // R9 Item 7 / R10 Item 10: toggling #port-enabled, undo, and redo clear stale #csg-status (text & class); part Remove clears stale #status error
     await page.locator('#csg-check').click();
     assert((await page.locator('#csg-status').textContent()).includes('solid-volume parity verified'), 'CSG status populates before port toggle');
@@ -620,12 +625,26 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     await page.locator('#dim-boardWidth').dispatchEvent('change');
     assert.equal(await page.locator('#status').textContent(), '', 'UX-PR73-R9-003: editing #dim-boardWidth must clear stale #status.error text');
     assert.equal(await page.locator('#status').getAttribute('class') || '', '', 'UX-PR73-R9-003: editing #dim-boardWidth must clear stale #status.error class');
-    // UX-PR73-R9-004: setting #cal-x to 1.5 disables #stl-base and sets #mesh-check class 'warning' mentioning 'Caliper scale'
+    // UX-PR73-R9-004 & R11 Item 7: setting #cal-x to 1.5 disables #stl-base and sets #mesh-check class 'warning'; combined calBad + fitBad shows BOTH warnings
     await page.locator('#cal-x').fill('1.5');
     await page.locator('#cal-x').dispatchEvent('change');
     assert.equal(await page.locator('#stl-base').isDisabled(), true, 'UX-PR73-R9-004: out-of-range caliper scale must disable #stl-base');
     assert.equal(await page.locator('#mesh-check').getAttribute('class'), 'warning', 'UX-PR73-R9-004: out-of-range caliper scale must set #mesh-check class to warning');
     assert((await page.locator('#mesh-check').textContent()).includes('Caliper scale'), 'UX-PR73-R9-004: #mesh-check must mention Caliper scale warning');
+    await page.locator('#fit-gap').fill('-5');
+    await page.locator('#fit-gap').dispatchEvent('change');
+    const combinedMeshText = await page.locator('#mesh-check').textContent();
+    assert(combinedMeshText.includes('Caliper scale') && combinedMeshText.includes('Layout fit error'), `R11 Item 7: combined calBad && fitBad must show BOTH warnings, got: ${combinedMeshText}`);
+    // R11 Item 7: duplicate part IDs in autosave trigger recovery notice
+    await page.evaluate(() => {
+      localStorage.setItem('zephyr.foundry.autosave.v1', JSON.stringify({
+        schema: 1, board: 'esp32-devkit-classic', boardWidth: 28, boardLength: 52, clearance: 6, wall: 2, height: 22,
+        parts: [{ id: 'led1', type: 'led', pin: 18, resistance: 330 }, { id: 'led1', type: 'button', pin: 19 }]
+      }));
+    });
+    await page.reload();
+    await page.waitForSelector('#assembly-view[data-ready=true]');
+    assert((await page.locator('#status').textContent()).includes('Recovered from corrupted autosave draft.'), 'R11 Item 7: duplicate part IDs in autosave must trigger recovery notice');
     // UX-PR73-R6-002: corrupt parts[0].placement string in autosave triggers explicit recovery notice
     await page.evaluate(() => {
       localStorage.setItem('zephyr.foundry.autosave.v1', JSON.stringify({

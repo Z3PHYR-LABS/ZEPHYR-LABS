@@ -997,7 +997,194 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   }
 }
 
-console.log('Passed 25 schema falsification checks.');
+// 26. PR #73 R11 falsification (ARB-PR73-R10-001..004, SEC-PR73-R10-001..007, SCI-PR73-R10-003/004/008):
+// O(1) captured slot guards + primitive-only shallow clone, helper methods preserved, zero getter side-effects,
+// monkey-patch immunity, 7 new WebIDL/Streams/Crypto exotics, bounded dense-array guards in parseImport/migrate/pack,
+// and unified root parity across inspect/bounds/pack/validateMechanical
+{
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const FoundryLayout = require('./layout.js');
+  const EnclosureMesh = require('./enclosure-mesh.js');
+  const Slicer = require('./slicer.js');
+  const base = FoundryCore.defaults();
+
+  // 1. Item 1: Plain objects with helper methods preserve their own fields (no false rejection by deep structuredClone)
+  const mechWithHelper = { port: false, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35, helper: () => 1 };
+  assert.strictEqual(EnclosureMesh.settings({ ...base, mechanical: mechWithHelper }).port, false, 'R11 Item 1: EnclosureMesh.settings must preserve port:false when mechanical has helper method');
+  assert.strictEqual(EnclosureMesh.validateMechanical({ ...base, mechanical: mechWithHelper }).ok, true, 'R11 Item 1: validateMechanical must accept plain mechanical with helper method');
+  const repWithHelper = { pass: true, findings: [], helper: () => 'ok' };
+  const hfHelper = Slicer.auditHumanFit({ ...base, parts: [], mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 } }, repWithHelper, { assemblyState: 'open' });
+  assert.strictEqual(hfHelper.checks.layoutInterference.pass, true, 'R11 Item 1: auditHumanFit must accept plain layoutReport with helper method');
+  const migWithFn = FoundryCore.migrate({ ...base, boardWidth: 40, fn: () => 1 });
+  assert.strictEqual(migWithFn.boardWidth, 40, 'R11 Item 1: migrate must preserve boardWidth:40 when plain project has helper method');
+  const partWithHelper = { id: 'led1', type: 'led', pin: 18, resistance: 330, placement: { inside: true, x: 0, z: 0, y: 1, helper: () => 1 } };
+  assert.strictEqual(FoundryLayout.get(partWithHelper).inside, true, 'R11 Item 1: FoundryLayout.get must preserve inside:true on placement with helper method');
+  // parseImport must STILL reject functions via assertPlainJsonValues
+  assert.throws(() => FoundryCore.parseImport({ ...base, mechanical: mechWithHelper }), /function|unsupported|non-JSON/i, 'R11 Item 1: parseImport must still reject function property via assertPlainJsonValues');
+
+  // 2. Item 1: Enumerable getter on plain object is NOT invoked by isPlainObj (and bounded in validateMechanical)
+  let getterHits = 0;
+  const objWithGetter = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+  Object.defineProperty(objWithGetter, 'secret', { enumerable: true, get() { getterHits++; return 7; } });
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const appHead = appSrc.slice(0, appSrc.indexOf('const undoStack='));
+  const browserGlobals = {
+    structuredClone, crypto, URL, URLSearchParams, Blob, Headers, FormData, Request, Response,
+    ReadableStream, WritableStream, TransformStream, CompressionStream, DecompressionStream,
+    TextEncoderStream, TextDecoderStream, ByteLengthQueuingStrategy, CountQueuingStrategy,
+    Event, EventTarget, MessageChannel, MessagePort, AbortController, AbortSignal,
+    TextEncoder, TextDecoder, SharedArrayBuffer, WeakRef, FinalizationRegistry, WebAssembly, Intl
+  };
+  const appIsPlainObj = vm.runInNewContext(appHead + '\nisPlainObj;', { ...browserGlobals, globalThis: { FoundryCore }, document: { getElementById: () => null } });
+  assert.strictEqual(appIsPlainObj(objWithGetter), true, 'R11 Item 1: plain object with enumerable getter must be accepted');
+  assert.strictEqual(getterHits, 0, 'R11 Item 1: isPlainObj must invoke enumerable getter 0 times');
+  getterHits = 0;
+  assert.strictEqual(EnclosureMesh.validateMechanical({ ...base, mechanical: objWithGetter }).ok, true);
+  assert.ok(getterHits <= 1, `R11 Item 1: validateMechanical invoked getter ${getterHits} times (must be <= 1)`);
+
+  // 3. Item 1: Post-load globalThis.structuredClone monkey-patch cannot admit Proxy({}) in Node mode
+  const origSC = globalThis.structuredClone;
+  try {
+    globalThis.structuredClone = () => ({});
+    assert.throws(() => FoundryCore.parseImport({ ...base, mechanical: new Proxy({}, {}) }), /mechanical|plain|object/i, 'R11 Item 1: monkey-patched structuredClone must not admit Proxy({})');
+    assert.throws(() => FoundryLayout.bounds({ ...base, layoutSettings: new Proxy({}, {}) }), /Invalid/i, 'R11 Item 1: monkey-patched structuredClone must not admit Proxy({}) in FoundryLayout');
+    assert.strictEqual(EnclosureMesh.validateMechanical({ ...base, mechanical: new Proxy({}, {}) }).ok, false, 'R11 Item 1: monkey-patched structuredClone must not admit Proxy({}) in EnclosureMesh');
+  } finally {
+    globalThis.structuredClone = origSC;
+  }
+
+  // 4. Item 1: All 7 new WebIDL/Streams/Crypto objects + Intl.* + WebAssembly.* + Headers/FormData + AsyncGenerator + live Generator + Proxy rejected across ALL 5 modules (with AND without structuredClone)
+  const loadVm = (file, withSC) => {
+    const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
+    const sb = { ...browserGlobals, module: { exports: {} }, exports: {}, globalThis: {} };
+    if (!withSC) delete sb.structuredClone;
+    vm.runInNewContext(src, sb);
+    return sb.module.exports;
+  };
+  const BCoreSC = loadVm('core.js', true), BLayoutSC = loadVm('layout.js', true), BMeshSC = loadVm('enclosure-mesh.js', true), BSlicerSC = loadVm('slicer.js', true);
+  const BCoreNoSC = loadVm('core.js', false);
+  const appIsPlainNoSC = vm.runInNewContext(appHead + '\nisPlainObj;', { ...browserGlobals, structuredClone: undefined, globalThis: { FoundryCore: BCoreNoSC }, document: { getElementById: () => null } });
+
+  const liveGen2 = Object.setPrototypeOf((function* () { yield 42; })(), null);
+  const r11Exotics = [
+    ['CompressionStream', Object.setPrototypeOf(new CompressionStream('gzip'), null)],
+    ['DecompressionStream', Object.setPrototypeOf(new DecompressionStream('gzip'), null)],
+    ['TextEncoderStream', Object.setPrototypeOf(new TextEncoderStream(), null)],
+    ['TextDecoderStream', Object.setPrototypeOf(new TextDecoderStream(), null)],
+    ['ByteLengthQueuingStrategy', Object.setPrototypeOf(new ByteLengthQueuingStrategy({ highWaterMark: 1 }), null)],
+    ['CountQueuingStrategy', Object.setPrototypeOf(new CountQueuingStrategy({ highWaterMark: 1 }), null)],
+    ['crypto.subtle', crypto.subtle],
+    ['Intl.PluralRules', Object.setPrototypeOf(new Intl.PluralRules(), null)],
+    ['Intl.RelativeTimeFormat', Object.setPrototypeOf(new Intl.RelativeTimeFormat(), null)],
+    ['Intl.ListFormat', Object.setPrototypeOf(new Intl.ListFormat(), null)],
+    ['Intl.Segmenter', Object.setPrototypeOf(new Intl.Segmenter(), null)],
+    ['Intl.DisplayNames', Object.setPrototypeOf(new Intl.DisplayNames(['en'], { type: 'region' }), null)],
+    ['Headers', Object.setPrototypeOf(new Headers(), null)],
+    ['FormData', Object.setPrototypeOf(new FormData(), null)],
+    ['WebAssembly.Memory', Object.setPrototypeOf(new WebAssembly.Memory({ initial: 1 }), null)]
+  ];
+  const bBase2 = BCoreSC.defaults();
+  for (const [label, ex] of r11Exotics) {
+    assert.strictEqual(appIsPlainObj(ex), false, `R11 app.js (with SC) must reject ${label}`);
+    assert.strictEqual(appIsPlainNoSC(ex), false, `R11 app.js (no SC fallback) must reject ${label}`);
+    assert.throws(() => BCoreSC.parseImport({ ...bBase2, mechanical: ex }), /mechanical|plain|object/i, `R11 core.js (VM) must reject ${label}`);
+    assert.throws(() => BCoreNoSC.parseImport({ ...bBase2, mechanical: ex }), /mechanical|plain|object/i, `R11 core.js (VM no SC) must reject ${label}`);
+    assert.throws(() => BLayoutSC.bounds({ ...bBase2, layoutSettings: ex }), /Invalid/i, `R11 layout.js (VM) must reject ${label}`);
+    assert.strictEqual(BMeshSC.validateMechanical({ ...bBase2, mechanical: ex }).ok, false, `R11 enclosure-mesh.js (VM) must reject ${label}`);
+    assert.strictEqual(BSlicerSC.auditHumanFit({ ...bBase2, parts: [], mechanical: ex }, null, { assemblyState: 'open' }).pass, false, `R11 slicer.js (VM) must reject ${label}`);
+  }
+  // AsyncGenerator, live sync Generator, and silent Proxy in SC browser VM:
+  for (const [label, ex] of [
+    ['AsyncGenerator', Object.setPrototypeOf((async function* () {})(), null)],
+    ['live sync Generator', liveGen2],
+    ['silent Proxy', new Proxy({}, {})]
+  ]) {
+    assert.strictEqual(appIsPlainObj(ex), false, `R11 app.js must reject ${label}`);
+    assert.throws(() => BCoreSC.parseImport({ ...bBase2, mechanical: ex }), /mechanical|plain|object/i, `R11 core.js must reject ${label}`);
+    assert.throws(() => BLayoutSC.bounds({ ...bBase2, layoutSettings: ex }), /Invalid/i, `R11 layout.js must reject ${label}`);
+    assert.strictEqual(BMeshSC.validateMechanical({ ...bBase2, mechanical: ex }).ok, false, `R11 enclosure-mesh.js must reject ${label}`);
+    assert.strictEqual(BSlicerSC.auditHumanFit({ ...bBase2, parts: [], mechanical: ex }, null, { assemblyState: 'open' }).pass, false, `R11 slicer.js must reject ${label}`);
+  }
+  assert.deepStrictEqual(Object.getPrototypeOf((function* () {})()).next.call(liveGen2), { value: 42, done: false }, 'R11: live sync Generator remains unmutated');
+
+  // 5. Item 2: Fast bounded dense-array guards in parseImport, migrate, AND pack (< 20 ms) + non-enumerable dense array NOT misclassified
+  const mkSparse = (idx) => { const a = []; a[idx] = 1; return a; };
+  const denseTooBig = new Array(1e6).fill(1);
+  for (const [label, arr] of [
+    ['sparse[1e7]', mkSparse(1e7)],
+    ['sparse[3e7]', mkSparse(3e7)],
+    ['sparse[1e8]', mkSparse(1e8)],
+    ['sparse[50000]', mkSparse(50000)],
+    ['dense 1e6', denseTooBig]
+  ]) {
+    const t0 = performance.now();
+    assert.throws(() => FoundryCore.parseImport({ ...base, layoutSettings: { gap: 1, s: arr } }), /length|sparse/i, `R11 Item 2: parseImport must reject ${label}`);
+    assert.throws(() => FoundryCore.migrate({ ...base, layoutSettings: { gap: 1, s: arr } }), /length|sparse/i, `R11 Item 2: migrate must reject ${label}`);
+    assert.throws(() => FoundryLayout.pack({ ...base, layoutSettings: { gap: 1, s: arr } }), /length|sparse/i, `R11 Item 2: pack must reject ${label}`);
+    const dt = performance.now() - t0;
+    assert.ok(dt < 20, `R11 Item 2: ${label} across parseImport+migrate+pack took ${dt.toFixed(1)} ms (must be < 20 ms)`);
+  }
+  const nonEnumDense = [1, 2];
+  Object.defineProperty(nonEnumDense, '0', { value: 1, enumerable: false, writable: true, configurable: true });
+  assert.doesNotThrow(() => FoundryCore.migrate({ ...base, layoutSettings: { gap: 1, a: nonEnumDense } }), 'R11 Item 2: dense array with non-enumerable index 0 must not be misclassified as sparse');
+  assert.doesNotThrow(() => FoundryLayout.pack({ ...base, layoutSettings: { gap: 1, a: nonEnumDense } }), 'R11 Item 2: pack must not misclassify non-enumerable dense array as sparse');
+
+  // 6. Item 3: Unified root parity across inspect, bounds, pack, validateMechanical + Layout.get/component/pack hardening
+  const invalidRoots = [
+    ['null', null],
+    ['array', []],
+    ['Date', Object.assign(new Date(), base)],
+    ['Map', Object.assign(new Map(), base)],
+    ['RegExp', Object.assign(/x/, base)],
+    ['Error', Object.assign(new Error('e'), base)],
+    ['Uint8Array', Object.assign(new Uint8Array(2), base)],
+    ['Promise', Object.assign(Promise.resolve(1), base)],
+    ['Proxy', new Proxy({ ...base }, {})],
+    ['class instance', Object.assign(new (class Foo {})(), base)],
+    ['Object.create(base)', Object.create(base)],
+    ['CompressionStream', Object.assign(new CompressionStream('gzip'), base)]
+  ];
+  for (const [label, root] of invalidRoots) {
+    assert.ok(FoundryCore.inspect(root).errors.length > 0, `R11 Item 3: inspect must reject root=${label}`);
+    assert.throws(() => FoundryLayout.bounds(root), /Invalid/i, `R11 Item 3: bounds must reject root=${label}`);
+    assert.throws(() => FoundryLayout.pack(root), /Invalid/i, `R11 Item 3: pack must reject root=${label}`);
+    assert.strictEqual(EnclosureMesh.validateMechanical(root).ok, false, `R11 Item 3: validateMechanical must reject root=${label}`);
+  }
+  // Omitted wall rejected across bounds/inspect/validateMechanical; plain project with helper _cb accepted!
+  const noWall = { ...base };
+  delete noWall.wall;
+  assert.throws(() => FoundryLayout.bounds(noWall), /Invalid/i, 'R11 Item 3: bounds must reject omitted wall');
+  assert.ok(FoundryCore.inspect(noWall).errors.length > 0, 'R11 Item 3: inspect must reject omitted wall');
+  assert.strictEqual(EnclosureMesh.validateMechanical(noWall).ok, false, 'R11 Item 3: validateMechanical must reject omitted wall');
+
+  const withCb = { ...base, _cb: () => 1 };
+  assert.strictEqual(FoundryCore.inspect(withCb).errors.length, 0, 'R11 Item 3: inspect must accept plain root with helper _cb');
+  assert.doesNotThrow(() => FoundryLayout.bounds(withCb), 'R11 Item 3: bounds must accept plain root with helper _cb');
+  assert.strictEqual(EnclosureMesh.validateMechanical(withCb).ok, true, 'R11 Item 3: validateMechanical must accept plain root with helper _cb');
+
+  // FoundryLayout.get ignores inherited placement & keepouts
+  const inheritedPart = Object.create({ placement: { inside: true, x: 5 }, keepouts: [{ type: 'rf', size: [4, 4, 4] }] });
+  inheritedPart.id = 'btn1';
+  inheritedPart.type = 'button';
+  const gotInherited = FoundryLayout.get(inheritedPart);
+  assert.strictEqual(gotInherited.inside, false, 'R11 Item 3: Layout.get must ignore prototype-inherited placement');
+  assert.deepStrictEqual(gotInherited.keepouts, [], 'R11 Item 3: Layout.get must ignore prototype-inherited keepouts');
+
+  // FoundryLayout.pack rejects non-plain part with throwing .id, id-less parts, and inherited .parts
+  const badPart = Object.assign(new Date(), {});
+  Object.defineProperty(badPart, 'id', { get() { throw new Error('id getter boom'); } });
+  assert.throws(() => FoundryLayout.pack({ ...base, parts: [badPart] }), /Invalid part entry/i, 'R11 Item 3: pack must reject non-plain part before reading throwing .id');
+  assert.throws(() => FoundryLayout.pack({ ...base, parts: [{ type: 'led', placement: { inside: true } }, { type: 'led', placement: { inside: true } }] }), /Invalid part id/i, 'R11 Item 3: pack must reject id-less parts');
+  const inheritedPartsRoot = Object.create({ parts: [] });
+  Object.assign(inheritedPartsRoot, base);
+  delete inheritedPartsRoot.parts;
+  assert.throws(() => FoundryLayout.pack(inheritedPartsRoot), /Invalid/i, 'R11 Item 3: pack must reject prototype-inherited parts');
+}
+
+console.log('Passed 26 schema falsification checks.');
+
 
 
 

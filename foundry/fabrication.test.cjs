@@ -3702,7 +3702,7 @@ test('PR #73 R8 falsification: validMechRects 4.0mm floor & accurate messages, c
     assert.strictEqual(repBadState.checks.fingerReach.status, 'invalid_assembly_state');
   }
 
-  // 4. ARB-PR73-R7-004: 7,996-tri Y-subdivided slab (x=[0,44], 1000 Y-strips) completes well under 1500 ms post-warmup via 3D AABB BVH
+  // 4. ARB-PR73-R7-004: 7,996-tri Y-subdivided slab (x=[0,44], 999 Y-strips) completes well under 1500 ms post-warmup via 3D AABB BVH
   const makeYSubdividedSlab = (w, l, h, strips) => {
     const tris = [];
     const dy = l / strips;
@@ -3777,9 +3777,9 @@ test('PR #73 R9 falsification: honest open/lid-off fingerReach status & message,
     assert.match(repClosed.checks.fingerReach.message, /verified in manufactured lid mesh|verified through-lid/i);
   }
 
-  // 2. R9 Item 4 / R10 Items 4 & 5: Non-masked scale-invariant coplanar fold-over at micro-scale s=0.0005mm AND macro-scale s=1e80mm
+  // 2. R9 Item 4 / R10 Items 4 & 5: Scale-invariant coplanar fold-over at micro-scale s=0.0005mm AND macro-scale s=1e80mm
   // Triangles 0=[v,u,w1] and 1=[u,v,w2] share edge (u,v) with opposite directed orientation and both w1, w2 on the same +Y side in z=0;
-  // side walls [w1,u,ap],[v,w1,ap],[w2,v,ap],[u,w2,ap] do NOT intersect each other, so the ONLY self-intersecting pair is [0, 1]!
+  // note w2 inside t0 also touches [0,4]/[0,5], so asserting exact pair [0, 1] directly verifies the shared===2 coplanar fold-over branch!
   const makeFoldMesh = (s, apexZ = 0.3 * s) => {
     const u = [0, 0, 0], v = [s, 0, 0], w1 = [0.5 * s, s, 0], w2 = [0.5 * s, 0.5 * s, 0], ap = [0.5 * s, 0.7 * s, apexZ];
     return [
@@ -3851,6 +3851,107 @@ test('PR #73 R9 falsification: honest open/lid-off fingerReach status & message,
     'R10 Item 7: buttonCount===0 mesh_lacks_aperture message must not falsely mention "declared on button"'
   );
 });
+
+test('PR #73 R11 falsification: translated-origin signed volume, rotated macro-scale fold-over, sliceMesh finite X/Y & overflow-safe rounding, and exact mechanical fingerReach failure attribution', () => {
+  const Slicer = require('./slicer.js');
+  const baseMech = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+  const pRef = { ...FoundryCore.defaults(), parts: [], mechanical: baseMech };
+  const gRef = EnclosureMesh.build(pRef);
+
+  const makeCube = (ox, oy, oz, s) => {
+    const x0 = ox, x1 = ox + s, y0 = oy, y1 = oy + s, z0 = oz, z1 = oz + s;
+    return [
+      [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], [[x0, y0, z0], [x1, y1, z0], [x1, y0, z0]],
+      [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1]], [[x0, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+      [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1]], [[x0, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+      [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1]], [[x0, y1, z0], [x1, y1, z1], [x1, y1, z0]],
+      [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1]], [[x0, y0, z0], [x0, y1, z1], [x0, y1, z0]],
+      [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], [[x1, y0, z0], [x1, y1, z1], [x1, y0, z1]]
+    ];
+  };
+
+  // 1. Item 4: Translated small cubes far from origin maintain exact relative volume accuracy (< 1e-6)
+  for (const [s, offset] of [[0.01, 1e4], [0.1, 1e5]]) {
+    const cube = makeCube(offset, offset, offset, s);
+    const expectedVol = s * s * s;
+    const topo = EnclosureMesh.auditTopology(cube);
+    assert.strictEqual(topo.watertight, true, `R11 Item 4: translated cube s=${s} at ${offset} must be watertight`);
+    assert.ok(Math.abs(topo.volume - expectedVol) / expectedVol < 1e-6, `R11 Item 4: EnclosureMesh translated volume error too high (got ${topo.volume}, expected ${expectedVol})`);
+    const man = Slicer.auditAll(pRef, { base: { tris: cube }, lid: gRef.lid }, null, { assemblyState: 'open', layerHeight: Math.max(0.02, s / 2) });
+    assert.strictEqual(man.slicer.manifoldAudit.base.ok, true, `R11 Item 4: Slicer manifoldAudit must pass translated cube s=${s} at ${offset}`);
+    assert.ok(Math.abs(man.slicer.manifoldAudit.base.volume - expectedVol) / expectedVol < 1e-6, `R11 Item 4: Slicer translated volume error too high (got ${man.slicer.manifoldAudit.base.volume}, expected ${expectedVol})`);
+  }
+
+  // 2. Item 4: Rotated macro-scale fold-over rotXYZ(0.5, 0.7, 0.3)(makeFoldMesh(s)) at s=1e8 and s=1e80 caught on pair [0, 1]
+  const rotPt = (p, rx, ry, rz) => {
+    const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
+    let [x, y, z] = p;
+    [y, z] = [y * cx - z * sx, y * sx + z * cx];
+    [x, z] = [x * cy + z * sy, -x * sy + z * cy];
+    [x, y] = [x * cz - y * sz, x * sz + y * cz];
+    return [x, y, z];
+  };
+  const makeRotFold = (s) => {
+    const u = [0, 0, 0], v = [s, 0, 0], w1 = [0.5 * s, s, 0], w2 = [0.5 * s, 0.5 * s, 0], ap = [0.5 * s, 0.7 * s, 0.3 * s];
+    const tris = [[v, u, w1], [u, v, w2], [w1, u, ap], [v, w1, ap], [w2, v, ap], [u, w2, ap]];
+    return tris.map(t => t.map(pt => rotPt(pt, 0.5, 0.7, 0.3)));
+  };
+  for (const s of [1e8, 1e80]) {
+    assert.throws(
+      () => EnclosureMesh.auditTopology(makeRotFold(s)),
+      /between triangles 0 and 1/i,
+      `R11 Item 4: rotated macro-scale fold-over s=${s} must throw on pair [0, 1]`
+    );
+  }
+  // Strictly convex thin tetrahedra (0.0458 deg AND 1e-7 rad) still pass cleanly
+  for (const apexZ of [0.004, 1e-6]) {
+    const thinTet = [
+      [[0, 0, 0], [0, 10, 0], [10, 0, 0]],
+      [[0, 0, 0], [10, 0, 0], [3, 3, apexZ]],
+      [[10, 0, 0], [0, 10, 0], [3, 3, apexZ]],
+      [[0, 10, 0], [0, 0, 0], [3, 3, apexZ]]
+    ];
+    assert.strictEqual(EnclosureMesh.auditTopology(thinTet).watertight, true, `R11 Item 4: convex thin tetrahedron apexZ=${apexZ} must pass`);
+  }
+
+  // 3. Item 5: Slicer.sliceMesh rejects 2e153 x 1e153 x 1 box, z=1e307 box, and NaN/Infinity X/Y vertices
+  const wideBox = [
+    [[0, 0, 0], [0, 1e153, 0], [2e153, 1e153, 0]], [[0, 0, 0], [2e153, 1e153, 0], [2e153, 0, 0]],
+    [[0, 0, 1], [2e153, 0, 1], [2e153, 1e153, 1]], [[0, 0, 1], [2e153, 1e153, 1], [0, 1e153, 1]],
+    [[0, 0, 0], [2e153, 0, 0], [2e153, 0, 1]], [[0, 0, 0], [2e153, 0, 1], [0, 0, 1]],
+    [[0, 1e153, 0], [0, 1e153, 1], [2e153, 1e153, 1]], [[0, 1e153, 0], [2e153, 1e153, 1], [2e153, 1e153, 0]],
+    [[0, 0, 0], [0, 0, 1], [0, 1e153, 1]], [[0, 0, 0], [0, 1e153, 1], [0, 1e153, 0]],
+    [[2e153, 0, 0], [2e153, 1e153, 0], [2e153, 1e153, 1]], [[2e153, 0, 0], [2e153, 1e153, 1], [2e153, 0, 1]]
+  ];
+  assert.throws(() => Slicer.sliceMesh(wideBox, { layerHeight: 0.5 }), /non-finite|overflow/i, 'R11 Item 5: 2e153 x 1e153 x 1 box must throw on overflow');
+  const zHugeBox = makeCube(0, 0, 1e307, 1e305);
+  assert.throws(() => Slicer.sliceMesh(zHugeBox, { layerHeight: 5e304 }), /non-finite|overflow/i, 'R11 Item 5: z=1e307 box must throw on safeRound overflow');
+  assert.throws(() => Slicer.sliceMesh([[[NaN, 0, 0], [1, 0, 0], [0, 1, 1]]], { layerHeight: 0.2 }), /non-finite/i, 'R11 Item 5: NaN X coordinate must throw');
+  assert.throws(() => Slicer.sliceMesh([[[0, Infinity, 0], [1, 0, 0], [0, 1, 1]]], { layerHeight: 0.2 }), /non-finite/i, 'R11 Item 5: Infinity Y coordinate must throw');
+
+  // 4. Item 6: Exact fingerReach failure attribution for mechanical apertures (even when external buttons exist!)
+  const pExtMechSolid = {
+    ...FoundryCore.defaults(),
+    mechanical: { ...baseMech, buttonAperture: 6 }
+  };
+  const repExtSolid = Slicer.auditHumanFit(pExtMechSolid, null, { assemblyState: 'closed' }, gRef);
+  assert.strictEqual(repExtSolid.pass, false);
+  assert.strictEqual(repExtSolid.checks.fingerReach.status, 'mesh_lacks_aperture');
+  assert.match(repExtSolid.checks.fingerReach.message, /mechanical lid aperture/i, 'R11 Item 6: external button + unperforated mech aperture must cite mechanical lid aperture');
+  assert.doesNotMatch(repExtSolid.checks.fingerReach.message, /declared on button/i);
+
+  const repExtNoMesh = Slicer.auditHumanFit(pExtMechSolid, null, { assemblyState: 'closed' });
+  assert.strictEqual(repExtNoMesh.pass, false);
+  assert.strictEqual(repExtNoMesh.checks.fingerReach.status, 'mesh_unverified');
+  assert.match(repExtNoMesh.checks.fingerReach.message, /mechanical/i, 'R11 Item 6: mesh_unverified on mechanical aperture must cite mechanical aperture');
+
+  const pMech3 = { ...FoundryCore.defaults(), parts: [], mechanical: { ...baseMech, buttonAperture: 3 } };
+  const repMech3 = Slicer.auditHumanFit(pMech3, null, { assemblyState: 'open' });
+  assert.strictEqual(repMech3.pass, false);
+  assert.strictEqual(repMech3.checks.fingerReach.status, 'aperture_too_small');
+  assert.match(repMech3.checks.fingerReach.message, /mechanical/i, 'R11 Item 6: aperture_too_small on mechanical aperture must cite mechanical aperture');
+});
+
 
 
 

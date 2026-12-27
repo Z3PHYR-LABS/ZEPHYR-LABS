@@ -265,7 +265,16 @@
     let zMax = -Infinity;
 
     const rawZs = [];
-    for (const [a, b, c] of tris) {
+    for (const tri of tris) {
+      if (!Array.isArray(tri) || tri.length < 3) {
+        throw new Error('Invalid mesh: non-finite vertex coordinate.');
+      }
+      const [a, b, c] = tri;
+      for (const p of [a, b, c]) {
+        if (!Array.isArray(p) || p.length < 3 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) {
+          throw new Error('Invalid mesh: non-finite vertex coordinate.');
+        }
+      }
       zMin = Math.min(zMin, a[2], b[2], c[2]);
       zMax = Math.max(zMax, a[2], b[2], c[2]);
       rawZs.push(a[2], b[2], c[2]);
@@ -274,6 +283,14 @@
     if (!Number.isFinite(zMin) || !Number.isFinite(zMax) || zMax <= zMin) {
       throw new Error(`Invalid mesh bounds for slicing: Z range [${zMin}, ${zMax}]`);
     }
+
+    const safeRound = (val, scale) => {
+      const scaled = val * scale;
+      if (!Number.isFinite(val) || !Number.isFinite(scaled)) {
+        throw new Error('Invalid mesh: non-finite or overflowing sliced geometry value.');
+      }
+      return Math.round(scaled) / scale;
+    };
 
     rawZs.sort((u, v) => u - v);
     const vertexZs = [];
@@ -369,9 +386,9 @@
 
       layers.push({
         layerIndex: layers.length + 1,
-        z: Math.round(z * 1000) / 1000,
+        z: safeRound(z, 1000),
         contourCount: contours.length,
-        area: Math.round(layerArea * 100) / 100,
+        area: safeRound(layerArea, 100),
         closed: layerClosed
       });
     }
@@ -387,9 +404,9 @@
     return {
       layerCount: layers.length,
       layerHeight,
-      zMin: Math.round(zMin * 1000) / 1000,
-      zMax: Math.round(zMax * 1000) / 1000,
-      totalSlicedVolume: Math.round(totalSlicedVolume * 100) / 100,
+      zMin: safeRound(zMin, 1000),
+      zMax: safeRound(zMax, 1000),
+      totalSlicedVolume: safeRound(totalSlicedVolume, 100),
       allContoursClosed,
       layers
     };
@@ -661,65 +678,146 @@
   if (typeof require === 'function') {
     try { _utilTypes = require('node:util').types; } catch {}
   }
-  const _clonedPlainProto = typeof structuredClone === 'function' ? Object.getPrototypeOf(structuredClone({})) : null;
+  const _getProto = Object.getPrototypeOf;
+  const _getOwnDesc = Object.getOwnPropertyDescriptor;
+  const _getOwnNames = Object.getOwnPropertyNames;
+  const _getOwnSyms = Object.getOwnPropertySymbols;
+  const _objToStr = Object.prototype.toString;
+  const _fnToStr = Function.prototype.toString;
+  const _isArray = Array.isArray;
+  const _isView = ArrayBuffer.isView;
+  const _sc = typeof structuredClone === 'function' ? structuredClone : null;
+  const _clonedPlainProto = _sc ? _getProto(_sc({})) : null;
+  const _isError = typeof Error.isError === 'function' ? Error.isError : null;
+  const _subtle = typeof crypto === 'object' && crypto !== null ? crypto.subtle : null;
+  const _promiseThen = typeof Promise === 'function' && Promise.prototype ? Promise.prototype.then : null;
+  const _inspectSym = Symbol.for('nodejs.util.inspect.custom');
 
-  const _hasWebIdlGetterSlot = (v) => {
-    if (typeof Event === 'function') { const d = Object.getOwnPropertyDescriptor(Event.prototype, 'type'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
-    if (typeof AbortController === 'function') { const d = Object.getOwnPropertyDescriptor(AbortController.prototype, 'signal'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
-    if (typeof AbortSignal === 'function') { const d = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
-    if (typeof TextEncoder === 'function') { const d = Object.getOwnPropertyDescriptor(TextEncoder.prototype, 'encoding'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
-    if (typeof TextDecoder === 'function') { const d = Object.getOwnPropertyDescriptor(TextDecoder.prototype, 'encoding'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
-    return false;
+  const _webIdlGetters = [];
+  const _platformGetters = [];
+  const _jsBuiltinGetters = [];
+  const _addG = (arr, Ctor, prop) => {
+    if (typeof Ctor === 'function' && Ctor.prototype) {
+      const d = _getOwnDesc(Ctor.prototype, prop);
+      if (d && typeof d.get === 'function') arr.push(d.get);
+    }
   };
+  if (typeof Event === 'function') _addG(_webIdlGetters, Event, 'type');
+  if (typeof AbortController === 'function') _addG(_webIdlGetters, AbortController, 'signal');
+  if (typeof AbortSignal === 'function') _addG(_webIdlGetters, AbortSignal, 'aborted');
+  if (typeof TextEncoder === 'function') _addG(_webIdlGetters, TextEncoder, 'encoding');
+  if (typeof TextDecoder === 'function') _addG(_webIdlGetters, TextDecoder, 'encoding');
+  if (typeof CompressionStream === 'function') _addG(_webIdlGetters, CompressionStream, 'readable');
+  if (typeof DecompressionStream === 'function') _addG(_webIdlGetters, DecompressionStream, 'readable');
+  if (typeof TextEncoderStream === 'function') _addG(_webIdlGetters, TextEncoderStream, 'encoding');
+  if (typeof TextDecoderStream === 'function') _addG(_webIdlGetters, TextDecoderStream, 'encoding');
+  if (typeof ByteLengthQueuingStrategy === 'function') _addG(_webIdlGetters, ByteLengthQueuingStrategy, 'highWaterMark');
+  if (typeof CountQueuingStrategy === 'function') _addG(_webIdlGetters, CountQueuingStrategy, 'highWaterMark');
 
-  const _hasFallbackSlot = (v) => {
-    try { Date.prototype.getTime.call(v); return true; } catch {}
-    try { Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get.call(v); return true; } catch {}
-    try { Object.getOwnPropertyDescriptor(Map.prototype, 'size').get.call(v); return true; } catch {}
-    try { Object.getOwnPropertyDescriptor(Set.prototype, 'size').get.call(v); return true; } catch {}
-    try { WeakMap.prototype.has.call(v, v); return true; } catch {}
-    try { WeakSet.prototype.has.call(v, v); return true; } catch {}
-    try { Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get.call(v); return true; } catch {}
-    if (typeof SharedArrayBuffer === 'function') { const d = Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
-    try { Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength').get.call(v); return true; } catch {}
-    try { Number.prototype.valueOf.call(v); return true; } catch {}
-    try { String.prototype.valueOf.call(v); return true; } catch {}
-    try { Boolean.prototype.valueOf.call(v); return true; } catch {}
-    if (typeof BigInt === 'function') { try { BigInt.prototype.valueOf.call(v); return true; } catch {} }
-    try { Symbol.prototype.valueOf.call(v); return true; } catch {}
-    if (typeof URL === 'function') { const d = Object.getOwnPropertyDescriptor(URL.prototype, 'href'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
-    if (typeof URLSearchParams === 'function') { try { URLSearchParams.prototype.has.call(v, ''); return true; } catch {} }
-    if (typeof WeakRef === 'function') { try { WeakRef.prototype.deref.call(v); return true; } catch {} }
-    if (typeof FinalizationRegistry === 'function') { try { FinalizationRegistry.prototype.unregister.call(v, {}); return true; } catch {} }
-    if (typeof Blob === 'function') { const d = Object.getOwnPropertyDescriptor(Blob.prototype, 'size'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
-    if (typeof Headers === 'function') { try { Headers.prototype.has.call(v, 'x'); return true; } catch {} const s = Symbol.for('nodejs.util.inspect.custom'); if (typeof Headers.prototype[s] === 'function') { try { Headers.prototype[s].call(v, 0, {}); return true; } catch {} } }
-    if (typeof FormData === 'function') { try { FormData.prototype.has.call(v, 'x'); return true; } catch {} const s = Symbol.for('nodejs.util.inspect.custom'); if (typeof FormData.prototype[s] === 'function') { try { FormData.prototype[s].call(v, 0, {}); return true; } catch {} } }
-    if (typeof Promise === 'function') { try { const p = Promise.prototype.then.call(v, () => {}, () => {}); if (p && typeof p.catch === 'function') p.catch(() => {}); return true; } catch (e) { if (!(e instanceof TypeError)) return true; } }
-    if (typeof Error.isError === 'function' && Error.isError(v)) return true;
+  if (typeof URL === 'function') _addG(_platformGetters, URL, 'href');
+  if (typeof Blob === 'function') _addG(_platformGetters, Blob, 'size');
+  if (typeof Request === 'function') _addG(_platformGetters, Request, 'url');
+  if (typeof Response === 'function') _addG(_platformGetters, Response, 'status');
+  if (typeof ReadableStream === 'function') _addG(_platformGetters, ReadableStream, 'locked');
+  if (typeof WritableStream === 'function') _addG(_platformGetters, WritableStream, 'locked');
+  if (typeof TransformStream === 'function') _addG(_platformGetters, TransformStream, 'readable');
+  if (typeof MessageChannel === 'function') _addG(_platformGetters, MessageChannel, 'port1');
+  if (typeof Intl === 'object' && Intl !== null) _addG(_platformGetters, Intl.Locale, 'baseName');
+  if (typeof WebAssembly === 'object' && WebAssembly !== null) {
+    _addG(_platformGetters, WebAssembly.Memory, 'buffer');
+    _addG(_platformGetters, WebAssembly.Table, 'length');
+    _addG(_platformGetters, WebAssembly.Global, 'value');
+  }
+
+  _addG(_jsBuiltinGetters, RegExp, 'source');
+  _addG(_jsBuiltinGetters, Map, 'size');
+  _addG(_jsBuiltinGetters, Set, 'size');
+  _addG(_jsBuiltinGetters, ArrayBuffer, 'byteLength');
+  if (typeof SharedArrayBuffer === 'function') _addG(_jsBuiltinGetters, SharedArrayBuffer, 'byteLength');
+  _addG(_jsBuiltinGetters, DataView, 'byteLength');
+
+  const _platformMethods = [];
+  const _jsBuiltinMethods = [];
+  const _addM = (arr, proto, prop, args) => {
+    if (proto && typeof proto[prop] === 'function') arr.push([proto[prop], args]);
+  };
+  if (typeof WeakRef === 'function') _addM(_platformMethods, WeakRef.prototype, 'deref', []);
+  if (typeof FinalizationRegistry === 'function') _addM(_platformMethods, FinalizationRegistry.prototype, 'unregister', [{}]);
+  if (typeof URLSearchParams === 'function') _addM(_platformMethods, URLSearchParams.prototype, 'has', ['']);
+  if (typeof Headers === 'function') {
+    _addM(_platformMethods, Headers.prototype, 'has', ['x']);
+    _addM(_platformMethods, Headers.prototype, _inspectSym, [0, {}]);
+  }
+  if (typeof FormData === 'function') {
+    _addM(_platformMethods, FormData.prototype, 'has', ['x']);
+    _addM(_platformMethods, FormData.prototype, _inspectSym, [0, {}]);
+  }
+  if (typeof Intl === 'object' && Intl !== null) {
+    for (const k of ['DateTimeFormat', 'NumberFormat', 'Collator', 'PluralRules', 'RelativeTimeFormat', 'ListFormat', 'Segmenter', 'DisplayNames']) {
+      if (typeof Intl[k] === 'function') _addM(_platformMethods, Intl[k].prototype, 'resolvedOptions', []);
+    }
+  }
+
+  _addM(_jsBuiltinMethods, Date.prototype, 'getTime', []);
+  _addM(_jsBuiltinMethods, WeakMap.prototype, 'has', [null]);
+  _addM(_jsBuiltinMethods, WeakSet.prototype, 'has', [null]);
+  _addM(_jsBuiltinMethods, Number.prototype, 'valueOf', []);
+  _addM(_jsBuiltinMethods, String.prototype, 'valueOf', []);
+  _addM(_jsBuiltinMethods, Boolean.prototype, 'valueOf', []);
+  if (typeof BigInt === 'function') _addM(_jsBuiltinMethods, BigInt.prototype, 'valueOf', []);
+  _addM(_jsBuiltinMethods, Symbol.prototype, 'valueOf', []);
+
+  const _ErrorCtor = Error;
+  const _hasCapturedSlot = (v) => {
+    if (_isError !== null && _isError(v)) return true;
+    for (let i = 0; i < _platformGetters.length; i++) {
+      try { _platformGetters[i].call(v); return true; } catch {}
+    }
+    for (let i = 0; i < _platformMethods.length; i++) {
+      try { _platformMethods[i][0].apply(v, _platformMethods[i][1]); return true; } catch {}
+    }
+    if (!_utilTypes) {
+      for (let i = 0; i < _jsBuiltinGetters.length; i++) {
+        try { _jsBuiltinGetters[i].call(v); return true; } catch {}
+      }
+      for (let i = 0; i < _jsBuiltinMethods.length; i++) {
+        try { _jsBuiltinMethods[i][0].apply(v, _jsBuiltinMethods[i][1]); return true; } catch {}
+      }
+      if (_promiseThen !== null) {
+        try {
+          const p = _promiseThen.call(v, () => {}, () => {});
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+          return true;
+        } catch (e) {
+          if (!(e instanceof TypeError)) return true;
+        }
+      }
+    }
     return false;
   };
 
   const isPlainObj = v => {
     if (v === null || typeof v !== 'object') return false;
     try {
-      if (Array.isArray(v) || ArrayBuffer.isView(v)) return false;
-      if (Object.getOwnPropertySymbols(v).length > 0) return false;
-      if (Object.prototype.toString.call(v) !== '[object Object]') return false;
-      const proto = Object.getPrototypeOf(v);
+      if (_isArray(v) || _isView(v)) return false;
+      if (_getOwnSyms(v).length > 0) return false;
+      if (_objToStr.call(v) !== '[object Object]') return false;
+      const proto = _getProto(v);
       if (proto !== null && proto !== Object.prototype) {
-        if (Object.getPrototypeOf(proto) !== null) return false;
-        const hopDesc = Object.getOwnPropertyDescriptor(proto, 'hasOwnProperty');
-        const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
+        if (_getProto(proto) !== null) return false;
+        const hopDesc = _getOwnDesc(proto, 'hasOwnProperty');
+        const ctorDesc = _getOwnDesc(proto, 'constructor');
         if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== 'function') return false;
         if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== 'function') return false;
         const ctor = ctorDesc.value;
-        const pDesc = Object.getOwnPropertyDescriptor(ctor, 'prototype');
+        const pDesc = _getOwnDesc(ctor, 'prototype');
         if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
         if (ctor.name !== 'Object' || typeof ctor.getOwnPropertyDescriptor !== 'function') return false;
-        if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(ctor))) return false;
-        if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(hopDesc.value))) return false;
-        if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(ctor.getOwnPropertyDescriptor))) return false;
+        if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_fnToStr.call(ctor))) return false;
+        if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(_fnToStr.call(hopDesc.value))) return false;
+        if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_fnToStr.call(ctor.getOwnPropertyDescriptor))) return false;
       }
+      if (_subtle !== null && v === _subtle) return false;
       if (_utilTypes) {
         if (
           (typeof _utilTypes.isProxy === 'function' && _utilTypes.isProxy(v)) ||
@@ -740,14 +838,43 @@
           (typeof _utilTypes.isExternal === 'function' && _utilTypes.isExternal(v))
         ) return false;
       }
-      if (_hasWebIdlGetterSlot(v)) return false;
-      if (_clonedPlainProto !== null) {
-        const cloned = structuredClone(v);
-        if (Object.getPrototypeOf(cloned) !== _clonedPlainProto) return false;
-      } else if (_hasFallbackSlot(v)) {
-        return false;
+      let prevStackLimit, silenced = false;
+      try {
+        prevStackLimit = _ErrorCtor.stackTraceLimit;
+        if (typeof prevStackLimit === 'number' && prevStackLimit !== 0) {
+          _ErrorCtor.stackTraceLimit = 0;
+          silenced = true;
+        }
+      } catch {}
+      try {
+        for (let i = 0; i < _webIdlGetters.length; i++) {
+          try { _webIdlGetters[i].call(v); return false; } catch {}
+        }
+        if (_clonedPlainProto !== null) {
+          const ownNames = _getOwnNames(v);
+          if (ownNames.length <= 16) {
+            let shallowSafe = true;
+            for (let i = 0; i < ownNames.length; i++) {
+              const d = _getOwnDesc(v, ownNames[i]);
+              if (!d || !('value' in d) || (d.value !== null && (typeof d.value === 'object' || typeof d.value === 'function' || typeof d.value === 'symbol'))) {
+                shallowSafe = false;
+                break;
+              }
+            }
+            if (shallowSafe) {
+              const cloned = _sc(v);
+              if (_getProto(cloned) !== _clonedPlainProto) return false;
+              return true;
+            }
+          }
+        }
+        if (_hasCapturedSlot(v)) return false;
+        return true;
+      } finally {
+        if (silenced) {
+          try { _ErrorCtor.stackTraceLimit = prevStackLimit; } catch {}
+        }
       }
-      return true;
     } catch {
       return false;
     }
@@ -899,13 +1026,16 @@
       if (Math.abs(Math.abs(dotN) - 1) > 1e-6) return false;
       const opp2 = 3 - s2a - s2b;
       const w2 = t2[opp2];
-      if (Math.abs(n1[0] * w2[0] + n1[1] * w2[1] + n1[2] * w2[2] - d1) > 1e-9) return false;
+      const u = t1[s1a];
+      const a2x = w2[0] - u[0], a2y = w2[1] - u[1], a2z = w2[2] - u[2];
+      const distW2 = Math.abs(n1[0] * a2x + n1[1] * a2y + n1[2] * a2z);
+      const edgeScale = Math.hypot(a2x, a2y, a2z);
+      if (distW2 > Math.max(1e-9, 1e-11 * edgeScale)) return false;
       const opp1 = 3 - s1a - s1b;
-      const u = t1[s1a], v = t1[s1b];
+      const v = t1[s1b];
       const w1 = t1[opp1];
       const ex = v[0] - u[0], ey = v[1] - u[1], ez = v[2] - u[2];
       const a1x = w1[0] - u[0], a1y = w1[1] - u[1], a1z = w1[2] - u[2];
-      const a2x = w2[0] - u[0], a2y = w2[1] - u[1], a2z = w2[2] - u[2];
       const c1x = ey * a1z - ez * a1y, c1y = ez * a1x - ex * a1z, c1z = ex * a1y - ey * a1x;
       const c2x = ey * a2z - ez * a2y, c2y = ez * a2x - ex * a2z, c2z = ex * a2y - ey * a2x;
       const c1Len = Math.hypot(c1x, c1y, c1z);
@@ -988,9 +1118,11 @@
       return id;
     };
 
+    let ref = null;
     for (let i = 0; i < tris.length; i++) {
       if (!(i in tris) || !isValidTri(tris[i])) return { ok: false, reason: 'invalid_triangle' };
       const [a, b, c] = tris[i];
+      if (ref === null) ref = a;
       const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
       const acx = c[0] - a[0], acy = c[1] - a[1], acz = c[2] - a[2];
       const nx = aby * acz - abz * acy;
@@ -1004,10 +1136,13 @@
       triPlaneD[i] = un[0] * a[0] + un[1] * a[1] + un[2] * a[2];
       triAxes[i] = project2DAxis(un);
 
-      const cx = b[1] * c[2] - b[2] * c[1];
-      const cy = b[2] * c[0] - b[0] * c[2];
-      const cz = b[0] * c[1] - b[1] * c[0];
-      volume += (a[0] * cx + a[1] * cy + a[2] * cz) / 6;
+      const ax = a[0] - ref[0], ay = a[1] - ref[1], az = a[2] - ref[2];
+      const bx = b[0] - ref[0], by = b[1] - ref[1], bz = b[2] - ref[2];
+      const cx0 = c[0] - ref[0], cy0 = c[1] - ref[1], cz0 = c[2] - ref[2];
+      const cx = by * cz0 - bz * cy0;
+      const cy = bz * cx0 - bx * cz0;
+      const cz = bx * cy0 - by * cx0;
+      volume += (ax * cx + ay * cy + az * cz) / 6;
 
       const tMinX = Math.min(a[0], b[0], c[0]), tMaxX = Math.max(a[0], b[0], c[0]);
       const tMinY = Math.min(a[1], b[1], c[1]), tMaxY = Math.max(a[1], b[1], c[1]);
@@ -1176,7 +1311,8 @@
       return nodeIdx;
     };
     const rootIdx = buildBvhNode(0, tris.length);
-    const aabbEps = 1e-9;
+    const meshScale = Math.max(1, Math.abs(minX), Math.abs(maxX), Math.abs(minY), Math.abs(maxY), Math.abs(minZ), Math.abs(maxZ));
+    const aabbEps = Math.max(1e-9, 1e-12 * meshScale);
     const boxesOverlap = (a, b) =>
       a.minX <= b.maxX + aabbEps && a.maxX >= b.minX - aabbEps &&
       a.minY <= b.maxY + aabbEps && a.maxY >= b.minY - aabbEps &&
@@ -1539,8 +1675,12 @@
     // 2. Tactile Button Finger Access Reach & External Actuation Path
     let buttonPass = true;
     let buttonStatus = 'verified';
-    const failButton = (status) => {
-      if (buttonPass) buttonStatus = status;
+    let buttonFailSource = null;
+    const failButton = (status, source = 'button') => {
+      if (buttonPass) {
+        buttonStatus = status;
+        buttonFailSource = source;
+      }
       buttonPass = false;
     };
     if (!validAssemblyState) {
@@ -1963,13 +2103,13 @@
       for (const mr of validMechRects) {
         if (mr.dia < 4.0) {
           mechApertureValid = false;
-          failButton('aperture_too_small');
+          failButton('aperture_too_small', 'mechanical');
           findings.push(`Declared mechanical button aperture '${mr.id}' diameter (${mr.dia} mm) is below 4.0 mm finger access minimum.`);
         }
       }
       if (assemblyState === 'closed' && !allowLidOffService) {
         if (!lidTris) {
-          failButton('mesh_unverified');
+          failButton('mesh_unverified', 'mechanical');
           findings.push('Declared mechanical button aperture(s) cannot be verified without enclosure lid mesh.');
         } else {
           const { lidMeshValid, lidTopologyValid, lidHasSolidPerimeter } = getLidCheck();
@@ -1986,7 +2126,7 @@
               hasSolidFaceInDiskXY(lidTris, mr.cx, mr.cy, mrRadius);
             if (mrBlocked) {
               allMechPerforated = false;
-              failButton('mesh_lacks_aperture');
+              failButton('mesh_lacks_aperture', 'mechanical');
               findings.push(`Declared mechanical button aperture '${mr.id}' is not physically perforated through the manufactured lid mesh.`);
             }
           }
@@ -2011,6 +2151,11 @@
       mesh_unverified: 'Enclosure lid mesh was not provided to verify the manufactured through-lid button aperture (external actuation unverified per AGENTS.md).',
       invalid_parts: 'Invalid project.parts payload: expected an array of components.'
     };
+    const mechFailMessages = {
+      mesh_lacks_aperture: 'Declared mechanical lid aperture(s) not physically perforated through manufactured lid mesh (exported lid mesh remains solid; external actuation unverified per AGENTS.md).',
+      mesh_unverified: 'Enclosure lid mesh was not provided to verify declared mechanical lid aperture(s) (external actuation unverified per AGENTS.md).',
+      aperture_too_small: 'Declared mechanical lid aperture diameter is below the 4.0 mm finger access minimum.'
+    };
     checks.fingerReach = {
       pass: buttonPass,
       status: buttonStatus,
@@ -2032,9 +2177,7 @@
               : buttonStatus === 'lid_off_service_only'
                 ? 'Tactile button accessible for lid-off service/commissioning only (external actuation unverified per AGENTS.md).'
                 : 'Tactile buttons verified with manufactured through-lid aperture aligned with button.')
-        : (buttonStatus === 'mesh_lacks_aperture' && buttons.length === 0
-            ? 'Declared mechanical lid aperture(s) not physically perforated through manufactured lid mesh (exported lid mesh remains solid; external actuation unverified per AGENTS.md).'
-            : (fingerReachFailMessages[buttonStatus] || 'Button clearance violation detected.'))
+        : ((buttonFailSource === 'mechanical' && mechFailMessages[buttonStatus]) || fingerReachFailMessages[buttonStatus] || 'Button clearance violation detected.')
     };
 
     // 3. Friction-Fit Lid Assembly Tolerance
