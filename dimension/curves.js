@@ -268,7 +268,7 @@ function createDimensionCurves() {
     return [v[0] * s, v[1] * s, v[2] * s, Math.cos(theta)];
   }
 
-  function squadInnerPoint(qPrev, qCurr, qNext) {
+  function squadInnerPoint(qPrev, qCurr, qNext, options) {
     const qInv = inverse(qCurr);
 
     let pPrev = multiply(qInv, qPrev);
@@ -280,11 +280,37 @@ function createDimensionCurves() {
     const logPrev = log(pPrev);
     const logNext = log(pNext);
 
-    const v = [
-      -(logPrev[0] + logNext[0]) * 0.25,
-      -(logPrev[1] + logNext[1]) * 0.25,
-      -(logPrev[2] + logNext[2]) * 0.25
-    ];
+    let v;
+    if (options && typeof options === 'object') {
+      const dtPrev = isFiniteNumber(options.dtPrev) && options.dtPrev > EPSILON ? options.dtPrev : 1;
+      const dtNext = isFiniteNumber(options.dtNext) && options.dtNext > EPSILON ? options.dtNext : 1;
+      const segSpan = isFiniteNumber(options.segSpan) && options.segSpan > EPSILON
+        ? options.segSpan
+        : (options.incoming ? dtPrev : dtNext);
+      const scale = segSpan / (dtPrev + dtNext);
+      if (options.incoming) {
+        // Incoming control point b1 for segment ending at qCurr (duration segSpan):
+        // preserves physical half-angular-velocity v_curr = (logNext - logPrev) / (dtPrev + dtNext)
+        v = [
+          -0.5 * ((logNext[0] - logPrev[0]) * scale + logPrev[0]),
+          -0.5 * ((logNext[1] - logPrev[1]) * scale + logPrev[1]),
+          -0.5 * ((logNext[2] - logPrev[2]) * scale + logPrev[2])
+        ];
+      } else {
+        // Outgoing control point a0 for segment starting at qCurr (duration segSpan)
+        v = [
+          0.5 * ((logNext[0] - logPrev[0]) * scale - logNext[0]),
+          0.5 * ((logNext[1] - logPrev[1]) * scale - logNext[1]),
+          0.5 * ((logNext[2] - logPrev[2]) * scale - logNext[2])
+        ];
+      }
+    } else {
+      v = [
+        -(logPrev[0] + logNext[0]) * 0.25,
+        -(logPrev[1] + logNext[1]) * 0.25,
+        -(logPrev[2] + logNext[2]) * 0.25
+      ];
+    }
 
     return normalize(multiply(qCurr, exp(v)));
   }
@@ -424,6 +450,10 @@ function createDimensionCurves() {
     const maxTick = sorted[count - 1].tick;
     const span = maxTick - minTick;
 
+    if (!isFiniteNumber(t)) {
+      throw new RangeError('evaluateTrajectory requires finite t');
+    }
+
     let targetTick;
     if (span < EPSILON) {
       targetTick = minTick;
@@ -531,8 +561,16 @@ function createDimensionCurves() {
         ? (sorted[segIdx + 2].quaternion || fromEuler(...(sorted[segIdx + 2].pose?.slice(3) || [0, 0, 0])))
         : (opts.endpoints === 'loop' ? (sorted[1].quaternion || fromEuler(...(sorted[1].pose?.slice(3) || [0, 0, 0]))) : reflectQuat(q0, q1));
 
-      const a0 = squadInnerPoint(qPrev, q0, q1);
-      const b1 = squadInnerPoint(q0, q1, qNext);
+      const dtPrev = segIdx > 0
+        ? (k0.tick - sorted[segIdx - 1].tick)
+        : (opts.endpoints === 'loop' ? (sorted[count - 1].tick - sorted[count - 2].tick) : segSpan);
+
+      const dtNext = segIdx + 2 < count
+        ? (sorted[segIdx + 2].tick - k1.tick)
+        : (opts.endpoints === 'loop' ? (sorted[1].tick - sorted[0].tick) : segSpan);
+
+      const a0 = squadInnerPoint(qPrev, q0, q1, { dtPrev, dtNext: segSpan, segSpan, incoming: false });
+      const b1 = squadInnerPoint(q0, q1, qNext, { dtPrev: segSpan, dtNext, segSpan, incoming: true });
       rotQuat = squad(q0, a0, b1, q1, segT);
     } else {
       // SLERP with shortest-path antipodal alignment

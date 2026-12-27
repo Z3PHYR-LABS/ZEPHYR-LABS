@@ -198,4 +198,21 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   assert.equal(valid.board, 'esp32-devkit-classic');
 }
 
-console.log('Passed 12 schema falsification checks.');
+// 13. ARB-R4-002 falsification: migrate() must not pass (item, index, array) to safeClone via .map(safeClone)
+{
+  assert.doesNotThrow(
+    () => FoundryCore.migrate({ schema: 1, board: 'esp32-devkit-classic', parts: [[null]] }),
+    'FoundryCore.migrate must not falsely throw depth-guard Error on parts: [[null]]'
+  );
+  // Ensure depth guard still fires when parts has multiple elements and deep nesting
+  let deep = { leaf: 1 };
+  for (let i = 0; i < 80; i++) deep = { nested: deep };
+  assert.throws(
+    () => FoundryCore.migrate({ schema: 1, board: 'esp32-devkit-classic', parts: [{ id: 'a' }, { id: 'b', deep }] }),
+    err => err instanceof Error && !(err instanceof RangeError) && /depth/i.test(err.message),
+    'FoundryCore.migrate must enforce maxDepth=64 on multi-element parts array'
+  );
+}
+
+console.log('Passed 13 schema falsification checks.');
+

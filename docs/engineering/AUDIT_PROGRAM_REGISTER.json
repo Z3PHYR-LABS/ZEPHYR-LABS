@@ -112,6 +112,45 @@
           "summary": "Independently verified all 8 Round 3 findings (4 P1, 3 P2, 1 P3) against main e72529fbd14d097c1a57ec88c29e0726a89f4bdf and directed zero-deferral remediation in PR #62."
         }
       ]
+    },
+    {
+      "round": 4,
+      "auditedSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "recordedAt": "2026-12-27T00:56:00Z",
+      "clean": false,
+      "deduplicatedFindingsCount": 15,
+      "auditorReportIds": {
+        "scientific": "AUD-SCI-R4-17ee5bcd",
+        "security": "AUD-SEC-R4-17ee5bcd",
+        "product": "AUD-UX-R4-17ee5bcd",
+        "arbiter": "ARB-R4-17ee5bcd"
+      },
+      "auditors": [
+        {
+          "role": "scientific",
+          "agentId": "zephyr-scientific-auditor",
+          "reportId": "AUD-SCI-R4-17ee5bcd",
+          "summary": "Audited Foundry slicer horizontal transition planes and explicit-zero overhang thresholds, and Dimension non-uniform Squad angular velocity continuity; reported 3 findings (SCI-R4-001 P2, SCI-R4-002 P2, SCI-R4-003 P3)."
+        },
+        {
+          "role": "security",
+          "agentId": "zephyr-security-auditor",
+          "reportId": "AUD-SEC-R4-17ee5bcd",
+          "summary": "Audited MotionScope NDJSON size/line bounds, prototype-pollution key handling, and null/primitive line handling across ESM/CJS, plus Foundry KiCad S-expression parser recursion depth; reported 4 findings (SEC-R4-001 P2, SEC-R4-002 P2, SEC-R4-003 P3, SEC-R4-004 P3)."
+        },
+        {
+          "role": "product",
+          "agentId": "zephyr-product-auditor",
+          "reportId": "AUD-UX-R4-17ee5bcd",
+          "summary": "Audited Foundry I2C component addition ergonomics and invalid JSON import preservation across Reality 3D, Dimension, and MotionScope; reported 4 P2 findings (UX-R4-001..004)."
+        },
+        {
+          "role": "arbiter",
+          "agentId": "zephyr-final-arbiter",
+          "reportId": "ARB-R4-17ee5bcd",
+          "summary": "Independently audited Foundry layout safeClone, .map(safeClone) argument leakage in Foundry/Dimension core, Foundry 3MF/STL non-finite vertex validation, and Dimension evaluateTrajectory non-finite t guards; reported 4 findings (ARB-R4-001..004) and synthesized all 15 Round 4 findings (0 P0, 0 P1, 10 P2, 5 P3) for zero-deferral remediation in PR #63."
+        }
+      ]
     }
   ],
   "findings": [
@@ -1025,8 +1064,16 @@
       "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
       "codeLocation": "foundry/slicer.js:107",
       "title": "intersectTriangleWithPlane drops valid short segments (dist <= 0.05 mm), breaking contour loops and losing 9.2%-45.8% volume on curved watertight meshes",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 62
+      "status": "verified_closed",
+      "remediationPr": 62,
+      "reviewedHeadSha": "3b823278b00af19693991e75b5f1c1061e20a6e8",
+      "mergeCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "auditorReportIds": [
+        "AUD-SCI-PR62-3b823278-R2",
+        "AUD-SEC-PR62-3b823278-R2",
+        "AUD-UX-PR62-3b823278-R2",
+        "ARB-PR62-R2-3b823278"
+      ]
     },
     {
       "id": "SCI-R3-002",
@@ -1036,8 +1083,16 @@
       "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
       "codeLocation": "reality/contacts.js:865",
       "title": "1000:1 mass-ratio 3D revolute chain explodes under out-of-plane perturbation due to missing angular NGS projection and un-attenuated angularBaumgarte",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 62
+      "status": "verified_closed",
+      "remediationPr": 62,
+      "reviewedHeadSha": "3b823278b00af19693991e75b5f1c1061e20a6e8",
+      "mergeCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "auditorReportIds": [
+        "AUD-SCI-PR62-3b823278-R2",
+        "AUD-SEC-PR62-3b823278-R2",
+        "AUD-UX-PR62-3b823278-R2",
+        "ARB-PR62-R2-3b823278"
+      ]
     },
     {
       "id": "SCI-R3-003",
@@ -1047,8 +1102,16 @@
       "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
       "codeLocation": "foundry/slicer.js:322",
       "title": "auditOverhangs skips steep overhanging facets touching z=0 at a single vertex by checking Math.min instead of Math.max <= 0.1",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 62
+      "status": "verified_closed",
+      "remediationPr": 62,
+      "reviewedHeadSha": "3b823278b00af19693991e75b5f1c1061e20a6e8",
+      "mergeCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "auditorReportIds": [
+        "AUD-SCI-PR62-3b823278-R2",
+        "AUD-SEC-PR62-3b823278-R2",
+        "AUD-UX-PR62-3b823278-R2",
+        "ARB-PR62-R2-3b823278"
+      ]
     },
     {
       "id": "SEC-R3-001",
@@ -1058,8 +1121,16 @@
       "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
       "codeLocation": "scripts/generate-release-checksums.cjs",
       "title": "skipSet skips SHA256SUMS.txt and release-manifest.json before lstatSync, allowing symlink overwrite in generateChecksums and dangling-symlink bypass in verifyChecksums",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 62
+      "status": "verified_closed",
+      "remediationPr": 62,
+      "reviewedHeadSha": "3b823278b00af19693991e75b5f1c1061e20a6e8",
+      "mergeCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "auditorReportIds": [
+        "AUD-SCI-PR62-3b823278-R2",
+        "AUD-SEC-PR62-3b823278-R2",
+        "AUD-UX-PR62-3b823278-R2",
+        "ARB-PR62-R2-3b823278"
+      ]
     },
     {
       "id": "SEC-R3-002",
@@ -1069,8 +1140,16 @@
       "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
       "codeLocation": "desktop/packaged-smoke.cjs:626-692",
       "title": "Unanchored file -b fallback in verifyMacBinaryArch accepts crafted scripts and falls back on non-ENOENT lipo failures",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 62
+      "status": "verified_closed",
+      "remediationPr": 62,
+      "reviewedHeadSha": "3b823278b00af19693991e75b5f1c1061e20a6e8",
+      "mergeCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "auditorReportIds": [
+        "AUD-SCI-PR62-3b823278-R2",
+        "AUD-SEC-PR62-3b823278-R2",
+        "AUD-UX-PR62-3b823278-R2",
+        "ARB-PR62-R2-3b823278"
+      ]
     },
     {
       "id": "SEC-R3-003",
@@ -1080,8 +1159,16 @@
       "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
       "codeLocation": "foundry/core.js, dimension/core.js, dimension/export.js, dimension/story.js, dimension/curves.js, reality/*.js, motionscope/schema.cjs, motionscope/extension/schema.js",
       "title": "Unbounded recursion in safeClone crashes with RangeError on deeply nested JSON payloads",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 62
+      "status": "verified_closed",
+      "remediationPr": 62,
+      "reviewedHeadSha": "3b823278b00af19693991e75b5f1c1061e20a6e8",
+      "mergeCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "auditorReportIds": [
+        "AUD-SCI-PR62-3b823278-R2",
+        "AUD-SEC-PR62-3b823278-R2",
+        "AUD-UX-PR62-3b823278-R2",
+        "ARB-PR62-R2-3b823278"
+      ]
     },
     {
       "id": "SEC-R3-004",
@@ -1091,8 +1178,16 @@
       "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
       "codeLocation": "foundry/fabrication.js:2080-2084",
       "title": "exportGLB accepts non-finite vertex coordinates (NaN, Infinity, -Infinity), serializing invalid null glTF 2.0 accessor min/max",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 62
+      "status": "verified_closed",
+      "remediationPr": 62,
+      "reviewedHeadSha": "3b823278b00af19693991e75b5f1c1061e20a6e8",
+      "mergeCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "auditorReportIds": [
+        "AUD-SCI-PR62-3b823278-R2",
+        "AUD-SEC-PR62-3b823278-R2",
+        "AUD-UX-PR62-3b823278-R2",
+        "ARB-PR62-R2-3b823278"
+      ]
     },
     {
       "id": "UX-3001",
@@ -1102,8 +1197,181 @@
       "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
       "codeLocation": "motionscope/extension/report.css:459-474",
       "title": "MotionScope report.html #comparison A/B table expands past 390px viewport causing 31px page-level horizontal overflow",
+      "status": "verified_closed",
+      "remediationPr": 62,
+      "reviewedHeadSha": "3b823278b00af19693991e75b5f1c1061e20a6e8",
+      "mergeCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "auditorReportIds": [
+        "AUD-SCI-PR62-3b823278-R2",
+        "AUD-SEC-PR62-3b823278-R2",
+        "AUD-UX-PR62-3b823278-R2",
+        "ARB-PR62-R2-3b823278"
+      ]
+    },
+    {
+      "id": "SCI-R4-001",
+      "severity": "P2",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "codeLocation": "foundry/slicer.js:84",
+      "title": "Closed-interval edge-plane intersection double-counts contours when z0 lands on horizontal mesh transitions, inflating layer area past outer footprint",
       "status": "fixed_pending_reaudit",
-      "remediationPr": 62
+      "remediationPr": 63
+    },
+    {
+      "id": "SCI-R4-002",
+      "severity": "P2",
+      "product": "dimension",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "codeLocation": "dimension/curves.js:534",
+      "title": "squadInnerPoint ignores non-uniform keyframe durations, causing 5x angular velocity jump across non-uniform knots",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 63
+    },
+    {
+      "id": "SCI-R4-003",
+      "severity": "P3",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "codeLocation": "foundry/slicer.js:313",
+      "title": "auditOverhangs uses || fallback for maxOverhangDeg and maxBridgeSpan, silently ignoring explicit 0 thresholds",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 63
+    },
+    {
+      "id": "SEC-R4-001",
+      "severity": "P2",
+      "product": "motionscope",
+      "discoveringAuditor": "zephyr-security-auditor",
+      "affectedCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "codeLocation": "motionscope/extension/metrics.js:578, motionscope/metrics.cjs:551",
+      "title": "parseNDJSON lacks payload byte-size (8MB) and line-count bounds before splitting and parsing lines",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 63
+    },
+    {
+      "id": "SEC-R4-002",
+      "severity": "P2",
+      "product": "motionscope",
+      "discoveringAuditor": "zephyr-security-auditor",
+      "affectedCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "codeLocation": "motionscope/extension/metrics.js:592, motionscope/metrics.cjs:565",
+      "title": "parseNDJSON retains own __proto__/constructor/prototype keys on parsed event and animation records",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 63
+    },
+    {
+      "id": "SEC-R4-003",
+      "severity": "P3",
+      "product": "motionscope",
+      "discoveringAuditor": "zephyr-security-auditor",
+      "affectedCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "codeLocation": "motionscope/extension/metrics.js:593, motionscope/metrics.cjs:566",
+      "title": "parseNDJSON throws unhandled TypeError on null or primitive JSON lines",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 63
+    },
+    {
+      "id": "SEC-R4-004",
+      "severity": "P3",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-security-auditor",
+      "affectedCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "codeLocation": "foundry/fabrication.js:1838",
+      "title": "Unbounded recursion in KiCad S-expression parser readList crashes with RangeError on deeply nested parentheses",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 63
+    },
+    {
+      "id": "UX-R4-001",
+      "severity": "P2",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-product-auditor",
+      "affectedCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "codeLocation": "foundry/app.js:4",
+      "title": "Adding an i2c component hardcodes address 60, colliding with default sensor1 and immediately failing ERC",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 63
+    },
+    {
+      "id": "UX-R4-002",
+      "severity": "P2",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-product-auditor",
+      "affectedCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "codeLocation": "reality/spatial.js:12",
+      "title": "Importing schema-invalid JSON into Reality 3D Spatial Lab silently wipes active experiment and resets to defaults",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 63
+    },
+    {
+      "id": "UX-R4-003",
+      "severity": "P2",
+      "product": "dimension",
+      "discoveringAuditor": "zephyr-product-auditor",
+      "affectedCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "codeLocation": "dimension/app.js:2",
+      "title": "Importing schema-invalid JSON into Dimension silently overwrites active scene with defaults and displays 'Imported.'",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 63
+    },
+    {
+      "id": "UX-R4-004",
+      "severity": "P2",
+      "product": "motionscope",
+      "discoveringAuditor": "zephyr-product-auditor",
+      "affectedCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "codeLocation": "motionscope/extension/report.js:613",
+      "title": "Importing schema-invalid JSON into MotionScope silently replaces active report with 0-frame report and displays 'Recording loaded.'",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 63
+    },
+    {
+      "id": "ARB-R4-001",
+      "severity": "P2",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "codeLocation": "foundry/layout.js:5-8,745",
+      "title": "foundry/layout.js safeClone uses unbounded JSON.parse(JSON.stringify) without depth guard or prototype-pollution stripping",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 63
+    },
+    {
+      "id": "ARB-R4-002",
+      "severity": "P2",
+      "product": "ecosystem",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "codeLocation": "foundry/core.js:55, dimension/core.js:195",
+      "title": "Passing safeClone directly to Array.prototype.map passes (item, index, array) as (obj, depth, maxDepth), corrupting depth guard",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 63
+    },
+    {
+      "id": "ARB-R4-003",
+      "severity": "P3",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "codeLocation": "foundry/fabrication.js:520-553,803-843",
+      "title": "build3MFPackage/build3MFFromTris/export3MF and exportSTL accept NaN/Infinity vertex coordinates",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 63
+    },
+    {
+      "id": "ARB-R4-004",
+      "severity": "P3",
+      "product": "dimension",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "17ee5bcd472092610930c9f7cf66f875e3606a35",
+      "codeLocation": "dimension/curves.js:427-436",
+      "title": "evaluateTrajectory propagates NaN into tick, position, and pose when t is NaN or non-finite in loop mode",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 63
     }
   ],
   "unattendedScheduledExecutions": []

@@ -580,8 +580,32 @@ export function parseNDJSON(ndjson) {
     throw new Error('Invalid NDJSON payload: string expected');
   }
 
+  const MAX_JSON_BYTES = 8_000_000;
+  const MAX_NDJSON_LINES = 250_000;
+  const byteLen = typeof Buffer !== 'undefined'
+    ? Buffer.byteLength(ndjson, 'utf8')
+    : (typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(ndjson).length : ndjson.length * 2);
+  if (byteLen > MAX_JSON_BYTES) {
+    throw new Error(`NDJSON payload exceeds ${MAX_JSON_BYTES} byte limit`);
+  }
+
   const lines = ndjson.split('\n').map(l => l.trim()).filter(Boolean);
   if (!lines.length) throw new Error('Empty NDJSON content');
+  if (lines.length > MAX_NDJSON_LINES) {
+    throw new Error(`NDJSON payload exceeds ${MAX_NDJSON_LINES} line limit`);
+  }
+
+  const sanitizeRecord = (val, depth = 0) => {
+    if (depth > 64) throw new Error('NDJSON record exceeds maximum nesting depth');
+    if (val === null || typeof val !== 'object') return val;
+    if (Array.isArray(val)) return val.map(item => sanitizeRecord(item, depth + 1));
+    const out = Object.create(null);
+    for (const k of Object.keys(val)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      out[k] = sanitizeRecord(val[k], depth + 1);
+    }
+    return Object.assign({}, out);
+  };
 
   let metadata = null;
   const frames = [];
@@ -589,7 +613,14 @@ export function parseNDJSON(ndjson) {
   const animations = [];
 
   for (let i = 0; i < lines.length; i++) {
-    const record = JSON.parse(lines[i]);
+    const parsed = JSON.parse(lines[i], (key, val) => {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') return undefined;
+      return val;
+    });
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(`Invalid NDJSON record at line ${i + 1}: expected JSON object`);
+    }
+    const record = sanitizeRecord(parsed);
     if (record.type === 'metadata') {
       metadata = record;
     } else if (record.type === 'frame') {

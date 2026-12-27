@@ -266,4 +266,18 @@ console.log('--- Dimension Schema & Falsification Tests ---');
   assert.doesNotThrow(() => DimensionCore.validate(migrated), 'Empty-object scene must pass validate()');
 }
 
-console.log('Passed 13 Dimension schema falsification checks.');
+// 14. ARB-R4-002 falsification: migrate() does not pass (item, index, array) to safeClone via .map(safeClone)
+{
+  const migratedFallback = DimensionCore.migrate({ schema: 1, duration: 6, mode: 'time', background: '#10101d' });
+  assert.ok(Array.isArray(migratedFallback.objects) && migratedFallback.objects.length >= 1, 'Fallback objects cloned cleanly');
+  let deep = { leaf: 1 };
+  for (let i = 0; i < 80; i++) deep = { nested: deep };
+  assert.throws(
+    () => DimensionCore.migrate({ schema: 1, duration: 6, mode: 'time', background: '#10101d', objects: [{ id: 'a' }, { id: 'b', extra: deep }] }),
+    err => err instanceof Error && !(err instanceof RangeError) && /depth/i.test(err.message),
+    'DimensionCore.migrate must enforce maxDepth=64 on deeply nested objects'
+  );
+}
+
+console.log('Passed 14 Dimension schema falsification checks.');
+

@@ -192,7 +192,7 @@ const DimensionFactory=(function makeDimension(){
         if (o.opacity !== undefined) item.opacity = o.opacity;
         if (shape === 'imported' && o.mesh) item.mesh = o.mesh;
         return item;
-      }).filter(Boolean) : base.objects.map(safeClone)
+      }).filter(Boolean) : base.objects.map(item => safeClone(item))
     };
     if (cloned.story !== undefined) {
       const storyEngine = getStory();

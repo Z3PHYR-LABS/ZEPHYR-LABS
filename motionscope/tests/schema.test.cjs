@@ -414,4 +414,49 @@ console.log('--- MotionScope Schema & Falsification Tests ---');
   );
 }
 
-console.log('Passed 14 MotionScope schema falsification checks.');
+// 15. SEC-R4-001..003 falsification (CJS metrics.cjs): parseNDJSON bounds, prototype-pollution stripping, and null/primitive guards
+{
+  const MotionScopeMetrics = require('../metrics.cjs');
+  const oversized = '{"type":"metadata"}\n' + 'a'.repeat(8_000_100);
+  assert.throws(
+    () => MotionScopeMetrics.parseNDJSON(oversized),
+    err => err instanceof Error && /size|limit|bytes|8/i.test(err.message),
+    'CJS parseNDJSON must reject oversized (>8MB) payloads'
+  );
+  const tooManyLines = '{}\n'.repeat(250_005);
+  assert.throws(
+    () => MotionScopeMetrics.parseNDJSON(tooManyLines),
+    err => err instanceof Error && /line|limit|exceed/i.test(err.message),
+    'CJS parseNDJSON must reject payloads exceeding MAX_NDJSON_LINES'
+  );
+
+  const ndjson = [
+    JSON.stringify({
+      type: 'metadata',
+      schemaVersion: 1,
+      page: 'https://example.com',
+      recordedAt: '2026-12-27T00:00:00.000Z',
+      durationMs: 1000,
+      viewport: { width: 1440, height: 900, dpr: 1 }
+    }),
+    '{"type":"frame","time":16.67,"dt":16.67}',
+    '{"type":"event","index":0,"kind":"scroll","time":100,"y":50,"__proto__":{"polluted":true},"constructor":{"bad":1}}',
+    '{"type":"animation","index":0,"id":0,"name":"a","target":"div","start":0,"duration":500,"__proto__":{"polluted":true}}'
+  ].join('\n') + '\n';
+  const r = MotionScopeMetrics.parseNDJSON(ndjson);
+  assert.equal(Object.prototype.polluted, undefined, 'CJS Object.prototype must not be polluted');
+  assert.equal(Object.prototype.hasOwnProperty.call(r.events[0], '__proto__'), false, 'CJS event must not retain own __proto__');
+  assert.equal(Object.prototype.hasOwnProperty.call(r.events[0], 'constructor'), false, 'CJS event must not retain own constructor');
+  assert.equal(Object.prototype.hasOwnProperty.call(r.animations[0], '__proto__'), false, 'CJS animation must not retain own __proto__');
+
+  for (const payload of ['null\n', '42\n', '[]\n']) {
+    assert.throws(
+      () => MotionScopeMetrics.parseNDJSON(payload),
+      err => err instanceof Error && !(err instanceof TypeError) && /record|object|invalid/i.test(err.message),
+      `CJS parseNDJSON(${JSON.stringify(payload)}) must throw controlled Error (not TypeError)`
+    );
+  }
+}
+
+console.log('Passed 15 MotionScope schema & NDJSON falsification checks.');
+

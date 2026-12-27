@@ -81,7 +81,7 @@
 
       if (Math.abs(z1 - z2) < 1e-9) continue; // Horizontal edge
 
-      if ((z1 <= z0 && z2 >= z0) || (z1 >= z0 && z2 <= z0)) {
+      if ((z1 <= z0 && z2 > z0) || (z2 <= z0 && z1 > z0)) {
         const t = (z0 - z1) / (z2 - z1);
         if (t >= -EPSILON && t <= 1 + EPSILON) {
           const clampedT = Math.max(0, Math.min(1, t));
@@ -310,8 +310,12 @@
    * Audits overhang angles and bridging across all mesh facets.
    */
   function auditOverhangs(tris, options = {}) {
-    const maxOverhangAngleDeg = options.maxOverhangDeg || 45;
-    const maxBridgeSpanMm = options.maxBridgeSpan || 20;
+    const maxOverhangAngleDeg = (options.maxOverhangDeg !== undefined && Number.isFinite(options.maxOverhangDeg) && options.maxOverhangDeg >= 0)
+      ? options.maxOverhangDeg
+      : 45;
+    const maxBridgeSpanMm = (options.maxBridgeSpan !== undefined && Number.isFinite(options.maxBridgeSpan) && options.maxBridgeSpan >= 0)
+      ? options.maxBridgeSpan
+      : 20;
 
     let totalFacets = tris.length;
     let downwardFacets = 0;
