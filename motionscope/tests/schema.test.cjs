@@ -458,5 +458,19 @@ console.log('--- MotionScope Schema & Falsification Tests ---');
   }
 }
 
-console.log('Passed 15 MotionScope schema & NDJSON falsification checks.');
+// 16. ARB-R7-001 falsification: migrate() rejects non-integer, NaN, string, and out-of-range schemaVersion values
+{
+  for (const badVersion of ['2', '1', 0.5, NaN, 'invalid', -1, 2, Infinity, true, {}]) {
+    assert.throws(
+      () => MotionScopeSchema.migrate({ schemaVersion: badVersion }),
+      /schema|version/i,
+      `ARB-R7-001: migrate must reject invalid schemaVersion ${JSON.stringify(badVersion)}`
+    );
+  }
+  for (const okVersion of [undefined, null, 0, 1]) {
+    const res = MotionScopeSchema.migrate(okVersion === undefined ? {} : { schemaVersion: okVersion });
+    assert.equal(res.schemaVersion, 1, `ARB-R7-001: migrate must accept schemaVersion=${String(okVersion)} and output 1`);
+  }
+}
 
+console.log('Passed 16 MotionScope schema & NDJSON falsification checks.');

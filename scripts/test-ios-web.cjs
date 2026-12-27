@@ -503,9 +503,13 @@ async function verifyServiceWorkerOfflineReload(browser, origin) {
 
   const pageErrors = [];
   const consoleErrors = [];
+  const badResponses = [];
   page.on('pageerror', err => pageErrors.push(String(err)));
   page.on('console', msg => {
     if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+  page.on('response', resp => {
+    if (resp.status() >= 400) badResponses.push(`${resp.status()} ${resp.url()}`);
   });
 
   // 1. Load portal online and wait for Service Worker registration + active controller
@@ -541,6 +545,7 @@ async function verifyServiceWorkerOfflineReload(browser, origin) {
   // 2. Switch context OFFLINE and reload portal + navigate to every app!
   pageErrors.length = 0;
   consoleErrors.length = 0;
+  badResponses.length = 0;
   await context.setOffline(true);
 
   await page.reload({ waitUntil: 'load', timeout: 20000 });
@@ -548,6 +553,24 @@ async function verifyServiceWorkerOfflineReload(browser, origin) {
   assert.match(portalTitle, /Zephyr Labs/i, 'Portal failed to render after offline reload');
   const statusText = await page.textContent('#offline-status');
   assert.match(statusText || '', /Offline/i, `Expected offline status text, got: ${statusText}`);
+
+  // UX-R7-001: Offline trailing-slash directory navigation must resolve to the app's index.html (not Portal HTML)
+  for (const { route, titleRe } of [
+    { route: '/foundry/', titleRe: /Zephyr Foundry/i },
+    { route: '/dimension/', titleRe: /Zephyr Dimension/i },
+    { route: '/reality/', titleRe: /Zephyr Reality/i }
+  ]) {
+    await page.goto(`${origin}${route}`, { waitUntil: 'load', timeout: 20000 });
+    await page.waitForTimeout(150);
+    const title = await page.title();
+    assert.match(
+      title,
+      titleRe,
+      `UX-R7-001: Offline trailing-slash route ${route} resolved to wrong document title "${title}" (expected ${titleRe})`
+    );
+    const bodyLen = await page.evaluate(() => (document.body?.innerText || '').trim().length);
+    assert.ok(bodyLen > 20, `UX-R7-001: Offline trailing-slash route ${route} rendered empty body`);
+  }
 
   for (const route of APP_ROUTES.filter(r => r !== '/')) {
     await page.goto(`${origin}${route}`, { waitUntil: 'load', timeout: 20000 });
@@ -564,9 +587,10 @@ async function verifyServiceWorkerOfflineReload(browser, origin) {
 
   assert.deepEqual(pageErrors, [], `Offline SW reload pageerror: ${pageErrors.join('; ')}`);
   assert.deepEqual(consoleErrors, [], `Offline SW reload console.error: ${consoleErrors.join('; ')}`);
+  assert.deepEqual(badResponses, [], `Offline SW reload 4xx/5xx responses: ${badResponses.join('; ')}`);
 
   await context.close();
-  return { cachedCount, offlineRoutesVerified: APP_ROUTES.length };
+  return { cachedCount, offlineRoutesVerified: APP_ROUTES.length + 3 };
 }
 
 async function main() {

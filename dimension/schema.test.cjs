@@ -279,5 +279,23 @@ console.log('--- Dimension Schema & Falsification Tests ---');
   );
 }
 
-console.log('Passed 14 Dimension schema falsification checks.');
+// 15. ARB-R7-002 falsification: DimensionCore.migrate rejects invalid schema values (-1, NaN, null, '1', 2, 0.5)
+{
+  const base = DimensionCore.defaults();
+  for (const badSchema of [-1, NaN, null, '1', '2', 2, 0.5, Infinity, true, {}]) {
+    assert.throws(
+      () => DimensionCore.migrate({ ...base, schema: badSchema }),
+      /schema/i,
+      `ARB-R7-002: DimensionCore.migrate must reject invalid schema ${JSON.stringify(badSchema)}`
+    );
+  }
+  for (const okSchema of [undefined, 0, 1]) {
+    const input = { ...base };
+    if (okSchema === undefined) delete input.schema;
+    else input.schema = okSchema;
+    const res = DimensionCore.migrate(input);
+    assert.equal(res.schema, 1, `ARB-R7-002: DimensionCore.migrate must accept schema=${String(okSchema)} and return schema 1`);
+  }
+}
 
+console.log('Passed 15 Dimension schema falsification checks.');

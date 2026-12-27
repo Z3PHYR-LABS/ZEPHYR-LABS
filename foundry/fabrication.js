@@ -286,24 +286,30 @@
     let totalExtractedBytes = 0;
 
     if (eocdOffset !== -1) {
+      const eocdCommentLen = view.getUint16(eocdOffset + 20, true);
+      if (eocdOffset + 22 + eocdCommentLen !== buf.length) {
+        throw new Error(`Invalid 3MF ZIP archive: trailing bytes after EOCD (${buf.length - (eocdOffset + 22 + eocdCommentLen)} extra bytes)`);
+      }
       const totalEntries = view.getUint16(eocdOffset + 10, true);
       if (totalEntries > MAX_ZIP_ENTRIES) {
         throw new Error(`3MF ZIP archive exceeds maximum allowed entry count (${MAX_ZIP_ENTRIES})`);
       }
+      const cdSize = view.getUint32(eocdOffset + 12, true);
       const cdOffset = view.getUint32(eocdOffset + 16, true);
-      if (cdOffset > eocdOffset) {
-        throw new Error(`Invalid 3MF ZIP central directory offset ${cdOffset} exceeds EOCD offset ${eocdOffset}`);
+      if (cdOffset > eocdOffset || cdOffset + cdSize > eocdOffset) {
+        throw new Error(`Invalid 3MF ZIP central directory bounds (offset ${cdOffset}, size ${cdSize}, EOCD ${eocdOffset})`);
       }
 
       let p = cdOffset;
       for (let i = 0; i < totalEntries; i++) {
-        if (p + 46 > eocdOffset) {
+        if (p + 46 > cdOffset + cdSize) {
           throw new Error(`Invalid 3MF ZIP central directory truncated at entry ${i} of ${totalEntries}`);
         }
         if (view.getUint32(p, true) !== 0x02014b50) {
           throw new Error(`Invalid 3MF ZIP central directory entry signature at offset ${p}`);
         }
         const versionMadeBy = view.getUint16(p + 4, true);
+        const cdFlags = view.getUint16(p + 8, true);
         const method = view.getUint16(p + 10, true);
         const expectedCrc = view.getUint32(p + 16, true);
         const compSize = view.getUint32(p + 20, true);
@@ -314,7 +320,7 @@
         const externalAttr = view.getUint32(p + 38, true);
         const localHeaderOffset = view.getUint32(p + 42, true);
 
-        if (p + 46 + nameLen + extraLen + commentLen > eocdOffset) {
+        if (p + 46 + nameLen + extraLen + commentLen > cdOffset + cdSize) {
           throw new Error('Invalid 3MF ZIP central directory entry bounds');
         }
         if (uncompSize > MAX_ZIP_ENTRY_BYTES || compSize > MAX_ZIP_ENTRY_BYTES) {
@@ -324,6 +330,9 @@
         const nameBytes = buf.subarray(p + 46, p + 46 + nameLen);
         const name = decodeUTF8(nameBytes);
         validateZipEntryName(name);
+        if ((cdFlags & 0x0001) !== 0) {
+          throw new Error(`Encrypted 3MF ZIP entry is not supported: ${name}`);
+        }
         const creatorOs = versionMadeBy >> 8;
         if ((creatorOs === 3 || creatorOs === 19) && ((externalAttr >>> 16) & 0o170000) === 0o120000) {
           throw new Error(`Unsafe 3MF ZIP entry is a UNIX/macOS symlink: ${name}`);
@@ -336,8 +345,30 @@
         if (localHeaderOffset + 30 > cdOffset || view.getUint32(localHeaderOffset, true) !== 0x04034b50) {
           throw new Error(`Invalid 3MF ZIP local header offset or signature for ${name}`);
         }
+        const lfhFlags = view.getUint16(localHeaderOffset + 6, true);
+        const lfhMethod = view.getUint16(localHeaderOffset + 8, true);
+        const lfhCrc = view.getUint32(localHeaderOffset + 14, true);
+        const lfhCompSize = view.getUint32(localHeaderOffset + 18, true);
+        const lfhUncompSize = view.getUint32(localHeaderOffset + 22, true);
         const locNameLen = view.getUint16(localHeaderOffset + 26, true);
         const locExtraLen = view.getUint16(localHeaderOffset + 28, true);
+        if ((lfhFlags & 0x0001) !== 0) {
+          throw new Error(`Encrypted 3MF ZIP local header entry is not supported: ${name}`);
+        }
+        if (lfhMethod !== method) {
+          throw new Error(`3MF ZIP compression method mismatch between central directory (${method}) and local header (${lfhMethod}) for ${name}`);
+        }
+        if (lfhFlags !== cdFlags) {
+          throw new Error(`3MF ZIP flags mismatch between central directory (0x${cdFlags.toString(16)}) and local header (0x${lfhFlags.toString(16)}) for ${name}`);
+        }
+        if ((cdFlags & 0x0008) === 0) {
+          if (lfhCrc !== expectedCrc) {
+            throw new Error(`3MF ZIP CRC32 mismatch between central directory and local header for ${name}`);
+          }
+          if (lfhCompSize !== compSize || lfhUncompSize !== uncompSize) {
+            throw new Error(`3MF ZIP size mismatch between central directory and local header for ${name}`);
+          }
+        }
         if (localHeaderOffset + 30 + locNameLen > cdOffset) {
           throw new Error(`Invalid 3MF ZIP local header bounds for ${name}`);
         }
@@ -387,6 +418,10 @@
 
         p += 46 + nameLen + extraLen + commentLen;
       }
+
+      if (p !== cdOffset + cdSize || cdOffset + cdSize !== eocdOffset) {
+        throw new Error(`Invalid 3MF ZIP archive: unconsumed central directory bytes (consumed ${p - cdOffset}, declared ${cdSize}, available ${eocdOffset - cdOffset})`);
+      }
     } else {
       // Fallback: parse sequentially through local headers from start
       let p = 0;
@@ -400,6 +435,9 @@
           throw new Error(`3MF ZIP archive exceeds maximum allowed entry count (${MAX_ZIP_ENTRIES})`);
         }
         const flags = view.getUint16(p + 6, true);
+        if ((flags & 0x0001) !== 0) {
+          throw new Error('Encrypted 3MF ZIP entry is not supported');
+        }
         const method = view.getUint16(p + 8, true);
         const expectedCrc = view.getUint32(p + 14, true);
         const compSize = view.getUint32(p + 18, true);

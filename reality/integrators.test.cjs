@@ -673,3 +673,36 @@ console.log('Passed test 18 (AUD-PR35-002 G/drag parity checks).');
   console.log('Passed test 21 (ARB-PR37-R3-N01 stepHalving/adaptiveStep outMetrics isolation).');
 }
 
+// Test 22: SCI-R7-01 workEnergyAudit classifies external fluid drag as non-isolated and omitted gravity as isolated
+{
+  // Case A: gravity: 0 with external fluid drag (b.drag > 0) is NOT isolated
+  const sDrag0 = {
+    gravity: 0,
+    G: 0,
+    bodies: [
+      { id: 'a', p: [0, 0, 0], v: [2, 0, 0], m: 1, fixed: false, drag: 0.5 }
+    ],
+    springs: []
+  };
+  const sDrag1 = JSON.parse(JSON.stringify(sDrag0));
+  RealityIntegrators.step(sDrag1, 1 / 120, { method: 'rk4' });
+  const dragAudit = RealityIntegrators.workEnergyAudit(sDrag0, sDrag1);
+  assert.equal(dragAudit.isIsolated, false, 'SCI-R7-01: Body with external fluid drag > 0 must NOT be classified as isolated');
+  assert.equal(dragAudit.momentumConserved, null, 'SCI-R7-01: Non-isolated drag system must report momentumConserved === null');
+
+  // Case B: omitted gravity (undefined, defaults to 0) with free bodies + internal damped spring (no drag) IS isolated
+  const sOmit0 = {
+    G: 0,
+    bodies: [
+      { id: 'a', p: [-1, 0, 0], v: [1, 0, 0], m: 1, fixed: false },
+      { id: 'b', p: [1, 0, 0], v: [-1, 0, 0], m: 1, fixed: false }
+    ],
+    springs: [{ a: 0, b: 1, length: 1.5, k: 20, damping: 0.5 }]
+  };
+  const sOmit1 = JSON.parse(JSON.stringify(sOmit0));
+  RealityIntegrators.step(sOmit1, 1 / 120, { method: 'rk4' });
+  const omitAudit = RealityIntegrators.workEnergyAudit(sOmit0, sOmit1);
+  assert.equal(omitAudit.isIsolated, true, 'SCI-R7-01: Omitted gravity with free bodies and internal spring (no drag) must be isolated');
+  assert.equal(omitAudit.momentumConserved, true, 'SCI-R7-01: Isolated system with omitted gravity must conserve linear momentum');
+  console.log('Passed test 22 (SCI-R7-01 workEnergyAudit drag & omitted-gravity isolation).');
+}

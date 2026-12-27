@@ -488,3 +488,16 @@ test('SEC-R3-003 falsification (Dimension): deeply nested payloads throw clean d
   );
 });
 
+test('UX-R7-004 falsification: exportLaunchSite includes color-scheme: dark on :root and header nav a:focus-visible outline', () => {
+  const html = DimensionExport.exportLaunchSite(DimensionCore.defaults());
+  assert.match(
+    html,
+    /:root\s*\{[^}]*color-scheme:\s*dark/i,
+    'Exported Product Launch HTML must declare color-scheme: dark on :root'
+  );
+  assert.match(
+    html,
+    /header\s+nav\s+a:focus-visible\s*\{[^}]*outline:\s*2px\s+solid\s+var\(--accent\)/i,
+    'Exported Product Launch HTML must style header nav a:focus-visible with 2px solid var(--accent) outline'
+  );
+});

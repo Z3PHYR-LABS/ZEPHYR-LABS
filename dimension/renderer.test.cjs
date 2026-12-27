@@ -868,5 +868,93 @@ test('Falsification (ARB-PR59-001): ProceduralRendererAdapter.dispose removes we
   assert.equal(removed[0].fn, added[0].fn, 'dispose() must remove the exact registered listener reference');
 });
 
-console.log(`Passed all ${passCount} Dimension renderer & pixel diffing falsification checks.`);
+test('Falsification (SCI-R7-02): ProceduralRendererAdapter renders translucent objects with uOpacity, alpha blending, depthMask(false), and opaque-first ordering', () => {
+  const { canvas, gl } = createMockWebGLCanvas(400, 300);
+  gl.BLEND = 3042;
+  gl.SRC_ALPHA = 770;
+  gl.ONE_MINUS_SRC_ALPHA = 771;
 
+  let fragSrc = '';
+  const origShaderSource = gl.shaderSource;
+  gl.shaderSource = (sh, src) => {
+    if (sh && sh.type === gl.FRAGMENT_SHADER) fragSrc = src;
+    return origShaderSource(sh, src);
+  };
+
+  let blendEnabled = false;
+  let everBlendEnabled = false;
+  let blendFuncArgs = null;
+  let currentDepthMask = true;
+  const uniformsSet = new Set();
+  const draws = [];
+
+  const origEnable = gl.enable;
+  gl.enable = (cap) => {
+    if (cap === gl.BLEND) {
+      blendEnabled = true;
+      everBlendEnabled = true;
+    }
+    return origEnable(cap);
+  };
+  const origDisable = gl.disable;
+  gl.disable = (cap) => {
+    if (cap === gl.BLEND) blendEnabled = false;
+    return origDisable(cap);
+  };
+  gl.blendFunc = (sfactor, dfactor) => {
+    blendFuncArgs = [sfactor, dfactor];
+  };
+  gl.depthMask = (flag) => {
+    currentDepthMask = Boolean(flag);
+  };
+  const origUniform1f = gl.uniform1f;
+  gl.uniform1f = (loc, val) => {
+    if (loc && loc.name) uniformsSet.add(loc.name);
+    return origUniform1f(loc, val);
+  };
+  const origDrawElements = gl.drawElements;
+  gl.drawElements = (mode, count, type, offset) => {
+    const u = gl._getUniforms();
+    draws.push({
+      opacity: u.get('uOpacity'),
+      blendEnabled,
+      depthMask: currentDepthMask,
+      color: u.get('uColor')
+    });
+    return origDrawElements(mode, count, type, offset);
+  };
+
+  const adapter = new ProceduralRendererAdapter(canvas);
+  const scene = DimensionCore.loadProductLaunch();
+  adapter.render(scene, 0.5);
+
+  assert.ok(fragSrc.includes('uOpacity'), 'SCI-R7-02: ProceduralRendererAdapter fragment shader must declare uOpacity');
+  assert.ok(uniformsSet.has('uOpacity'), 'SCI-R7-02: ProceduralRendererAdapter must bind uOpacity uniform');
+  assert.equal(everBlendEnabled, true, 'SCI-R7-02: ProceduralRendererAdapter must enable gl.BLEND for translucent draws');
+  assert.deepEqual(blendFuncArgs, [gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA], 'SCI-R7-02: ProceduralRendererAdapter must set SRC_ALPHA / ONE_MINUS_SRC_ALPHA blendFunc');
+  assert.equal(blendEnabled, false, 'SCI-R7-02: gl.BLEND must be disabled after translucent draw');
+  assert.equal(currentDepthMask, true, 'SCI-R7-02: gl.depthMask(true) must be restored after translucent draw');
+
+  const translucentIndex = draws.findIndex(d => typeof d.opacity === 'number' && d.opacity < 1);
+  assert.ok(translucentIndex >= 0, 'SCI-R7-02: Product Launch scene must include at least one translucent draw (transparent_lid)');
+  // All draws before translucentIndex must be opaque (opacity === 1, depthMask === true, blendEnabled === false)
+  for (let i = 0; i < translucentIndex; i++) {
+    assert.equal(draws[i].opacity, 1, `SCI-R7-02: Draw ${i} before translucent pass must be opaque`);
+    assert.equal(draws[i].blendEnabled, false, `SCI-R7-02: Opaque draw ${i} must have blend disabled`);
+    assert.equal(draws[i].depthMask, true, `SCI-R7-02: Opaque draw ${i} must have depthMask(true)`);
+  }
+  // All draws from translucentIndex onward must be translucent with depthMask(false) and blendEnabled(true)
+  for (let i = translucentIndex; i < draws.length; i++) {
+    assert.ok(draws[i].opacity < 1 && draws[i].opacity >= 0, `SCI-R7-02: Translucent draw ${i} must have opacity in [0, 1)`);
+    assert.equal(draws[i].blendEnabled, true, `SCI-R7-02: Translucent draw ${i} must have gl.BLEND enabled`);
+    assert.equal(draws[i].depthMask, false, `SCI-R7-02: Translucent draw ${i} must have gl.depthMask(false)`);
+  }
+  assert.ok(
+    draws.some(d => Math.abs(d.opacity - 0.35) < 1e-6),
+    'SCI-R7-02: transparent_lid (opacity 0.35) must be drawn with uOpacity === 0.35'
+  );
+
+  adapter.dispose();
+});
+
+console.log(`Passed all ${passCount} Dimension renderer & pixel diffing falsification checks.`);
