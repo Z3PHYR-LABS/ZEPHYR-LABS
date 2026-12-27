@@ -372,7 +372,27 @@ console.log('--- Foundry Board Rules & Electrical Falsification Tests ---');
     }
   }
   console.log('PASS: Falsification 14: SCI-R2-002 currentMa/voltage validation, strict levelShifted, and I2C GPIO21/22 collisions verified across all 3 modules');
-  console.log('All 14/14 Foundry board rules tests passed successfully.');
+
+  // Falsification 15 (SCI-R5-001): non-LED/non-I2C part.currentMa must accumulate into totalPeripheralCurrentMa and trigger CUMULATIVE_PERIPHERAL_OVERCURRENT
+  for (const [modName, mod] of [['ESM', esmRules], ['Browser', browserRules], ['CJS', BoardRules]]) {
+    const pNonLed = FoundryCore.defaults();
+    pNonLed.parts = [
+      { id: 'motor_drv', type: 'button', pin: 18, currentMa: 200 },
+      { id: 'sensor_array', type: 'sensor', pin: 19, currentMa: 150 }
+    ];
+    const rNonLed = mod.checkRules(pNonLed);
+    assert.equal(
+      rNonLed.totalPeripheralCurrentMa,
+      350,
+      `${modName}: non-LED/non-I2C parts totaling 350 mA must report totalPeripheralCurrentMa === 350 (got ${rNonLed.totalPeripheralCurrentMa})`
+    );
+    assert.ok(
+      rNonLed.warnings.some(w => w.code === 'CUMULATIVE_PERIPHERAL_OVERCURRENT'),
+      `${modName}: 350 mA of non-LED/non-I2C peripherals must emit CUMULATIVE_PERIPHERAL_OVERCURRENT`
+    );
+  }
+  console.log('PASS: Falsification 15: SCI-R5-001 non-LED/non-I2C currentMa accounting verified across all 3 modules');
+  console.log('All 15/15 Foundry board rules tests passed successfully.');
 })().catch(err => {
   console.error(err);
   process.exit(1);

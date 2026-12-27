@@ -197,6 +197,7 @@ function readPortableZip(bytes) {
     if (pos + 46 > cdOffset + cdSize || view.getUint32(pos, true) !== 0x02014b50) {
       throw new Error('Invalid ZIP central directory header');
     }
+    const versionMadeBy = view.getUint16(pos + 4, true);
     const cdFlags = view.getUint16(pos + 8, true);
     if ((cdFlags & ~0x0800) !== 0) {
       throw new Error(`Unsupported ZIP general purpose flags: 0x${cdFlags.toString(16)}`);
@@ -214,6 +215,10 @@ function readPortableZip(bytes) {
     const nameLen = view.getUint16(pos + 28, true);
     const extraLen = view.getUint16(pos + 30, true);
     const commentLen = view.getUint16(pos + 32, true);
+    const externalAttr = view.getUint32(pos + 38, true);
+    if ((versionMadeBy >> 8) === 3 && ((externalAttr >>> 16) & 0o170000) === 0o120000) {
+      throw new Error('Unsafe ZIP entry: UNIX symlinks are not allowed');
+    }
     const localOffset = view.getUint32(pos + 42, true);
 
     if (pos + 46 + nameLen + extraLen + commentLen > cdOffset + cdSize) {

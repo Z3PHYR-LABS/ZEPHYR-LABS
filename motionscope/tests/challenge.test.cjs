@@ -323,6 +323,24 @@ test('AUD-PR31-02 falsification: readPortableZip rejects trailing bytes, mutated
   assert.throws(() => readPortableZip(badLfhDesc), /flag|descriptor|unsupported/i);
 });
 
+test('SEC-R5-002 falsification: readPortableZip rejects UNIX symlink entries in both CJS and ESM', async () => {
+  const { optimizedReport } = makeBeforeAfterReports();
+  const { bytes } = buildPortableReportZip(optimizedReport);
+  const symlinkZip = new Uint8Array(bytes);
+  const view = new DataView(symlinkZip.buffer, symlinkZip.byteOffset, symlinkZip.byteLength);
+  let cdPos = -1;
+  for (let i = 0; i <= symlinkZip.length - 46; i++) {
+    if (view.getUint32(i, true) === 0x02014b50) { cdPos = i; break; }
+  }
+  assert(cdPos > 0, 'Central directory header must exist');
+  view.setUint16(cdPos + 4, (3 << 8) | 20, true); // versionMadeBy: UNIX (3)
+  view.setUint32(cdPos + 38, (0o120777 << 16) >>> 0, true); // externalAttr: S_IFLNK
+
+  assert.throws(() => readPortableZip(symlinkZip), /symlink/i, 'CJS readPortableZip must reject UNIX symlink entry');
+  const esmMod = await import('../extension/portable-zip.js');
+  assert.throws(() => esmMod.readPortableZip(symlinkZip), /symlink/i, 'ESM readPortableZip must reject UNIX symlink entry');
+});
+
 test('AUD-PR31-03 falsification: schema allowlists Synthetic baseline label and A/B demo ZIP exports cleanly', () => {
   const { jankyReport, optimizedReport } = makeBeforeAfterReports();
   const syntheticBaseline = {

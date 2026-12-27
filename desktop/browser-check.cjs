@@ -714,6 +714,40 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     }
     console.log('UX-3001 MotionScope mobile 390x844 A/B comparison overflow check passed');
 
+    // UX-R5-001: WCAG 2.1 AA 2.4.7 Focus Visible on hidden <input type="file"> inside <label class="button">
+    for (const [appName, relPath, inputSelector] of [
+      ['Foundry', '/foundry/index.html', '#import'],
+      ['Dimension', '/dimension/index.html', '#glb-import'],
+      ['Reality', '/reality/index.html', '#load']
+    ]) {
+      await page.goto(base + relPath);
+      await page.locator(inputSelector).focus();
+      const focusInfo = await page.evaluate(sel => {
+        const input = document.querySelector(sel);
+        const label = input ? input.closest('label.button') : null;
+        if (!label) return { found: false };
+        const cs = getComputedStyle(label);
+        return {
+          found: true,
+          matchesFocusWithin: label.matches(':focus-within'),
+          outlineStyle: cs.outlineStyle,
+          outlineWidth: parseFloat(cs.outlineWidth) || 0
+        };
+      }, inputSelector);
+      assert.equal(focusInfo.found, true, `UX-R5-001: ${appName} must enclose ${inputSelector} in label.button`);
+      assert.equal(focusInfo.matchesFocusWithin, true, `UX-R5-001: ${appName} label.button must match :focus-within when ${inputSelector} is focused`);
+      assert.notEqual(
+        focusInfo.outlineStyle,
+        'none',
+        `UX-R5-001: ${appName} label.button must render visible non-none outline-style via :focus-within (got ${JSON.stringify(focusInfo)})`
+      );
+      assert(
+        focusInfo.outlineWidth >= 1,
+        `UX-R5-001: ${appName} label.button must render outline-width >= 1px via :focus-within (got ${JSON.stringify(focusInfo)})`
+      );
+    }
+    console.log('UX-R5-001 label.button:focus-within focus-visible check passed (Foundry, Dimension, Reality)');
+
     assertCleanPageDiagnostics(diagnostics);
     await page.close();
   } finally {
