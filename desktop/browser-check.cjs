@@ -574,6 +574,28 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     await page.locator('#csg-check').click();
     await page.locator('#reset').click();
     assert.equal(await page.locator('#csg-status').textContent(), '', 'UX-PR73-R7-003: #reset must clear stale #csg-status');
+    // R9 Item 7: toggling #port-enabled, undo, and redo clear stale #csg-status; part Remove clears stale #status error
+    await page.locator('#csg-check').click();
+    assert((await page.locator('#csg-status').textContent()).includes('solid-volume parity verified'), 'CSG status populates before port toggle');
+    await page.locator('#port-enabled').click();
+    assert.equal(await page.locator('#csg-status').textContent(), '', 'R9 Item 7: toggling #port-enabled must clear stale #csg-status');
+    await page.locator('#csg-check').click();
+    await page.locator('#undo').click();
+    assert.equal(await page.locator('#csg-status').textContent(), '', 'R9 Item 7: #undo must clear stale #csg-status');
+    await page.locator('#csg-check').click();
+    await page.locator('#redo').click();
+    assert.equal(await page.locator('#csg-status').textContent(), '', 'R9 Item 7: #redo must clear stale #csg-status');
+    await page.locator('#reset').click();
+    await page.locator('#import').setInputFiles({
+      name: 'bad-remove-status.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ ...partialMechProject, layoutSettings: { lipDepth: -2 } }))
+    });
+    await page.waitForFunction(() => /lipDepth/i.test(document.querySelector('#status').textContent));
+    assert.equal(await page.locator('#status').getAttribute('class'), 'error', 'Invalid import sets #status error before Remove');
+    await page.locator('#parts .part button').first().click();
+    assert.equal(await page.locator('#status').textContent(), '', 'R9 Item 7: part Remove must clear stale #status text');
+    assert.equal(await page.locator('#status').getAttribute('class') || '', '', 'R9 Item 7: part Remove must clear stale #status error class');
     // UX-PR73-R6-002: corrupt parts[0].placement string in autosave triggers explicit recovery notice
     await page.evaluate(() => {
       localStorage.setItem('zephyr.foundry.autosave.v1', JSON.stringify({

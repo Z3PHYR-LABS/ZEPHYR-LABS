@@ -394,7 +394,7 @@
         try { return Object.prototype.toString.call(v); } catch { return '[unstringifiable]'; }
       }
     };
-    const hasOwnWall = Boolean(project && typeof project === 'object' && Object.prototype.hasOwnProperty.call(project, 'wall'));
+    const hasOwnWall = Boolean(project && typeof project === 'object' && ('wall' in project));
     const wall = hasOwnWall
       ? (typeof project.wall === 'number' && Number.isFinite(project.wall) ? project.wall : NaN)
       : 2.0;
@@ -651,6 +651,48 @@
     try { _utilTypes = require('node:util').types; } catch {}
   }
 
+  const _inspectSym = Symbol.for('nodejs.util.inspect.custom');
+  const _genProto = Object.getPrototypeOf((function* () {})());
+
+  const _hasPlatformSlot = (v) => {
+    if (typeof URL === 'function') {
+      const d = Object.getOwnPropertyDescriptor(URL.prototype, 'href');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
+    if (typeof URLSearchParams === 'function') { try { URLSearchParams.prototype.has.call(v, ''); return true; } catch {} }
+    if (typeof WeakRef === 'function') { try { WeakRef.prototype.deref.call(v); return true; } catch {} }
+    if (typeof FinalizationRegistry === 'function') { try { FinalizationRegistry.prototype.unregister.call(v, {}); return true; } catch {} }
+    if (typeof Blob === 'function') {
+      const d = Object.getOwnPropertyDescriptor(Blob.prototype, 'size');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
+    if (typeof Headers === 'function') {
+      try { Headers.prototype.has.call(v, 'x'); return true; } catch {}
+      if (typeof Headers.prototype[_inspectSym] === 'function') { try { Headers.prototype[_inspectSym].call(v, 0, {}); return true; } catch {} }
+    }
+    if (typeof FormData === 'function') {
+      try { FormData.prototype.has.call(v, 'x'); return true; } catch {}
+      if (typeof FormData.prototype[_inspectSym] === 'function') { try { FormData.prototype[_inspectSym].call(v, 0, {}); return true; } catch {} }
+    }
+    if (typeof AbortController === 'function') {
+      const d = Object.getOwnPropertyDescriptor(AbortController.prototype, 'signal');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
+    if (typeof AbortSignal === 'function') {
+      const d = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
+    if (typeof TextEncoder === 'function') {
+      const d = Object.getOwnPropertyDescriptor(TextEncoder.prototype, 'encoding');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
+    if (typeof TextDecoder === 'function') {
+      const d = Object.getOwnPropertyDescriptor(TextDecoder.prototype, 'encoding');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
+    return false;
+  };
+
   const _hasBrowserInternalSlot = (v) => {
     try { Date.prototype.getTime.call(v); return true; } catch {}
     try { Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get.call(v); return true; } catch {}
@@ -659,49 +701,69 @@
     try { WeakMap.prototype.has.call(v, v); return true; } catch {}
     try { WeakSet.prototype.has.call(v, v); return true; } catch {}
     try { Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get.call(v); return true; } catch {}
+    if (typeof SharedArrayBuffer === 'function') {
+      const d = Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
     try { Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength').get.call(v); return true; } catch {}
     try { Number.prototype.valueOf.call(v); return true; } catch {}
     try { String.prototype.valueOf.call(v); return true; } catch {}
     try { Boolean.prototype.valueOf.call(v); return true; } catch {}
     if (typeof BigInt === 'function') { try { BigInt.prototype.valueOf.call(v); return true; } catch {} }
     try { Symbol.prototype.valueOf.call(v); return true; } catch {}
-    if (typeof URL === 'function') {
-      const d = Object.getOwnPropertyDescriptor(URL.prototype, 'href');
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    if (typeof Promise === 'function') {
+      try {
+        const p = Promise.prototype.then.call(v, () => {}, () => {});
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+        return true;
+      } catch (e) {
+        if (!(e instanceof TypeError)) return true;
+      }
     }
+    if (typeof Error.isError === 'function' && Error.isError(v)) return true;
+    try { _genProto.return.call(v); return true; } catch {}
     return false;
   };
 
   const isPlainObj = v => {
-    if (v === null || typeof v !== 'object' || Array.isArray(v) || ArrayBuffer.isView(v)) return false;
-    if (Object.prototype.hasOwnProperty.call(v, Symbol.toStringTag)) return false;
-    let tag;
-    try { tag = Object.prototype.toString.call(v); } catch { return false; }
-    if (tag !== '[object Object]') return false;
-    if (_utilTypes) {
-      if (
-        _utilTypes.isMap(v) || _utilTypes.isSet(v) || _utilTypes.isWeakMap(v) || _utilTypes.isWeakSet(v) ||
-        _utilTypes.isPromise(v) || _utilTypes.isDate(v) || _utilTypes.isRegExp(v) || _utilTypes.isAnyArrayBuffer(v) ||
-        _utilTypes.isDataView(v) || _utilTypes.isBoxedPrimitive(v) || _utilTypes.isNativeError(v)
-      ) return false;
-      if (typeof URL === 'function') {
-        const d = Object.getOwnPropertyDescriptor(URL.prototype, 'href');
-        if (d && d.get) { try { d.get.call(v); return false; } catch {} }
+    if (v === null || typeof v !== 'object') return false;
+    try {
+      if (Array.isArray(v) || ArrayBuffer.isView(v)) return false;
+      if (Object.prototype.hasOwnProperty.call(v, Symbol.toStringTag)) return false;
+      const tag = Object.prototype.toString.call(v);
+      if (tag !== '[object Object]') return false;
+      if (_utilTypes) {
+        if (
+          _utilTypes.isMap(v) || _utilTypes.isSet(v) || _utilTypes.isWeakMap(v) || _utilTypes.isWeakSet(v) ||
+          _utilTypes.isPromise(v) || _utilTypes.isDate(v) || _utilTypes.isRegExp(v) || _utilTypes.isAnyArrayBuffer(v) ||
+          _utilTypes.isDataView(v) || _utilTypes.isBoxedPrimitive(v) || _utilTypes.isNativeError(v) ||
+          (typeof _utilTypes.isProxy === 'function' && _utilTypes.isProxy(v)) ||
+          (typeof _utilTypes.isGeneratorObject === 'function' && _utilTypes.isGeneratorObject(v)) ||
+          (typeof _utilTypes.isModuleNamespaceObject === 'function' && _utilTypes.isModuleNamespaceObject(v)) ||
+          (typeof _utilTypes.isExternal === 'function' && _utilTypes.isExternal(v))
+        ) return false;
+      } else if (_hasBrowserInternalSlot(v)) {
+        return false;
       }
-    } else if (_hasBrowserInternalSlot(v)) {
+      if (_hasPlatformSlot(v)) return false;
+      const proto = Object.getPrototypeOf(v);
+      if (proto === null || proto === Object.prototype) return true;
+      if (Object.getPrototypeOf(proto) !== null) return false;
+      const hopDesc = Object.getOwnPropertyDescriptor(proto, 'hasOwnProperty');
+      const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
+      if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== 'function') return false;
+      if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== 'function') return false;
+      const ctor = ctorDesc.value;
+      const pDesc = Object.getOwnPropertyDescriptor(ctor, 'prototype');
+      if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
+      if (ctor.name !== 'Object' || typeof ctor.getOwnPropertyDescriptor !== 'function') return false;
+      if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(ctor))) return false;
+      if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(hopDesc.value))) return false;
+      if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(ctor.getOwnPropertyDescriptor))) return false;
+      return true;
+    } catch {
       return false;
     }
-    const proto = Object.getPrototypeOf(v);
-    if (proto === null || proto === Object.prototype) return true;
-    if (Object.getPrototypeOf(proto) !== null) return false;
-    const hopDesc = Object.getOwnPropertyDescriptor(proto, 'hasOwnProperty');
-    const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
-    if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== 'function') return false;
-    if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== 'function') return false;
-    if (ctorDesc.value.prototype !== proto || ctorDesc.value.name !== 'Object') return false;
-    let ctorSrc;
-    try { ctorSrc = Function.prototype.toString.call(ctorDesc.value); } catch { return false; }
-    return ctorSrc.includes('[native code]');
   };
 
   function isValidTri(tri) {
@@ -859,7 +921,9 @@
       const a2x = w2[0] - u[0], a2y = w2[1] - u[1], a2z = w2[2] - u[2];
       const c1x = ey * a1z - ez * a1y, c1y = ez * a1x - ex * a1z, c1z = ex * a1y - ey * a1x;
       const c2x = ey * a2z - ez * a2y, c2y = ez * a2x - ex * a2z, c2z = ex * a2y - ey * a2x;
-      return (c1x * c2x + c1y * c2y + c1z * c2z) > 1e-12;
+      const c1Len = Math.hypot(c1x, c1y, c1z);
+      const c2Len = Math.hypot(c2x, c2y, c2z);
+      return c1Len > 0 && c2Len > 0 && ((c1x * c2x + c1y * c2y + c1z * c2z) / (c1Len * c2Len)) > 1e-6;
     }
 
     if (sharedCount === 1) {
@@ -1383,7 +1447,7 @@
     const validAssemblyState = assemblyState === 'closed' || assemblyState === 'open';
     const allowLidOffService = opts.allowLidOffService === true;
     const readDim = (obj, key, fallback) => {
-      if (!obj || typeof obj !== 'object' || !Object.prototype.hasOwnProperty.call(obj, key)) {
+      if (!obj || typeof obj !== 'object' || !(key in obj)) {
         return fallback;
       }
       const v = obj[key];
@@ -1667,7 +1731,7 @@
       ? computeRectUnionArea(allDistinctRects, minCavX, maxCavX, minCavY, maxCavY)
       : 0;
 
-    const hasExplicitLid = Boolean(meshes && typeof meshes === 'object' && Object.prototype.hasOwnProperty.call(meshes, 'lid'));
+    const hasExplicitLid = Boolean(meshes && typeof meshes === 'object' && ('lid' in meshes));
     const lidTris = hasExplicitLid ? meshes.lid?.tris : opts.meshes?.lid?.tris;
     let lidCheckCache = null;
     const getLidCheck = () => {
@@ -1900,9 +1964,12 @@
     }
 
     // Verify EVERY declared mechanical.buttonAperture(s) entry meets the 4.0 mm finger access minimum AND is physically perforated in lidTris in closed mode
+    let mechMeshVerified = false;
     if (validMechRects.length > 0) {
+      let mechApertureValid = true;
       for (const mr of validMechRects) {
         if (mr.dia < 4.0) {
+          mechApertureValid = false;
           failButton('aperture_too_small');
           findings.push(`Declared mechanical button aperture '${mr.id}' diameter (${mr.dia} mm) is below 4.0 mm finger access minimum.`);
         }
@@ -1913,6 +1980,7 @@
           findings.push('Declared mechanical button aperture(s) cannot be verified without enclosure lid mesh.');
         } else {
           const { lidMeshValid, lidTopologyValid, lidHasSolidPerimeter } = getLidCheck();
+          let allMechPerforated = true;
           for (const mr of validMechRects) {
             const mrRadius = Math.max(2.0 - 1e-3, Math.min(mr.dia / 2 - 1e-3, (mr.dia / 2) * Math.cos(Math.PI / 16) - 1e-3));
             const mrBlocked =
@@ -1924,11 +1992,17 @@
               hasAnySolidFaceAtXY(lidTris, mr.cx, mr.cy) ||
               hasSolidFaceInDiskXY(lidTris, mr.cx, mr.cy, mrRadius);
             if (mrBlocked) {
+              allMechPerforated = false;
               failButton('mesh_lacks_aperture');
               findings.push(`Declared mechanical button aperture '${mr.id}' is not physically perforated through the manufactured lid mesh.`);
             }
           }
+          if (mechApertureValid && allMechPerforated) {
+            mechMeshVerified = true;
+          }
         }
+      } else if (buttonPass) {
+        buttonStatus = 'lid_off_service_only';
       }
     }
 
@@ -1952,11 +2026,15 @@
       message: buttonPass
         ? (buttons.length === 0
             ? (validMechRects.length > 0
-                ? 'Declared mechanical lid aperture(s) verified in manufactured lid mesh.'
+                ? (mechMeshVerified
+                    ? 'Declared mechanical lid aperture(s) verified in manufactured lid mesh.'
+                    : 'Declared mechanical lid aperture(s) pass size/bounds checks; manufactured lid mesh perforation not verified in open/lid-off mode.')
                 : 'No tactile buttons in project.')
             : insideButtonCount === 0
               ? (validMechRects.length > 0
-                  ? 'External tactile buttons with verified through-lid mechanical aperture(s).'
+                  ? (mechMeshVerified
+                      ? 'External tactile buttons with verified through-lid mechanical aperture(s).'
+                      : 'External tactile buttons with declared mechanical aperture(s); manufactured lid mesh perforation not verified in open/lid-off mode.')
                   : 'Tactile buttons are mounted externally (no enclosed button apertures required).')
               : buttonStatus === 'lid_off_service_only'
                 ? 'Tactile button accessible for lid-off service/commissioning only (external actuation unverified per AGENTS.md).'
@@ -1980,7 +2058,7 @@
     }
 
     // 4. Internal Wire Routing Margin
-    const hasOwnClearance = Boolean(project && typeof project === 'object' && Object.prototype.hasOwnProperty.call(project, 'clearance'));
+    const hasOwnClearance = Boolean(project && typeof project === 'object' && ('clearance' in project));
     const rawClearance = hasOwnClearance ? project.clearance : 6;
     const clearance = typeof rawClearance === 'number' && Number.isFinite(rawClearance) ? rawClearance : NaN;
     // Standard 28-30 AWG silicone hookup wire has 1.2 mm outer diameter with 3.0 mm bend radius

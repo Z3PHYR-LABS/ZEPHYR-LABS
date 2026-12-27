@@ -30,6 +30,48 @@ const FoundryCore = (function makeFoundry() {
     try { _utilTypes = require('node:util').types; } catch {}
   }
 
+  const _inspectSym = Symbol.for('nodejs.util.inspect.custom');
+  const _genProto = Object.getPrototypeOf((function* () {})());
+
+  const _hasPlatformSlot = (v) => {
+    if (typeof URL === 'function') {
+      const d = Object.getOwnPropertyDescriptor(URL.prototype, 'href');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
+    if (typeof URLSearchParams === 'function') { try { URLSearchParams.prototype.has.call(v, ''); return true; } catch {} }
+    if (typeof WeakRef === 'function') { try { WeakRef.prototype.deref.call(v); return true; } catch {} }
+    if (typeof FinalizationRegistry === 'function') { try { FinalizationRegistry.prototype.unregister.call(v, {}); return true; } catch {} }
+    if (typeof Blob === 'function') {
+      const d = Object.getOwnPropertyDescriptor(Blob.prototype, 'size');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
+    if (typeof Headers === 'function') {
+      try { Headers.prototype.has.call(v, 'x'); return true; } catch {}
+      if (typeof Headers.prototype[_inspectSym] === 'function') { try { Headers.prototype[_inspectSym].call(v, 0, {}); return true; } catch {} }
+    }
+    if (typeof FormData === 'function') {
+      try { FormData.prototype.has.call(v, 'x'); return true; } catch {}
+      if (typeof FormData.prototype[_inspectSym] === 'function') { try { FormData.prototype[_inspectSym].call(v, 0, {}); return true; } catch {} }
+    }
+    if (typeof AbortController === 'function') {
+      const d = Object.getOwnPropertyDescriptor(AbortController.prototype, 'signal');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
+    if (typeof AbortSignal === 'function') {
+      const d = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
+    if (typeof TextEncoder === 'function') {
+      const d = Object.getOwnPropertyDescriptor(TextEncoder.prototype, 'encoding');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
+    if (typeof TextDecoder === 'function') {
+      const d = Object.getOwnPropertyDescriptor(TextDecoder.prototype, 'encoding');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
+    return false;
+  };
+
   const _hasBrowserInternalSlot = (v) => {
     try { Date.prototype.getTime.call(v); return true; } catch {}
     try { Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get.call(v); return true; } catch {}
@@ -38,49 +80,69 @@ const FoundryCore = (function makeFoundry() {
     try { WeakMap.prototype.has.call(v, v); return true; } catch {}
     try { WeakSet.prototype.has.call(v, v); return true; } catch {}
     try { Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get.call(v); return true; } catch {}
+    if (typeof SharedArrayBuffer === 'function') {
+      const d = Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
     try { Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength').get.call(v); return true; } catch {}
     try { Number.prototype.valueOf.call(v); return true; } catch {}
     try { String.prototype.valueOf.call(v); return true; } catch {}
     try { Boolean.prototype.valueOf.call(v); return true; } catch {}
     if (typeof BigInt === 'function') { try { BigInt.prototype.valueOf.call(v); return true; } catch {} }
     try { Symbol.prototype.valueOf.call(v); return true; } catch {}
-    if (typeof URL === 'function') {
-      const d = Object.getOwnPropertyDescriptor(URL.prototype, 'href');
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    if (typeof Promise === 'function') {
+      try {
+        const p = Promise.prototype.then.call(v, () => {}, () => {});
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+        return true;
+      } catch (e) {
+        if (!(e instanceof TypeError)) return true;
+      }
     }
+    if (typeof Error.isError === 'function' && Error.isError(v)) return true;
+    try { _genProto.return.call(v); return true; } catch {}
     return false;
   };
 
   const isPlainObj = v => {
-    if (v === null || typeof v !== 'object' || Array.isArray(v) || ArrayBuffer.isView(v)) return false;
-    if (Object.prototype.hasOwnProperty.call(v, Symbol.toStringTag)) return false;
-    let tag;
-    try { tag = Object.prototype.toString.call(v); } catch { return false; }
-    if (tag !== '[object Object]') return false;
-    if (_utilTypes) {
-      if (
-        _utilTypes.isMap(v) || _utilTypes.isSet(v) || _utilTypes.isWeakMap(v) || _utilTypes.isWeakSet(v) ||
-        _utilTypes.isPromise(v) || _utilTypes.isDate(v) || _utilTypes.isRegExp(v) || _utilTypes.isAnyArrayBuffer(v) ||
-        _utilTypes.isDataView(v) || _utilTypes.isBoxedPrimitive(v) || _utilTypes.isNativeError(v)
-      ) return false;
-      if (typeof URL === 'function') {
-        const d = Object.getOwnPropertyDescriptor(URL.prototype, 'href');
-        if (d && d.get) { try { d.get.call(v); return false; } catch {} }
+    if (v === null || typeof v !== 'object') return false;
+    try {
+      if (Array.isArray(v) || ArrayBuffer.isView(v)) return false;
+      if (Object.prototype.hasOwnProperty.call(v, Symbol.toStringTag)) return false;
+      const tag = Object.prototype.toString.call(v);
+      if (tag !== '[object Object]') return false;
+      if (_utilTypes) {
+        if (
+          _utilTypes.isMap(v) || _utilTypes.isSet(v) || _utilTypes.isWeakMap(v) || _utilTypes.isWeakSet(v) ||
+          _utilTypes.isPromise(v) || _utilTypes.isDate(v) || _utilTypes.isRegExp(v) || _utilTypes.isAnyArrayBuffer(v) ||
+          _utilTypes.isDataView(v) || _utilTypes.isBoxedPrimitive(v) || _utilTypes.isNativeError(v) ||
+          (typeof _utilTypes.isProxy === 'function' && _utilTypes.isProxy(v)) ||
+          (typeof _utilTypes.isGeneratorObject === 'function' && _utilTypes.isGeneratorObject(v)) ||
+          (typeof _utilTypes.isModuleNamespaceObject === 'function' && _utilTypes.isModuleNamespaceObject(v)) ||
+          (typeof _utilTypes.isExternal === 'function' && _utilTypes.isExternal(v))
+        ) return false;
+      } else if (_hasBrowserInternalSlot(v)) {
+        return false;
       }
-    } else if (_hasBrowserInternalSlot(v)) {
+      if (_hasPlatformSlot(v)) return false;
+      const proto = Object.getPrototypeOf(v);
+      if (proto === null || proto === Object.prototype) return true;
+      if (Object.getPrototypeOf(proto) !== null) return false;
+      const hopDesc = Object.getOwnPropertyDescriptor(proto, 'hasOwnProperty');
+      const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
+      if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== 'function') return false;
+      if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== 'function') return false;
+      const ctor = ctorDesc.value;
+      const pDesc = Object.getOwnPropertyDescriptor(ctor, 'prototype');
+      if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
+      if (ctor.name !== 'Object' || typeof ctor.getOwnPropertyDescriptor !== 'function') return false;
+      if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(ctor))) return false;
+      if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(hopDesc.value))) return false;
+      if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(ctor.getOwnPropertyDescriptor))) return false;
+      return true;
+    } catch {
       return false;
     }
-    const proto = Object.getPrototypeOf(v);
-    if (proto === null || proto === Object.prototype) return true;
-    if (Object.getPrototypeOf(proto) !== null) return false;
-    const hopDesc = Object.getOwnPropertyDescriptor(proto, 'hasOwnProperty');
-    const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
-    if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== 'function') return false;
-    if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== 'function') return false;
-    if (ctorDesc.value.prototype !== proto || ctorDesc.value.name !== 'Object') return false;
-    let ctorSrc;
-    try { ctorSrc = Function.prototype.toString.call(ctorDesc.value); } catch { return false; }
-    return ctorSrc.includes('[native code]');
   };
   const safeStr = v => {
     try { return String(v); } catch {
@@ -134,31 +196,50 @@ const FoundryCore = (function makeFoundry() {
   }
 
   function safeClone(obj, depth = 0, maxDepth = 64, memo = new Map(), active = new Set()) {
-    if (depth > maxDepth) {
-      throw new Error('Maximum clone depth exceeded');
-    }
-    if (obj === null || typeof obj !== 'object') return obj;
-    if (active.has(obj)) {
-      throw new Error('Circular reference detected');
-    }
-    if (memo.has(obj)) return memo.get(obj);
-    if (Array.isArray(obj)) {
-      active.add(obj);
-      const arr = new Array(obj.length);
-      for (let i = 0; i < obj.length; i++) arr[i] = safeClone(obj[i], depth + 1, maxDepth, memo, active);
-      active.delete(obj);
-      memo.set(obj, arr);
-      return arr;
-    }
-    active.add(obj);
-    const out = {};
-    for (const key of Object.keys(obj)) {
-      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-      out[key] = safeClone(obj[key], depth + 1, maxDepth, memo, active);
-    }
-    active.delete(obj);
-    memo.set(obj, out);
-    return out;
+    const cloneRec = (node, d) => {
+      if (d > maxDepth) {
+        throw new Error('Maximum clone depth exceeded');
+      }
+      if (node === null || typeof node !== 'object') return { value: node, height: 0 };
+      if (active.has(node)) {
+        throw new Error('Circular reference detected');
+      }
+      if (memo.has(node)) {
+        const cached = memo.get(node);
+        if (d + cached.height > maxDepth) {
+          throw new Error('Maximum clone depth exceeded');
+        }
+        return cached;
+      }
+      if (Array.isArray(node)) {
+        active.add(node);
+        const arr = new Array(node.length);
+        let maxChildH = 0;
+        for (let i = 0; i < node.length; i++) {
+          const child = cloneRec(node[i], d + 1);
+          arr[i] = child.value;
+          if (child.height + 1 > maxChildH) maxChildH = child.height + 1;
+        }
+        active.delete(node);
+        const entry = { value: arr, height: maxChildH };
+        memo.set(node, entry);
+        return entry;
+      }
+      active.add(node);
+      const out = {};
+      let maxChildH = 0;
+      for (const key of Object.keys(node)) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+        const child = cloneRec(node[key], d + 1);
+        out[key] = child.value;
+        if (child.height + 1 > maxChildH) maxChildH = child.height + 1;
+      }
+      active.delete(node);
+      const entry = { value: out, height: maxChildH };
+      memo.set(node, entry);
+      return entry;
+    };
+    return cloneRec(obj, depth).value;
   }
 
   function migrate(p) {

@@ -662,7 +662,155 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   );
 }
 
-console.log('Passed 23 schema falsification checks.');
+// 24. PR #73 R9 falsification (Items 2, 3, 5):
+// Hardened isPlainObj (Proxy traps, silent Proxy, bound-fn/comment forged protos, platform slots in Node & browser VM),
+// subtree-height safeClone in migrate() & pack() + binary DAG < 50 ms, prototype-inherited wall & non-plain layoutSettings/mechanical in FoundryLayout.bounds()
+{
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const FoundryLayout = require('./layout.js');
+  const base = FoundryCore.defaults();
+
+  // 1. Item 2: Node-mode hardened isPlainObj cases
+  const throwingProxy = new Proxy({}, {
+    getPrototypeOf() { throw new Error('proxy trap boom'); },
+    getOwnPropertyDescriptor() { throw new Error('proxy trap boom'); },
+    get() { throw new Error('proxy trap boom'); }
+  });
+  const silentProxy = new Proxy({}, {});
+  const proxyRepDate = new Proxy(Object.setPrototypeOf(new Date(), null), {});
+
+  const boundProto = Object.create(null);
+  const boundCtor = Object.bind(null);
+  Object.defineProperty(boundProto, 'hasOwnProperty', { value: Object.prototype.hasOwnProperty });
+  Object.defineProperty(boundProto, 'constructor', { value: boundCtor });
+  const boundForged = Object.create(boundProto);
+
+  const commentProto = Object.create(null);
+  function FakeObject() { /* [native code] */ }
+  Object.defineProperty(FakeObject, 'name', { value: 'Object' });
+  Object.defineProperty(FakeObject, 'prototype', { value: commentProto, writable: false, enumerable: false, configurable: false });
+  FakeObject.getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  Object.defineProperty(commentProto, 'hasOwnProperty', { value: Object.prototype.hasOwnProperty });
+  Object.defineProperty(commentProto, 'constructor', { value: FakeObject });
+  const commentForged = Object.create(commentProto);
+
+  const resolvedProm = Object.setPrototypeOf(Promise.resolve(1), null);
+  const rejectedProm = Promise.reject(new Error('r9 expected rejection'));
+  rejectedProm.catch(() => {});
+  Object.setPrototypeOf(rejectedProm, null);
+
+  const badNodeObjects = [
+    ['throwing Proxy', throwingProxy],
+    ['silent Proxy', silentProxy],
+    ['Proxy wrapping reparented Date', proxyRepDate],
+    ['bound-function forged proto', boundForged],
+    ['comment forged Object proto', commentForged],
+    ['reparented WeakRef', Object.setPrototypeOf(new WeakRef({}), null)],
+    ['reparented FinalizationRegistry', Object.setPrototypeOf(new FinalizationRegistry(() => {}), null)],
+    ['reparented URLSearchParams', Object.setPrototypeOf(new URLSearchParams(), null)],
+    ['reparented SharedArrayBuffer', Object.setPrototypeOf(new SharedArrayBuffer(4), null)],
+    ['reparented resolved Promise', resolvedProm],
+    ['reparented rejected Promise', rejectedProm],
+    ['reparented Generator', Object.setPrototypeOf((function* () {})(), null)],
+    ['reparented Blob', Object.setPrototypeOf(new Blob([]), null)],
+    ['reparented Headers', Object.setPrototypeOf(new Headers(), null)],
+    ['reparented FormData', Object.setPrototypeOf(new FormData(), null)],
+    ['reparented AbortController', Object.setPrototypeOf(new AbortController(), null)],
+    ['reparented AbortSignal', Object.setPrototypeOf(new AbortController().signal, null)],
+    ['reparented TextEncoder', Object.setPrototypeOf(new TextEncoder(), null)],
+    ['reparented TextDecoder', Object.setPrototypeOf(new TextDecoder(), null)]
+  ];
+  for (const [label, bad] of badNodeObjects) {
+    assert.throws(
+      () => FoundryCore.parseImport({ ...base, mechanical: bad }),
+      /mechanical|plain|object/i,
+      `R9 Item 2 (Node): parseImport must reject ${label}`
+    );
+    assert.doesNotThrow(() => {
+      const r = FoundryCore.inspect({ ...base, mechanical: bad });
+      assert.ok(r.errors.length > 0, `R9 Item 2 (Node): inspect must reject ${label}`);
+    }, `R9 Item 2 (Node): inspect must not throw on ${label}`);
+  }
+  // Genuine cross-realm plain object must still pass
+  assert.doesNotThrow(() => FoundryCore.parseImport({ ...base, mechanical: vm.runInNewContext('({ port: true })') }));
+
+  // 2. Item 2: Browser-mode VM load of foundry/core.js with `require` omitted
+  const coreSrc = fs.readFileSync(path.join(__dirname, 'core.js'), 'utf8');
+  const browserSandbox = {
+    module: { exports: {} },
+    exports: {},
+    globalThis: {},
+    URL,
+    URLSearchParams,
+    Blob,
+    Headers,
+    FormData,
+    AbortController,
+    AbortSignal,
+    TextEncoder,
+    TextDecoder,
+    SharedArrayBuffer,
+    WeakRef,
+    FinalizationRegistry
+  };
+  vm.runInNewContext(coreSrc, browserSandbox);
+  const BrowserCore = browserSandbox.module.exports;
+  const bBase = BrowserCore.defaults();
+  for (const [label, bad] of [
+    ['throwing Proxy', throwingProxy],
+    ['bound-function forged proto', boundForged],
+    ['comment forged Object proto', commentForged],
+    ['reparented WeakRef', Object.setPrototypeOf(new WeakRef({}), null)],
+    ['reparented FinalizationRegistry', Object.setPrototypeOf(new FinalizationRegistry(() => {}), null)],
+    ['reparented URLSearchParams', Object.setPrototypeOf(new URLSearchParams(), null)],
+    ['reparented SharedArrayBuffer', Object.setPrototypeOf(new SharedArrayBuffer(4), null)],
+    ['reparented resolved Promise', resolvedProm],
+    ['reparented rejected Promise', rejectedProm],
+    ['reparented Generator', Object.setPrototypeOf((function* () {})(), null)],
+    ['reparented Blob', Object.setPrototypeOf(new Blob([]), null)],
+    ['reparented Headers', Object.setPrototypeOf(new Headers(), null)],
+    ['reparented AbortController', Object.setPrototypeOf(new AbortController(), null)]
+  ]) {
+    assert.throws(
+      () => BrowserCore.parseImport({ ...bBase, mechanical: bad }),
+      /mechanical|plain|object/i,
+      `R9 Item 2 (Browser VM): parseImport must reject ${label}`
+    );
+  }
+  assert.doesNotThrow(() => BrowserCore.parseImport({ ...bBase, mechanical: vm.runInNewContext('({ port: true })') }), 'Browser VM must still accept cross-realm plain object');
+
+  // 3. Item 3: Subtree-height safeClone in BOTH FoundryCore.migrate() and FoundryLayout.pack() + depth-50 binary DAG < 50 ms
+  let chain50 = { leaf: 1 };
+  for (let i = 0; i < 50; i++) chain50 = { next: chain50 };
+  let deepPrefix = { ref: chain50 };
+  for (let i = 0; i < 30; i++) deepPrefix = { next: deepPrefix };
+  const deepSharedProj = { ...base, layoutSettings: { gap: 1, first: chain50, second: deepPrefix } };
+  assert.throws(() => FoundryCore.migrate(deepSharedProj), /depth/i, 'R9 Item 3: FoundryCore.migrate must reject depth-50 chain revisited at depth 30');
+  assert.throws(() => FoundryLayout.pack(deepSharedProj), /depth/i, 'R9 Item 3: FoundryLayout.pack must reject depth-50 chain revisited at depth 30');
+
+  let binDag = { leaf: 1 };
+  for (let i = 0; i < 50; i++) binDag = { a: binDag, b: binDag };
+  const dagProj = { ...base, layoutSettings: { gap: 1, dag: binDag } };
+  const tDag0 = performance.now();
+  const parsedDag = FoundryCore.parseImport(dagProj);
+  const migratedDag = FoundryCore.migrate(dagProj);
+  const packedDag = FoundryLayout.pack(dagProj);
+  const dagMs = performance.now() - tDag0;
+  assert.ok(parsedDag && migratedDag && packedDag && dagMs < 50, `R9 Item 3: depth-50 binary DAG across parseImport+migrate+pack took ${dagMs.toFixed(1)} ms (must be < 50 ms)`);
+
+  // 4. Item 5: Prototype-inherited wall and non-plain layoutSettings/mechanical rejected by FoundryLayout.bounds()
+  const inheritedWallProj = Object.create({ ...base, wall: 0.5 });
+  assert.throws(() => FoundryLayout.bounds(inheritedWallProj), /Invalid/i, 'R9 Item 5: FoundryLayout.bounds must reject prototype-inherited wall=0.5');
+  for (const badObj of [new Date(), [], 'bad']) {
+    assert.throws(() => FoundryLayout.bounds({ ...base, layoutSettings: badObj }), /Invalid/i, 'R9 Item 5: FoundryLayout.bounds must reject non-plain layoutSettings');
+    assert.throws(() => FoundryLayout.bounds({ ...base, mechanical: badObj }), /Invalid/i, 'R9 Item 5: FoundryLayout.bounds must reject non-plain mechanical');
+  }
+}
+
+console.log('Passed 24 schema falsification checks.');
+
 
 
 
