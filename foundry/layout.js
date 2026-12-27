@@ -81,6 +81,8 @@ const FoundryLayout = (function layoutFactory() {
       !finite(s.gap, 0, 10) ||
       !finite(s.boardHeight, 1.6, 40) ||
       !finite(s.boardLift, 0, 20) ||
+      !finite(s.lipDepth, 1e-6, 20) ||
+      !finite(s.lipWidth, 1e-6, 20) ||
       !finite(w, 1, 220) ||
       !finite(l, 1, 250) ||
       !finite(top, 1, 70) ||

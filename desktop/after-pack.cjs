@@ -135,7 +135,11 @@ function safeFormatAsarValue(value) {
   try {
     return String(value);
   } catch {
-    return Object.prototype.toString.call(value);
+    try {
+      return Object.prototype.toString.call(value);
+    } catch {
+      return '[unstringifiable]';
+    }
   }
 }
 
@@ -151,27 +155,45 @@ function readExactBytes(fd, buf, length, position, asarPath) {
 }
 
 function readAsarFileList(asarPath) {
-  let stat;
+  const noFollow = fs.constants && typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+  if (!noFollow) {
+    let preStat;
+    try {
+      preStat = fs.lstatSync(asarPath);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        throw new Error(`Missing packaged ASAR archive: ${asarPath}`);
+      }
+      throw err;
+    }
+    if (preStat.isSymbolicLink()) {
+      throw new Error(`Symlink not permitted for packaged ASAR archive: ${asarPath}`);
+    }
+    if (!preStat.isFile()) {
+      throw new Error(`Packaged ASAR archive must be a regular file: ${asarPath}`);
+    }
+  }
+  let fd;
   try {
-    stat = fs.lstatSync(asarPath);
+    fd = fs.openSync(asarPath, fs.constants.O_RDONLY | noFollow);
   } catch (err) {
     if (err && err.code === 'ENOENT') {
       throw new Error(`Missing packaged ASAR archive: ${asarPath}`);
     }
+    if (err && err.code === 'ELOOP') {
+      throw new Error(`Symlink not permitted for packaged ASAR archive: ${asarPath}`);
+    }
     throw err;
   }
-  if (stat.isSymbolicLink()) {
-    throw new Error(`Symlink not permitted for packaged ASAR archive: ${asarPath}`);
-  }
-  if (!stat.isFile()) {
-    throw new Error(`Packaged ASAR archive must be a regular file: ${asarPath}`);
-  }
-  if (stat.size < 16) {
-    throw new Error(`Truncated ASAR header in ${asarPath}`);
-  }
   let jsonBuf;
-  const fd = fs.openSync(asarPath, 'r');
   try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) {
+      throw new Error(`Packaged ASAR archive must be a regular file: ${asarPath}`);
+    }
+    if (stat.size < 16) {
+      throw new Error(`Truncated ASAR header in ${asarPath}`);
+    }
     const hdrBuf = Buffer.alloc(16);
     readExactBytes(fd, hdrBuf, 16, 0, asarPath);
     // Standard Chromium Pickle ASAR header: [uint32(4), uint32(headerSize), uint32(headerSize-4), uint32(jsonLen), utf8 json...]

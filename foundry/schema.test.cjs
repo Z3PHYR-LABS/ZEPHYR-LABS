@@ -535,7 +535,77 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   assert.ok(StandaloneCore.inspect(pFallbackConflict).errors.length > 0, 'Fallback must reject conflicting singular buttonAperture diameter/width');
 }
 
-console.log('Passed 21 schema falsification checks.');
+// 22. PR #73 R7 falsification (ARB-PR73-R6-003/004/009, SEC-PR73-R6-003/004/005, SCI-PR73-R6-006/007, UX-PR73-R6-001):
+// Hardened isPlainObj (reparented Date, Object.create(Object.create(null)), class extends null, throwing Symbol.toStringTag),
+// function/Symbol/BigInt rejection, depth-50 shared binary DAG (< 10 ms) & cycle rejection, lipDepth/lipWidth bounds, and conflicting dual actuatorPath+aperture
+{
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const EnclosureMesh = require('./enclosure-mesh.js');
+  const FoundryLayout = require('./layout.js');
+  const base = FoundryCore.defaults();
+
+  // 1. Reparented Date, double-null-proto, class extends null, and throwing Symbol.toStringTag rejected cleanly
+  const reparentedDate = Object.setPrototypeOf(new Date(), null);
+  const doubleNull = Object.create(Object.create(null));
+  class NullClass extends null { constructor() { return Object.create(new.target.prototype); } }
+  const nullInst = new NullClass();
+  const throwingTag = { get [Symbol.toStringTag]() { throw new Error('tag boom'); }, toString() { throw new Error('str boom'); } };
+  for (const [label, obj] of [['reparented Date', reparentedDate], ['double-null', doubleNull], ['class extends null', nullInst], ['throwing tag', throwingTag]]) {
+    assert.throws(() => FoundryCore.parseImport({ ...base, mechanical: obj }), /mechanical|plain|object/i, `SEC-PR73-R6-004: parseImport must reject ${label}`);
+    assert.doesNotThrow(() => {
+      const r = FoundryCore.inspect({ ...base, mechanical: obj });
+      assert.ok(r.errors.length > 0, `SEC-PR73-R6-004: inspect must fail for ${label}`);
+    });
+  }
+
+  // 2. ARB-PR73-R6-003: function, Symbol, BigInt rejected by parseImport
+  for (const [label, val] of [['function', () => {}], ['symbol', Symbol('s')], ['bigint', 42n]]) {
+    assert.throws(
+      () => FoundryCore.parseImport({ ...base, mechanical: { port: true, extra: val } }),
+      /invalid|unsupported|type|JSON/i,
+      `ARB-PR73-R6-003: parseImport must reject ${label}`
+    );
+  }
+
+  // 3. SEC-PR73-R6-003: Depth-50 shared binary DAG completes in < 20 ms (no exponential blowup) and cyclic object rejected cleanly
+  let node = { leaf: 1 };
+  for (let i = 0; i < 50; i++) node = { a: node, b: node };
+  const t0 = performance.now();
+  assert.doesNotThrow(() => FoundryCore.parseImport({ ...base, layoutSettings: { gap: 1, meta: node } }), 'Depth-50 shared DAG must succeed');
+  const elapsedMs = performance.now() - t0;
+  assert.ok(elapsedMs < 50, `SEC-PR73-R6-003: depth-50 shared DAG took ${elapsedMs.toFixed(1)} ms (must be O(N), < 50 ms)`);
+
+  const cyclic = { port: true };
+  cyclic.self = cyclic;
+  assert.throws(() => FoundryCore.parseImport({ ...base, mechanical: cyclic }), /cycle|circular|depth/i, 'SEC-PR73-R6-003: cyclic object must be rejected');
+
+  // 4. UX-PR73-R6-001 / ARB-PR73-R6-009(1): lipDepth and lipWidth strictly validated in (0, 20] in FoundryCore & FoundryLayout
+  for (const badLS of [{ lipDepth: 0 }, { lipDepth: -5 }, { lipDepth: 25 }, { lipDepth: 'bad' }, { lipWidth: 0 }, { lipWidth: -1 }, { lipWidth: 'bad' }]) {
+    const pBad = { ...base, layoutSettings: badLS };
+    assert.ok(FoundryCore.inspect(pBad).errors.length > 0, `UX-PR73-R6-001: inspect must reject ${JSON.stringify(badLS)}`);
+    assert.throws(() => FoundryLayout.bounds(pBad), /Invalid/i, `UX-PR73-R6-001: FoundryLayout.bounds must reject ${JSON.stringify(badLS)}`);
+  }
+  assert.strictEqual(FoundryCore.inspect({ ...base, layoutSettings: { lipDepth: 2, lipWidth: 2 } }).errors.length, 0);
+
+  // 5. ARB-PR73-R6-004 / SCI-PR73-R6-006: conflicting dual actuatorPath + aperture rejected in EnclosureMesh, FoundryCore, and standalone fallback
+  const pDualDiff = {
+    ...base,
+    parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, actuatorPath: 6, aperture: 8 } }]
+  };
+  assert.strictEqual(EnclosureMesh.validateMechanical(pDualDiff).ok, false, 'EnclosureMesh must reject conflicting dual actuatorPath/aperture');
+  assert.ok(FoundryCore.inspect(pDualDiff).errors.length > 0, 'FoundryCore.inspect must reject conflicting dual actuatorPath/aperture');
+
+  const coreSrc = fs.readFileSync(path.join(__dirname, 'core.js'), 'utf8');
+  const sandbox = { module: { exports: {} }, exports: {}, globalThis: {} };
+  vm.runInNewContext(coreSrc, sandbox);
+  const StandaloneCore = sandbox.module.exports;
+  assert.ok(StandaloneCore.inspect(pDualDiff).errors.length > 0, 'Standalone fallback must reject conflicting dual actuatorPath/aperture');
+}
+
+console.log('Passed 22 schema falsification checks.');
+
 
 
 

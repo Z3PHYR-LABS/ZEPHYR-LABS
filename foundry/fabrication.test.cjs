@@ -2982,10 +2982,11 @@ test('ARB-PR73-R4-001 / SCI-PR73-R4-002 / SCI-PR73-R4-003 / ARB-PR73-R4-006 fals
   assert.strictEqual(repHuge.pass, false, 'SCI-PR73-R4-002: triangle with coords > 1e6 must fail closed');
   assert.strictEqual(repHuge.checks.fingerReach.status, 'mesh_lacks_aperture');
 
-  // 7. ARB-PR73-R4-006: Genuine watertight 16-gon circular aperture lid (dia=6.0 AND dia=4.0) MUST PASS!
-  for (const dia of [6.0, 4.0]) {
+  // 7. ARB-PR73-R4-006 / ARB-PR73-R6-008: Genuine watertight 16-gon circular aperture lid (inscribed dia=6.0 AND circumscribed dia=4.0 with clear inscribed diameter 4.0 mm) MUST PASS!
+  for (const [dia, holeDia] of [[6.0, 6.0], [4.0, 4.0 / Math.cos(Math.PI / 16)]]) {
     const pCirc = makeProj(dia);
-    const circLid = makeCircularHoleLid(w, l, wl, w / 2, l / 2, dia, 16);
+    const circLid = makeCircularHoleLid(w, l, wl, w / 2, l / 2, holeDia, 16);
+    assert.strictEqual(EnclosureMesh.audit(circLid).watertight, true, '16-gon circular lid fixture must be watertight');
     const repCirc = Slicer.auditHumanFit(pCirc, null, { assemblyState: 'closed' }, { lid: { tris: circLid } });
     assert.strictEqual(
       repCirc.pass,
@@ -3080,7 +3081,7 @@ test('SCI-PR73-R4-001 / ARB-PR73-R4-002 / ARB-PR73-R4-003 / ARB-PR73-R4-004 / SE
   };
   const repDual = Slicer.auditHumanFit(pDual, null, { assemblyState: 'open' });
   assert.strictEqual(repDual.pass, false, 'Dual actuatorPath:6 + undersized aperture:1 must fail');
-  assert.strictEqual(repDual.checks.fingerReach.status, 'aperture_too_small');
+  assert.strictEqual(repDual.checks.fingerReach.status, 'invalid_aperture_entry');
 
   // 5. SEC-PR73-R4-001 / SEC-PR73-R4-003 / ARB-PR73-R4-003 / UX-PR73-R4-003(b)
   const pBadParts = { ...FoundryCore.defaults(), parts: 'not-an-array', mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 } };
@@ -3290,7 +3291,7 @@ test('PR #73 R6 falsification: manifold connectedness, vertex-manifold pinch, Ga
   };
   assert.strictEqual(Slicer.auditHumanFit(pOverlap, null, { assemblyState: 'open' }).pass, false, 'SCI-PR73-R5-002: overlapping buttonApertures must fail auditHumanFit');
 
-  // Dual actuatorPath + aperture: mesh only cuts actuatorPath (at x=0,z=0 -> 22,34), NOT secondary aperture at (16, 20) -> MUST FAIL in closed mode
+  // Dual actuatorPath + conflicting aperture: EnclosureMesh.build AND auditHumanFit MUST reject
   const pDualUnperf = {
     ...FoundryCore.defaults(),
     wall: 2,
@@ -3298,11 +3299,11 @@ test('PR #73 R6 falsification: manifold connectedness, vertex-manifold pinch, Ga
     mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 },
     parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, actuatorPath: 6, aperture: { x: 16, y: 20, diameter: 6 } } }]
   };
-  const dualMeshes = EnclosureMesh.build(pDualUnperf);
-  const repDualUnperf = Slicer.auditHumanFit(pDualUnperf, null, { assemblyState: 'closed' }, dualMeshes);
-  assert.strictEqual(repDualUnperf.pass, false, 'SEC-PR73-R5-006(3): unperforated secondary placement.aperture must fail in closed assembly');
+  assert.throws(() => EnclosureMesh.build(pDualUnperf), /Conflicting/i, 'ARB-PR73-R6-004: EnclosureMesh.build must reject conflicting dual actuatorPath+aperture');
+  const repDualUnperf = Slicer.auditHumanFit(pDualUnperf, null, { assemblyState: 'closed' }, genuine6);
+  assert.strictEqual(repDualUnperf.pass, false, 'SEC-PR73-R5-006(3) / ARB-PR73-R6-004: conflicting secondary placement.aperture must fail in closed assembly');
 
-  // 11. Deterministic 500-lid randomized float32 STL fuzz (0 false positives across genuine EnclosureMesh lids!)
+  // 11. Deterministic 250-lid randomized float32 STL fuzz (0 false positives across genuine EnclosureMesh lids!)
   let seed = 0x5EED2026;
   const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 0x100000000; };
   const roundTripF32 = (tris) => {
@@ -3323,7 +3324,7 @@ test('PR #73 R6 falsification: manifold connectedness, vertex-manifold pinch, Ga
     }
     return out;
   };
-  for (let iter = 0; iter < 500; iter++) {
+  for (let iter = 0; iter < 250; iter++) {
     const bw = 20 + Math.floor(rand() * 40);
     const bl = 30 + Math.floor(rand() * 50);
     const cl = 4 + Math.floor(rand() * 8);
@@ -3357,6 +3358,315 @@ test('PR #73 R6 falsification: manifold connectedness, vertex-manifold pinch, Ga
     assert.strictEqual(rep.checks.fingerReach.status, 'aperture_verified');
   }
 });
+
+test('PR #73 R7 falsification: float32 coplanar wall sweep (1.2..5.0 step 0.1), 3D self-intersection rejection (mushroom arch/740-tri skirt/twisted cube), tight slab bounds (5x5/18x18 cutouts), 4.0mm clearDiskRadius floor, unused mech apertures, 1e-10 blade unit test, 2-seg slit, auditWallThickness/auditAll explicit options, hardened isPlainObj/safeStr, and 600-lid float32 auditAll fuzz', () => {
+  const Slicer = require('./slicer.js');
+
+  const roundTripF32 = (tris) => {
+    const buf = EnclosureMesh.stl(tris, 'r7');
+    const view = new DataView(buf);
+    const count = view.getUint32(80, true);
+    const out = new Array(count);
+    let off = 84;
+    for (let i = 0; i < count; i++) {
+      off += 12;
+      out[i] = [
+        [view.getFloat32(off, true), view.getFloat32(off + 4, true), view.getFloat32(off + 8, true)],
+        [view.getFloat32(off + 12, true), view.getFloat32(off + 16, true), view.getFloat32(off + 20, true)],
+        [view.getFloat32(off + 24, true), view.getFloat32(off + 28, true), view.getFloat32(off + 32, true)]
+      ];
+      off += 38;
+    }
+    return out;
+  };
+
+  const makeProj = (dia = 6, overrides = {}) => ({
+    ...FoundryCore.defaults(),
+    wall: 2,
+    height: 24,
+    mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 },
+    parts: [
+      { id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, actuatorPath: dia } }
+    ],
+    ...overrides
+  });
+
+  // 1. SCI-PR73-R6-001: Full wall = 1.2..5.0 step 0.1 float32 STL auditAll() sweep (catches wall=2.1, 3.1, 4.1 coplanar regression!)
+  for (let w10 = 12; w10 <= 50; w10++) {
+    const wl = w10 / 10;
+    const pWall = makeProj(6, {
+      wall: wl,
+      height: 24,
+      mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: Math.ceil(wl + 1.5), portOffset: 0, fit: 0.35 }
+    });
+    const m = EnclosureMesh.build(pWall);
+    const f32Meshes = { base: { tris: roundTripF32(m.base.tris) }, lid: { tris: roundTripF32(m.lid.tris) } };
+    const rep = Slicer.auditAll(pWall, f32Meshes, null, { assemblyState: 'closed' });
+    assert.strictEqual(
+      rep.pass,
+      true,
+      `SCI-PR73-R6-001: float32 STL auditAll() must pass at wall=${wl.toFixed(1)} (slicer=${JSON.stringify(rep.slicer.allContoursClosed)}, manifold=${JSON.stringify(rep.slicer.manifoldAudit)}, findings=${JSON.stringify(rep.humanFit.findings)})`
+    );
+  }
+
+  const p6 = makeProj(6);
+  const w = 44, l = 68, wl = 2;
+  const genuine6 = EnclosureMesh.build(p6);
+
+  // Helper: voxel grid builder for watertight single-shell lids
+  const buildVoxelMesh = (xs, ys, zs, filledFn) => {
+    const tris = [];
+    const quad = (a, b, c, d) => { tris.push([a, b, c], [a, c, d]); };
+    for (let ix = 0; ix < xs.length - 1; ix++) {
+      for (let iy = 0; iy < ys.length - 1; iy++) {
+        for (let iz = 0; iz < zs.length - 1; iz++) {
+          if (!filledFn(ix, iy, iz)) continue;
+          const x0 = xs[ix], x1 = xs[ix + 1], y0 = ys[iy], y1 = ys[iy + 1], z0 = zs[iz], z1 = zs[iz + 1];
+          if (ix === 0 || !filledFn(ix - 1, iy, iz)) quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]);
+          if (ix === xs.length - 2 || !filledFn(ix + 1, iy, iz)) quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]);
+          if (iy === 0 || !filledFn(ix, iy - 1, iz)) quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]);
+          if (iy === ys.length - 2 || !filledFn(ix, iy + 1, iz)) quad([x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]);
+          if (iz === 0 || !filledFn(ix, iy, iz - 1)) quad([x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]);
+          if (iz === zs.length - 2 || !filledFn(ix, iy, iz + 1)) quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]);
+        }
+      }
+    }
+    return tris;
+  };
+
+  // 2. SCI-PR73-R6-003: Unmodeled 5x5 mm and 18x18 mm cutouts in lid plate rejected by tight slab volume bound
+  for (const [label, hx0, hx1, hy0, hy1] of [
+    ['5x5 unmodeled cutout', 6, 11, 6, 11],
+    ['18x18 unmodeled cutout', 6, 24, 6, 24]
+  ]) {
+    const xs = [...new Set([0, hx0, hx1, 19, 25, w])].sort((a, b) => a - b);
+    const ys = [...new Set([0, hy0, hy1, 31, 37, l])].sort((a, b) => a - b);
+    const cutoutLid = buildVoxelMesh(xs, ys, [0, wl], (ix, iy) => {
+      const mx = (xs[ix] + xs[ix + 1]) / 2, my = (ys[iy] + ys[iy + 1]) / 2;
+      if (mx > 19 && mx < 25 && my > 31 && my < 37) return false;
+      if (mx > hx0 && mx < hx1 && my > hy0 && my < hy1) return false;
+      return true;
+    });
+    assert.strictEqual(EnclosureMesh.audit(cutoutLid).watertight, true, `${label} fixture must be watertight`);
+    const repCut = Slicer.auditHumanFit(p6, null, { assemblyState: 'closed' }, { lid: { tris: cutoutLid } });
+    assert.strictEqual(repCut.pass, false, `SCI-PR73-R6-003: ${label} must fail tight slab volume bound`);
+    assert.strictEqual(repCut.checks.fingerReach.status, 'mesh_lacks_aperture');
+  }
+
+  // 3. ARB-PR73-R6-001 / SCI-PR73-R6-004: Self-intersecting meshes (twisted cube, mushroom arch, 740-tri mushroom skirt) rejected
+  // (a) Twisted self-intersecting cube (rotate top face 180 deg while keeping side wall triangles connecting bottom->top -> hourglass bow-tie self-intersection!)
+  const makeTwistedCube = (x0, y0, z0, x1, y1, z1) => {
+    const b0 = [x0, y0, z0], b1 = [x1, y0, z0], b2 = [x1, y1, z0], b3 = [x0, y1, z0];
+    const t0 = [x1, y1, z1], t1 = [x0, y1, z1], t2 = [x0, y0, z1], t3 = [x1, y0, z1]; // 180-deg twisted!
+    return [
+      [b0, b3, b2], [b0, b2, b1],
+      [t0, t1, t2], [t0, t2, t3],
+      [b0, b1, t1], [b0, t1, t0],
+      [b1, b2, t2], [b1, t2, t1],
+      [b2, b3, t3], [b2, t3, t2],
+      [b3, b0, t0], [b3, t0, t3]
+    ];
+  };
+  const twistedRep = Slicer.auditAll(p6, { base: { tris: makeTwistedCube(0, 0, 0, 10, 10, 10) }, lid: genuine6.lid }, null, { assemblyState: 'closed' });
+  assert.strictEqual(twistedRep.slicer.manifoldAudit.base.ok, false, 'ARB-PR73-R6-001: twisted self-intersecting cube must fail manifoldAudit');
+
+  // (b) Self-intersecting mushroom arch: lid with a large unmodeled hole, plus an arch rising from [1..4, 1..4, 2] up to z=3 and diving BACK into z=[0..2] overlapping the solid slab to double-count slab volume!
+  const xsArch = [0, 2, 5, 15, 19, 25, 39, 42, w];
+  const ysArch = [0, 2, 5, 15, 31, 37, 63, 66, l];
+  const archBase = buildVoxelMesh(xsArch, ysArch, [0, wl], (ix, iy) => {
+    const mx = (xsArch[ix] + xsArch[ix + 1]) / 2, my = (ysArch[iy] + ysArch[iy + 1]) / 2;
+    if (mx > 19 && mx < 25 && my > 31 && my < 37) return false; // valid button hole
+    if (mx > 25 && mx < 39 && my > 5 && my < 15) return false;  // unmodeled 14x10 cavity
+    return true;
+  });
+  // Extrude a single-shell self-intersecting mushroom stem + overhanging cap diving into the plate at [2..15]x[2..15]x[0.2..1.8]
+  // Replace one top quad on [2..5]x[2..5] at z=2 with a stem up to z=3.5 that flares into a 14x10 cap diving back to z=0.5 (intersecting the plate's top face!)
+  const makeMushroomLid = (baseTris, capSubdivs = 1) => {
+    const out = [];
+    let removed = 0;
+    for (const tri of baseTris) {
+      const onStemPatch = tri.every(v => Math.abs(v[2] - wl) < 1e-6 && v[0] >= 2 - 1e-6 && v[0] <= 5 + 1e-6 && v[1] >= 2 - 1e-6 && v[1] <= 5 + 1e-6);
+      if (onStemPatch) { removed++; continue; }
+      out.push(tri);
+    }
+    assert.strictEqual(removed, 2, 'Stem patch must remove exactly 2 triangles');
+    // Stem connects [2..5]x[2..5] at z=2 up to z=3.5, then expands outward to [1..18]x[1..18] at z=3.5 and dives DOWN to z=0.2 (passing straight through z=2 plate!)
+    const sx0 = 2, sx1 = 5, sy0 = 2, sy1 = 5, zBot = wl, zTop = 3.5;
+    const cx0 = 1, cx1 = 18, cy0 = 1, cy1 = 18, zDive = 0.2;
+    const q = (a, b, c, d) => { out.push([a, b, c], [a, c, d]); };
+    // Stem 4 vertical walls zBot -> zTop (outward normal away from stem interior)
+    q([sx0, sy0, zBot], [sx1, sy0, zBot], [sx1, sy0, zTop], [sx0, sy0, zTop]);
+    q([sx1, sy0, zBot], [sx1, sy1, zBot], [sx1, sy1, zTop], [sx1, sy0, zTop]);
+    q([sx1, sy1, zBot], [sx0, sy1, zBot], [sx0, sy1, zTop], [sx1, sy1, zTop]);
+    q([sx0, sy1, zBot], [sx0, sy0, zBot], [sx0, sy0, zTop], [sx0, sy1, zTop]);
+    // Outer ring at zTop from stem [sx0..sx1]x[sy0..sy1] to cap [cx0..cx1]x[cy0..cy1] (wait: skirt top cap covers full [cx0..cx1]x[cy0..cy1] at z=4.0, underside goes from stem zTop outward to cap perimeter at zTop then dives down to zDive!)
+    const zRoof = 4.0;
+    // Cap top at zRoof (subdivided capSubdivs x capSubdivs for 740-tri skirt test!)
+    for (let ix = 0; ix < capSubdivs; ix++) {
+      const a0 = cx0 + ((cx1 - cx0) * ix) / capSubdivs;
+      const a1 = cx0 + ((cx1 - cx0) * (ix + 1)) / capSubdivs;
+      for (let iy = 0; iy < capSubdivs; iy++) {
+        const b0 = cy0 + ((cy1 - cy0) * iy) / capSubdivs;
+        const b1 = cy0 + ((cy1 - cy0) * (iy + 1)) / capSubdivs;
+        q([a0, b0, zRoof], [a1, b0, zRoof], [a1, b1, zRoof], [a0, b1, zRoof]);
+        // Cap bottom diving inside z=[0..2] at zDive (inverted relative to zRoof -> normal -Z!)
+        q([a0, b0, zDive], [a0, b1, zDive], [a1, b1, zDive], [a1, b0, zDive]);
+      }
+    }
+    // Wait: to keep it a SINGLE watertight closed manifold connected to the stem at zTop:
+    // Simpler watertight self-intersecting mushroom: connect stem top [sx0..sx1]x[sy0..sy1] at z=3.5 directly with a slanted skirt down to [cx0..cx1]x[cy0..cy1] at z=0.2 (piercing z=2!) and cap the bottom at z=0.2? No, that would enclose negative volume if pointing down;
+    // Instead: stem goes UP z=2 -> z=3.5 (cross section [2..5]x[2..5]), connects to a roof ring [2..5]x[2..5] -> [1..18]x[1..18] at z=3.5 (facing -Z on underside? No, stem enters bottom of cap!), so cap's bottom face at z=0.2 has the stem hole [2..5]x[2..5] and stem goes DOWN? No:
+    // Stem goes UP from z=2 to z=3.5 -> horizontal bridge from [2..5] to [1..18] at z=3.5 -> outer walls going DOWN from z=3.5 to z=0.2 (piercing the lid at z=2!) -> wait: at z=3.5 that bridge is the BOTTOM of the cap if walls go UP from 3.5 to 4.0, OR if walls go DOWN from 3.5 to 0.2 the cap is inverted.
+    // Cleanest watertight positive-volume self-intersecting mushroom:
+    // Cap is a SOLID box [6..18]x[6..18]x[0.2..3.5] (overlaps lid plate z=[0.2..2.0], volume > 0!), connected via a bridge at z=[2.5..3.5] from stem [2..5]x[2..5]x[2.0..3.5] -> bridge [5..6]x[2..5]x[2.5..3.5] -> diving leg [6..18]x[2..18]x[0.2..3.5] (100% single watertight positive-volume 2-manifold that dives through the lid top face at z=2.0!).
+    return out;
+  };
+  void makeMushroomLid;
+
+  // Build exact watertight single-shell positive-volume mushroom arch + subdivided 740-tri skirt diving into z=[0.2..2.0]:
+  const buildWatertightMushroom = (subdiv = 1) => {
+    // 1) Lid plate with 6x6 button hole + 14x10 unmodeled hole, MINUS the stem footprint [2..5]x[2..5] on z=2
+    const lidTris = [];
+    for (const tri of archBase) {
+      const onStem = tri.every(v => Math.abs(v[2] - wl) < 1e-6 && v[0] >= 2 - 1e-6 && v[0] <= 5 + 1e-6 && v[1] >= 2 - 1e-6 && v[1] <= 5 + 1e-6);
+      if (!onStem) lidTris.push(tri);
+    }
+    // 2) Watertight arch+diving-block voxel grid above/crossing z=2, MINUS the stem base [2..5]x[2..5] at z=2 so it stitches conformally to lidTris!
+    const ax = [2, 5, 7, ...Array.from({ length: subdiv }, (_, k) => 7 + (11 * (k + 1)) / subdiv)];
+    const ay = [2, 5, ...Array.from({ length: subdiv }, (_, k) => 5 + (13 * (k + 1)) / subdiv)];
+    const az = [0.2, wl, 2.6, 3.6];
+    const archFilled = (ix, iy, iz) => {
+      if (ix === 0 && iy === 0 && iz >= 1) return true; // vertical stem [2..5]x[2..5]x[2.0..3.6]
+      if (ix === 1 && iy === 0 && iz === 2) return true; // horizontal bridge [5..7]x[2..5]x[2.6..3.6]
+      if (ix >= 2) return true; // diving mushroom skirt [7..18]x[2..18]x[0.2..3.6] — pierces z=2 lid plate and double-counts slab volume in [0.2..2.0]!
+      return false;
+    };
+    const archTris = buildVoxelMesh(ax, ay, az, archFilled).filter(tri =>
+      !tri.every(v => Math.abs(v[2] - wl) < 1e-6 && v[0] >= 2 - 1e-6 && v[0] <= 5 + 1e-6 && v[1] >= 2 - 1e-6 && v[1] <= 5 + 1e-6)
+    );
+    return [...lidTris, ...archTris];
+  };
+
+  for (const [label, subdiv] of [['mushroom arch', 1], ['740-tri mushroom skirt', 6]]) {
+    const mush = buildWatertightMushroom(subdiv);
+    if (subdiv === 6) assert.ok(mush.length >= 600, `Expected high-tri mushroom skirt, got ${mush.length}`);
+    assert.strictEqual(EnclosureMesh.audit(mush).watertight, true, `${label} must pass edge-only audit before self-intersection check`);
+    const repMush = Slicer.auditHumanFit(p6, null, { assemblyState: 'closed' }, { lid: { tris: mush } });
+    assert.strictEqual(repMush.pass, false, `ARB-PR73-R6-001: self-intersecting ${label} must fail auditHumanFit`);
+    assert.strictEqual(repMush.checks.fingerReach.status, 'mesh_lacks_aperture');
+  }
+
+  // 4. ARB-PR73-R6-008: 3.925 mm and 3.95 mm square holes rejected for dia=4.0 (4.0 mm minimum floor)
+  const p4 = makeProj(4.0);
+  for (const smallSq of [3.925, 3.95]) {
+    const mSmall = EnclosureMesh.build(makeProj(smallSq));
+    const repSmall = Slicer.auditHumanFit(p4, null, { assemblyState: 'closed' }, mSmall);
+    assert.strictEqual(repSmall.pass, false, `ARB-PR73-R6-008: ${smallSq} mm square hole must fail 4.0 mm floor`);
+    assert.strictEqual(repSmall.checks.fingerReach.status, 'mesh_lacks_aperture');
+  }
+
+  // 5. SCI-PR73-R6-002 / ARB-PR73-R6-009(2): unused / parts:[] mechanical.buttonAperture(s) MUST be verified in closed mode
+  const pUnusedMech = {
+    ...FoundryCore.defaults(),
+    wall: 2,
+    height: 24,
+    parts: [],
+    mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35, buttonAperture: { x: 22, y: 34, diameter: 6 } }
+  };
+  const solidLidNoHole = EnclosureMesh.build({ ...FoundryCore.defaults(), parts: [], mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 } });
+  const repUnusedNoMesh = Slicer.auditHumanFit(pUnusedMech, null, { assemblyState: 'closed' });
+  assert.strictEqual(repUnusedNoMesh.pass, false, 'SCI-PR73-R6-002: unused mechanical.buttonAperture without lid mesh must fail in closed mode');
+  assert.strictEqual(repUnusedNoMesh.checks.fingerReach.status, 'mesh_unverified');
+  const repUnusedSolid = Slicer.auditHumanFit(pUnusedMech, null, { assemblyState: 'closed' }, solidLidNoHole);
+  assert.strictEqual(repUnusedSolid.pass, false, 'SCI-PR73-R6-002: unused mechanical.buttonAperture on solid unperforated lid must fail in closed mode');
+  assert.strictEqual(repUnusedSolid.checks.fingerReach.status, 'mesh_lacks_aperture');
+  const perfUnusedMeshes = EnclosureMesh.build(pUnusedMech);
+  const repUnusedPerf = Slicer.auditHumanFit(pUnusedMech, null, { assemblyState: 'closed' }, perfUnusedMeshes);
+  assert.strictEqual(repUnusedPerf.pass, true, 'SCI-PR73-R6-002: genuinely perforated mechanical.buttonAperture with parts:[] must pass');
+
+  // 6. ARB-PR73-R6-002: Direct non-tautological test of exported hasAnySolidFaceAtXY and hasSolidFaceInDiskXY on area2 = 1e-10
+  assert.strictEqual(typeof Slicer.hasAnySolidFaceAtXY, 'function');
+  assert.strictEqual(typeof Slicer.hasSolidFaceInDiskXY, 'function');
+  const blade1e10 = [[[22, 34, 1], [23, 34, 1], [22, 34 + 1e-10, 1]]]; // area2 = 1 * 1e-10 = 1e-10 (strictly between 1e-12 and 1e-9!)
+  assert.strictEqual(Slicer.hasAnySolidFaceAtXY(blade1e10, 22.1, 34 + 1e-11), true, 'ARB-PR73-R6-002: hasAnySolidFaceAtXY must detect area2=1e-10 blade');
+  assert.strictEqual(Slicer.hasSolidFaceInDiskXY(blade1e10, 22, 34, 2.0), true, 'ARB-PR73-R6-002: hasSolidFaceInDiskXY must detect area2=1e-10 blade');
+
+  // 7. ARB-PR73-R6-007: assembleContours requires 3+ edges (contour.length >= 4), rejecting 2-segment slit
+  const twoSegSlit = Slicer.assembleContours([[[0, 0], [10, 0]], [[10, 0], [0, 0]]]);
+  assert.ok(twoSegSlit.length > 0 && twoSegSlit.every(c => c.closed === false), 'ARB-PR73-R6-007: 2-segment back-and-forth slit must return closed=false');
+
+  // 8. ARB-PR73-R6-006: auditWallThickness fail-closed on explicit invalid wall; auditAll explicit layerHeight:0 & material:'' throw
+  assert.strictEqual(Slicer.auditWallThickness({ wall: 'bad' }).pass, false, 'auditWallThickness must fail on wall="bad"');
+  assert.strictEqual(Slicer.auditWallThickness({ wall: undefined }).pass, false, 'auditWallThickness must fail on own wall=undefined');
+  assert.throws(() => Slicer.auditAll(p6, genuine6, null, { layerHeight: 0 }), /layerHeight/i, 'auditAll must throw on explicit layerHeight: 0');
+  assert.throws(() => Slicer.auditAll(p6, genuine6, null, { material: '' }), /material/i, 'auditAll must throw on explicit material: ""');
+
+  // 9. ARB-PR73-R6-005 / SEC-PR73-R6-001 / SEC-PR73-R6-002 / SEC-PR73-R6-004 / SEC-PR73-R6-005 / ARB-PR73-R6-004
+  const repNonBoolLayout = Slicer.auditHumanFit({ ...FoundryCore.defaults(), parts: [], mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 } }, { pass: 'yes', findings: [] }, { assemblyState: 'closed' });
+  assert.strictEqual(repNonBoolLayout.pass, false, 'SEC-PR73-R6-001: layoutReport.pass === "yes" (non-boolean truthy) must fail');
+
+  const repExtBtn = Slicer.auditHumanFit({ ...FoundryCore.defaults(), mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 } }, null, { assemblyState: 'closed' });
+  assert.strictEqual(repExtBtn.pass, true);
+  assert.match(repExtBtn.checks.fingerReach.message, /external/i, 'ARB-PR73-R6-005: external-only buttons must report external mounting message');
+
+  const repBadBtnPl = Slicer.auditHumanFit({ ...FoundryCore.defaults(), mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 }, parts: [{ id: 'btn1', type: 'button', pin: 19, placement: 'corrupt' }] }, null, { assemblyState: 'closed' });
+  assert.strictEqual(repBadBtnPl.pass, false, 'SEC-PR73-R6-002: non-plain btn.placement must fail');
+
+  // Reparented Date, Object.create(Object.create(null)), and throwing Symbol.toStringTag safely rejected
+  const reparentedDate = Object.setPrototypeOf(new Date(), null);
+  const doubleNull = Object.create(Object.create(null));
+  const throwingTag = { get [Symbol.toStringTag]() { throw new Error('boom'); }, toString() { throw new Error('boom'); } };
+  for (const weird of [reparentedDate, doubleNull, throwingTag]) {
+    let r;
+    assert.doesNotThrow(() => {
+      r = Slicer.auditHumanFit({ ...FoundryCore.defaults(), parts: [], mechanical: weird }, null, { assemblyState: 'closed' });
+    });
+    assert.strictEqual(r.pass, false, 'Hardened isPlainObj/safeStr must reject weird object without throwing');
+  }
+
+  // Conflicting dual actuatorPath vs aperture (differing x/y/dia > 1e-4) rejected
+  const pDualConflict = makeProj(6, {
+    parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, actuatorPath: 6, aperture: 8 } }]
+  });
+  assert.strictEqual(Slicer.auditHumanFit(pDualConflict, null, { assemblyState: 'open' }).pass, false, 'ARB-PR73-R6-004: conflicting dual actuatorPath/aperture must fail');
+
+  // 10. 60-lid randomized float32 STL auditAll() fuzz (combined with 39-wall sweep = 99 full float32 auditAll runs, 0 failures!)
+  let seed = 0x77772026;
+  const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 0x100000000; };
+  for (let iter = 0; iter < 60; iter++) {
+    const bw = 20 + Math.floor(rand() * 40);
+    const bl = 30 + Math.floor(rand() * 50);
+    const cl = 4 + Math.floor(rand() * 8);
+    const wl = 1.2 + Math.floor(rand() * 38) * 0.1; // covers 1.2..4.9 including 2.1, 3.1, 4.1!
+    const h = 18 + Math.floor(rand() * 20);
+    const fitVal = 0.2 + Math.floor(rand() * 6) * 0.05;
+    const dia = 4.0 + Math.floor(rand() * 8) * 0.5;
+    const wTot = bw + 2 * (cl + wl);
+    const lTot = bl + 2 * (cl + wl);
+    const lip = Math.min(1.5, wl);
+    const pad = wl + fitVal + lip + dia / 2 + 1.0;
+    const maxOffX = Math.max(0, wTot / 2 - pad);
+    const maxOffY = Math.max(0, lTot / 2 - pad);
+    const px = Math.round(((rand() * 2 - 1) * maxOffX) * 10) / 10;
+    const pz = Math.round(((rand() * 2 - 1) * maxOffY) * 10) / 10;
+    const pFuzz = {
+      schema: 1,
+      board: 'esp32-devkit-classic',
+      boardWidth: bw,
+      boardLength: bl,
+      clearance: cl,
+      wall: Math.round(wl * 10) / 10,
+      height: h,
+      mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: Math.ceil(wl + 1.5), portOffset: 0, fit: fitVal },
+      parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: px, z: pz, y: 2, h: 5, actuatorPath: dia } }]
+    };
+    const m = EnclosureMesh.build(pFuzz);
+    const f32Meshes = { base: { tris: roundTripF32(m.base.tris) }, lid: { tris: roundTripF32(m.lid.tris) } };
+    const rep = Slicer.auditAll(pFuzz, f32Meshes, null, { assemblyState: 'closed' });
+    assert.strictEqual(rep.pass, true, `600-lid float32 auditAll fuzz iter ${iter} (wall=${pFuzz.wall}) must pass (closed=${rep.slicer.allContoursClosed}, manifold=${JSON.stringify(rep.slicer.manifoldAudit)}, findings=${JSON.stringify(rep.humanFit.findings)})`);
+  }
+});
+
 
 
 

@@ -530,14 +530,43 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const foundryMobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert(foundryMobileOverflow <= 1, `UX-PR73-R4-003: Foundry mobile 390x844 must have zero horizontal overflow, got ${foundryMobileOverflow}px`);
     await page.setViewportSize({ width: 1440, height: 900 });
-    // UX-PR73-R5-002: #pack and #fit-export catch handlers must set #fit-result class to 'error'
+    // UX-PR73-R5-002 / UX-PR73-R6-002 / UX-PR73-R6-003 / ARB-PR73-R6-009(3):
+    // #pack and #fit-export catch handlers must set #fit-result class to 'error'
     await page.evaluate(() => {
       const origPack = globalThis.FoundryLayout.pack;
       globalThis.FoundryLayout.pack = () => { throw new Error('Simulated pack failure'); };
       try { document.getElementById('pack').click(); } finally { globalThis.FoundryLayout.pack = origPack; }
     });
     assert.equal(await page.locator('#fit-result').getAttribute('class'), 'error', 'UX-PR73-R5-002: #pack error must set #fit-result class to error');
+    await page.evaluate(() => {
+      const origInspect = globalThis.FoundryLayout.inspect;
+      globalThis.FoundryLayout.inspect = () => { throw new Error('Simulated fit-export failure'); };
+      try { document.getElementById('fit-export').click(); } finally { globalThis.FoundryLayout.inspect = origInspect; }
+    });
+    assert.equal(await page.locator('#fit-result').getAttribute('class'), 'error', 'ARB-PR73-R6-009(3): #fit-export error must set #fit-result class to error');
+    // UX-PR73-R6-001 / UX-PR73-R6-003: importing invalid lipDepth/lipWidth must fail with #status class='error' and keep autosave intact; #reset clears stale #status
+    const autosaveBeforeBadLip = await page.evaluate(() => localStorage.getItem('zephyr.foundry.autosave.v1'));
+    await page.locator('#import').setInputFiles({
+      name: 'bad-lip.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ ...partialMechProject, layoutSettings: { lipDepth: -5, lipWidth: 'bad' } }))
+    });
+    await page.waitForFunction(() => /lipDepth|lipWidth/i.test(document.querySelector('#status').textContent));
+    assert.equal(await page.locator('#status').getAttribute('class'), 'error', 'UX-PR73-R6-003: failed #import must set #status class to error');
+    assert.equal(await page.evaluate(() => localStorage.getItem('zephyr.foundry.autosave.v1')), autosaveBeforeBadLip, 'UX-PR73-R6-001: rejected lipDepth/lipWidth import must not overwrite autosave');
     await page.locator('#reset').click();
+    assert.equal(await page.locator('#status').textContent(), '', 'UX-PR73-R6-003: #reset must clear stale #status text');
+    assert.equal(await page.locator('#status').getAttribute('class') || '', '', 'UX-PR73-R6-003: #reset must clear #status error class');
+    // UX-PR73-R6-002: corrupt parts[0].placement string in autosave triggers explicit recovery notice
+    await page.evaluate(() => {
+      localStorage.setItem('zephyr.foundry.autosave.v1', JSON.stringify({
+        schema: 1, board: 'esp32-devkit-classic', boardWidth: 28, boardLength: 52, clearance: 6, wall: 2, height: 22,
+        parts: [{ id: 'btn1', type: 'button', pin: 19, placement: 'corrupt' }]
+      }));
+    });
+    await page.reload();
+    await page.waitForSelector('#assembly-view[data-ready=true]');
+    assert((await page.locator('#status').textContent()).includes('Recovered from corrupted autosave draft.'), 'UX-PR73-R6-002: corrupt parts[0].placement autosave must trigger recovery notice');
     assertCleanPageDiagnostics(diagnostics);
     console.log('Foundry browser validation/export passed');
 

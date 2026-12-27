@@ -27,42 +27,76 @@ const FoundryCore = (function makeFoundry() {
 
   const isPlainObj = v => {
     if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+    let tag;
+    try { tag = Object.prototype.toString.call(v); } catch { return false; }
+    if (tag !== '[object Object]') return false;
     const proto = Object.getPrototypeOf(v);
-    return proto === null || proto === Object.prototype || Object.getPrototypeOf(proto) === null;
+    if (proto === null || proto === Object.prototype) return true;
+    if (Object.getPrototypeOf(proto) !== null) return false;
+    return Object.prototype.hasOwnProperty.call(proto, 'hasOwnProperty') &&
+           typeof proto.hasOwnProperty === 'function' &&
+           Object.prototype.hasOwnProperty.call(proto, 'isPrototypeOf') &&
+           typeof proto.isPrototypeOf === 'function';
   };
-  const safeStr = v => { try { return String(v); } catch { return Object.prototype.toString.call(v); } };
+  const safeStr = v => {
+    try { return String(v); } catch {
+      try { return Object.prototype.toString.call(v); } catch { return '[unstringifiable]'; }
+    }
+  };
 
-  function assertPlainJsonValues(val, path = 'root', depth = 0, maxDepth = 64) {
+  function assertPlainJsonValues(val, path = 'root', depth = 0, maxDepth = 64, active = new Set(), visited = new Set()) {
     if (depth > maxDepth) {
       throw Error("Invalid project file: maximum object nesting depth exceeded at '" + path + "'.");
     }
-    if (val === null || val === undefined || typeof val !== 'object') return;
+    if (val === null || val === undefined) return;
+    const t = typeof val;
+    if (t === 'boolean' || t === 'number' || t === 'string') return;
+    if (t === 'function' || t === 'symbol' || t === 'bigint') {
+      throw Error("Invalid project file: unsupported non-JSON value type '" + t + "' at '" + path + "'.");
+    }
+    if (active.has(val)) {
+      throw Error("Invalid project file: circular reference detected at '" + path + "'.");
+    }
+    if (visited.has(val)) return;
     if (Array.isArray(val)) {
+      active.add(val);
       for (let i = 0; i < val.length; i++) {
-        assertPlainJsonValues(val[i], path + '[' + i + ']', depth + 1, maxDepth);
+        assertPlainJsonValues(val[i], path + '[' + i + ']', depth + 1, maxDepth, active, visited);
       }
+      active.delete(val);
+      visited.add(val);
       return;
     }
     if (!isPlainObj(val)) {
       throw Error("Invalid project file: expected plain object at '" + path + "'.");
     }
+    active.add(val);
     for (const key of Object.keys(val)) {
-      assertPlainJsonValues(val[key], path + '.' + key, depth + 1, maxDepth);
+      assertPlainJsonValues(val[key], path + '.' + key, depth + 1, maxDepth, active, visited);
     }
+    active.delete(val);
+    visited.add(val);
   }
 
-  function safeClone(obj, depth = 0, maxDepth = 64) {
+  function safeClone(obj, depth = 0, maxDepth = 64, memo = new Map()) {
     if (depth > maxDepth) {
       throw new Error('Maximum clone depth exceeded');
     }
     if (obj === null || typeof obj !== 'object') return obj;
-    if (Array.isArray(obj)) return obj.map(item => safeClone(item, depth + 1, maxDepth));
-    const out = Object.create(null);
+    if (memo.has(obj)) return memo.get(obj);
+    if (Array.isArray(obj)) {
+      const arr = new Array(obj.length);
+      memo.set(obj, arr);
+      for (let i = 0; i < obj.length; i++) arr[i] = safeClone(obj[i], depth + 1, maxDepth, memo);
+      return arr;
+    }
+    const out = {};
+    memo.set(obj, out);
     for (const key of Object.keys(obj)) {
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-      out[key] = safeClone(obj[key], depth + 1, maxDepth);
+      out[key] = safeClone(obj[key], depth + 1, maxDepth, memo);
     }
-    return Object.assign({}, out);
+    return out;
   }
 
   function migrate(p) {
@@ -198,6 +232,11 @@ const FoundryCore = (function makeFoundry() {
             errors.push("Invalid layoutSettings." + k + ": expected finite number between " + min + " and " + max + " mm.");
           }
         }
+        for (const lk of ["lipDepth", "lipWidth"]) {
+          if (ls[lk] !== undefined && (typeof ls[lk] !== "number" || !Number.isFinite(ls[lk]) || !(ls[lk] > 0) || ls[lk] > 20)) {
+            errors.push("Invalid layoutSettings." + lk + ": expected finite positive number in (0, 20] mm.");
+          }
+        }
         for (const bk of ["enableBoardKeepouts", "enableRfKeepout", "enableThermalKeepout"]) {
           if (ls[bk] !== undefined && typeof ls[bk] !== "boolean") {
             errors.push("Invalid layoutSettings." + bk + ": expected boolean.");
@@ -324,8 +363,8 @@ const FoundryCore = (function makeFoundry() {
           }
         }
         const pathInfo = pl.actuatorPath || pl.aperture;
-        const pushPartAp = (pv, targetArr) => {
-          if (!pv || (!isPlainObj(pv) && !(typeof pv === 'number' && Number.isFinite(pv)))) return;
+        const buildPartAp = (pv) => {
+          if (!pv || (!isPlainObj(pv) && !(typeof pv === 'number' && Number.isFinite(pv)))) return null;
           const dia = extractApDia(pv);
           const px = pl.x !== undefined ? (typeof pl.x === 'number' ? pl.x : NaN) : 0;
           const pyRaw = pl.z !== undefined ? pl.z : (pl.y !== undefined ? pl.y : 0);
@@ -333,10 +372,19 @@ const FoundryCore = (function makeFoundry() {
           const bx = isPlainObj(pv) && pv.x !== undefined ? (typeof pv.x === 'number' ? pv.x : NaN) : (w / 2 + px);
           const by = isPlainObj(pv) && pv.y !== undefined ? (typeof pv.y === 'number' ? pv.y : NaN) : (l / 2 + py);
           const rad = typeof dia === 'number' ? dia / 2 : NaN;
-          targetArr.push({ id: pid, dia, x1: bx - rad, x2: bx + rad, y1: by - rad, y2: by + rad });
+          return { id: pid, dia, bx, by, x1: bx - rad, x2: bx + rad, y1: by - rad, y2: by + rad };
         };
-        if (pathInfo) pushPartAp(pathInfo, collectedAps);
-        if (pl.actuatorPath && pl.aperture) pushPartAp(pl.aperture, secondaryAps);
+        const primApObj = pathInfo ? buildPartAp(pathInfo) : null;
+        if (primApObj) collectedAps.push(primApObj);
+        if (pl.actuatorPath && pl.aperture) {
+          const secApObj = buildPartAp(pl.aperture);
+          if (secApObj) {
+            if (primApObj && (Math.abs(primApObj.dia - secApObj.dia) > eps || Math.abs(primApObj.bx - secApObj.bx) > eps || Math.abs(primApObj.by - secApObj.by) > eps)) {
+              errors.push("Conflicting part.placement.actuatorPath and part.placement.aperture for button '" + pid + "': resolved (x, y, diameter) must match within 0.0001 mm.");
+            }
+            secondaryAps.push(secApObj);
+          }
+        }
       }
       if (p.mechanical !== undefined && mechanicalPlainOk) {
         if (p.mechanical.buttonAperture !== undefined && p.mechanical.buttonAperture !== null) {

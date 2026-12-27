@@ -570,7 +570,63 @@ endsolid tetrahedron`;
   }
 }
 
-console.log('Passed 26 Foundry raw STL topology falsification checks.');
+// Test 27: SCI-PR73-R6-005 falsification — EnclosureMesh.parseSTL() & auditTopology() reject disconnected shells and pinch-vertex meshes
+{
+  const makeBox = (x0, y0, z0, x1, y1, z1) => [
+    [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0]],
+    [[x0, y0, z0], [x1, y1, z0], [x1, y0, z0]],
+    [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1]],
+    [[x0, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+    [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1]],
+    [[x0, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+    [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1]],
+    [[x0, y1, z0], [x1, y1, z1], [x1, y1, z0]],
+    [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1]],
+    [[x0, y0, z0], [x0, y1, z1], [x0, y1, z0]],
+    [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1]],
+    [[x1, y0, z0], [x1, y1, z1], [x1, y0, z1]]
+  ];
+
+  // 1. Disconnected cubes (2 disjoint watertight shells)
+  const twoCubes = [...makeBox(0, 0, 0, 5, 5, 5), ...makeBox(10, 0, 0, 15, 5, 5)];
+  const twoCubesStl = EnclosureMesh.stl(twoCubes, 'disconnected');
+  assert.throws(
+    () => EnclosureMesh.parseSTL(twoCubesStl),
+    /Disconnected mesh shells/i,
+    'SCI-PR73-R6-005: parseSTL must reject disconnected cubes'
+  );
+
+  // 2. Single edge-connected, edge-manifold 2-manifold shell with a single pinch vertex at (1, 1, 1):
+  // Cells loop from (0,0,0) -> (0,-1,0) -> (1,-1,0) -> (2,-1,0) -> (2,0,0) -> (2,1,0) -> (2,1,1) -> (1,1,1),
+  // so (0,0,0) and (1,1,1) meet ONLY at corner vertex (1,1,1) while every edge has degree 2 and winding cancels!
+  const cells = new Set(['0,0,0', '0,-1,0', '1,-1,0', '2,-1,0', '2,0,0', '2,1,0', '2,1,1', '1,1,1']);
+  const pinchTris = [];
+  const q = (a, b, c, d) => { pinchTris.push([a, b, c], [a, c, d]); };
+  for (let ix = 0; ix <= 2; ix++) {
+    for (let iy = -1; iy <= 1; iy++) {
+      for (let iz = 0; iz <= 1; iz++) {
+        if (!cells.has(`${ix},${iy},${iz}`)) continue;
+        const x0 = ix, x1 = ix + 1, y0 = iy, y1 = iy + 1, z0 = iz, z1 = iz + 1;
+        if (!cells.has(`${ix - 1},${iy},${iz}`)) q([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]);
+        if (!cells.has(`${ix + 1},${iy},${iz}`)) q([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]);
+        if (!cells.has(`${ix},${iy - 1},${iz}`)) q([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]);
+        if (!cells.has(`${ix},${iy + 1},${iz}`)) q([x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]);
+        if (!cells.has(`${ix},${iy},${iz - 1}`)) q([x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]);
+        if (!cells.has(`${ix},${iy},${iz + 1}`)) q([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]);
+      }
+    }
+  }
+  assert.strictEqual(EnclosureMesh.audit(pinchTris).watertight, true, 'Pinch-vertex fixture must pass edge-only audit');
+  const pinchStl = EnclosureMesh.stl(pinchTris, 'pinch');
+  assert.throws(
+    () => EnclosureMesh.parseSTL(pinchStl),
+    /Non-manifold pinch vertex/i,
+    'SCI-PR73-R6-005: parseSTL must reject single-shell pinch-vertex mesh'
+  );
+}
+
+console.log('Passed 27 Foundry raw STL topology falsification checks.');
+
 
 
 
