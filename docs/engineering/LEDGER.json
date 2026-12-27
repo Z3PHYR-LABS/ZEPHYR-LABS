@@ -1231,9 +1231,18 @@
       "prNumber": 72,
       "kind": "governance",
       "decisionRef": "HD-2026-12-26-02",
+      "headSha": "e672388902dc002c6869843ea8f2566ad6f6c153",
+      "mergeCommit": "7fa4bca5900f27786a205519bec307303373b25b",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-26-02 Round 13 zero-deferral remediation: fix SEC-R13-001 (desktop packaged-smoke runMacDmgSmoke .app bundle realpath containment), SEC-R13-002 (RealityExpressions parseCompoundUnit scale overflow/underflow/NaN guards), SCI-R13-01 / ARB-R13-005 (Foundry Slicer auditHumanFit malformed/NaN aperture validation & numeric buttonApertures parity), SCI-R13-02 / ARB-R13-003 (Foundry EnclosureMesh & FoundryCore plain-object mechanical, array buttonApertures & numeric diameter/width validation), SCI-R13-03 (RealityExpressions reject defined non-string unit fields in normalizeSignature/evaluate/compile), SCI-R13-04 (RealityIntegrators computeEnergy/workEnergyAudit finite NaN gravity parity), ARB-R13-001 (Reality SpatialCore.migrate Pass 1 explicit-only reservedIds), ARB-R13-002 (DimensionCore.migrate Pass 1 explicit-only reservedIds), and ARB-R13-004 (FoundryCore plain-object layoutSettings validation); reconcile PR #71 SHAs & Round 12 findings and register Round 13"
+    },
+    {
+      "prNumber": 73,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-26-02",
       "excludedFromProductMilestones": true,
       "mergeCommitResolution": "git_history_by_pr_number",
-      "scope": "HD-2026-12-26-02 Round 13 zero-deferral remediation: fix SEC-R13-001 (desktop packaged-smoke runMacDmgSmoke .app bundle realpath containment), SEC-R13-002 (RealityExpressions parseCompoundUnit scale overflow/underflow/NaN guards), SCI-R13-01 / ARB-R13-005 (Foundry Slicer auditHumanFit malformed/NaN aperture validation & numeric buttonApertures parity), SCI-R13-02 / ARB-R13-003 (Foundry EnclosureMesh & FoundryCore plain-object mechanical, array buttonApertures & numeric diameter/width validation), SCI-R13-03 (RealityExpressions reject defined non-string unit fields in normalizeSignature/evaluate/compile), SCI-R13-04 (RealityIntegrators computeEnergy/workEnergyAudit finite NaN gravity parity), ARB-R13-001 (Reality SpatialCore.migrate Pass 1 explicit-only reservedIds), ARB-R13-002 (DimensionCore.migrate Pass 1 explicit-only reservedIds), and ARB-R13-004 (FoundryCore plain-object layoutSettings validation); reconcile PR #71 SHAs & Round 12 findings and register Round 13"
+      "scope": "HD-2026-12-26-02 Round 14 zero-deferral remediation: fix SCI-R14-01 (DimensionCore.timeline.sample()/pose() non-uniform cubic Catmull-Rom tangents & hemisphere-aligned non-uniform squad inner control points for C1 continuity), SCI-R14-02 (FoundrySlicer.auditHumanFit explicit 0/NaN portWidth/portHeight rejection & strict boolean connectorShroud.pass), SCI-R14-03 (FoundrySlicer.auditHumanFit safe button elevation/height ceiling_collision guard when pl.y omitted or non-finite), SCI-R14-04 (EnclosureMesh & FoundrySlicer reject NaN/non-finite button placement x/y/z instead of || 0 coercion), and SEC-R14-001 (desktop/after-pack.cjs readAsarFileList reject ASAR internal symlink entries); reconcile PR #72 SHAs & Round 13 findings and register Round 14"
     }
   ],
   "rotation": {
@@ -1311,7 +1320,7 @@
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
       "releaseMilestonesCompleted": 6,
-      "governanceMergesExcluded": 36
+      "governanceMergesExcluded": 37
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",

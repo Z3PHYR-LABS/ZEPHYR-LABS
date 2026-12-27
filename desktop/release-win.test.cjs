@@ -613,8 +613,68 @@ test('SEC-R11-001 falsification: verifyChecksums rejects missing explicit manife
   }
 });
 
+test('SEC-R14-001 falsification: readAsarFileList and verifyNoWaivedPackagesInResources reject ASAR internal symlink entries (child.link)', () => {
+  const afterPack = require('./after-pack.cjs');
+  const tmp = makeTempDir('zephyr-sec-r14-001-');
+  try {
+    const buildAsar = (treeObj) => {
+      const jsonBuf = Buffer.from(JSON.stringify(treeObj), 'utf8');
+      const paddedLen = (jsonBuf.length + 3) & ~3;
+      const header = Buffer.alloc(16 + paddedLen + 1);
+      header.writeUInt32LE(4, 0);
+      header.writeUInt32LE(paddedLen + 8, 4);
+      header.writeUInt32LE(paddedLen + 4, 8);
+      header.writeUInt32LE(jsonBuf.length, 12);
+      jsonBuf.copy(header, 16);
+      return header;
+    };
+
+    // Case 1: Top-level ASAR internal symlink entry
+    const resDir1 = path.join(tmp, 'res1');
+    fs.mkdirSync(resDir1, { recursive: true });
+    const asar1 = path.join(resDir1, 'app.asar');
+    fs.writeFileSync(asar1, buildAsar({
+      files: {
+        'index.html': { size: 1, offset: '0' },
+        escape: { link: '../../../etc/passwd' }
+      }
+    }));
+
+    assert.throws(
+      () => afterPack.readAsarFileList(asar1),
+      /symlink|link/i,
+      'SEC-R14-001: readAsarFileList must reject top-level ASAR internal symlink entry'
+    );
+    assert.throws(
+      () => afterPack.verifyNoWaivedPackagesInResources(resDir1),
+      /symlink|link/i,
+      'SEC-R14-001: verifyNoWaivedPackagesInResources must reject top-level ASAR internal symlink entry'
+    );
+
+    // Case 2: Nested ASAR internal symlink entry
+    const resDir2 = path.join(tmp, 'res2');
+    fs.mkdirSync(resDir2, { recursive: true });
+    const asar2 = path.join(resDir2, 'app.asar');
+    fs.writeFileSync(asar2, buildAsar({
+      files: {
+        'index.html': { size: 1, offset: '0' },
+        assets: { files: { sneaky: { link: '../../outside' } } }
+      }
+    }));
+
+    assert.throws(
+      () => afterPack.verifyNoWaivedPackagesInResources(resDir2),
+      /symlink|link/i,
+      'SEC-R14-001: verifyNoWaivedPackagesInResources must reject nested ASAR internal symlink entry'
+    );
+  } finally {
+    rmrf(tmp);
+  }
+});
+
 console.log(`\nRelease Windows x64 tests finished: ${passed} passed, ${failed} failed.`);
 if (failed > 0) {
   console.error('Failed tests:', failures.join(', '));
   process.exitCode = 1;
 }
+

@@ -570,6 +570,92 @@ test('Falsification (ARB-R4-004): evaluateTrajectory rejects non-finite t withou
   }
 });
 
-console.log('All 23 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');
+// 24. Falsification (SCI-R14-01): DimensionCore.pose() / timeline.sample() preserves C1 linear & angular velocity continuity on non-uniform cubic & squad tracks
+test('Falsification (SCI-R14-01): DimensionCore.pose() preserves C1 velocity and angular velocity across non-uniform ticks [0, 100, 600, 1000] for cubic and squad', () => {
+  const h = 1e-5;
+
+  // Non-uniform cubic position track
+  const cubicObj = {
+    id: 'r14_cubic',
+    from: [0, 0, 0, 0, 0, 0],
+    to: [10, 5, -3, 0, 1.2, 0],
+    easing: 'cubic',
+    keys: [
+      { tick: 100, pose: [2, 1, 0, 0, 0.3, 0], easing: 'cubic' },
+      { tick: 600, pose: [7, 4, -2, 0, 0.9, 0], easing: 'cubic' }
+    ]
+  };
+  for (const knotTick of [100, 600]) {
+    const tKnot = knotTick / 1000;
+    const pL = DimensionCore.pose(cubicObj, tKnot - h);
+    const pM = DimensionCore.pose(cubicObj, tKnot);
+    const pR = DimensionCore.pose(cubicObj, tKnot + h);
+    const vL = [0, 1, 2].map(k => (pM[k] - pL[k]) / h);
+    const vR = [0, 1, 2].map(k => (pR[k] - pM[k]) / h);
+    const jump = Math.hypot(vR[0] - vL[0], vR[1] - vL[1], vR[2] - vL[2]);
+    assert.ok(
+      jump < 0.05,
+      `SCI-R14-01: DimensionCore.pose() cubic linear velocity jump at tick=${knotTick} must be < 0.05, got ${jump.toFixed(4)} (vL=${JSON.stringify(vL)}, vR=${JSON.stringify(vR)})`
+    );
+  }
+
+  // Non-uniform squad angular-velocity track (including antipodal/wraparound Euler orientations)
+  const angularVelocity = (poseA, poseB, dt) => {
+    const qA = DimensionCurves.fromEuler(poseA[3], poseA[4], poseA[5]);
+    const qB = DimensionCurves.fromEuler(poseB[3], poseB[4], poseB[5]);
+    let rel = DimensionCurves.multiply(DimensionCurves.inverse(qA), qB);
+    if (rel[3] < 0) rel = [-rel[0], -rel[1], -rel[2], -rel[3]];
+    const lv = DimensionCurves.log(rel);
+    return [2 * lv[0] / dt, 2 * lv[1] / dt, 2 * lv[2] / dt];
+  };
+
+  const squadTracks = [
+    {
+      name: 'general-3d',
+      obj: {
+        id: 'r14_squad',
+        from: [0, 0, 0, 0, 0, 0],
+        to: [0, 0, 0, 0.4, 2.2, -0.5],
+        easing: 'squad',
+        keys: [
+          { tick: 100, pose: [0, 0, 0, 0.1, 0.5, 0.2], easing: 'squad' },
+          { tick: 600, pose: [0, 0, 0, -0.3, 1.4, 0.6], easing: 'squad' }
+        ]
+      }
+    },
+    {
+      name: 'antipodal-hemisphere-wrap',
+      obj: {
+        id: 'r14_squad_wrap',
+        from: [0, 0, 0, 0, 2.7, 0],
+        to: [0, 0, 0, 0.2, -1.5, 0.1],
+        easing: 'squad',
+        keys: [
+          { tick: 100, pose: [0, 0, 0, 0, -3.0, 0], easing: 'squad' },
+          { tick: 600, pose: [0, 0, 0, 0.1, -2.1, 0.05], easing: 'squad' }
+        ]
+      }
+    }
+  ];
+
+  for (const { name, obj } of squadTracks) {
+    for (const knotTick of [100, 600]) {
+      const tKnot = knotTick / 1000;
+      const pL = DimensionCore.pose(obj, tKnot - h);
+      const pM = DimensionCore.pose(obj, tKnot);
+      const pR = DimensionCore.pose(obj, tKnot + h);
+      const wL = angularVelocity(pL, pM, h);
+      const wR = angularVelocity(pM, pR, h);
+      const jump = Math.hypot(wR[0] - wL[0], wR[1] - wL[1], wR[2] - wL[2]);
+      assert.ok(
+        jump < 0.05,
+        `SCI-R14-01 (${name}): DimensionCore.pose() squad angular velocity jump at tick=${knotTick} must be < 0.05, got ${jump.toFixed(4)} (wL=${JSON.stringify(wL)}, wR=${JSON.stringify(wR)})`
+      );
+    }
+  }
+});
+
+console.log('All 24 Dimension curves, quaternion shortest-path & cubic endpoint tests passed cleanly!');
+
 
 

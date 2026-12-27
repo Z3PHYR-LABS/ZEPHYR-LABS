@@ -10,33 +10,36 @@ const EnclosureMesh=(function makeEnclosure(){
      if(!part||typeof part!=='object')continue;
      if(part.type==='button'&&part.placement&&part.placement.inside){
        const pl=part.placement,pathInfo=pl.actuatorPath||pl.aperture;
-       if(pathInfo&&(isPlainObj(pathInfo)||(typeof pathInfo==='number'&&Number.isFinite(pathInfo)))){
-         const dia=extractApertureDia(pathInfo);
-         const rad=typeof dia==='number'?dia/2:NaN,bx=w/2+(pl.x||0),by=l/2+(pl.z!==undefined?pl.z:(pl.y||0));
-         buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:part.id,bx,by});
-       }
-     }
-   }
- }
- if(isPlainObj(p?.mechanical)&&p.mechanical.buttonAperture!==undefined&&p.mechanical.buttonAperture!==null){
-   const ba=p.mechanical.buttonAperture;
-   if(isPlainObj(ba)||(typeof ba==='number'&&Number.isFinite(ba))){
-     const dia=extractApertureDia(ba),rad=typeof dia==='number'?dia/2:NaN;
-     const bx=isPlainObj(ba)&&ba.x!==undefined?ba.x:w/2,by=isPlainObj(ba)&&ba.y!==undefined?ba.y:l/2;
-     buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:'mech-button',bx,by});
-   }
- }
- if(isPlainObj(p?.mechanical)&&Array.isArray(p.mechanical.buttonApertures)){
-   for(let i=0;i<p.mechanical.buttonApertures.length;i++){
-     const ba=p.mechanical.buttonApertures[i];
-     if(!isPlainObj(ba)&&!(typeof ba==='number'&&Number.isFinite(ba)))continue;
-     const dia=extractApertureDia(ba),rad=typeof dia==='number'?dia/2:NaN;
-     const bx=isPlainObj(ba)&&ba.x!==undefined?ba.x:w/2,by=isPlainObj(ba)&&ba.y!==undefined?ba.y:l/2;
-     buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:(isPlainObj(ba)&&ba.id)||('mech-button-'+(i+1)),bx,by});
-   }
- }
- return buttonApertures;}
- function validateMechanical(p){const errors=[];if(!p||typeof p!=="object")return {ok:false,errors:["Invalid enclosure dimensions"]};if(p.mechanical!==undefined&&!isPlainObj(p.mechanical)){errors.push("Invalid mechanical: expected a plain object.");}const m=settings(p);if(typeof m.port!=="boolean")errors.push("mechanical.port must be boolean.");for(const [k,a,b] of [["portWidth",4,30],["portHeight",3,20],["portBottom",0,60],["portOffset",-40,40],["fit",.15,1]]){if(!finite(m[k],a,b))errors.push("Invalid mechanical."+k+": expected finite number between "+a+" and "+b+" mm.");}if(isPlainObj(p.mechanical)&&p.mechanical.buttonAperture!==undefined&&p.mechanical.buttonAperture!==null){const ba=p.mechanical.buttonAperture;if(!isPlainObj(ba)&&!(typeof ba==="number"&&Number.isFinite(ba)))errors.push("Invalid mechanical.buttonAperture: expected object or finite number.");}if(Array.isArray(p.parts)){for(let i=0;i<p.parts.length;i++){const part=p.parts[i];if(!part||typeof part!=="object"){errors.push("Invalid parts entry at index "+i+": expected object.");continue;}if(part.type==="button"&&part.placement&&typeof part.placement==="object"&&part.placement.inside){for(const field of ["actuatorPath","aperture"]){const pv=part.placement[field];if(pv!==undefined&&pv!==null&&pv!==false){if(!isPlainObj(pv)&&!(typeof pv==="number"&&Number.isFinite(pv)&&pv>0))errors.push("Invalid part.placement."+field+" for button '"+(part.id||i)+"': expected object or finite positive number.");}}}}}if(isPlainObj(p.mechanical)&&p.mechanical.buttonApertures!==undefined&&p.mechanical.buttonApertures!==null){if(!Array.isArray(p.mechanical.buttonApertures)){errors.push("Invalid mechanical.buttonApertures: expected array.");}else{for(let i=0;i<p.mechanical.buttonApertures.length;i++){const ba=p.mechanical.buttonApertures[i];if(!isPlainObj(ba)&&!(typeof ba==="number"&&Number.isFinite(ba)))errors.push("Invalid mechanical.buttonApertures entry at index "+i+": expected object or finite number.");}}}const dimsOk=[["boardWidth",15,100],["boardLength",20,150],["clearance",3,30],["wall",1.2,5],["height",12,70]].every(([k,a,b])=>finite(p[k],a,b));if(!dimsOk){errors.push("Invalid enclosure dimensions");}const eps=1e-4,t=dimsOk?p.wall:0,w=dimsOk?p.boardWidth+2*(p.clearance+t):0,l=dimsOk?p.boardLength+2*(p.clearance+t):0,aps=collectButtonApertures(p,w,l);for(const ap of aps){if(typeof ap.dia!=="number"||!Number.isFinite(ap.dia)||!(ap.dia>eps)||typeof ap.x1!=="number"||!Number.isFinite(ap.x1)||typeof ap.x2!=="number"||!Number.isFinite(ap.x2)||typeof ap.y1!=="number"||!Number.isFinite(ap.y1)||typeof ap.y2!=="number"||!Number.isFinite(ap.y2)||!(ap.x2-ap.x1>eps)||!(ap.y2-ap.y1>eps)){errors.push("buttonAperture '"+ap.id+"' must have a finite positive diameter > "+eps+" mm (got "+ap.dia+").");}}if(m.port&&dimsOk&&errors.length===0){const h=p.height,x=w/2+m.portOffset-m.portWidth/2,z=m.portBottom;if(x<t+1||x+m.portWidth>w-t-1||z<t+1||z+m.portHeight>h-1)errors.push("Port opening must leave at least 1 mm of material beyond the floor, side walls and rim (check mechanical.portBottom, portHeight, portWidth, portOffset).");}if(dimsOk){if(finite(m.fit,.15,1)){const a=t+m.fit,b=w-a,c=l-a,lip=Math.min(1.5,t),minX=a+lip+eps,maxX=b-lip-eps,minY=a+lip+eps,maxY=c-lip-eps;for(const ap of aps){if(typeof ap.x1!=="number"||!Number.isFinite(ap.x1)||typeof ap.x2!=="number"||!Number.isFinite(ap.x2)||typeof ap.y1!=="number"||!Number.isFinite(ap.y1)||typeof ap.y2!=="number"||!Number.isFinite(ap.y2)||ap.x1<minX||ap.x2>maxX||ap.y1<minY||ap.y2>maxY){errors.push("buttonAperture '"+ap.id+"' must stay strictly inside inner lid cavity ["+minX.toFixed(4)+", "+maxX.toFixed(4)+"] x ["+minY.toFixed(4)+", "+maxY.toFixed(4)+"] mm without intersecting or corner-pinching the lid locating lip.");}}}for(let i=0;i<aps.length;i++){for(let j=i+1;j<aps.length;j++){const a1=aps[i],a2=aps[j];if(a1.x1<=a2.x2+eps&&a1.x2>=a2.x1-eps&&a1.y1<=a2.y2+eps&&a1.y2>=a2.y1-eps){errors.push("Non-manifold pinch or overlapping buttonApertures detected between '"+a1.id+"' and '"+a2.id+"': apertures must maintain positive separation (> 0.0001 mm).");}}}}return {ok:errors.length===0,errors,m};}
+        if(pathInfo&&(isPlainObj(pathInfo)||(typeof pathInfo==='number'&&Number.isFinite(pathInfo)))){
+          const dia=extractApertureDia(pathInfo);
+          const px=pl.x!==undefined?(typeof pl.x==='number'?pl.x:NaN):0;
+          const pyRaw=pl.z!==undefined?pl.z:(pl.y!==undefined?pl.y:0);
+          const py=typeof pyRaw==='number'?pyRaw:NaN;
+          const rad=typeof dia==='number'?dia/2:NaN,bx=w/2+px,by=l/2+py;
+          buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:part.id,bx,by});
+        }
+      }
+    }
+  }
+  if(isPlainObj(p?.mechanical)&&p.mechanical.buttonAperture!==undefined&&p.mechanical.buttonAperture!==null){
+    const ba=p.mechanical.buttonAperture;
+    if(isPlainObj(ba)||(typeof ba==='number'&&Number.isFinite(ba))){
+      const dia=extractApertureDia(ba),rad=typeof dia==='number'?dia/2:NaN;
+      const bx=isPlainObj(ba)&&ba.x!==undefined?(typeof ba.x==='number'?ba.x:NaN):w/2,by=isPlainObj(ba)&&ba.y!==undefined?(typeof ba.y==='number'?ba.y:NaN):l/2;
+      buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:'mech-button',bx,by});
+    }
+  }
+  if(isPlainObj(p?.mechanical)&&Array.isArray(p.mechanical.buttonApertures)){
+    for(let i=0;i<p.mechanical.buttonApertures.length;i++){
+      const ba=p.mechanical.buttonApertures[i];
+      if(!isPlainObj(ba)&&!(typeof ba==='number'&&Number.isFinite(ba)))continue;
+      const dia=extractApertureDia(ba),rad=typeof dia==='number'?dia/2:NaN;
+      const bx=isPlainObj(ba)&&ba.x!==undefined?(typeof ba.x==='number'?ba.x:NaN):w/2,by=isPlainObj(ba)&&ba.y!==undefined?(typeof ba.y==='number'?ba.y:NaN):l/2;
+      buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:(isPlainObj(ba)&&ba.id)||('mech-button-'+(i+1)),bx,by});
+    }
+  }
+  return buttonApertures;}
+  function validateMechanical(p){const errors=[];if(!p||typeof p!=="object")return {ok:false,errors:["Invalid enclosure dimensions"]};if(p.mechanical!==undefined&&!isPlainObj(p.mechanical)){errors.push("Invalid mechanical: expected a plain object.");}const m=settings(p);if(typeof m.port!=="boolean")errors.push("mechanical.port must be boolean.");for(const [k,a,b] of [["portWidth",4,30],["portHeight",3,20],["portBottom",0,60],["portOffset",-40,40],["fit",.15,1]]){if(!finite(m[k],a,b))errors.push("Invalid mechanical."+k+": expected finite number between "+a+" and "+b+" mm.");}if(isPlainObj(p.mechanical)&&p.mechanical.buttonAperture!==undefined&&p.mechanical.buttonAperture!==null){const ba=p.mechanical.buttonAperture;if(!isPlainObj(ba)&&!(typeof ba==="number"&&Number.isFinite(ba)))errors.push("Invalid mechanical.buttonAperture: expected object or finite number.");}if(Array.isArray(p.parts)){for(let i=0;i<p.parts.length;i++){const part=p.parts[i];if(!part||typeof part!=="object"){errors.push("Invalid parts entry at index "+i+": expected object.");continue;}if(part.type==="button"&&part.placement&&typeof part.placement==="object"&&part.placement.inside){for(const coord of ["x","y","z"]){const cv=part.placement[coord];if(cv!==undefined&&(typeof cv!=="number"||!Number.isFinite(cv))){errors.push("Invalid part.placement."+coord+" for button '"+(part.id||i)+"': expected finite number.");}}for(const field of ["actuatorPath","aperture"]){const pv=part.placement[field];if(pv!==undefined&&pv!==null&&pv!==false){if(!isPlainObj(pv)&&!(typeof pv==="number"&&Number.isFinite(pv)&&pv>0))errors.push("Invalid part.placement."+field+" for button '"+(part.id||i)+"': expected object or finite positive number.");}}}}}if(isPlainObj(p.mechanical)&&p.mechanical.buttonApertures!==undefined&&p.mechanical.buttonApertures!==null){if(!Array.isArray(p.mechanical.buttonApertures)){errors.push("Invalid mechanical.buttonApertures: expected array.");}else{for(let i=0;i<p.mechanical.buttonApertures.length;i++){const ba=p.mechanical.buttonApertures[i];if(!isPlainObj(ba)&&!(typeof ba==="number"&&Number.isFinite(ba)))errors.push("Invalid mechanical.buttonApertures entry at index "+i+": expected object or finite number.");}}}const dimsOk=[["boardWidth",15,100],["boardLength",20,150],["clearance",3,30],["wall",1.2,5],["height",12,70]].every(([k,a,b])=>finite(p[k],a,b));if(!dimsOk){errors.push("Invalid enclosure dimensions");}const eps=1e-4,t=dimsOk?p.wall:0,w=dimsOk?p.boardWidth+2*(p.clearance+t):0,l=dimsOk?p.boardLength+2*(p.clearance+t):0,aps=collectButtonApertures(p,w,l);for(const ap of aps){if(typeof ap.dia!=="number"||!Number.isFinite(ap.dia)||!(ap.dia>eps)||typeof ap.x1!=="number"||!Number.isFinite(ap.x1)||typeof ap.x2!=="number"||!Number.isFinite(ap.x2)||typeof ap.y1!=="number"||!Number.isFinite(ap.y1)||typeof ap.y2!=="number"||!Number.isFinite(ap.y2)||!(ap.x2-ap.x1>eps)||!(ap.y2-ap.y1>eps)){errors.push("buttonAperture '"+ap.id+"' must have finite coordinates and a finite positive diameter > "+eps+" mm (got "+ap.dia+").");}}if(m.port&&dimsOk&&errors.length===0){const h=p.height,x=w/2+m.portOffset-m.portWidth/2,z=m.portBottom;if(x<t+1||x+m.portWidth>w-t-1||z<t+1||z+m.portHeight>h-1)errors.push("Port opening must leave at least 1 mm of material beyond the floor, side walls and rim (check mechanical.portBottom, portHeight, portWidth, portOffset).");}if(dimsOk){if(finite(m.fit,.15,1)){const a=t+m.fit,b=w-a,c=l-a,lip=Math.min(1.5,t),minX=a+lip+eps,maxX=b-lip-eps,minY=a+lip+eps,maxY=c-lip-eps;for(const ap of aps){if(typeof ap.x1!=="number"||!Number.isFinite(ap.x1)||typeof ap.x2!=="number"||!Number.isFinite(ap.x2)||typeof ap.y1!=="number"||!Number.isFinite(ap.y1)||typeof ap.y2!=="number"||!Number.isFinite(ap.y2)||ap.x1<minX||ap.x2>maxX||ap.y1<minY||ap.y2>maxY){errors.push("buttonAperture '"+ap.id+"' must stay strictly inside inner lid cavity ["+minX.toFixed(4)+", "+maxX.toFixed(4)+"] x ["+minY.toFixed(4)+", "+maxY.toFixed(4)+"] mm without intersecting or corner-pinching the lid locating lip.");}}}for(let i=0;i<aps.length;i++){for(let j=i+1;j<aps.length;j++){const a1=aps[i],a2=aps[j];if(a1.x1<=a2.x2+eps&&a1.x2>=a2.x1-eps&&a1.y1<=a2.y2+eps&&a1.y2>=a2.y1-eps){errors.push("Non-manifold pinch or overlapping buttonApertures detected between '"+a1.id+"' and '"+a2.id+"': apertures must maintain positive separation (> 0.0001 mm).");}}}}return {ok:errors.length===0,errors,m};}
  function dimensions(p){if(!p||![["boardWidth",15,100],["boardLength",20,150],["clearance",3,30],["wall",1.2,5],["height",12,70]].every(([k,a,b])=>finite(p[k],a,b)))throw Error("Invalid enclosure dimensions");
  const mechCheck=validateMechanical(p);if(!mechCheck.ok)throw Error(mechCheck.errors.join(" "));
  const m=mechCheck.m,t=p.wall,w=p.boardWidth+2*(p.clearance+t),l=p.boardLength+2*(p.clearance+t),h=p.height;

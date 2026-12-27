@@ -159,9 +159,16 @@ function readAsarFileList(asarPath) {
   const tree = JSON.parse(buf.subarray(jsonStart, jsonEnd).toString('utf8'));
   const entries = [];
   function walk(node, prefix) {
-    if (!node || typeof node !== 'object' || !node.files || typeof node.files !== 'object') return;
+    if (!node || typeof node !== 'object') return;
+    if (Object.prototype.hasOwnProperty.call(node, 'link') && node.link !== undefined && node.link !== null) {
+      throw new Error(`ASAR internal symlink entry not permitted: ${prefix || '<root>'} -> ${String(node.link)}`);
+    }
+    if (!node.files || typeof node.files !== 'object' || Array.isArray(node.files)) return;
     for (const [name, child] of Object.entries(node.files)) {
       const rel = prefix ? `${prefix}/${name}` : name;
+      if (child && typeof child === 'object' && Object.prototype.hasOwnProperty.call(child, 'link') && child.link !== undefined && child.link !== null) {
+        throw new Error(`ASAR internal symlink entry not permitted: ${rel} -> ${String(child.link)}`);
+      }
       entries.push(rel);
       if (child && child.files) walk(child, rel);
     }

@@ -475,6 +475,38 @@ endsolid tetrahedron`;
   }
 }
 
-console.log('Passed 23 Foundry raw STL topology falsification checks.');
+// Test 24: SCI-R14-04 falsification — validateMechanical & build reject explicit NaN/non-finite button placement x/y/z instead of coercing to 0
+{
+  const FoundryCore = require('./core.js');
+  const validProject = FoundryCore.defaults();
+
+  const badPlacements = [
+    { inside: true, x: NaN, z: 0, actuatorPath: 6 },
+    { inside: true, x: 0, y: NaN, actuatorPath: 6 },
+    { inside: true, x: 0, z: NaN, actuatorPath: 6 },
+    { inside: true, x: 'bad', z: 0, actuatorPath: 6 }
+  ];
+
+  for (const placement of badPlacements) {
+    const pBad = {
+      ...validProject,
+      parts: [{ id: 'btn1', type: 'button', pin: 19, placement }]
+    };
+    const check = EnclosureMesh.validateMechanical(pBad);
+    assert.strictEqual(
+      check.ok,
+      false,
+      `SCI-R14-04: validateMechanical must reject non-finite button placement ${JSON.stringify(placement)}`
+    );
+    assert.throws(
+      () => EnclosureMesh.build(pBad),
+      /finite|placement|aperture|cavity/i,
+      `SCI-R14-04: build() must throw for non-finite button placement ${JSON.stringify(placement)}`
+    );
+  }
+}
+
+console.log('Passed 24 Foundry raw STL topology falsification checks.');
+
 
 

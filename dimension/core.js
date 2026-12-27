@@ -56,16 +56,25 @@ const DimensionFactory=(function makeDimension(){
        }
        if(C&&(easing==='slerp'||easing==='squad')){
          const pos=a.pose.slice(0,3).map((x,j)=>x+(b.pose[j]-x)*u);
-         const q0=C.fromEuler(a.pose[3],a.pose[4],a.pose[5]);
-         const q1=C.fromEuler(b.pose[3],b.pose[4],b.pose[5]);
+         let q0=C.fromEuler(a.pose[3],a.pose[4],a.pose[5]);
+         let q1=C.fromEuler(b.pose[3],b.pose[4],b.pose[5]);
          let q;
          if(easing==='squad'&&list.length>=3){
-           const prev=i>1?list[i-2]:{pose:a.pose.map((v,j)=>v-(b.pose[j]-v))};
-           const next=i+1<list.length?list[i+1]:{pose:b.pose.map((v,j)=>v+(v-a.pose[j]))};
-           const qPrev=C.fromEuler(prev.pose[3],prev.pose[4],prev.pose[5]);
-           const qNext=C.fromEuler(next.pose[3],next.pose[4],next.pose[5]);
-           const a0=C.squadInnerPoint(qPrev,q0,q1);
-           const b1=C.squadInnerPoint(q0,q1,qNext);
+           if(C.dot(q0,q1)<0)q1=[-q1[0],-q1[1],-q1[2],-q1[3]];
+           const reflectQuat=(qFrom,qMirror)=>{
+             let qa=C.normalize(qFrom);
+             const qb=C.normalize(qMirror);
+             if(C.dot(qa,qb)<0)qa=[-qa[0],-qa[1],-qa[2],-qa[3]];
+             return C.normalize(C.multiply(C.multiply(qb,C.inverse(qa)),qb));
+           };
+           let qPrev=i>1?C.fromEuler(list[i-2].pose[3],list[i-2].pose[4],list[i-2].pose[5]):reflectQuat(q1,q0);
+           if(C.dot(qPrev,q0)<0)qPrev=[-qPrev[0],-qPrev[1],-qPrev[2],-qPrev[3]];
+           let qNext=i+1<list.length?C.fromEuler(list[i+1].pose[3],list[i+1].pose[4],list[i+1].pose[5]):reflectQuat(q0,q1);
+           if(C.dot(q1,qNext)<0)qNext=[-qNext[0],-qNext[1],-qNext[2],-qNext[3]];
+           const dtPrev=i>1?(a.tick-list[i-2].tick):dt;
+           const dtNext=i+1<list.length?(list[i+1].tick-b.tick):dt;
+           const a0=C.squadInnerPoint(qPrev,q0,q1,{dtPrev,dtNext:dt,segSpan:dt,incoming:false});
+           const b1=C.squadInnerPoint(q0,q1,qNext,{dtPrev:dt,dtNext,segSpan:dt,incoming:true});
            q=C.squad(q0,a0,b1,q1,u);
          }else{
            q=C.slerp(q0,q1,u,true);
@@ -74,11 +83,11 @@ const DimensionFactory=(function makeDimension(){
          return [...pos,...rot];
        }
        if(C&&easing==='cubic'){
-         const prev=i>1?list[i-2].pose.slice(0,3):a.pose.slice(0,3).map((v,j)=>v-(b.pose[j]-v));
-         const next=i+1<list.length?list[i+1].pose.slice(0,3):b.pose.slice(0,3).map((v,j)=>v+(v-a.pose[j]));
-         const m0=b.pose.slice(0,3).map((v,j)=>(v-prev[j])*0.5);
-         const m1=next.map((v,j)=>(v-a.pose[j])*0.5);
-         const pos=C.hermite(a.pose.slice(0,3),m0,b.pose.slice(0,3),m1,u);
+         const p0=a.pose.slice(0,3),p1=b.pose.slice(0,3);
+         const scaleTangent=(pA,pB,dtTotal)=>dtTotal>1e-7&&dt>1e-7?pB.map((v,j)=>(v-pA[j])*(dt/dtTotal)):[0,0,0];
+         const m0=i>1?scaleTangent(list[i-2].pose.slice(0,3),p1,b.tick-list[i-2].tick):p1.map((v,j)=>v-p0[j]);
+         const m1=i+1<list.length?scaleTangent(p0,list[i+1].pose.slice(0,3),list[i+1].tick-a.tick):p1.map((v,j)=>v-p0[j]);
+         const pos=C.hermite(p0,m0,p1,m1,u);
          const q0=C.fromEuler(a.pose[3],a.pose[4],a.pose[5]);
          const q1=C.fromEuler(b.pose[3],b.pose[4],b.pose[5]);
          const rot=C.toEuler(C.slerp(q0,q1,u,true));

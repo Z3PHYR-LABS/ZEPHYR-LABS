@@ -556,18 +556,22 @@
     const allowLidOffService = options.allowLidOffService === true;
 
     // 1. USB Connector Shroud Clearance
-    const mech = project?.mechanical || {};
-    const portWidth = mech.portWidth || 12;
-    const portHeight = mech.portHeight || 8;
-    const portBottom = typeof mech.portBottom === 'number' ? mech.portBottom : 4;
+    const isPlainObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+    const mech = isPlainObj(project?.mechanical) ? project.mechanical : {};
+    const portWidth = mech.portWidth !== undefined ? mech.portWidth : 12;
+    const portHeight = mech.portHeight !== undefined ? mech.portHeight : 8;
+    const portBottom = mech.portBottom !== undefined ? mech.portBottom : 4;
 
     // Standard Micro-USB / USB-C overmold shroud is 10.5 mm wide, 6.5 mm tall
     const standardShroudWidth = 10.5;
     const standardShroudHeight = 6.5;
-    const portWidthMargin = portWidth - standardShroudWidth;
-    const portHeightMargin = portHeight - standardShroudHeight;
+    const portWidthValid = typeof portWidth === 'number' && Number.isFinite(portWidth) && portWidth > 0;
+    const portHeightValid = typeof portHeight === 'number' && Number.isFinite(portHeight) && portHeight > 0;
+    const portBottomValid = typeof portBottom === 'number' && Number.isFinite(portBottom);
+    const portWidthMargin = typeof portWidth === 'number' && Number.isFinite(portWidth) ? (portWidth - standardShroudWidth) : NaN;
+    const portHeightMargin = typeof portHeight === 'number' && Number.isFinite(portHeight) ? (portHeight - standardShroudHeight) : NaN;
 
-    const portPass = mech.port && portWidthMargin >= 0.5 && portHeightMargin >= 0.5 && portBottom >= 2.0;
+    const portPass = Boolean(mech.port === true && portWidthValid && portHeightValid && portBottomValid && portWidthMargin >= 0.5 && portHeightMargin >= 0.5 && portBottom >= 2.0);
     checks.connectorShroud = {
       pass: portPass,
       portWidth,
@@ -591,7 +595,6 @@
       if (buttonPass) buttonStatus = status;
       buttonPass = false;
     };
-    const isPlainObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
     const validateAperture = (ap, label) => {
       if (typeof ap === 'number') {
         if (!Number.isFinite(ap) || !(ap > 1e-4)) {
@@ -645,13 +648,36 @@
     }
 
     for (const btn of buttons) {
-      const pl = btn.placement || {};
+      const pl = isPlainObj(btn.placement) ? btn.placement : {};
       if (pl.inside) {
         // Enclosure height must permit finger reach or button actuator clearance
-        const freeHeadroom = (project.height - project.wall - 2) - (pl.y + (pl.h || 6));
-        if (freeHeadroom < 0) {
+        const btnBaseH = pl.y === undefined ? 0 : (typeof pl.y === 'number' && Number.isFinite(pl.y) ? pl.y : NaN);
+        const btnH = pl.h === undefined ? 6 : (typeof pl.h === 'number' && Number.isFinite(pl.h) && pl.h >= 0 ? pl.h : NaN);
+        const encHeight = typeof project?.height === 'number' ? project.height : NaN;
+        const encWall = typeof project?.wall === 'number' ? project.wall : NaN;
+        const freeHeadroom = (encHeight - encWall - 2) - (btnBaseH + btnH);
+        if (!Number.isFinite(freeHeadroom) || freeHeadroom < 0) {
           failButton('ceiling_collision');
-          findings.push(`Button ${btn.id} penetrates upper ceiling / lid (headroom ${freeHeadroom.toFixed(1)} mm < 0 mm).`);
+          findings.push(
+            Number.isFinite(freeHeadroom)
+              ? `Button ${btn.id} penetrates upper ceiling / lid (headroom ${freeHeadroom.toFixed(1)} mm < 0 mm).`
+              : `Button ${btn.id} has non-finite height/elevation parameters (cannot verify ceiling clearance).`
+          );
+          continue;
+        }
+
+        const btnPx = pl.x !== undefined ? (typeof pl.x === 'number' ? pl.x : NaN) : 0;
+        const btnPyRaw = pl.z !== undefined ? pl.z : (pl.y !== undefined ? pl.y : 0);
+        const btnPy = typeof btnPyRaw === 'number' ? btnPyRaw : NaN;
+        const btnCoordsValid =
+          Number.isFinite(btnPx) &&
+          Number.isFinite(btnPy) &&
+          (pl.x === undefined || (typeof pl.x === 'number' && Number.isFinite(pl.x))) &&
+          (pl.y === undefined || (typeof pl.y === 'number' && Number.isFinite(pl.y))) &&
+          (pl.z === undefined || (typeof pl.z === 'number' && Number.isFinite(pl.z)));
+        if (!btnCoordsValid) {
+          failButton('invalid_aperture_entry');
+          findings.push(`Button '${btn.id}' placement has non-finite coordinates.`);
           continue;
         }
 
@@ -692,8 +718,8 @@
           }
           const w = (typeof project?.boardWidth === 'number' ? project.boardWidth : 28) + 2 * ((typeof project?.clearance === 'number' ? project.clearance : 6) + (typeof project?.wall === 'number' ? project.wall : 2));
           const l = (typeof project?.boardLength === 'number' ? project.boardLength : 52) + 2 * ((typeof project?.clearance === 'number' ? project.clearance : 6) + (typeof project?.wall === 'number' ? project.wall : 2));
-          const apBx = (isPlainObj(ap) && ap.x !== undefined) ? ap.x : (w / 2 + (pl.x || 0));
-          const apBy = (isPlainObj(ap) && ap.y !== undefined) ? ap.y : (l / 2 + (pl.z !== undefined ? pl.z : (pl.y || 0)));
+          const apBx = (isPlainObj(ap) && ap.x !== undefined) ? ap.x : (w / 2 + btnPx);
+          const apBy = (isPlainObj(ap) && ap.y !== undefined) ? ap.y : (l / 2 + btnPy);
           const apX1 = apBx - dia / 2;
           const apX2 = apBx + dia / 2;
           const apY1 = apBy - dia / 2;
@@ -715,8 +741,8 @@
               failButton('mesh_unverified');
               findings.push(`Tactile button '${btn.id}' declares actuator metadata, but enclosure lid mesh was not provided to verify manufactured physical opening (external actuation unverified per AGENTS.md).`);
             } else {
-              const bx = w / 2 + (pl.x || 0);
-              const by = l / 2 + (pl.z !== undefined ? pl.z : (pl.y || 0));
+              const bx = w / 2 + btnPx;
+              const by = l / 2 + btnPy;
               const solidAtButton = hasSolidFaceAt(lidTris, bx, by, 0);
               if (solidAtButton) {
                 failButton('mesh_lacks_aperture');

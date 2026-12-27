@@ -2360,4 +2360,98 @@ test('SCI-R13-01 / ARB-R13-005 falsification: auditHumanFit rejects NaN/malforme
   );
 });
 
+test('SCI-R14-02 falsification: auditHumanFit rejects explicit 0/NaN portWidth/portHeight and returns strict boolean false when mechanical/port is omitted', () => {
+  const Slicer = require('./slicer.js');
+
+  const cases = [
+    { label: 'portWidth=0, portHeight=0', mechanical: { port: true, portWidth: 0, portHeight: 0 } },
+    { label: 'portWidth=NaN, portHeight=NaN', mechanical: { port: true, portWidth: NaN, portHeight: NaN } },
+    { label: 'portWidth=12, portHeight=0', mechanical: { port: true, portWidth: 12, portHeight: 0 } },
+    { label: 'portWidth=0, portHeight=8', mechanical: { port: true, portWidth: 0, portHeight: 8 } },
+    { label: 'omitted mechanical', mechanical: undefined },
+    { label: 'omitted port', mechanical: {} }
+  ];
+
+  for (const c of cases) {
+    const proj = FoundryCore.defaults();
+    proj.parts = [];
+    if (c.mechanical === undefined) {
+      delete proj.mechanical;
+    } else {
+      proj.mechanical = c.mechanical;
+    }
+    const rep = Slicer.auditHumanFit(proj, null, { assemblyState: 'closed' });
+    assert.strictEqual(
+      rep.checks.connectorShroud.pass,
+      false,
+      `SCI-R14-02 (${c.label}): checks.connectorShroud.pass must be strict boolean false, got ${String(rep.checks.connectorShroud.pass)}`
+    );
+    assert.strictEqual(
+      rep.pass,
+      false,
+      `SCI-R14-02 (${c.label}): auditHumanFit result.pass must be false`
+    );
+  }
+});
+
+test('SCI-R14-03 falsification: auditHumanFit detects ceiling_collision when inside button omits pl.y or has non-finite pl.y/pl.h', () => {
+  const Slicer = require('./slicer.js');
+
+  // 24 mm enclosure with 100 mm tall inside button omitting pl.y (valid { x, z } placement)
+  const proj = FoundryCore.defaults();
+  proj.height = 24;
+  proj.wall = 2;
+  proj.mechanical = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+  proj.parts = [
+    { id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, h: 100, actuatorPath: 6 } }
+  ];
+  const meshes = EnclosureMesh.build(proj);
+  const rep = Slicer.auditHumanFit(proj, null, { assemblyState: 'closed' }, meshes);
+  assert.strictEqual(rep.pass, false, 'SCI-R14-03: 100 mm tall button in 24 mm enclosure must fail auditHumanFit');
+  assert.strictEqual(rep.checks.fingerReach.pass, false, 'SCI-R14-03: fingerReach.pass must be false');
+  assert.strictEqual(
+    rep.checks.fingerReach.status,
+    'ceiling_collision',
+    `SCI-R14-03: expected fingerReach.status === 'ceiling_collision', got '${rep.checks.fingerReach.status}'`
+  );
+
+  // Explicit non-finite pl.y or pl.h must also fail closed with ceiling_collision
+  for (const badPl of [
+    { inside: true, x: 0, z: 0, y: NaN, h: 5, actuatorPath: 6 },
+    { inside: true, x: 0, z: 0, y: 2, h: NaN, actuatorPath: 6 }
+  ]) {
+    const pBad = FoundryCore.defaults();
+    pBad.height = 24;
+    pBad.wall = 2;
+    pBad.mechanical = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+    pBad.parts = [{ id: 'btn1', type: 'button', pin: 19, placement: badPl }];
+    const rBad = Slicer.auditHumanFit(pBad, null, { assemblyState: 'closed' }, meshes);
+    assert.strictEqual(rBad.pass, false, `SCI-R14-03: non-finite placement ${JSON.stringify(badPl)} must fail`);
+    assert.strictEqual(rBad.checks.fingerReach.status, 'ceiling_collision');
+  }
+});
+
+test('SCI-R14-04 falsification: auditHumanFit rejects explicit NaN button placement x/y/z instead of coercing to 0', () => {
+  const Slicer = require('./slicer.js');
+
+  const validProj = FoundryCore.defaults();
+  validProj.mechanical = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+  validProj.parts = [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, actuatorPath: 6 } }];
+  const validMeshes = EnclosureMesh.build(validProj);
+
+  for (const badPl of [
+    { inside: true, x: NaN, z: 0, actuatorPath: 6 },
+    { inside: true, x: 0, y: NaN, actuatorPath: 6 },
+    { inside: true, x: 0, z: NaN, actuatorPath: 6 }
+  ]) {
+    const p = FoundryCore.defaults();
+    p.mechanical = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+    p.parts = [{ id: 'btn1', type: 'button', pin: 19, placement: badPl }];
+    const rep = Slicer.auditHumanFit(p, null, { assemblyState: 'closed' }, validMeshes);
+    assert.strictEqual(rep.pass, false, `SCI-R14-04: auditHumanFit must fail for NaN placement ${JSON.stringify(badPl)}`);
+    assert.strictEqual(rep.checks.fingerReach.pass, false);
+  }
+});
+
+
 
