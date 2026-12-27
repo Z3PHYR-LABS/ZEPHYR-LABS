@@ -129,8 +129,20 @@ function resolveDarwinExecutable(context) {
 }
 
 function readAsarFileList(asarPath) {
-  if (!fs.existsSync(asarPath)) {
-    throw new Error(`Missing packaged ASAR archive: ${asarPath}`);
+  let stat;
+  try {
+    stat = fs.lstatSync(asarPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      throw new Error(`Missing packaged ASAR archive: ${asarPath}`);
+    }
+    throw err;
+  }
+  if (stat.isSymbolicLink()) {
+    throw new Error(`Symlink not permitted for packaged ASAR archive: ${asarPath}`);
+  }
+  if (!stat.isFile()) {
+    throw new Error(`Packaged ASAR archive must be a regular file: ${asarPath}`);
   }
   const buf = fs.readFileSync(asarPath);
   if (buf.length < 16) {
@@ -203,6 +215,21 @@ function findForbiddenArtifactEntries(entries, waivedNames = HD07_WAIVED_PACKAGE
 }
 
 function verifyNoWaivedPackagesInResources(resourcesDir, waivedNames = HD07_WAIVED_PACKAGE_NAMES) {
+  let resStat;
+  try {
+    resStat = fs.lstatSync(resourcesDir);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      throw new Error(`Missing packaged resources directory: ${resourcesDir}`);
+    }
+    throw err;
+  }
+  if (resStat.isSymbolicLink()) {
+    throw new Error(`Symlink not permitted for packaged resources directory: ${resourcesDir}`);
+  }
+  if (!resStat.isDirectory()) {
+    throw new Error(`Packaged resources path must be a directory: ${resourcesDir}`);
+  }
   const asarPath = path.join(resourcesDir, 'app.asar');
   const asarEntries = readAsarFileList(asarPath);
   const unpackedDir = path.join(resourcesDir, 'app.asar.unpacked');

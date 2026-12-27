@@ -502,6 +502,55 @@ test('SEC-R8-003 falsification: verifyNoWaivedPackagesInResources fails closed o
   }
 });
 
+test('SEC-R9-001 falsification: readAsarFileList and verifyNoWaivedPackagesInResources fail closed on symlinked app.asar and symlinked resourcesDir', () => {
+  const afterPack = require('./after-pack.cjs');
+  const tmp = makeTempDir('zephyr-sec-r9-001-');
+  try {
+    // Build a minimal valid ASAR archive outside the resources directory
+    const outsideDir = path.join(tmp, 'outside');
+    fs.mkdirSync(outsideDir, { recursive: true });
+    const jsonBuf = Buffer.from(JSON.stringify({ files: { 'main.cjs': { size: 10, offset: '0' } } }), 'utf8');
+    const paddedLen = (jsonBuf.length + 3) & ~3;
+    const header = Buffer.alloc(16 + paddedLen);
+    header.writeUInt32LE(4, 0);
+    header.writeUInt32LE(paddedLen + 8, 4);
+    header.writeUInt32LE(paddedLen + 4, 8);
+    header.writeUInt32LE(jsonBuf.length, 12);
+    jsonBuf.copy(header, 16);
+    const outsideAsar = path.join(outsideDir, 'app.asar');
+    fs.writeFileSync(outsideAsar, header);
+
+    // (a) Symlinked resources/app.asar pointing to valid ASAR outside
+    const resWithSymAsar = path.join(tmp, 'resources-sym-asar');
+    fs.mkdirSync(resWithSymAsar, { recursive: true });
+    const symAsarPath = path.join(resWithSymAsar, 'app.asar');
+    fs.symlinkSync(outsideAsar, symAsarPath);
+
+    assert.throws(
+      () => afterPack.readAsarFileList(symAsarPath),
+      /symlink/i,
+      'readAsarFileList must reject symlinked app.asar'
+    );
+    assert.throws(
+      () => afterPack.verifyNoWaivedPackagesInResources(resWithSymAsar),
+      /symlink/i,
+      'verifyNoWaivedPackagesInResources must reject symlinked resources/app.asar'
+    );
+
+    // (b) Symlinked resources/ directory pointing to valid resources directory outside
+    const symResourcesDir = path.join(tmp, 'resources-symlink');
+    fs.symlinkSync(outsideDir, symResourcesDir, 'dir');
+
+    assert.throws(
+      () => afterPack.verifyNoWaivedPackagesInResources(symResourcesDir),
+      /symlink/i,
+      'verifyNoWaivedPackagesInResources must reject symlinked resources directory'
+    );
+  } finally {
+    rmrf(tmp);
+  }
+});
+
 test('SEC-R8-005 falsification: verifyChecksums rejects tampered schemaVersion, algorithm, and fileCount in release-manifest.json', () => {
   const tmp = makeTempDir('zephyr-sec-r8-005-');
   try {

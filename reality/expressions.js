@@ -1127,12 +1127,13 @@
 
             function resolveObjectValue(entry) {
               let sc = sigScale;
+              const hasExplicitScale = typeof entry.scale === 'number' && Number.isFinite(entry.scale) && entry.scale > 0;
               if (typeof entry.unit === 'string') {
                 const u = parseCompoundUnit(entry.unit);
                 if (!dimsEqual(u.dimensions, sigDims)) {
                   throw new Error(`Context variable "${name}" supplied unit [${entry.unit}] with dimensions [${formatDimensions(u.dimensions)}], which does not match signature dimensions [${formatDimensions(sigDims)}].`);
                 }
-                sc = u.scale;
+                sc = hasExplicitScale ? entry.scale : u.scale;
               } else if (Array.isArray(entry.dimensions)) {
                 if (!dimsEqual(entry.dimensions, sigDims)) {
                   throw new Error(`Context variable "${name}" supplied dimensions [${formatDimensions(entry.dimensions)}], which does not match signature dimensions [${formatDimensions(sigDims)}].`);
