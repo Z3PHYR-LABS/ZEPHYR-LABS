@@ -788,6 +788,23 @@ test('SEC-PR73-R3-005 / ARB-PR73-R3-004 falsification: readAsarFileList validate
       err => !(err instanceof RangeError) && /maximum nesting depth/i.test(err.message),
       'SEC-PR73-R3-005: 70-level nested ASAR must fail with maximum nesting depth error (not RangeError)'
     );
+
+    // 5. SEC-PR73-R7-003 / ARB-PR73-R7-010: POSIX FIFO fails immediately (O_NONBLOCK) as non-regular file
+    if (process.platform !== 'win32') {
+      const { spawnSync } = require('node:child_process');
+      const fifoPath = path.join(tmp, 'fifo.asar');
+      const mk = spawnSync('mkfifo', [fifoPath], { encoding: 'utf8' });
+      if (mk.status === 0) {
+        const t0 = performance.now();
+        assert.throws(
+          () => afterPack.readAsarFileList(fifoPath),
+          /regular file/i,
+          'SEC-PR73-R7-003: POSIX FIFO must fail closed as non-regular file'
+        );
+        const elapsed = performance.now() - t0;
+        assert.ok(elapsed < 500, `SEC-PR73-R7-003: FIFO rejection must not block (took ${elapsed.toFixed(1)} ms)`);
+      }
+    }
   } finally {
     rmrf(tmp);
   }

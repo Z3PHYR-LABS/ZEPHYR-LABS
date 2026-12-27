@@ -625,7 +625,40 @@ endsolid tetrahedron`;
   );
 }
 
-console.log('Passed 27 Foundry raw STL topology falsification checks.');
+// Test 28: ARB-PR73-R7-009 falsification — EnclosureMesh.auditTopology() rejects NaN/Infinity coords and self-intersecting 180-deg twisted cube
+{
+  assert.throws(
+    () => EnclosureMesh.auditTopology([[[NaN, 0, 0], [1, 0, 0], [0, 1, 0]]]),
+    /Non-finite coordinate/i,
+    'ARB-PR73-R7-009: auditTopology must reject NaN vertex coordinates'
+  );
+  assert.throws(
+    () => EnclosureMesh.auditTopology([[[0, Infinity, 0], [1, 0, 0], [0, 1, 0]]]),
+    /Non-finite coordinate/i,
+    'ARB-PR73-R7-009: auditTopology must reject Infinity vertex coordinates'
+  );
+
+  // 180-deg twisted self-intersecting cube (watertight edge-wise, positive volume, single shell, vertex-manifold, BUT self-intersecting!)
+  const b0 = [0, 0, 0], b1 = [10, 0, 0], b2 = [10, 10, 0], b3 = [0, 10, 0];
+  const t0 = [10, 10, 10], t1 = [0, 10, 10], t2 = [0, 0, 10], t3 = [10, 0, 10];
+  const twistedCube = [
+    [b0, b3, b2], [b0, b2, b1],
+    [t0, t1, t2], [t0, t2, t3],
+    [b0, b1, t1], [b0, t1, t0],
+    [b1, b2, t2], [b1, t2, t1],
+    [b2, b3, t3], [b2, t3, t2],
+    [b3, b0, t0], [b3, t0, t3]
+  ];
+  const twistedStl = EnclosureMesh.stl(twistedCube, 'twisted');
+  assert.throws(
+    () => EnclosureMesh.parseSTL(twistedStl),
+    /Self-intersecting mesh/i,
+    'ARB-PR73-R7-009: parseSTL must reject 180-deg twisted self-intersecting cube'
+  );
+}
+
+console.log('Passed 28 Foundry raw STL topology falsification checks.');
+
 
 
 

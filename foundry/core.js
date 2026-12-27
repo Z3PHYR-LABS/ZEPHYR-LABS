@@ -25,18 +25,62 @@ const FoundryCore = (function makeFoundry() {
     ]
   });
 
+  let _utilTypes = null;
+  if (typeof require === 'function') {
+    try { _utilTypes = require('node:util').types; } catch {}
+  }
+
+  const _hasBrowserInternalSlot = (v) => {
+    try { Date.prototype.getTime.call(v); return true; } catch {}
+    try { Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get.call(v); return true; } catch {}
+    try { Object.getOwnPropertyDescriptor(Map.prototype, 'size').get.call(v); return true; } catch {}
+    try { Object.getOwnPropertyDescriptor(Set.prototype, 'size').get.call(v); return true; } catch {}
+    try { WeakMap.prototype.has.call(v, v); return true; } catch {}
+    try { WeakSet.prototype.has.call(v, v); return true; } catch {}
+    try { Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get.call(v); return true; } catch {}
+    try { Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength').get.call(v); return true; } catch {}
+    try { Number.prototype.valueOf.call(v); return true; } catch {}
+    try { String.prototype.valueOf.call(v); return true; } catch {}
+    try { Boolean.prototype.valueOf.call(v); return true; } catch {}
+    if (typeof BigInt === 'function') { try { BigInt.prototype.valueOf.call(v); return true; } catch {} }
+    try { Symbol.prototype.valueOf.call(v); return true; } catch {}
+    if (typeof URL === 'function') {
+      const d = Object.getOwnPropertyDescriptor(URL.prototype, 'href');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
+    return false;
+  };
+
   const isPlainObj = v => {
-    if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+    if (v === null || typeof v !== 'object' || Array.isArray(v) || ArrayBuffer.isView(v)) return false;
+    if (Object.prototype.hasOwnProperty.call(v, Symbol.toStringTag)) return false;
     let tag;
     try { tag = Object.prototype.toString.call(v); } catch { return false; }
     if (tag !== '[object Object]') return false;
+    if (_utilTypes) {
+      if (
+        _utilTypes.isMap(v) || _utilTypes.isSet(v) || _utilTypes.isWeakMap(v) || _utilTypes.isWeakSet(v) ||
+        _utilTypes.isPromise(v) || _utilTypes.isDate(v) || _utilTypes.isRegExp(v) || _utilTypes.isAnyArrayBuffer(v) ||
+        _utilTypes.isDataView(v) || _utilTypes.isBoxedPrimitive(v) || _utilTypes.isNativeError(v)
+      ) return false;
+      if (typeof URL === 'function') {
+        const d = Object.getOwnPropertyDescriptor(URL.prototype, 'href');
+        if (d && d.get) { try { d.get.call(v); return false; } catch {} }
+      }
+    } else if (_hasBrowserInternalSlot(v)) {
+      return false;
+    }
     const proto = Object.getPrototypeOf(v);
     if (proto === null || proto === Object.prototype) return true;
     if (Object.getPrototypeOf(proto) !== null) return false;
-    return Object.prototype.hasOwnProperty.call(proto, 'hasOwnProperty') &&
-           typeof proto.hasOwnProperty === 'function' &&
-           Object.prototype.hasOwnProperty.call(proto, 'isPrototypeOf') &&
-           typeof proto.isPrototypeOf === 'function';
+    const hopDesc = Object.getOwnPropertyDescriptor(proto, 'hasOwnProperty');
+    const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
+    if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== 'function') return false;
+    if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== 'function') return false;
+    if (ctorDesc.value.prototype !== proto || ctorDesc.value.name !== 'Object') return false;
+    let ctorSrc;
+    try { ctorSrc = Function.prototype.toString.call(ctorDesc.value); } catch { return false; }
+    return ctorSrc.includes('[native code]');
   };
   const safeStr = v => {
     try { return String(v); } catch {
@@ -44,58 +88,76 @@ const FoundryCore = (function makeFoundry() {
     }
   };
 
-  function assertPlainJsonValues(val, path = 'root', depth = 0, maxDepth = 64, active = new Set(), visited = new Set()) {
+  function assertPlainJsonValues(val, path = 'root', depth = 0, maxDepth = 64, active = new Set(), visited = new Map()) {
     if (depth > maxDepth) {
       throw Error("Invalid project file: maximum object nesting depth exceeded at '" + path + "'.");
     }
-    if (val === null || val === undefined) return;
+    if (val === null || val === undefined) return 0;
     const t = typeof val;
-    if (t === 'boolean' || t === 'number' || t === 'string') return;
+    if (t === 'boolean' || t === 'number' || t === 'string') return 0;
     if (t === 'function' || t === 'symbol' || t === 'bigint') {
       throw Error("Invalid project file: unsupported non-JSON value type '" + t + "' at '" + path + "'.");
     }
     if (active.has(val)) {
       throw Error("Invalid project file: circular reference detected at '" + path + "'.");
     }
-    if (visited.has(val)) return;
+    if (visited.has(val)) {
+      const h = visited.get(val);
+      if (depth + h > maxDepth) {
+        throw Error("Invalid project file: maximum object nesting depth exceeded at '" + path + "'.");
+      }
+      return h;
+    }
     if (Array.isArray(val)) {
       active.add(val);
+      let maxChildH = 0;
       for (let i = 0; i < val.length; i++) {
-        assertPlainJsonValues(val[i], path + '[' + i + ']', depth + 1, maxDepth, active, visited);
+        const ch = assertPlainJsonValues(val[i], path + '[' + i + ']', depth + 1, maxDepth, active, visited);
+        if (ch + 1 > maxChildH) maxChildH = ch + 1;
       }
       active.delete(val);
-      visited.add(val);
-      return;
+      visited.set(val, maxChildH);
+      return maxChildH;
     }
     if (!isPlainObj(val)) {
       throw Error("Invalid project file: expected plain object at '" + path + "'.");
     }
     active.add(val);
+    let maxChildH = 0;
     for (const key of Object.keys(val)) {
-      assertPlainJsonValues(val[key], path + '.' + key, depth + 1, maxDepth, active, visited);
+      const ch = assertPlainJsonValues(val[key], path + '.' + key, depth + 1, maxDepth, active, visited);
+      if (ch + 1 > maxChildH) maxChildH = ch + 1;
     }
     active.delete(val);
-    visited.add(val);
+    visited.set(val, maxChildH);
+    return maxChildH;
   }
 
-  function safeClone(obj, depth = 0, maxDepth = 64, memo = new Map()) {
+  function safeClone(obj, depth = 0, maxDepth = 64, memo = new Map(), active = new Set()) {
     if (depth > maxDepth) {
       throw new Error('Maximum clone depth exceeded');
     }
     if (obj === null || typeof obj !== 'object') return obj;
+    if (active.has(obj)) {
+      throw new Error('Circular reference detected');
+    }
     if (memo.has(obj)) return memo.get(obj);
     if (Array.isArray(obj)) {
+      active.add(obj);
       const arr = new Array(obj.length);
+      for (let i = 0; i < obj.length; i++) arr[i] = safeClone(obj[i], depth + 1, maxDepth, memo, active);
+      active.delete(obj);
       memo.set(obj, arr);
-      for (let i = 0; i < obj.length; i++) arr[i] = safeClone(obj[i], depth + 1, maxDepth, memo);
       return arr;
     }
+    active.add(obj);
     const out = {};
-    memo.set(obj, out);
     for (const key of Object.keys(obj)) {
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-      out[key] = safeClone(obj[key], depth + 1, maxDepth, memo);
+      out[key] = safeClone(obj[key], depth + 1, maxDepth, memo, active);
     }
+    active.delete(obj);
+    memo.set(obj, out);
     return out;
   }
 
@@ -233,8 +295,8 @@ const FoundryCore = (function makeFoundry() {
           }
         }
         for (const lk of ["lipDepth", "lipWidth"]) {
-          if (ls[lk] !== undefined && (typeof ls[lk] !== "number" || !Number.isFinite(ls[lk]) || !(ls[lk] > 0) || ls[lk] > 20)) {
-            errors.push("Invalid layoutSettings." + lk + ": expected finite positive number in (0, 20] mm.");
+          if (ls[lk] !== undefined && (typeof ls[lk] !== "number" || !Number.isFinite(ls[lk]) || ls[lk] < 1e-6 || ls[lk] > 20)) {
+            errors.push("Invalid layoutSettings." + lk + ": expected finite number in [1e-6, 20] mm.");
           }
         }
         for (const bk of ["enableBoardKeepouts", "enableRfKeepout", "enableThermalKeepout"]) {

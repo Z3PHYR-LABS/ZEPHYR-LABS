@@ -557,6 +557,23 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     await page.locator('#reset').click();
     assert.equal(await page.locator('#status').textContent(), '', 'UX-PR73-R6-003: #reset must clear stale #status text');
     assert.equal(await page.locator('#status').getAttribute('class') || '', '', 'UX-PR73-R6-003: #reset must clear #status error class');
+    // UX-PR73-R7-002 & UX-PR73-R7-003: #add clears stale #status error text; #reset and #sensor-node clear stale #csg-status
+    await page.locator('#csg-check').click();
+    assert((await page.locator('#csg-status').textContent()).includes('solid-volume parity verified'), 'CSG status populates before reset');
+    await page.locator('#import').setInputFiles({
+      name: 'bad-lip2.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ ...partialMechProject, layoutSettings: { lipDepth: 1e-7 } }))
+    });
+    await page.waitForFunction(() => /lipDepth/i.test(document.querySelector('#status').textContent));
+    await page.locator('#add').click();
+    assert.equal(await page.locator('#status').textContent(), '', 'UX-PR73-R7-002: #add must clear stale #status error text');
+    assert.equal(await page.locator('#status').getAttribute('class') || '', '', 'UX-PR73-R7-002: #add must clear #status error class');
+    await page.locator('#sensor-node').click();
+    assert.equal(await page.locator('#csg-status').textContent(), '', 'UX-PR73-R7-003: #sensor-node must clear stale #csg-status');
+    await page.locator('#csg-check').click();
+    await page.locator('#reset').click();
+    assert.equal(await page.locator('#csg-status').textContent(), '', 'UX-PR73-R7-003: #reset must clear stale #csg-status');
     // UX-PR73-R6-002: corrupt parts[0].placement string in autosave triggers explicit recovery notice
     await page.evaluate(() => {
       localStorage.setItem('zephyr.foundry.autosave.v1', JSON.stringify({

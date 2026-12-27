@@ -156,6 +156,7 @@ function readExactBytes(fd, buf, length, position, asarPath) {
 
 function readAsarFileList(asarPath) {
   const noFollow = fs.constants && typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+  const nonBlock = fs.constants && typeof fs.constants.O_NONBLOCK === 'number' ? fs.constants.O_NONBLOCK : 0;
   if (!noFollow) {
     let preStat;
     try {
@@ -175,7 +176,7 @@ function readAsarFileList(asarPath) {
   }
   let fd;
   try {
-    fd = fs.openSync(asarPath, fs.constants.O_RDONLY | noFollow);
+    fd = fs.openSync(asarPath, fs.constants.O_RDONLY | noFollow | nonBlock);
   } catch (err) {
     if (err && err.code === 'ENOENT') {
       throw new Error(`Missing packaged ASAR archive: ${asarPath}`);

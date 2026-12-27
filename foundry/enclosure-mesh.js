@@ -1,5 +1,7 @@
 const EnclosureMesh=(function makeEnclosure(){
- const isPlainObj=v=>{if(v===null||typeof v!=="object"||Array.isArray(v))return false;let tag;try{tag=Object.prototype.toString.call(v);}catch{return false;}if(tag!=="[object Object]")return false;const proto=Object.getPrototypeOf(v);if(proto===null||proto===Object.prototype)return true;if(Object.getPrototypeOf(proto)!==null)return false;return Object.prototype.hasOwnProperty.call(proto,"hasOwnProperty")&&typeof proto.hasOwnProperty==="function"&&Object.prototype.hasOwnProperty.call(proto,"isPrototypeOf")&&typeof proto.isPrototypeOf==="function";};
+ let _utilTypes=null;if(typeof require==="function"){try{_utilTypes=require("node:util").types;}catch{}}
+ const _hasBrowserSlot=v=>{try{Date.prototype.getTime.call(v);return true;}catch{}try{Object.getOwnPropertyDescriptor(RegExp.prototype,"source").get.call(v);return true;}catch{}try{Object.getOwnPropertyDescriptor(Map.prototype,"size").get.call(v);return true;}catch{}try{Object.getOwnPropertyDescriptor(Set.prototype,"size").get.call(v);return true;}catch{}try{WeakMap.prototype.has.call(v,v);return true;}catch{}try{WeakSet.prototype.has.call(v,v);return true;}catch{}try{Object.getOwnPropertyDescriptor(ArrayBuffer.prototype,"byteLength").get.call(v);return true;}catch{}try{Object.getOwnPropertyDescriptor(DataView.prototype,"byteLength").get.call(v);return true;}catch{}try{Number.prototype.valueOf.call(v);return true;}catch{}try{String.prototype.valueOf.call(v);return true;}catch{}try{Boolean.prototype.valueOf.call(v);return true;}catch{}if(typeof BigInt==="function"){try{BigInt.prototype.valueOf.call(v);return true;}catch{}}try{Symbol.prototype.valueOf.call(v);return true;}catch{}if(typeof URL==="function"){const d=Object.getOwnPropertyDescriptor(URL.prototype,"href");if(d&&d.get){try{d.get.call(v);return true;}catch{}}}return false;};
+ const isPlainObj=v=>{if(v===null||typeof v!=="object"||Array.isArray(v)||ArrayBuffer.isView(v))return false;if(Object.prototype.hasOwnProperty.call(v,Symbol.toStringTag))return false;let tag;try{tag=Object.prototype.toString.call(v);}catch{return false;}if(tag!=="[object Object]")return false;if(_utilTypes){if(_utilTypes.isMap(v)||_utilTypes.isSet(v)||_utilTypes.isWeakMap(v)||_utilTypes.isWeakSet(v)||_utilTypes.isPromise(v)||_utilTypes.isDate(v)||_utilTypes.isRegExp(v)||_utilTypes.isAnyArrayBuffer(v)||_utilTypes.isDataView(v)||_utilTypes.isBoxedPrimitive(v)||_utilTypes.isNativeError(v))return false;if(typeof URL==="function"){const d=Object.getOwnPropertyDescriptor(URL.prototype,"href");if(d&&d.get){try{d.get.call(v);return false;}catch{}}}}else if(_hasBrowserSlot(v))return false;const proto=Object.getPrototypeOf(v);if(proto===null||proto===Object.prototype)return true;if(Object.getPrototypeOf(proto)!==null)return false;const hopDesc=Object.getOwnPropertyDescriptor(proto,"hasOwnProperty"),ctorDesc=Object.getOwnPropertyDescriptor(proto,"constructor");if(!hopDesc||hopDesc.enumerable||typeof hopDesc.value!=="function")return false;if(!ctorDesc||ctorDesc.enumerable||typeof ctorDesc.value!=="function")return false;if(ctorDesc.value.prototype!==proto||ctorDesc.value.name!=="Object")return false;let ctorSrc;try{ctorSrc=Function.prototype.toString.call(ctorDesc.value);}catch{return false;}return ctorSrc.includes("[native code]");};
  const safeStr=v=>{try{return String(v);}catch{try{return Object.prototype.toString.call(v);}catch{return "[unstringifiable]";}}};
  const settings=p=>({port:true,portWidth:12,portHeight:8,portBottom:4,portOffset:0,fit:.35,...(p&&isPlainObj(p.mechanical)?p.mechanical:{})});
  const finite=(x,a,b)=>typeof x==="number"&&Number.isFinite(x)&&x>=a&&x<=b;
@@ -178,6 +180,16 @@ const EnclosureMesh=(function makeEnclosure(){
     const edges = new Map();
     const vertMap = new Map();
     const vertTris = [];
+    const triVerts = new Array(tris.length);
+    const triNormals = new Array(tris.length);
+    const triPlaneD = new Float64Array(tris.length);
+    const triAxes = new Array(tris.length);
+    const triMinX = new Float64Array(tris.length);
+    const triMaxX = new Float64Array(tris.length);
+    const triMinY = new Float64Array(tris.length);
+    const triMaxY = new Float64Array(tris.length);
+    const triMinZ = new Float64Array(tris.length);
+    const triMaxZ = new Float64Array(tris.length);
     let volume = 0;
     let area = 0;
     const bounds = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
@@ -193,9 +205,135 @@ const EnclosureMesh=(function makeEnclosure(){
       return id;
     };
 
+    const projectAxis = (n) => {
+      const ax = Math.abs(n[0]), ay = Math.abs(n[1]), az = Math.abs(n[2]);
+      if (ax >= ay && ax >= az) return [1, 2];
+      if (ay >= az) return [0, 2];
+      return [0, 1];
+    };
+
+    const ptInTri2D = (p, a, b, c, i0, i1, tol = 1e-9) => {
+      const a0 = a[i0], a1 = a[i1], b0 = b[i0], b1 = b[i1], c0 = c[i0], c1 = c[i1], p0 = p[i0], p1 = p[i1];
+      const ar = (b0 - a0) * (c1 - a1) - (b1 - a1) * (c0 - a0);
+      if (Math.abs(ar) <= 1e-18) return false;
+      const inv = 1 / ar;
+      const w1 = ((p0 - a0) * (c1 - a1) - (p1 - a1) * (c0 - a0)) * inv;
+      const w2 = ((b0 - a0) * (p1 - a1) - (b1 - a1) * (p0 - a0)) * inv;
+      const w0 = 1 - w1 - w2;
+      return w0 >= -tol && w1 >= -tol && w2 >= -tol;
+    };
+
+    const trisOverlap2D = (t1, t2, i0, i1, sepTol = 1e-8) => {
+      const p1 = [[t1[0][i0], t1[0][i1]], [t1[1][i0], t1[1][i1]], [t1[2][i0], t1[2][i1]]];
+      const p2 = [[t2[0][i0], t2[0][i1]], [t2[1][i0], t2[1][i1]], [t2[2][i0], t2[2][i1]]];
+      const polys = [p1, p2];
+      for (let pi = 0; pi < 2; pi++) {
+        const poly = polys[pi];
+        for (let e = 0; e < 3; e++) {
+          const u = poly[e], v = poly[(e + 1) % 3];
+          const ex = v[0] - u[0], ey = v[1] - u[1], elen = Math.hypot(ex, ey);
+          if (!(elen > 1e-12)) continue;
+          const nx = -ey / elen, ny = ex / elen;
+          let min1 = Infinity, max1 = -Infinity, min2 = Infinity, max2 = -Infinity;
+          for (let k = 0; k < 3; k++) {
+            const pr1 = p1[k][0] * nx + p1[k][1] * ny;
+            if (pr1 < min1) min1 = pr1;
+            if (pr1 > max1) max1 = pr1;
+            const pr2 = p2[k][0] * nx + p2[k][1] * ny;
+            if (pr2 < min2) min2 = pr2;
+            if (pr2 > max2) max2 = pr2;
+          }
+          if (max1 <= min2 + sepTol || max2 <= min1 + sepTol) return false;
+        }
+      }
+      return true;
+    };
+
+    const segTri2D = (p, q, tri, i0, i1) => {
+      if (ptInTri2D(p, tri[0], tri[1], tri[2], i0, i1, 1e-8) || ptInTri2D(q, tri[0], tri[1], tri[2], i0, i1, 1e-8)) return true;
+      const s0 = [p[i0], p[i1]], s1 = [q[i0], q[i1]], dx = s1[0] - s0[0], dy = s1[1] - s0[1];
+      const t = [[tri[0][i0], tri[0][i1]], [tri[1][i0], tri[1][i1]], [tri[2][i0], tri[2][i1]]];
+      for (let e = 0; e < 3; e++) {
+        const a = t[e], b = t[(e + 1) % 3], rx = b[0] - a[0], ry = b[1] - a[1], denom = dx * ry - dy * rx;
+        if (Math.abs(denom) <= 1e-14) continue;
+        const qpx = a[0] - s0[0], qpy = a[1] - s0[1], u = (qpx * ry - qpy * rx) / denom, v = (qpx * dy - qpy * dx) / denom;
+        if (u >= -1e-8 && u <= 1 + 1e-8 && v >= -1e-8 && v <= 1 + 1e-8) return true;
+      }
+      return false;
+    };
+
+    const segTri3D = (p, q, tri, n, d, i0, i1) => {
+      const dp = n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - d;
+      const dq = n[0] * q[0] + n[1] * q[1] + n[2] * q[2] - d;
+      if ((dp > 1e-9 && dq > 1e-9) || (dp < -1e-9 && dq < -1e-9)) return false;
+      const denom = dp - dq;
+      if (Math.abs(denom) <= 1e-12) return segTri2D(p, q, tri, i0, i1);
+      const t = dp / denom;
+      if (t < -1e-9 || t > 1 + 1e-9) return false;
+      const hit = [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), p[2] + t * (q[2] - p[2])];
+      return ptInTri2D(hit, tri[0], tri[1], tri[2], i0, i1, 1e-9);
+    };
+
+    const trisSelfX = (t1, v1, n1, d1, ax1, t2, v2, n2, d2, ax2) => {
+      let shared = 0, s1a = -1, s1b = -1, s2a = -1, s2b = -1;
+      for (let i = 0; i < 3; i++) {
+        for (let j = 0; j < 3; j++) {
+          if (v1[i] === v2[j]) {
+            if (shared === 0) { s1a = i; s2a = j; }
+            else if (shared === 1) { s1b = i; s2b = j; }
+            shared++;
+          }
+        }
+      }
+      if (shared >= 3) return true;
+      if (shared === 2) {
+        const dotN = n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2];
+        if (Math.abs(Math.abs(dotN) - 1) > 1e-6) return false;
+        const opp2 = 3 - s2a - s2b, w2 = t2[opp2];
+        if (Math.abs(n1[0] * w2[0] + n1[1] * w2[1] + n1[2] * w2[2] - d1) > 1e-9) return false;
+        const opp1 = 3 - s1a - s1b, u = t1[s1a], v = t1[s1b], w1 = t1[opp1];
+        const ex = v[0] - u[0], ey = v[1] - u[1], ez = v[2] - u[2];
+        const a1x = w1[0] - u[0], a1y = w1[1] - u[1], a1z = w1[2] - u[2];
+        const a2x = w2[0] - u[0], a2y = w2[1] - u[1], a2z = w2[2] - u[2];
+        const c1x = ey * a1z - ez * a1y, c1y = ez * a1x - ex * a1z, c1z = ex * a1y - ey * a1x;
+        const c2x = ey * a2z - ez * a2y, c2y = ez * a2x - ex * a2z, c2z = ex * a2y - ey * a2x;
+        return (c1x * c2x + c1y * c2y + c1z * c2z) > 1e-12;
+      }
+      if (shared === 1) {
+        const o1a = (s1a + 1) % 3, o1b = (s1a + 2) % 3, o2a = (s2a + 1) % 3, o2b = (s2a + 2) % 3;
+        const dotN = n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2];
+        if (Math.abs(Math.abs(dotN) - 1) <= 1e-6) {
+          const d10 = Math.abs(n1[0] * t2[o2a][0] + n1[1] * t2[o2a][1] + n1[2] * t2[o2a][2] - d1);
+          const d11 = Math.abs(n1[0] * t2[o2b][0] + n1[1] * t2[o2b][1] + n1[2] * t2[o2b][2] - d1);
+          if (d10 <= 1e-7 && d11 <= 1e-7) return trisOverlap2D(t1, t2, ax1[0], ax1[1], 1e-8);
+        }
+        return segTri3D(t1[o1a], t1[o1b], t2, n2, d2, ax2[0], ax2[1]) || segTri3D(t2[o2a], t2[o2b], t1, n1, d1, ax1[0], ax1[1]);
+      }
+      const d20 = n1[0] * t2[0][0] + n1[1] * t2[0][1] + n1[2] * t2[0][2] - d1;
+      const d21 = n1[0] * t2[1][0] + n1[1] * t2[1][1] + n1[2] * t2[1][2] - d1;
+      const d22 = n1[0] * t2[2][0] + n1[1] * t2[2][1] + n1[2] * t2[2][2] - d1;
+      if ((d20 > 1e-9 && d21 > 1e-9 && d22 > 1e-9) || (d20 < -1e-9 && d21 < -1e-9 && d22 < -1e-9)) return false;
+      const d10 = n2[0] * t1[0][0] + n2[1] * t1[0][1] + n2[2] * t1[0][2] - d2;
+      const d11 = n2[0] * t1[1][0] + n2[1] * t1[1][1] + n2[2] * t1[1][2] - d2;
+      const d12 = n2[0] * t1[2][0] + n2[1] * t1[2][1] + n2[2] * t1[2][2] - d2;
+      if ((d10 > 1e-9 && d11 > 1e-9 && d12 > 1e-9) || (d10 < -1e-9 && d11 < -1e-9 && d12 < -1e-9)) return false;
+      if (Math.abs(d20) <= 1e-7 && Math.abs(d21) <= 1e-7 && Math.abs(d22) <= 1e-7) return trisOverlap2D(t1, t2, ax1[0], ax1[1], 1e-8);
+      for (let e = 0; e < 3; e++) {
+        if (segTri3D(t1[e], t1[(e + 1) % 3], t2, n2, d2, ax2[0], ax2[1]) || segTri3D(t2[e], t2[(e + 1) % 3], t1, n1, d1, ax1[0], ax1[1])) return true;
+      }
+      return false;
+    };
+
     for (let i = 0; i < tris.length; i++) {
-      const [a, b, c] = tris[i];
+      const tri = tris[i];
+      if (!Array.isArray(tri) || tri.length < 3) {
+        throw Error('Non-finite coordinate in triangle ' + i);
+      }
+      const [a, b, c] = tri;
       for (const p of [a, b, c]) {
+        if (!Array.isArray(p) || p.length < 3 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) {
+          throw Error('Non-finite coordinate in triangle ' + i);
+        }
         for (let k = 0; k < 3; k++) {
           bounds[0][k] = Math.min(bounds[0][k], p[k]);
           bounds[1][k] = Math.max(bounds[1][k], p[k]);
@@ -210,14 +348,23 @@ const EnclosureMesh=(function makeEnclosure(){
       const kb = qKey(b);
       const kc = qKey(c);
 
-      if (len <= 1e-9 || ka === kb || kb === kc || kc === ka) {
+      if (!Number.isFinite(len) || len <= 1e-9 || ka === kb || kb === kc || kc === ka) {
         degenerateFaces++;
         throw Error('Degenerate triangle detected in STL facet ' + i);
       }
 
+      const un = [n[0] / len, n[1] / len, n[2] / len];
+      triNormals[i] = un;
+      triPlaneD[i] = un[0] * a[0] + un[1] * a[1] + un[2] * a[2];
+      triAxes[i] = projectAxis(un);
+      triMinX[i] = Math.min(a[0], b[0], c[0]); triMaxX[i] = Math.max(a[0], b[0], c[0]);
+      triMinY[i] = Math.min(a[1], b[1], c[1]); triMaxY[i] = Math.max(a[1], b[1], c[1]);
+      triMinZ[i] = Math.min(a[2], b[2], c[2]); triMaxZ[i] = Math.max(a[2], b[2], c[2]);
+
       const va = getVid(ka);
       const vb = getVid(kb);
       const vc = getVid(kc);
+      triVerts[i] = [va, vb, vc];
       vertTris[va].push(i);
       vertTris[vb].push(i);
       vertTris[vc].push(i);
@@ -272,7 +419,7 @@ const EnclosureMesh=(function makeEnclosure(){
       throw Error('Inverted mesh: signed volume is negative or zero (' + volume + ')');
     }
 
-    // O(|T|) single edge-connected shell & per-vertex star-fan connectivity check
+    // O(|T|) single edge-connected shell, per-vertex star-fan connectivity & 3D BVH self-intersection check
     if (tris.length > 0) {
       const triAdj = Array.from({ length: tris.length }, () => []);
       const vertFanAdj = Array.from({ length: vertTris.length }, () => new Map());
@@ -330,6 +477,109 @@ const EnclosureMesh=(function makeEnclosure(){
         }
         if (seenFan.size !== inc.length) {
           throw Error('Non-manifold pinch vertex detected at vertex index ' + vid);
+        }
+      }
+
+      // 3D AABB BVH self-intersection check
+      const triCx = new Float64Array(tris.length);
+      const triCy = new Float64Array(tris.length);
+      const triCz = new Float64Array(tris.length);
+      const bvhIdx = new Int32Array(tris.length);
+      for (let i = 0; i < tris.length; i++) {
+        triCx[i] = 0.5 * (triMinX[i] + triMaxX[i]);
+        triCy[i] = 0.5 * (triMinY[i] + triMaxY[i]);
+        triCz[i] = 0.5 * (triMinZ[i] + triMaxZ[i]);
+        bvhIdx[i] = i;
+      }
+      const bvhNodes = [];
+      const buildNode = (start, count) => {
+        let bMinX = Infinity, bMaxX = -Infinity, bMinY = Infinity, bMaxY = -Infinity, bMinZ = Infinity, bMaxZ = -Infinity;
+        let cMinX = Infinity, cMaxX = -Infinity, cMinY = Infinity, cMaxY = -Infinity, cMinZ = Infinity, cMaxZ = -Infinity;
+        for (let k = start; k < start + count; k++) {
+          const ti = bvhIdx[k];
+          if (triMinX[ti] < bMinX) bMinX = triMinX[ti];
+          if (triMaxX[ti] > bMaxX) bMaxX = triMaxX[ti];
+          if (triMinY[ti] < bMinY) bMinY = triMinY[ti];
+          if (triMaxY[ti] > bMaxY) bMaxY = triMaxY[ti];
+          if (triMinZ[ti] < bMinZ) bMinZ = triMinZ[ti];
+          if (triMaxZ[ti] > bMaxZ) bMaxZ = triMaxZ[ti];
+          const cx = triCx[ti], cy = triCy[ti], cz = triCz[ti];
+          if (cx < cMinX) cMinX = cx;
+          if (cx > cMaxX) cMaxX = cx;
+          if (cy < cMinY) cMinY = cy;
+          if (cy > cMaxY) cMaxY = cy;
+          if (cz < cMinZ) cMinZ = cz;
+          if (cz > cMaxZ) cMaxZ = cz;
+        }
+        const nid = bvhNodes.length;
+        if (count <= 8) {
+          bvhNodes.push({ minX: bMinX, maxX: bMaxX, minY: bMinY, maxY: bMaxY, minZ: bMinZ, maxZ: bMaxZ, start, count, left: -1, right: -1 });
+          return nid;
+        }
+        const spX = cMaxX - cMinX, spY = cMaxY - cMinY, spZ = cMaxZ - cMinZ;
+        if (!(Math.max(spX, spY, spZ) > 1e-12)) {
+          bvhNodes.push({ minX: bMinX, maxX: bMaxX, minY: bMinY, maxY: bMaxY, minZ: bMinZ, maxZ: bMaxZ, start, count, left: -1, right: -1 });
+          return nid;
+        }
+        const cArr = spX >= spY && spX >= spZ ? triCx : (spY >= spZ ? triCy : triCz);
+        const midVal = spX >= spY && spX >= spZ ? 0.5 * (cMinX + cMaxX) : (spY >= spZ ? 0.5 * (cMinY + cMaxY) : 0.5 * (cMinZ + cMaxZ));
+        let lo = start, hi = start + count - 1;
+        while (lo <= hi) {
+          if (cArr[bvhIdx[lo]] < midVal) lo++;
+          else { const tmp = bvhIdx[lo]; bvhIdx[lo] = bvhIdx[hi]; bvhIdx[hi] = tmp; hi--; }
+        }
+        let lc = lo - start;
+        if (lc === 0 || lc === count) lc = count >> 1;
+        bvhNodes.push({ minX: bMinX, maxX: bMaxX, minY: bMinY, maxY: bMaxY, minZ: bMinZ, maxZ: bMaxZ, start, count: 0, left: -1, right: -1 });
+        const li = buildNode(start, lc);
+        const ri = buildNode(start + lc, count - lc);
+        bvhNodes[nid].left = li;
+        bvhNodes[nid].right = ri;
+        return nid;
+      };
+      const rootIdx = buildNode(0, tris.length);
+      const aabbEps = 1e-9;
+      const ov = (a, b) => a.minX <= b.maxX + aabbEps && a.maxX >= b.minX - aabbEps && a.minY <= b.maxY + aabbEps && a.maxY >= b.minY - aabbEps && a.minZ <= b.maxZ + aabbEps && a.maxZ >= b.minZ - aabbEps;
+      const sp = n => (n.maxX - n.minX) + (n.maxY - n.minY) + (n.maxZ - n.minZ);
+      const testPair = (i, j) => {
+        if (triMaxX[i] + aabbEps < triMinX[j] || triMaxX[j] + aabbEps < triMinX[i]) return false;
+        if (triMaxY[i] + aabbEps < triMinY[j] || triMaxY[j] + aabbEps < triMinY[i]) return false;
+        if (triMaxZ[i] + aabbEps < triMinZ[j] || triMaxZ[j] + aabbEps < triMinZ[i]) return false;
+        return trisSelfX(tris[i], triVerts[i], triNormals[i], triPlaneD[i], triAxes[i], tris[j], triVerts[j], triNormals[j], triPlaneD[j], triAxes[j]);
+      };
+      const sA = [rootIdx], sB = [rootIdx];
+      while (sA.length > 0) {
+        const ia = sA.pop(), ib = sB.pop(), na = bvhNodes[ia], nb = bvhNodes[ib];
+        if (ia !== ib && !ov(na, nb)) continue;
+        const aL = na.left < 0, bL = nb.left < 0;
+        if (aL && bL) {
+          if (ia === ib) {
+            const end = na.start + na.count;
+            for (let p = na.start; p < end; p++) {
+              const ti = bvhIdx[p];
+              for (let q = p + 1; q < end; q++) {
+                if (testPair(ti, bvhIdx[q])) throw Error('Self-intersecting mesh detected between triangles ' + ti + ' and ' + bvhIdx[q]);
+              }
+            }
+          } else {
+            const endA = na.start + na.count, endB = nb.start + nb.count;
+            for (let p = na.start; p < endA; p++) {
+              const ti = bvhIdx[p];
+              for (let q = nb.start; q < endB; q++) {
+                if (testPair(ti, bvhIdx[q])) throw Error('Self-intersecting mesh detected between triangles ' + ti + ' and ' + bvhIdx[q]);
+              }
+            }
+          }
+        } else if (ia === ib) {
+          sA.push(na.left, na.right, na.left); sB.push(na.left, na.right, na.right);
+        } else if (aL) {
+          sA.push(ia, ia); sB.push(nb.left, nb.right);
+        } else if (bL) {
+          sA.push(na.left, na.right); sB.push(ib, ib);
+        } else if (sp(na) >= sp(nb)) {
+          sA.push(na.left, na.right); sB.push(ib, ib);
+        } else {
+          sA.push(ia, ia); sB.push(nb.left, nb.right);
         }
       }
     }

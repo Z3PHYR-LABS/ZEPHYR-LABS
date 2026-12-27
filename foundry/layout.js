@@ -2,18 +2,32 @@ const FoundryLayout = (function layoutFactory() {
   const sizes = { led: [6, 6, 9], button: [6, 6, 6], i2c: [13, 8, 5] };
   const finite = (v, a, b) => typeof v === "number" && Number.isFinite(v) && v >= a && v <= b;
 
-  const safeClone = (obj, depth = 0, maxDepth = 64) => {
+  const safeClone = (obj, depth = 0, maxDepth = 64, memo = new Map(), active = new Set()) => {
     if (depth > maxDepth) {
       throw new Error("Maximum clone depth exceeded");
     }
     if (obj === null || typeof obj !== "object") return obj;
-    if (Array.isArray(obj)) return obj.map(item => safeClone(item, depth + 1, maxDepth));
-    const out = Object.create(null);
+    if (active.has(obj)) {
+      throw new Error("Circular reference detected");
+    }
+    if (memo.has(obj)) return memo.get(obj);
+    if (Array.isArray(obj)) {
+      active.add(obj);
+      const arr = new Array(obj.length);
+      for (let i = 0; i < obj.length; i++) arr[i] = safeClone(obj[i], depth + 1, maxDepth, memo, active);
+      active.delete(obj);
+      memo.set(obj, arr);
+      return arr;
+    }
+    active.add(obj);
+    const out = {};
     for (const key of Object.keys(obj)) {
       if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
-      out[key] = safeClone(obj[key], depth + 1, maxDepth);
+      out[key] = safeClone(obj[key], depth + 1, maxDepth, memo, active);
     }
-    return Object.assign({}, out);
+    active.delete(obj);
+    memo.set(obj, out);
+    return out;
   };
 
   const settings = p => {
@@ -73,7 +87,11 @@ const FoundryLayout = (function layoutFactory() {
   function bounds(p) {
     if (!p || typeof p !== "object") throw Error("Invalid project definition.");
     const s = settings(p);
-    const wall = (typeof p.wall === "number" && finite(p.wall, 1.2, 5)) ? p.wall : 2;
+    const hasOwnWall = Object.prototype.hasOwnProperty.call(p, "wall");
+    if (hasOwnWall && (typeof p.wall !== "number" || !finite(p.wall, 1.2, 5))) {
+      throw Error("Invalid board envelope, interior or clearance.");
+    }
+    const wall = hasOwnWall ? p.wall : 2;
     const w = p.boardWidth + 2 * p.clearance;
     const l = p.boardLength + 2 * p.clearance;
     const top = p.height - wall - 2;

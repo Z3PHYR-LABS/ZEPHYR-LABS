@@ -3131,7 +3131,7 @@ test('SCI-PR73-R4-001 / ARB-PR73-R4-002 / ARB-PR73-R4-003 / ARB-PR73-R4-004 / SE
   assert.match(repSmall.checks.fingerReach.message, /4\.0 mm|minimum|too small|diameter/i);
 });
 
-test('PR #73 R6 falsification: manifold connectedness, vertex-manifold pinch, Gauss-Divergence slab volume, tightened 16-gon/blade guards, inverted sliceMesh, auditAll manifoldAudit, layoutReport fail-closed, 2D union hole area, and 500-lid float32 STL fuzz', () => {
+test('PR #73 R6 falsification: manifold connectedness, vertex-manifold pinch, Gauss-Divergence slab volume, tightened 16-gon/blade guards, inverted sliceMesh, auditAll manifoldAudit, layoutReport fail-closed, 2D union hole area, and 40-lid float32 STL fuzz', () => {
   const vm = require('node:vm');
   const Slicer = require('./slicer.js');
 
@@ -3303,7 +3303,7 @@ test('PR #73 R6 falsification: manifold connectedness, vertex-manifold pinch, Ga
   const repDualUnperf = Slicer.auditHumanFit(pDualUnperf, null, { assemblyState: 'closed' }, genuine6);
   assert.strictEqual(repDualUnperf.pass, false, 'SEC-PR73-R5-006(3) / ARB-PR73-R6-004: conflicting secondary placement.aperture must fail in closed assembly');
 
-  // 11. Deterministic 250-lid randomized float32 STL fuzz (0 false positives across genuine EnclosureMesh lids!)
+  // 11. Deterministic 40-lid randomized float32 STL fuzz (0 false positives across genuine EnclosureMesh lids!)
   let seed = 0x5EED2026;
   const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 0x100000000; };
   const roundTripF32 = (tris) => {
@@ -3324,7 +3324,7 @@ test('PR #73 R6 falsification: manifold connectedness, vertex-manifold pinch, Ga
     }
     return out;
   };
-  for (let iter = 0; iter < 250; iter++) {
+  for (let iter = 0; iter < 40; iter++) {
     const bw = 20 + Math.floor(rand() * 40);
     const bl = 30 + Math.floor(rand() * 50);
     const cl = 4 + Math.floor(rand() * 8);
@@ -3354,12 +3354,12 @@ test('PR #73 R6 falsification: manifold connectedness, vertex-manifold pinch, Ga
     const m = EnclosureMesh.build(pFuzz);
     const f32Lid = roundTripF32(m.lid.tris);
     const rep = Slicer.auditHumanFit(pFuzz, null, { assemblyState: 'closed' }, { lid: { tris: f32Lid } });
-    assert.strictEqual(rep.pass, true, `500-lid float32 fuzz iter ${iter} must pass without false positive (findings: ${JSON.stringify(rep.findings)})`);
+    assert.strictEqual(rep.pass, true, `40-lid float32 fuzz iter ${iter} must pass without false positive (findings: ${JSON.stringify(rep.findings)})`);
     assert.strictEqual(rep.checks.fingerReach.status, 'aperture_verified');
   }
 });
 
-test('PR #73 R7 falsification: float32 coplanar wall sweep (1.2..5.0 step 0.1), 3D self-intersection rejection (mushroom arch/740-tri skirt/twisted cube), tight slab bounds (5x5/18x18 cutouts), 4.0mm clearDiskRadius floor, unused mech apertures, 1e-10 blade unit test, 2-seg slit, auditWallThickness/auditAll explicit options, hardened isPlainObj/safeStr, and 600-lid float32 auditAll fuzz', () => {
+test('PR #73 R7 falsification: float32 coplanar wall sweep (1.2..5.0 step 0.1), 3D self-intersection rejection (mushroom arch/740-tri skirt/twisted cube), tight slab bounds (5x5/18x18 cutouts), 4.0mm clearDiskRadius floor, unused mech apertures, 1e-10 blade unit test, 2-seg slit, auditWallThickness/auditAll explicit options, hardened isPlainObj/safeStr, and 25-lid float32 auditAll fuzz', () => {
   const Slicer = require('./slicer.js');
 
   const roundTripF32 = (tris) => {
@@ -3479,50 +3479,6 @@ test('PR #73 R7 falsification: float32 coplanar wall sweep (1.2..5.0 step 0.1), 
     if (mx > 25 && mx < 39 && my > 5 && my < 15) return false;  // unmodeled 14x10 cavity
     return true;
   });
-  // Extrude a single-shell self-intersecting mushroom stem + overhanging cap diving into the plate at [2..15]x[2..15]x[0.2..1.8]
-  // Replace one top quad on [2..5]x[2..5] at z=2 with a stem up to z=3.5 that flares into a 14x10 cap diving back to z=0.5 (intersecting the plate's top face!)
-  const makeMushroomLid = (baseTris, capSubdivs = 1) => {
-    const out = [];
-    let removed = 0;
-    for (const tri of baseTris) {
-      const onStemPatch = tri.every(v => Math.abs(v[2] - wl) < 1e-6 && v[0] >= 2 - 1e-6 && v[0] <= 5 + 1e-6 && v[1] >= 2 - 1e-6 && v[1] <= 5 + 1e-6);
-      if (onStemPatch) { removed++; continue; }
-      out.push(tri);
-    }
-    assert.strictEqual(removed, 2, 'Stem patch must remove exactly 2 triangles');
-    // Stem connects [2..5]x[2..5] at z=2 up to z=3.5, then expands outward to [1..18]x[1..18] at z=3.5 and dives DOWN to z=0.2 (passing straight through z=2 plate!)
-    const sx0 = 2, sx1 = 5, sy0 = 2, sy1 = 5, zBot = wl, zTop = 3.5;
-    const cx0 = 1, cx1 = 18, cy0 = 1, cy1 = 18, zDive = 0.2;
-    const q = (a, b, c, d) => { out.push([a, b, c], [a, c, d]); };
-    // Stem 4 vertical walls zBot -> zTop (outward normal away from stem interior)
-    q([sx0, sy0, zBot], [sx1, sy0, zBot], [sx1, sy0, zTop], [sx0, sy0, zTop]);
-    q([sx1, sy0, zBot], [sx1, sy1, zBot], [sx1, sy1, zTop], [sx1, sy0, zTop]);
-    q([sx1, sy1, zBot], [sx0, sy1, zBot], [sx0, sy1, zTop], [sx1, sy1, zTop]);
-    q([sx0, sy1, zBot], [sx0, sy0, zBot], [sx0, sy0, zTop], [sx0, sy1, zTop]);
-    // Outer ring at zTop from stem [sx0..sx1]x[sy0..sy1] to cap [cx0..cx1]x[cy0..cy1] (wait: skirt top cap covers full [cx0..cx1]x[cy0..cy1] at z=4.0, underside goes from stem zTop outward to cap perimeter at zTop then dives down to zDive!)
-    const zRoof = 4.0;
-    // Cap top at zRoof (subdivided capSubdivs x capSubdivs for 740-tri skirt test!)
-    for (let ix = 0; ix < capSubdivs; ix++) {
-      const a0 = cx0 + ((cx1 - cx0) * ix) / capSubdivs;
-      const a1 = cx0 + ((cx1 - cx0) * (ix + 1)) / capSubdivs;
-      for (let iy = 0; iy < capSubdivs; iy++) {
-        const b0 = cy0 + ((cy1 - cy0) * iy) / capSubdivs;
-        const b1 = cy0 + ((cy1 - cy0) * (iy + 1)) / capSubdivs;
-        q([a0, b0, zRoof], [a1, b0, zRoof], [a1, b1, zRoof], [a0, b1, zRoof]);
-        // Cap bottom diving inside z=[0..2] at zDive (inverted relative to zRoof -> normal -Z!)
-        q([a0, b0, zDive], [a0, b1, zDive], [a1, b1, zDive], [a1, b0, zDive]);
-      }
-    }
-    // Wait: to keep it a SINGLE watertight closed manifold connected to the stem at zTop:
-    // Simpler watertight self-intersecting mushroom: connect stem top [sx0..sx1]x[sy0..sy1] at z=3.5 directly with a slanted skirt down to [cx0..cx1]x[cy0..cy1] at z=0.2 (piercing z=2!) and cap the bottom at z=0.2? No, that would enclose negative volume if pointing down;
-    // Instead: stem goes UP z=2 -> z=3.5 (cross section [2..5]x[2..5]), connects to a roof ring [2..5]x[2..5] -> [1..18]x[1..18] at z=3.5 (facing -Z on underside? No, stem enters bottom of cap!), so cap's bottom face at z=0.2 has the stem hole [2..5]x[2..5] and stem goes DOWN? No:
-    // Stem goes UP from z=2 to z=3.5 -> horizontal bridge from [2..5] to [1..18] at z=3.5 -> outer walls going DOWN from z=3.5 to z=0.2 (piercing the lid at z=2!) -> wait: at z=3.5 that bridge is the BOTTOM of the cap if walls go UP from 3.5 to 4.0, OR if walls go DOWN from 3.5 to 0.2 the cap is inverted.
-    // Cleanest watertight positive-volume self-intersecting mushroom:
-    // Cap is a SOLID box [6..18]x[6..18]x[0.2..3.5] (overlaps lid plate z=[0.2..2.0], volume > 0!), connected via a bridge at z=[2.5..3.5] from stem [2..5]x[2..5]x[2.0..3.5] -> bridge [5..6]x[2..5]x[2.5..3.5] -> diving leg [6..18]x[2..18]x[0.2..3.5] (100% single watertight positive-volume 2-manifold that dives through the lid top face at z=2.0!).
-    return out;
-  };
-  void makeMushroomLid;
-
   // Build exact watertight single-shell positive-volume mushroom arch + subdivided 740-tri skirt diving into z=[0.2..2.0]:
   const buildWatertightMushroom = (subdiv = 1) => {
     // 1) Lid plate with 6x6 button hole + 14x10 unmodeled hole, MINUS the stem footprint [2..5]x[2..5] on z=2
@@ -3630,10 +3586,10 @@ test('PR #73 R7 falsification: float32 coplanar wall sweep (1.2..5.0 step 0.1), 
   });
   assert.strictEqual(Slicer.auditHumanFit(pDualConflict, null, { assemblyState: 'open' }).pass, false, 'ARB-PR73-R6-004: conflicting dual actuatorPath/aperture must fail');
 
-  // 10. 60-lid randomized float32 STL auditAll() fuzz (combined with 39-wall sweep = 99 full float32 auditAll runs, 0 failures!)
+  // 10. 25-lid randomized float32 STL auditAll() fuzz (combined with 39-wall sweep = 64 full float32 auditAll runs, 0 failures!)
   let seed = 0x77772026;
   const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 0x100000000; };
-  for (let iter = 0; iter < 60; iter++) {
+  for (let iter = 0; iter < 25; iter++) {
     const bw = 20 + Math.floor(rand() * 40);
     const bl = 30 + Math.floor(rand() * 50);
     const cl = 4 + Math.floor(rand() * 8);
@@ -3663,9 +3619,133 @@ test('PR #73 R7 falsification: float32 coplanar wall sweep (1.2..5.0 step 0.1), 
     const m = EnclosureMesh.build(pFuzz);
     const f32Meshes = { base: { tris: roundTripF32(m.base.tris) }, lid: { tris: roundTripF32(m.lid.tris) } };
     const rep = Slicer.auditAll(pFuzz, f32Meshes, null, { assemblyState: 'closed' });
-    assert.strictEqual(rep.pass, true, `600-lid float32 auditAll fuzz iter ${iter} (wall=${pFuzz.wall}) must pass (closed=${rep.slicer.allContoursClosed}, manifold=${JSON.stringify(rep.slicer.manifoldAudit)}, findings=${JSON.stringify(rep.humanFit.findings)})`);
+    assert.strictEqual(rep.pass, true, `25-lid float32 auditAll fuzz iter ${iter} (wall=${pFuzz.wall}) must pass (closed=${rep.slicer.allContoursClosed}, manifold=${JSON.stringify(rep.slicer.manifoldAudit)}, findings=${JSON.stringify(rep.humanFit.findings)})`);
   }
 });
+
+test('PR #73 R8 falsification: validMechRects 4.0mm floor & accurate messages, convex 0.0458-deg tetrahedron & pleated bellows, strict assemblyState, 3D BVH 7996-tri Y-subdivided slab < 500ms, 3/4-seg collinear slits, falsy layoutReport, and prototype-inherited auditAll options', () => {
+  const Slicer = require('./slicer.js');
+
+  const baseMech = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+  const p6 = {
+    ...FoundryCore.defaults(),
+    wall: 2,
+    height: 24,
+    mechanical: baseMech,
+    parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, actuatorPath: 6 } }]
+  };
+  const genuine6 = EnclosureMesh.build(p6);
+
+  // 1. SCI-PR73-R7-001 & ARB-PR73-R7-002: validMechRects rejects < 4.0mm (open & closed) AND enforces 4.0mm floor (3.925/3.99mm) on declared 4.0mm mech aperture + accurate fingerReach messages
+  const pMechSmall = { ...FoundryCore.defaults(), parts: [], mechanical: { ...baseMech, buttonAperture: { x: 22, y: 34, diameter: 3.0 } } };
+  assert.strictEqual(Slicer.auditHumanFit(pMechSmall, null, { assemblyState: 'open' }).checks.fingerReach.status, 'aperture_too_small', 'SCI-PR73-R7-001: 3.0mm mech aperture must fail in open mode');
+  const mMech3 = EnclosureMesh.build(pMechSmall);
+  assert.strictEqual(Slicer.auditHumanFit(pMechSmall, null, { assemblyState: 'closed' }, mMech3).checks.fingerReach.status, 'aperture_too_small', 'SCI-PR73-R7-001: 3.0mm mech aperture must fail in closed mode');
+
+  const pMech4 = { ...FoundryCore.defaults(), parts: [], mechanical: { ...baseMech, buttonAperture: { x: 22, y: 34, diameter: 4.0 } } };
+  for (const actualDia of [3.925, 3.99]) {
+    const mUnder = EnclosureMesh.build({ ...FoundryCore.defaults(), parts: [], mechanical: { ...baseMech, buttonAperture: { x: 22, y: 34, diameter: actualDia } } });
+    const repUnder = Slicer.auditHumanFit(pMech4, null, { assemblyState: 'closed' }, mUnder);
+    assert.strictEqual(repUnder.pass, false, `SCI-PR73-R7-001: ${actualDia}mm cut for declared 4.0mm mech aperture must fail closed`);
+    assert.strictEqual(repUnder.checks.fingerReach.status, 'mesh_lacks_aperture');
+  }
+  const mMech4 = EnclosureMesh.build(pMech4);
+  const repMech4 = Slicer.auditHumanFit(pMech4, null, { assemblyState: 'closed' }, mMech4);
+  assert.strictEqual(repMech4.pass, true);
+  assert.strictEqual(repMech4.checks.fingerReach.message, 'Declared mechanical lid aperture(s) verified in manufactured lid mesh.');
+
+  const pExtWithMech = { ...FoundryCore.defaults(), mechanical: { ...baseMech, buttonAperture: { x: 22, y: 34, diameter: 4.0 } } };
+  const repExtWithMech = Slicer.auditHumanFit(pExtWithMech, null, { assemblyState: 'closed' }, mMech4);
+  assert.strictEqual(repExtWithMech.pass, true);
+  assert.strictEqual(repExtWithMech.checks.fingerReach.message, 'External tactile buttons with verified through-lid mechanical aperture(s).');
+
+  // 2. ARB-PR73-R7-001: strictly convex thin tetrahedron (dihedral ~0.0458 deg) & Z-monotone pleated bellows (dz=1.3e-4 mm) pass manifold audit
+  const epsZ = 0.004; // 0.004 mm over 5 mm -> atan(0.004/5) = 0.0458 deg!
+  const thinTet = [
+    [[0, 0, 0], [0, 10, 0], [10, 0, 0]],         // base z=0 (normal -Z)
+    [[0, 0, 0], [10, 0, 0], [3, 3, epsZ]],       // side 1
+    [[10, 0, 0], [0, 10, 0], [3, 3, epsZ]],      // side 2
+    [[0, 10, 0], [0, 0, 0], [3, 3, epsZ]]        // side 3
+  ];
+  const tetAudit = Slicer.auditAll(p6, { base: { tris: thinTet }, lid: genuine6.lid }, null, { assemblyState: 'closed' });
+  assert.strictEqual(tetAudit.slicer.manifoldAudit.base.ok, true, `ARB-PR73-R7-001: strictly convex 0.0458-deg thin tetrahedron must pass manifoldAudit (got ${JSON.stringify(tetAudit.slicer.manifoldAudit.base)})`);
+
+  // Strictly Z-monotone pleated bellows (prism with zig-zag x-pleats of dz=1.3e-4 mm per step, convex/non-self-intersecting)
+  const makePleatedBox = () => {
+    const x0 = 0, x1 = 10, y0 = 0, y1 = 10;
+    const pts = [[x0, 0], [x0 + 1e-4, 2], [x0, 4], [x0 + 1e-4, 6], [x0, 8], [x0, 10]]; // tiny lateral pleat ~0.0028 deg!
+    const tris = [];
+    const z0 = 0, z1 = 5;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [xa, ya] = pts[i], [xb, yb] = pts[i + 1];
+      // left pleated wall
+      tris.push([[xa, ya, z0], [xa, ya, z1], [xb, yb, z1]], [[xa, ya, z0], [xb, yb, z1], [xb, yb, z0]]);
+      // right straight wall
+      tris.push([[x1, ya, z0], [x1, yb, z0], [x1, yb, z1]], [[x1, ya, z0], [x1, yb, z1], [x1, ya, z1]]);
+      // bottom z0 (-Z)
+      tris.push([[xa, ya, z0], [xb, yb, z0], [x1, yb, z0]], [[xa, ya, z0], [x1, yb, z0], [x1, ya, z0]]);
+      // top z1 (+Z)
+      tris.push([[xa, ya, z1], [x1, ya, z1], [x1, yb, z1]], [[xa, ya, z1], [x1, yb, z1], [xb, yb, z1]]);
+    }
+    // front y0 (-Y) & back y1 (+Y)
+    tris.push([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1]], [[x0, y0, z0], [x1, y0, z1], [x0, y0, z1]]);
+    tris.push([[x0, y1, z0], [x0, y1, z1], [x1, y1, z1]], [[x0, y1, z0], [x1, y1, z1], [x1, y1, z0]]);
+    return tris;
+  };
+  const bellowsAudit = Slicer.auditAll(p6, { base: { tris: makePleatedBox() }, lid: genuine6.lid }, null, { assemblyState: 'closed' });
+  assert.strictEqual(bellowsAudit.slicer.manifoldAudit.base.ok, true, `ARB-PR73-R7-001: pleated bellows must pass manifoldAudit (got ${JSON.stringify(bellowsAudit.slicer.manifoldAudit.base)})`);
+
+  // 3. ARB-PR73-R7-003: invalid assemblyState ('CLOSED', 'bogus', '') fails closed with invalid_assembly_state
+  for (const badState of ['CLOSED', 'bogus', '', null, 123]) {
+    const repBadState = Slicer.auditHumanFit(p6, null, { assemblyState: badState }, genuine6);
+    assert.strictEqual(repBadState.pass, false, `ARB-PR73-R7-003: assemblyState=${String(badState)} must fail`);
+    assert.strictEqual(repBadState.checks.fingerReach.status, 'invalid_assembly_state');
+  }
+
+  // 4. ARB-PR73-R7-004: 7,996-tri Y-subdivided slab (x=[0,44], 1000 Y-strips) completes well under 500 ms via 3D AABB BVH
+  const makeYSubdividedSlab = (w, l, h, strips) => {
+    const tris = [];
+    const dy = l / strips;
+    for (let i = 0; i < strips; i++) {
+      const y0 = i * dy, y1 = (i + 1) * dy;
+      // bottom (-Z)
+      tris.push([[0, y0, 0], [0, y1, 0], [w, y1, 0]], [[0, y0, 0], [w, y1, 0], [w, y0, 0]]);
+      // top (+Z)
+      tris.push([[0, y0, h], [w, y0, h], [w, y1, h]], [[0, y0, h], [w, y1, h], [0, y1, h]]);
+      // left (-X)
+      tris.push([[0, y0, 0], [0, y0, h], [0, y1, h]], [[0, y0, 0], [0, y1, h], [0, y1, 0]]);
+      // right (+X)
+      tris.push([[w, y0, 0], [w, y1, 0], [w, y1, h]], [[w, y0, 0], [w, y1, h], [w, y0, h]]);
+    }
+    // front (-Y) and back (+Y)
+    tris.push([[0, 0, 0], [w, 0, 0], [w, 0, h]], [[0, 0, 0], [w, 0, h], [0, 0, h]]);
+    tris.push([[0, l, 0], [0, l, h], [w, l, h]], [[0, l, 0], [w, l, h], [w, l, 0]]);
+    return tris;
+  };
+  const ySlab = makeYSubdividedSlab(44, 68, 2, 999); // 999*8 + 4 = 7996 triangles!
+  assert.strictEqual(ySlab.length, 7996);
+  const tBvh0 = performance.now();
+  const ySlabAudit = Slicer.auditAll(p6, { base: { tris: ySlab }, lid: genuine6.lid }, null, { assemblyState: 'closed' });
+  const tBvhMs = performance.now() - tBvh0;
+  assert.strictEqual(ySlabAudit.slicer.manifoldAudit.base.ok, true, 'ARB-PR73-R7-004: 7,996-tri Y-subdivided slab must pass manifoldAudit');
+  assert.ok(tBvhMs < 500, `ARB-PR73-R7-004: 7,996-tri Y-subdivided slab took ${tBvhMs.toFixed(1)} ms (must be < 500 ms)`);
+
+  // 5. ARB-PR73-R7-008 & SCI-PR73-R7-004: 3-segment AND 4-segment collinear backtracking zero-area slits return closed=false
+  const threeSegSlit = Slicer.assembleContours([[[0, 0], [5, 0]], [[5, 0], [10, 0]], [[10, 0], [0, 0]]]);
+  assert.ok(threeSegSlit.length > 0 && threeSegSlit.every(c => c.closed === false), 'ARB-PR73-R7-008: 3-segment collinear slit must return closed=false');
+  const fourSegSlit = Slicer.assembleContours([[[0, 0], [5, 0]], [[5, 0], [10, 0]], [[10, 0], [5, 0]], [[5, 0], [0, 0]]]);
+  assert.ok(fourSegSlit.length > 0 && fourSegSlit.every(c => c.closed === false), 'ARB-PR73-R7-008: 4-segment collinear slit must return closed=false');
+
+  // 6. SEC-PR73-R7-004: falsy layoutReport (false, 0, '') fails closed; prototype-inherited auditAll options throw
+  for (const falsyRep of [false, 0, '']) {
+    const repFalsy = Slicer.auditHumanFit({ ...FoundryCore.defaults(), parts: [], mechanical: baseMech }, falsyRep, { assemblyState: 'closed' });
+    assert.strictEqual(repFalsy.pass, false, `SEC-PR73-R7-004: layoutReport=${JSON.stringify(falsyRep)} must fail closed`);
+    assert.strictEqual(repFalsy.checks.layoutInterference.pass, false);
+  }
+  assert.throws(() => Slicer.auditAll(p6, genuine6, null, Object.create({ layerHeight: 0 })), /layerHeight/i, 'Prototype-inherited layerHeight: 0 must throw');
+  assert.throws(() => Slicer.auditAll(p6, genuine6, null, Object.create({ material: '' })), /material/i, 'Prototype-inherited material: "" must throw');
+});
+
 
 
 

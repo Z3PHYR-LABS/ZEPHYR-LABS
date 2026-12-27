@@ -604,7 +604,66 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   assert.ok(StandaloneCore.inspect(pDualDiff).errors.length > 0, 'Standalone fallback must reject conflicting dual actuatorPath/aperture');
 }
 
-console.log('Passed 22 schema falsification checks.');
+// 23. PR #73 R8 falsification (SEC-PR73-R7-001/002, SCI-PR73-R7-002/003, UX-PR73-R7-001, ARB-PR73-R7-006/007):
+// Reparented Map/Set/Uint8Array/Promise/URL, forged foreign-like prototype, Symbol.toStringTag-spoofed Date,
+// lipDepth/lipWidth 1e-7 parity, FoundryLayout.bounds invalid wall & safeClone DAG/cycle, and height-memoized maxDepth DAG check
+{
+  const FoundryLayout = require('./layout.js');
+  const base = FoundryCore.defaults();
+
+  // 1. SEC-PR73-R7-001 & SCI-PR73-R7-002: reparented built-ins, forged foreign proto, Symbol.toStringTag-spoofed Date rejected
+  const forgedProto = Object.create(null);
+  Object.defineProperty(forgedProto, 'hasOwnProperty', { value: () => false });
+  Object.defineProperty(forgedProto, 'isPrototypeOf', { value: () => false });
+  const forgedObj = Object.create(forgedProto);
+  const spoofDate = Object.defineProperty(new Date(), Symbol.toStringTag, { value: 'Object' });
+  const repMap = Object.setPrototypeOf(new Map(), Object.prototype);
+  const repSet = Object.setPrototypeOf(new Set(), null);
+  const repU8 = Object.setPrototypeOf(new Uint8Array(4), Object.prototype);
+  const repProm = Object.setPrototypeOf(Promise.resolve(1), Object.prototype);
+  const repURL = Object.setPrototypeOf(new URL('https://example.invalid'), Object.prototype);
+  for (const [label, bad] of [
+    ['forged foreign proto', forgedObj],
+    ['Symbol.toStringTag-spoofed Date', spoofDate],
+    ['reparented Map', repMap],
+    ['reparented Set', repSet],
+    ['reparented Uint8Array', repU8],
+    ['reparented Promise', repProm],
+    ['reparented URL', repURL]
+  ]) {
+    assert.throws(() => FoundryCore.parseImport({ ...base, mechanical: bad }), /mechanical|plain|object/i, `SEC-PR73-R7-001: parseImport must reject ${label}`);
+    assert.ok(FoundryCore.inspect({ ...base, mechanical: bad }).errors.length > 0, `SEC-PR73-R7-001: inspect must reject ${label}`);
+  }
+
+  // 2. UX-PR73-R7-001 / SCI-PR73-R7-003 / ARB-PR73-R7-006: lipDepth/lipWidth = 1e-7 rejected identically in FoundryCore & FoundryLayout
+  for (const badLS of [{ lipDepth: 1e-7 }, { lipWidth: 1e-7 }]) {
+    assert.ok(FoundryCore.inspect({ ...base, layoutSettings: badLS }).errors.length > 0, `UX-PR73-R7-001: inspect must reject ${JSON.stringify(badLS)}`);
+    assert.throws(() => FoundryLayout.bounds({ ...base, layoutSettings: badLS }), /Invalid/i, `UX-PR73-R7-001: FoundryLayout.bounds must reject ${JSON.stringify(badLS)}`);
+  }
+
+  // 3. ARB-PR73-R7-007: FoundryLayout.bounds rejects own invalid wall; FoundryLayout.pack/safeClone handles DAG & rejects cycles
+  for (const badWall of ['bad', 0.5, NaN, undefined]) {
+    assert.throws(() => FoundryLayout.bounds({ ...base, wall: badWall }), /Invalid/i, `ARB-PR73-R7-007: FoundryLayout.bounds must reject wall=${String(badWall)}`);
+  }
+  const cycLayout = { ...base, layoutSettings: { gap: 1 } };
+  cycLayout.layoutSettings.self = cycLayout.layoutSettings;
+  assert.throws(() => FoundryLayout.pack(cycLayout), /circular|cycle|depth/i, 'ARB-PR73-R7-007: FoundryLayout.pack must reject cyclic project');
+
+  // 4. SEC-PR73-R7-002: height-memoized maxDepth check rejects depth-50 chain shared at depth 30 (30 + 50 > 64) while depth-50 binary DAG passes < 20 ms
+  let chain50 = { leaf: 1 };
+  for (let i = 0; i < 50; i++) chain50 = { next: chain50 };
+  let deepPrefix = { ref: chain50 };
+  for (let i = 0; i < 30; i++) deepPrefix = { next: deepPrefix };
+  // First branch visits chain50 at depth 3 (3 + 51 = 54 <= 64); second branch re-visits chain50 at depth 33 (33 + 51 = 84 > 64 -> MUST THROW!)
+  assert.throws(
+    () => FoundryCore.parseImport({ ...base, layoutSettings: { gap: 1, first: chain50, second: deepPrefix } }),
+    /depth/i,
+    'SEC-PR73-R7-002: shared depth-50 chain revisited at depth 30+ must exceed maxDepth=64 and throw'
+  );
+}
+
+console.log('Passed 23 schema falsification checks.');
+
 
 
 

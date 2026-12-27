@@ -125,58 +125,104 @@
   function assembleContours(segments) {
     if (!segments || segments.length === 0) return [];
 
-    const remaining = [...segments];
-    const contours = [];
+    const n = segments.length;
+    const used = new Uint8Array(n);
+    const tol = 1e-3;
+    const invCell = 1 / tol;
+    const cellKey = (cx, cy) => `${cx},${cy}`;
+    const startGrid = new Map();
+    const endGrid = new Map();
+    const addToGrid = (grid, pt, idx) => {
+      const k = cellKey(Math.floor(pt[0] * invCell), Math.floor(pt[1] * invCell));
+      let arr = grid.get(k);
+      if (!arr) { arr = []; grid.set(k, arr); }
+      arr.push(idx);
+    };
+    for (let i = 0; i < n; i++) {
+      addToGrid(startGrid, segments[i][0], i);
+      addToGrid(endGrid, segments[i][1], i);
+    }
 
-    while (remaining.length > 0) {
-      const first = remaining.pop();
-      const contour = [first[0], first[1]];
+    const contours = [];
+    for (let seedIdx = n - 1; seedIdx >= 0; seedIdx--) {
+      if (used[seedIdx]) continue;
+      used[seedIdx] = 1;
+      const first = segments[seedIdx];
+      // front holds prepended points in reverse order; back holds appended points in forward order
+      const front = [];
+      const back = [first[0], first[1]];
       let extended = true;
 
-      while (extended && remaining.length > 0) {
+      while (extended) {
         extended = false;
-        const tail = contour[contour.length - 1];
-        const head = contour[0];
+        const tail = back[back.length - 1];
+        const head = front.length > 0 ? front[front.length - 1] : back[0];
+        const totalLen = front.length + back.length;
 
-        if (contour.length >= 4 && Math.hypot(head[0] - tail[0], head[1] - tail[1]) < 1e-6) {
+        if (totalLen >= 4 && Math.hypot(head[0] - tail[0], head[1] - tail[1]) < 1e-6) {
           break;
         }
 
         let bestIdx = -1;
         let bestMode = 0; // 1 = append to tail, 2 = prepend to head
-        let bestDist = 1e-3;
+        let bestDist = tol;
 
-        for (let i = 0; i < remaining.length; i++) {
-          const seg = remaining[i];
-          const dTailStart = Math.hypot(tail[0] - seg[0][0], tail[1] - seg[0][1]);
-          if (dTailStart < bestDist) {
-            bestDist = dTailStart;
-            bestIdx = i;
-            bestMode = 1;
+        const tcx = Math.floor(tail[0] * invCell);
+        const tcy = Math.floor(tail[1] * invCell);
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dy = -1; dy <= 1; dy++) {
+            const bucket = startGrid.get(cellKey(tcx + dx, tcy + dy));
+            if (!bucket) continue;
+            for (let k = 0; k < bucket.length; k++) {
+              const i = bucket[k];
+              if (used[i]) continue;
+              const seg = segments[i];
+              const dTailStart = Math.hypot(tail[0] - seg[0][0], tail[1] - seg[0][1]);
+              if (dTailStart < bestDist) {
+                bestDist = dTailStart;
+                bestIdx = i;
+                bestMode = 1;
+              }
+            }
           }
+        }
 
-          const dHeadEnd = Math.hypot(head[0] - seg[1][0], head[1] - seg[1][1]);
-          if (dHeadEnd < bestDist) {
-            bestDist = dHeadEnd;
-            bestIdx = i;
-            bestMode = 2;
+        const hcx = Math.floor(head[0] * invCell);
+        const hcy = Math.floor(head[1] * invCell);
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dy = -1; dy <= 1; dy++) {
+            const bucket = endGrid.get(cellKey(hcx + dx, hcy + dy));
+            if (!bucket) continue;
+            for (let k = 0; k < bucket.length; k++) {
+              const i = bucket[k];
+              if (used[i]) continue;
+              const seg = segments[i];
+              const dHeadEnd = Math.hypot(head[0] - seg[1][0], head[1] - seg[1][1]);
+              if (dHeadEnd < bestDist) {
+                bestDist = dHeadEnd;
+                bestIdx = i;
+                bestMode = 2;
+              }
+            }
           }
         }
 
         if (bestIdx !== -1) {
-          const seg = remaining.splice(bestIdx, 1)[0];
+          used[bestIdx] = 1;
+          const seg = segments[bestIdx];
           if (bestMode === 1) {
-            contour.push(seg[1]);
+            back.push(seg[1]);
           } else {
-            contour.unshift(seg[0]);
+            front.push(seg[0]);
           }
           extended = true;
         }
       }
 
+      const contour = front.length > 0 ? front.reverse().concat(back) : back;
       if (contour.length >= 4) {
         const dClose = Math.hypot(contour[0][0] - contour[contour.length - 1][0], contour[0][1] - contour[contour.length - 1][1]);
-        const isClosed = dClose < 1e-3;
+        const isClosed = dClose < 1e-3 && Math.abs(polygonArea(contour)) > 1e-6;
         contours.push({ points: contour, closed: isClosed });
       } else if (contour.length >= 2) {
         contours.push({ points: contour, closed: false });
@@ -600,18 +646,62 @@
     }
   };
 
+  let _utilTypes = null;
+  if (typeof require === 'function') {
+    try { _utilTypes = require('node:util').types; } catch {}
+  }
+
+  const _hasBrowserInternalSlot = (v) => {
+    try { Date.prototype.getTime.call(v); return true; } catch {}
+    try { Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get.call(v); return true; } catch {}
+    try { Object.getOwnPropertyDescriptor(Map.prototype, 'size').get.call(v); return true; } catch {}
+    try { Object.getOwnPropertyDescriptor(Set.prototype, 'size').get.call(v); return true; } catch {}
+    try { WeakMap.prototype.has.call(v, v); return true; } catch {}
+    try { WeakSet.prototype.has.call(v, v); return true; } catch {}
+    try { Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get.call(v); return true; } catch {}
+    try { Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength').get.call(v); return true; } catch {}
+    try { Number.prototype.valueOf.call(v); return true; } catch {}
+    try { String.prototype.valueOf.call(v); return true; } catch {}
+    try { Boolean.prototype.valueOf.call(v); return true; } catch {}
+    if (typeof BigInt === 'function') { try { BigInt.prototype.valueOf.call(v); return true; } catch {} }
+    try { Symbol.prototype.valueOf.call(v); return true; } catch {}
+    if (typeof URL === 'function') {
+      const d = Object.getOwnPropertyDescriptor(URL.prototype, 'href');
+      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
+    }
+    return false;
+  };
+
   const isPlainObj = v => {
-    if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+    if (v === null || typeof v !== 'object' || Array.isArray(v) || ArrayBuffer.isView(v)) return false;
+    if (Object.prototype.hasOwnProperty.call(v, Symbol.toStringTag)) return false;
     let tag;
     try { tag = Object.prototype.toString.call(v); } catch { return false; }
     if (tag !== '[object Object]') return false;
+    if (_utilTypes) {
+      if (
+        _utilTypes.isMap(v) || _utilTypes.isSet(v) || _utilTypes.isWeakMap(v) || _utilTypes.isWeakSet(v) ||
+        _utilTypes.isPromise(v) || _utilTypes.isDate(v) || _utilTypes.isRegExp(v) || _utilTypes.isAnyArrayBuffer(v) ||
+        _utilTypes.isDataView(v) || _utilTypes.isBoxedPrimitive(v) || _utilTypes.isNativeError(v)
+      ) return false;
+      if (typeof URL === 'function') {
+        const d = Object.getOwnPropertyDescriptor(URL.prototype, 'href');
+        if (d && d.get) { try { d.get.call(v); return false; } catch {} }
+      }
+    } else if (_hasBrowserInternalSlot(v)) {
+      return false;
+    }
     const proto = Object.getPrototypeOf(v);
     if (proto === null || proto === Object.prototype) return true;
     if (Object.getPrototypeOf(proto) !== null) return false;
-    return Object.prototype.hasOwnProperty.call(proto, 'hasOwnProperty') &&
-           typeof proto.hasOwnProperty === 'function' &&
-           Object.prototype.hasOwnProperty.call(proto, 'isPrototypeOf') &&
-           typeof proto.isPrototypeOf === 'function';
+    const hopDesc = Object.getOwnPropertyDescriptor(proto, 'hasOwnProperty');
+    const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
+    if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== 'function') return false;
+    if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== 'function') return false;
+    if (ctorDesc.value.prototype !== proto || ctorDesc.value.name !== 'Object') return false;
+    let ctorSrc;
+    try { ctorSrc = Function.prototype.toString.call(ctorDesc.value); } catch { return false; }
+    return ctorSrc.includes('[native code]');
   };
 
   function isValidTri(tri) {
@@ -755,13 +845,15 @@
     if (sharedCount >= 3) return true;
 
     if (sharedCount === 2) {
-      // Coplanar fold-over check: both opposite vertices on same side of shared edge
+      // Coplanar fold-over check: verify w2 lies in t1's plane AND both opposite vertices lie on same side of shared edge
       const dotN = n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2];
       if (Math.abs(Math.abs(dotN) - 1) > 1e-6) return false;
-      const opp1 = 3 - s1a - s1b;
       const opp2 = 3 - s2a - s2b;
+      const w2 = t2[opp2];
+      if (Math.abs(n1[0] * w2[0] + n1[1] * w2[1] + n1[2] * w2[2] - d1) > 1e-9) return false;
+      const opp1 = 3 - s1a - s1b;
       const u = t1[s1a], v = t1[s1b];
-      const w1 = t1[opp1], w2 = t2[opp2];
+      const w1 = t1[opp1];
       const ex = v[0] - u[0], ey = v[1] - u[1], ez = v[2] - u[2];
       const a1x = w1[0] - u[0], a1y = w1[1] - u[1], a1z = w1[2] - u[2];
       const a2x = w2[0] - u[0], a2y = w2[1] - u[1], a2z = w2[2] - u[2];
@@ -964,27 +1056,130 @@
       if (seenFan.size !== inc.length) return { ok: false, reason: 'pinch_vertex' };
     }
 
-    // Broad-phase X-axis Sweep-and-Prune + exact 3D Triangle-Triangle self-intersection check
-    const order = new Int32Array(tris.length);
-    for (let i = 0; i < tris.length; i++) order[i] = i;
-    order.sort((a, b) => triMinX[a] - triMinX[b]);
-    const aabbEps = 1e-9;
-    for (let oi = 0; oi < order.length; oi++) {
-      const i = order[oi];
-      const maxXi = triMaxX[i] + aabbEps;
-      const minYi = triMinY[i] - aabbEps, maxYi = triMaxY[i] + aabbEps;
-      const minZi = triMinZ[i] - aabbEps, maxZi = triMaxZ[i] + aabbEps;
-      for (let oj = oi + 1; oj < order.length; oj++) {
-        const j = order[oj];
-        if (triMinX[j] > maxXi) break;
-        if (triMaxY[j] < minYi || triMinY[j] > maxYi) continue;
-        if (triMaxZ[j] < minZi || triMinZ[j] > maxZi) continue;
-        if (trianglesSelfIntersect(
-          tris[i], triVerts[i], triNormals[i], triPlaneD[i], triAxes[i],
-          tris[j], triVerts[j], triNormals[j], triPlaneD[j], triAxes[j]
-        )) {
-          return { ok: false, reason: 'self_intersection' };
+    // 3D AABB BVH broad-phase + exact 3D Triangle-Triangle self-intersection check
+    const triCx = new Float64Array(tris.length);
+    const triCy = new Float64Array(tris.length);
+    const triCz = new Float64Array(tris.length);
+    const bvhIndices = new Int32Array(tris.length);
+    for (let i = 0; i < tris.length; i++) {
+      triCx[i] = 0.5 * (triMinX[i] + triMaxX[i]);
+      triCy[i] = 0.5 * (triMinY[i] + triMaxY[i]);
+      triCz[i] = 0.5 * (triMinZ[i] + triMaxZ[i]);
+      bvhIndices[i] = i;
+    }
+    const bvhNodes = [];
+    const buildBvhNode = (start, count) => {
+      let bMinX = Infinity, bMaxX = -Infinity, bMinY = Infinity, bMaxY = -Infinity, bMinZ = Infinity, bMaxZ = -Infinity;
+      let cMinX = Infinity, cMaxX = -Infinity, cMinY = Infinity, cMaxY = -Infinity, cMinZ = Infinity, cMaxZ = -Infinity;
+      for (let k = start; k < start + count; k++) {
+        const ti = bvhIndices[k];
+        if (triMinX[ti] < bMinX) bMinX = triMinX[ti];
+        if (triMaxX[ti] > bMaxX) bMaxX = triMaxX[ti];
+        if (triMinY[ti] < bMinY) bMinY = triMinY[ti];
+        if (triMaxY[ti] > bMaxY) bMaxY = triMaxY[ti];
+        if (triMinZ[ti] < bMinZ) bMinZ = triMinZ[ti];
+        if (triMaxZ[ti] > bMaxZ) bMaxZ = triMaxZ[ti];
+        const cx = triCx[ti], cy = triCy[ti], cz = triCz[ti];
+        if (cx < cMinX) cMinX = cx;
+        if (cx > cMaxX) cMaxX = cx;
+        if (cy < cMinY) cMinY = cy;
+        if (cy > cMaxY) cMaxY = cy;
+        if (cz < cMinZ) cMinZ = cz;
+        if (cz > cMaxZ) cMaxZ = cz;
+      }
+      const nodeIdx = bvhNodes.length;
+      if (count <= 8) {
+        bvhNodes.push({ minX: bMinX, maxX: bMaxX, minY: bMinY, maxY: bMaxY, minZ: bMinZ, maxZ: bMaxZ, start, count, left: -1, right: -1 });
+        return nodeIdx;
+      }
+      const spX = cMaxX - cMinX, spY = cMaxY - cMinY, spZ = cMaxZ - cMinZ;
+      const maxSp = Math.max(spX, spY, spZ);
+      if (!(maxSp > 1e-12)) {
+        bvhNodes.push({ minX: bMinX, maxX: bMaxX, minY: bMinY, maxY: bMaxY, minZ: bMinZ, maxZ: bMaxZ, start, count, left: -1, right: -1 });
+        return nodeIdx;
+      }
+      const cArr = spX >= spY && spX >= spZ ? triCx : (spY >= spZ ? triCy : triCz);
+      const midVal = spX >= spY && spX >= spZ ? 0.5 * (cMinX + cMaxX) : (spY >= spZ ? 0.5 * (cMinY + cMaxY) : 0.5 * (cMinZ + cMaxZ));
+      let lo = start, hi = start + count - 1;
+      while (lo <= hi) {
+        if (cArr[bvhIndices[lo]] < midVal) {
+          lo++;
+        } else {
+          const tmp = bvhIndices[lo];
+          bvhIndices[lo] = bvhIndices[hi];
+          bvhIndices[hi] = tmp;
+          hi--;
         }
+      }
+      let leftCount = lo - start;
+      if (leftCount === 0 || leftCount === count) leftCount = count >> 1;
+      bvhNodes.push({ minX: bMinX, maxX: bMaxX, minY: bMinY, maxY: bMaxY, minZ: bMinZ, maxZ: bMaxZ, start, count: 0, left: -1, right: -1 });
+      const leftIdx = buildBvhNode(start, leftCount);
+      const rightIdx = buildBvhNode(start + leftCount, count - leftCount);
+      bvhNodes[nodeIdx].left = leftIdx;
+      bvhNodes[nodeIdx].right = rightIdx;
+      return nodeIdx;
+    };
+    const rootIdx = buildBvhNode(0, tris.length);
+    const aabbEps = 1e-9;
+    const boxesOverlap = (a, b) =>
+      a.minX <= b.maxX + aabbEps && a.maxX >= b.minX - aabbEps &&
+      a.minY <= b.maxY + aabbEps && a.maxY >= b.minY - aabbEps &&
+      a.minZ <= b.maxZ + aabbEps && a.maxZ >= b.minZ - aabbEps;
+    const nodeSpan = (n) => (n.maxX - n.minX) + (n.maxY - n.minY) + (n.maxZ - n.minZ);
+    const testTriPair = (i, j) => {
+      if (triMaxX[i] + aabbEps < triMinX[j] || triMaxX[j] + aabbEps < triMinX[i]) return false;
+      if (triMaxY[i] + aabbEps < triMinY[j] || triMaxY[j] + aabbEps < triMinY[i]) return false;
+      if (triMaxZ[i] + aabbEps < triMinZ[j] || triMaxZ[j] + aabbEps < triMinZ[i]) return false;
+      return trianglesSelfIntersect(
+        tris[i], triVerts[i], triNormals[i], triPlaneD[i], triAxes[i],
+        tris[j], triVerts[j], triNormals[j], triPlaneD[j], triAxes[j]
+      );
+    };
+    const stackA = [rootIdx];
+    const stackB = [rootIdx];
+    while (stackA.length > 0) {
+      const ia = stackA.pop();
+      const ib = stackB.pop();
+      const na = bvhNodes[ia];
+      const nb = bvhNodes[ib];
+      if (ia !== ib && !boxesOverlap(na, nb)) continue;
+      const aLeaf = na.left < 0;
+      const bLeaf = nb.left < 0;
+      if (aLeaf && bLeaf) {
+        if (ia === ib) {
+          const end = na.start + na.count;
+          for (let p = na.start; p < end; p++) {
+            const ti = bvhIndices[p];
+            for (let q = p + 1; q < end; q++) {
+              if (testTriPair(ti, bvhIndices[q])) return { ok: false, reason: 'self_intersection' };
+            }
+          }
+        } else {
+          const endA = na.start + na.count;
+          const endB = nb.start + nb.count;
+          for (let p = na.start; p < endA; p++) {
+            const ti = bvhIndices[p];
+            for (let q = nb.start; q < endB; q++) {
+              if (testTriPair(ti, bvhIndices[q])) return { ok: false, reason: 'self_intersection' };
+            }
+          }
+        }
+      } else if (ia === ib) {
+        stackA.push(na.left, na.right, na.left);
+        stackB.push(na.left, na.right, na.right);
+      } else if (aLeaf) {
+        stackA.push(ia, ia);
+        stackB.push(nb.left, nb.right);
+      } else if (bLeaf) {
+        stackA.push(na.left, na.right);
+        stackB.push(ib, ib);
+      } else if (nodeSpan(na) >= nodeSpan(nb)) {
+        stackA.push(na.left, na.right);
+        stackB.push(ib, ib);
+      } else {
+        stackA.push(ia, ia);
+        stackB.push(nb.left, nb.right);
       }
     }
 
@@ -1184,7 +1379,8 @@
     const opts = (options && typeof options === 'object') ? options : {};
     const findings = [];
     const checks = {};
-    const assemblyState = opts.assemblyState || 'closed';
+    const assemblyState = opts.assemblyState === undefined ? 'closed' : opts.assemblyState;
+    const validAssemblyState = assemblyState === 'closed' || assemblyState === 'open';
     const allowLidOffService = opts.allowLidOffService === true;
     const readDim = (obj, key, fallback) => {
       if (!obj || typeof obj !== 'object' || !Object.prototype.hasOwnProperty.call(obj, key)) {
@@ -1290,6 +1486,10 @@
       if (buttonPass) buttonStatus = status;
       buttonPass = false;
     };
+    if (!validAssemblyState) {
+      failButton('invalid_assembly_state');
+      findings.push(`Invalid assemblyState '${safeStr(assemblyState)}': expected 'closed' or 'open'.`);
+    }
     const hasPartsArray = project?.parts === undefined || Array.isArray(project.parts);
     let buttons = [];
     if (!hasPartsArray) {
@@ -1699,26 +1899,34 @@
       }
     }
 
-    // Verify EVERY declared mechanical.buttonAperture(s) entry is physically perforated in lidTris in closed mode
-    if (assemblyState === 'closed' && !allowLidOffService && validMechRects.length > 0) {
-      if (!lidTris) {
-        failButton('mesh_unverified');
-        findings.push('Declared mechanical button aperture(s) cannot be verified without enclosure lid mesh.');
-      } else {
-        const { lidMeshValid, lidTopologyValid, lidHasSolidPerimeter } = getLidCheck();
-        for (const mr of validMechRects) {
-          const mrRadius = Math.max(0.1, Math.min(mr.dia / 2 - 1e-3, (mr.dia / 2) * Math.cos(Math.PI / 16) - 1e-3));
-          const mrBlocked =
-            !lidMeshValid ||
-            !lidTopologyValid ||
-            !lidHasSolidPerimeter ||
-            hasSolidFaceAt(lidTris, mr.cx, mr.cy, 0) ||
-            hasSolidFaceAt(lidTris, mr.cx, mr.cy, wl) ||
-            hasAnySolidFaceAtXY(lidTris, mr.cx, mr.cy) ||
-            hasSolidFaceInDiskXY(lidTris, mr.cx, mr.cy, mrRadius);
-          if (mrBlocked) {
-            failButton('mesh_lacks_aperture');
-            findings.push(`Declared mechanical button aperture '${mr.id}' is not physically perforated through the manufactured lid mesh.`);
+    // Verify EVERY declared mechanical.buttonAperture(s) entry meets the 4.0 mm finger access minimum AND is physically perforated in lidTris in closed mode
+    if (validMechRects.length > 0) {
+      for (const mr of validMechRects) {
+        if (mr.dia < 4.0) {
+          failButton('aperture_too_small');
+          findings.push(`Declared mechanical button aperture '${mr.id}' diameter (${mr.dia} mm) is below 4.0 mm finger access minimum.`);
+        }
+      }
+      if (assemblyState === 'closed' && !allowLidOffService) {
+        if (!lidTris) {
+          failButton('mesh_unverified');
+          findings.push('Declared mechanical button aperture(s) cannot be verified without enclosure lid mesh.');
+        } else {
+          const { lidMeshValid, lidTopologyValid, lidHasSolidPerimeter } = getLidCheck();
+          for (const mr of validMechRects) {
+            const mrRadius = Math.max(2.0 - 1e-3, Math.min(mr.dia / 2 - 1e-3, (mr.dia / 2) * Math.cos(Math.PI / 16) - 1e-3));
+            const mrBlocked =
+              !lidMeshValid ||
+              !lidTopologyValid ||
+              !lidHasSolidPerimeter ||
+              hasSolidFaceAt(lidTris, mr.cx, mr.cy, 0) ||
+              hasSolidFaceAt(lidTris, mr.cx, mr.cy, wl) ||
+              hasAnySolidFaceAtXY(lidTris, mr.cx, mr.cy) ||
+              hasSolidFaceInDiskXY(lidTris, mr.cx, mr.cy, mrRadius);
+            if (mrBlocked) {
+              failButton('mesh_lacks_aperture');
+              findings.push(`Declared mechanical button aperture '${mr.id}' is not physically perforated through the manufactured lid mesh.`);
+            }
           }
         }
       }
@@ -1732,6 +1940,7 @@
       aperture_out_of_envelope: 'Button or declared actuator aperture lies outside the outer lid envelope.',
       aperture_intersects_lip: 'Declared button actuator aperture intersects the lid locating lip cavity boundary.',
       invalid_aperture_entry: 'Invalid or non-finite button placement or actuator aperture parameters detected.',
+      invalid_assembly_state: "Invalid assemblyState parameter: expected 'closed' or 'open'.",
       mesh_unverified: 'Enclosure lid mesh was not provided to verify the manufactured through-lid button aperture (external actuation unverified per AGENTS.md).',
       invalid_parts: 'Invalid project.parts payload: expected an array of components.'
     };
@@ -1742,9 +1951,13 @@
       assemblyState,
       message: buttonPass
         ? (buttons.length === 0
-            ? 'No tactile buttons in project.'
+            ? (validMechRects.length > 0
+                ? 'Declared mechanical lid aperture(s) verified in manufactured lid mesh.'
+                : 'No tactile buttons in project.')
             : insideButtonCount === 0
-              ? 'Tactile buttons are mounted externally (no enclosed button apertures required).'
+              ? (validMechRects.length > 0
+                  ? 'External tactile buttons with verified through-lid mechanical aperture(s).'
+                  : 'Tactile buttons are mounted externally (no enclosed button apertures required).')
               : buttonStatus === 'lid_off_service_only'
                 ? 'Tactile button accessible for lid-off service/commissioning only (external actuation unverified per AGENTS.md).'
                 : 'Tactile buttons verified with manufactured through-lid aperture aligned with button.')
@@ -1786,7 +1999,7 @@
     }
 
     // 5. OBB Layout & Interference
-    const layoutPass = layoutReport ? layoutReport.pass === true : true;
+    const layoutPass = (layoutReport === undefined || layoutReport === null) ? true : (isPlainObj(layoutReport) && layoutReport.pass === true);
     const layoutFindingsList = layoutReport && Array.isArray(layoutReport.findings) ? layoutReport.findings : [];
     checks.layoutInterference = {
       pass: layoutPass,
@@ -1819,8 +2032,8 @@
     if (!meshes || typeof meshes !== 'object' || !Array.isArray(meshes?.base?.tris) || !Array.isArray(meshes?.lid?.tris)) {
       throw new Error('Invalid meshes: expected base.tris and lid.tris arrays.');
     }
-    const layerHeight = (Object.prototype.hasOwnProperty.call(opts, 'layerHeight') && opts.layerHeight !== undefined) ? opts.layerHeight : 0.20;
-    const material = (Object.prototype.hasOwnProperty.call(opts, 'material') && opts.material !== undefined) ? opts.material : 'PLA';
+    const layerHeight = opts.layerHeight !== undefined ? opts.layerHeight : 0.20;
+    const material = opts.material !== undefined ? opts.material : 'PLA';
 
     const baseSlice = sliceMesh(meshes.base.tris, { layerHeight });
     const lidSlice = sliceMesh(meshes.lid.tris, { layerHeight });
