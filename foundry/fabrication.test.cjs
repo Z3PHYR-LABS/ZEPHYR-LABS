@@ -2258,3 +2258,22 @@ test('SCI-R10-004: Slicer.estimatePrint validates finiteness and physical bounds
   assert.ok(!/NaN/.test(est100.printTimeFormatted));
 });
 
+test('SCI-R11-04 falsification: estimatePrint rejects unrecognized material names instead of silently applying PLA density', () => {
+  const Slicer = require('./slicer.js');
+  assert.throws(
+    () => Slicer.estimatePrint(10000, { material: 'NYLON' }),
+    /Unsupported material/i,
+    'SCI-R11-04: estimatePrint must throw Unsupported material error for NYLON'
+  );
+  assert.throws(
+    () => Slicer.estimatePrint(10000, { material: '' }),
+    /Unsupported material/i,
+    'SCI-R11-04: estimatePrint must throw Unsupported material error for empty string'
+  );
+  for (const mat of ['PLA', 'PETG', 'ABS', 'ASA', 'TPU']) {
+    const est = Slicer.estimatePrint(10000, { material: mat });
+    assert.equal(est.material, mat, `Supported material ${mat} must succeed`);
+    assert.ok(est.density > 0 && est.massGrams > 0);
+  }
+});
+

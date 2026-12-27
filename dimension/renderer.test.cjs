@@ -996,4 +996,42 @@ test('SCI-R10-001: ProceduralRendererAdapter sorts translucent objects back-to-f
   adapter.dispose();
 });
 
+test('ARB-R11-001: DimensionCore.renderer() sorts translucent objects back-to-front by distance from camera eye', () => {
+  const { canvas, gl } = createMockWebGLCanvas(300, 150);
+  gl.BLEND = 3042;
+  gl.SRC_ALPHA = 770;
+  gl.ONE_MINUS_SRC_ALPHA = 771;
+  gl.blendFunc = () => {};
+  gl.depthMask = () => {};
+
+  const drawZs = [];
+  const origDrawElements = gl.drawElements;
+  gl.drawElements = (mode, count, type, offset) => {
+    const pos = gl._getUniforms().get('uPos');
+    drawZs.push(pos ? pos[2] : null);
+    return origDrawElements(mode, count, type, offset);
+  };
+
+  const draw = DimensionCore.renderer(canvas);
+  const scene = {
+    schema: 1,
+    duration: 6,
+    mode: 'time',
+    background: '#10101d',
+    camera: { yaw: 0, pitch: 0, distance: 10, target: [0, 0, 0] },
+    objects: [
+      { id: 'near_glass', shape: 'cube', color: '#ff0000', scale: 1, opacity: 0.4, from: [0, 0, 3, 0, 0, 0], to: [0, 0, 3, 0, 0, 0], easing: 'linear' },
+      { id: 'far_glass', shape: 'cube', color: '#0000ff', scale: 1, opacity: 0.5, from: [0, 0, -3, 0, 0, 0], to: [0, 0, -3, 0, 0, 0], easing: 'linear' }
+    ]
+  };
+  draw(scene, 0);
+
+  assert.deepEqual(
+    drawZs,
+    [-3, 3],
+    `ARB-R11-001: DimensionCore.renderer() must draw far_glass (z=-3) before near_glass (z=3), got [${drawZs.join(', ')}]`
+  );
+  draw.dispose();
+});
+
 console.log(`Passed all ${passCount} Dimension renderer & pixel diffing falsification checks.`);

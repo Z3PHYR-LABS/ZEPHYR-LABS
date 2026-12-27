@@ -89,8 +89,8 @@ const mutations = [
   },
   {
     name: 'Discard unit scale in object signature normalization',
-    find: 'const s = (typeof val.scale === \'number\' && Number.isFinite(val.scale)) ? val.scale : (parsed ? parsed.scale : 1.0);',
-    replace: 'const s = typeof val.scale === \'number\' ? val.scale : 1.0;'
+    find: 'const s = val.scale !== undefined ? val.scale : (parsed ? parsed.scale : 1.0);',
+    replace: 'const s = val.scale !== undefined ? val.scale : 1.0;'
   }
 ];
 

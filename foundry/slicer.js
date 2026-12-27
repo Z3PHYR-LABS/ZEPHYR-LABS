@@ -477,8 +477,17 @@
       throw new Error(`Invalid volumeMm3: expected finite non-negative number (got ${String(volumeMm3)}).`);
     }
     const opts = options && typeof options === 'object' ? options : {};
-    const material = (opts.material || 'PLA').toUpperCase();
-    const density = DENSITIES[material] || DENSITIES.PLA;
+    let material = 'PLA';
+    if (opts.material !== undefined) {
+      if (typeof opts.material !== 'string' || !opts.material.trim()) {
+        throw new Error(`Unsupported material: "${String(opts.material)}". Supported materials: ${Object.keys(DENSITIES).join(', ')}.`);
+      }
+      material = opts.material.trim().toUpperCase();
+      if (!Object.prototype.hasOwnProperty.call(DENSITIES, material)) {
+        throw new Error(`Unsupported material: "${opts.material}". Supported materials: ${Object.keys(DENSITIES).join(', ')}.`);
+      }
+    }
+    const density = DENSITIES[material];
     const filamentDiameterMm = opts.filamentDiameter !== undefined ? opts.filamentDiameter : 1.75;
     if (typeof filamentDiameterMm !== 'number' || !Number.isFinite(filamentDiameterMm) || filamentDiameterMm <= 0) {
       throw new Error(`Invalid filamentDiameter: expected finite positive number (got ${String(filamentDiameterMm)}).`);

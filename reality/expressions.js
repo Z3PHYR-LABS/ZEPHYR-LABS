@@ -302,7 +302,7 @@
     'eps0': { value: 8.8541878128e-12, dimensions: createDimensions(-1, -3, 4, 2, 0, 0, 0) }
   });
 
-  const ALLOWED_FUNCTIONS = Object.freeze({
+  const ALLOWED_FUNCTIONS = Object.freeze(Object.assign(Object.create(null), {
     // Trigonometric / transcendental: argument must be dimensionless, return is dimensionless
     'sin': { minArgs: 1, maxArgs: 1, fn: Math.sin, typeRule: 'transcendental' },
     'cos': { minArgs: 1, maxArgs: 1, fn: Math.cos, typeRule: 'transcendental' },
@@ -339,7 +339,7 @@
       fn: (x, a, b) => Math.max(a, Math.min(b, x)),
       typeRule: 'homogenous'
     }
-  });
+  }));
 
   // --- 4. Tokenizer (Lexer) ---
   const MAX_EXPRESSION_LENGTH = 4096;
@@ -695,15 +695,28 @@
     for (const key of Object.keys(sig)) {
       if (FORBIDDEN_IDENTIFIERS.has(key)) continue;
       const val = sig[key];
-      if (Array.isArray(val) && val.length === DIM_COUNT) {
+      if (Array.isArray(val)) {
+        if (val.length !== DIM_COUNT || !val.every(Number.isFinite)) {
+          throw new Error(`Invalid dimensions for signature variable "${key}": expected array of ${DIM_COUNT} finite numbers.`);
+        }
         res[key] = { dimensions: Object.freeze([...val]), scale: 1.0 };
       } else if (typeof val === 'string') {
         const u = parseCompoundUnit(val);
         res[key] = { dimensions: u.dimensions, scale: u.scale };
       } else if (val && typeof val === 'object') {
         const parsed = typeof val.unit === 'string' ? parseCompoundUnit(val.unit) : null;
-        const d = Array.isArray(val.dimensions) ? val.dimensions : (parsed ? parsed.dimensions : DIM_NONE);
-        const s = (typeof val.scale === 'number' && Number.isFinite(val.scale)) ? val.scale : (parsed ? parsed.scale : 1.0);
+        if (val.dimensions !== undefined) {
+          if (!Array.isArray(val.dimensions) || val.dimensions.length !== DIM_COUNT || !val.dimensions.every(Number.isFinite)) {
+            throw new Error(`Invalid dimensions for signature variable "${key}": expected array of ${DIM_COUNT} finite numbers.`);
+          }
+        }
+        if (val.scale !== undefined) {
+          if (typeof val.scale !== 'number' || !Number.isFinite(val.scale) || val.scale <= 0) {
+            throw new Error(`Invalid scale factor for signature variable "${key}": expected finite positive number, got ${String(val.scale)}.`);
+          }
+        }
+        const d = val.dimensions !== undefined ? val.dimensions : (parsed ? parsed.dimensions : DIM_NONE);
+        const s = val.scale !== undefined ? val.scale : (parsed ? parsed.scale : 1.0);
         res[key] = { dimensions: Object.freeze([...d]), scale: s };
       }
     }
@@ -862,6 +875,9 @@
         }
 
         case 'FunctionCall': {
+          if (!Object.prototype.hasOwnProperty.call(ALLOWED_FUNCTIONS, node.name)) {
+            throw new Error(`Unknown or disallowed function: "${node.name}"`);
+          }
           const spec = ALLOWED_FUNCTIONS[node.name];
           const argChecks = node.args.map(a => checkNode(a));
 
@@ -983,8 +999,9 @@
               throw new Error(`Invalid scale factor for context variable "${name}": expected finite positive number, got ${String(entry.scale)}.`);
             }
           }
-          // If unit is attached, convert to SI base
-          const scale = entry.scale !== undefined ? entry.scale : (typeof entry.unit === 'string' ? parseCompoundUnit(entry.unit).scale : 1.0);
+          // Validate unit string even when explicit scale is provided (parity with compile())
+          const parsedUnit = typeof entry.unit === 'string' ? parseCompoundUnit(entry.unit) : null;
+          const scale = entry.scale !== undefined ? entry.scale : (parsedUnit ? parsedUnit.scale : 1.0);
           const res = entry.value * scale;
           if (!Number.isFinite(res)) {
             throw new Error(`Context variable "${name}" scaled value produced non-finite or overflowing result: ${res}`);
@@ -1079,6 +1096,9 @@
         }
 
         case 'FunctionCall': {
+          if (!Object.prototype.hasOwnProperty.call(ALLOWED_FUNCTIONS, node.name)) {
+            throw new Error(`Unknown or disallowed function: "${node.name}"`);
+          }
           const spec = ALLOWED_FUNCTIONS[node.name];
           const argVals = node.args.map(a => evalNode(a));
 
@@ -1291,6 +1311,9 @@
         }
 
         case 'FunctionCall': {
+          if (!Object.prototype.hasOwnProperty.call(ALLOWED_FUNCTIONS, node.name)) {
+            throw new Error(`Unknown or disallowed function: "${node.name}"`);
+          }
           const spec = ALLOWED_FUNCTIONS[node.name];
           const argFns = node.args.map(a => compileNode(a));
           const fn = spec.fn;

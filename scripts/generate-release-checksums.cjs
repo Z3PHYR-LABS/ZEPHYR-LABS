@@ -210,6 +210,9 @@ function verifyChecksums(inputDir, options = {}) {
     throw new Error(`Missing checksum file: ${sumsPath}`);
   }
   const manifestStat = assertNotSymlinkIfPresent(manifestPath, 'manifest file');
+  if (options.manifest && !manifestStat) {
+    throw new Error(`Missing manifest file: ${manifestPath}`);
+  }
 
   const expectedEntries = parseSumsContent(fs.readFileSync(sumsPath, 'utf8'));
   const expectedByName = new Map(expectedEntries.map(e => [e.filename, e]));
@@ -302,24 +305,31 @@ function parseCliArgs(argv) {
   let verify = false;
   const opts = {};
 
+  const requireFlagValue = (flag, next) => {
+    if (next === undefined || next === '' || next.startsWith('--')) {
+      throw new Error(`Flag ${flag} requires a value`);
+    }
+    return next;
+  };
+
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--verify') {
       verify = true;
     } else if (a === '--version') {
-      opts.version = args[++i];
+      opts.version = requireFlagValue(a, args[++i]);
     } else if (a === '--tag') {
-      opts.tag = args[++i];
+      opts.tag = requireFlagValue(a, args[++i]);
     } else if (a === '--commit') {
-      opts.commit = args[++i];
+      opts.commit = requireFlagValue(a, args[++i]);
     } else if (a === '--out-sums') {
-      opts.outSums = args[++i];
+      opts.outSums = requireFlagValue(a, args[++i]);
     } else if (a === '--out-manifest') {
-      opts.outManifest = args[++i];
+      opts.outManifest = requireFlagValue(a, args[++i]);
     } else if (a === '--sums') {
-      opts.sums = args[++i];
+      opts.sums = requireFlagValue(a, args[++i]);
     } else if (a === '--manifest') {
-      opts.manifest = args[++i];
+      opts.manifest = requireFlagValue(a, args[++i]);
     } else if (!a.startsWith('--') && !inputDir) {
       inputDir = a;
     } else {

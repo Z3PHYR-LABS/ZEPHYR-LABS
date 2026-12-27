@@ -8,6 +8,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { execSync } = require('node:child_process');
 
 const EXAMPLE_PATH = path.join(__dirname, '../dimension/examples/product-launch.json');
@@ -38,7 +39,11 @@ const mutants = [
   {
     name: 'Mutant 3: Strip story chapters from product-launch',
     target: 'example',
-    mutate: (src) => src.replace(/"chapters":\s*\[[\s\S]*?\]/, '"chapters": []')
+    mutate: (src) => {
+      const obj = JSON.parse(src);
+      obj.story.chapters = [];
+      return JSON.stringify(obj, null, 2);
+    }
   },
   {
     name: 'Mutant 4: Neutralize exploded view separation delta',
@@ -134,6 +139,11 @@ try {
       if (mutatedSource === originalSource) {
         throw new Error(`No-op mutation detected for ${mutant.name}: mutatedSource === originalSource`);
       }
+      try {
+        JSON.parse(mutatedSource);
+      } catch (err) {
+        throw new Error(`Invalid JSON produced by ${mutant.name}: ${err.message}`);
+      }
       fs.writeFileSync(EXAMPLE_PATH, mutatedSource, 'utf8');
     } else if (mutant.target === 'export') {
       originalSource = originalExport;
@@ -141,12 +151,22 @@ try {
       if (mutatedSource === originalSource) {
         throw new Error(`No-op mutation detected for ${mutant.name}: mutatedSource === originalSource`);
       }
+      try {
+        new vm.Script(mutatedSource);
+      } catch (err) {
+        throw new Error(`Invalid JS syntax produced by ${mutant.name}: ${err.message}`);
+      }
       fs.writeFileSync(EXPORT_PATH, mutatedSource, 'utf8');
     } else if (mutant.target === 'core') {
       originalSource = originalCore;
       mutatedSource = mutant.mutate(originalSource);
       if (mutatedSource === originalSource) {
         throw new Error(`No-op mutation detected for ${mutant.name}: mutatedSource === originalSource`);
+      }
+      try {
+        new vm.Script(mutatedSource);
+      } catch (err) {
+        throw new Error(`Invalid JS syntax produced by ${mutant.name}: ${err.message}`);
       }
       fs.writeFileSync(CORE_PATH, mutatedSource, 'utf8');
     } else {

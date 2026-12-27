@@ -385,6 +385,45 @@
           "summary": "Independently audited Foundry placement mutation harness syntax validity and Reality SpatialCore.migrate() duplicate body ID spring binding (ARB-R10-001 P2, ARB-R10-002 P3), verified all 6 Round 10 findings (0 P0, 0 P1, 3 P2, 3 P3) against main dfb80ad525c27307a22758a261d96486f3e01a8a, and directed zero-deferral remediation in PR #69."
         }
       ]
+    },
+    {
+      "round": 11,
+      "auditedSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "recordedAt": "2026-12-27T06:07:00Z",
+      "clean": false,
+      "deduplicatedFindingsCount": 9,
+      "auditorReportIds": {
+        "scientific": "AUD-SCI-R11-160363b6",
+        "security": "AUD-SEC-R11-160363b6",
+        "product": "AUD-UX-R11-160363b6",
+        "arbiter": "ARB-R11-160363b6"
+      },
+      "auditors": [
+        {
+          "role": "scientific",
+          "agentId": "zephyr-scientific-auditor",
+          "reportId": "AUD-SCI-R11-160363b6",
+          "summary": "Audited RealityExpressions normalizeSignature() scale/dimensions bounds and evaluate() unit validation parity, Foundry EnclosureMesh null/non-object buttonApertures/parts guards, and Foundry Slicer estimatePrint() unrecognized material rejection; reported 4 findings (SCI-R11-01 P2, SCI-R11-02 P2, SCI-R11-03 P3, SCI-R11-04 P3)."
+        },
+        {
+          "role": "security",
+          "agentId": "zephyr-security-auditor",
+          "reportId": "AUD-SEC-R11-160363b6",
+          "summary": "Audited generate-release-checksums.cjs explicit --manifest fail-closed handling and CLI flag-value validation, and RealityExpressions ALLOWED_FUNCTIONS prototype-chain hardening; reported 2 P2 findings (SEC-R11-001, SEC-R11-002)."
+        },
+        {
+          "role": "product",
+          "agentId": "zephyr-product-auditor",
+          "reportId": "AUD-UX-R11-160363b6",
+          "summary": "Audited UX, accessibility, responsive layout, and contrast hygiene across all 4 apps on 160363b67a497ffc3104d1105c83b7c86dbe1bea; reported 0 product/UX findings."
+        },
+        {
+          "role": "arbiter",
+          "agentId": "zephyr-final-arbiter",
+          "reportId": "ARB-R11-160363b6",
+          "summary": "Independently audited DimensionCore.renderer() translucent back-to-front sorting, DimensionCore.migrate() duplicate ID deduplication, and mutate-dimension-product-launch.cjs Mutant 3 JSON validity (ARB-R11-001 P2, ARB-R11-002 P3, ARB-R11-003 P2), verified all 9 Round 11 findings (0 P0, 0 P1, 6 P2, 3 P3) against main 160363b67a497ffc3104d1105c83b7c86dbe1bea, and directed zero-deferral remediation in PR #70."
+        }
+      ]
     }
   ],
   "findings": [
@@ -2533,8 +2572,16 @@
       "affectedCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
       "codeLocation": "scripts/mutate-foundry-placement.cjs:33-45,61-66",
       "title": "Mutants 4, 5, and 8 in mutate-foundry-placement.cjs use non-greedy block regexes that stop at inner object literal braces and generate SyntaxError parse-time kills",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 69
+      "status": "verified_closed",
+      "remediationPr": 69,
+      "reviewedHeadSha": "323bf6ea911640b71946846f865cf7873c5fbe23",
+      "mergeCommitSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "auditorReportIds": [
+        "AUD-SCI-PR69-323bf6ea",
+        "AUD-SEC-PR69-323bf6ea",
+        "AUD-UX-PR69-323bf6ea",
+        "ARB-PR69-323bf6ea"
+      ]
     },
     {
       "id": "ARB-R10-002",
@@ -2544,8 +2591,16 @@
       "affectedCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
       "codeLocation": "reality/spatial-core.js:152-155",
       "title": "SpatialCore.migrate() unconditionally overwrites bodyIdToIndex for duplicate body IDs, binding springs to the last renamed duplicate instead of the canonical first body",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 69
+      "status": "verified_closed",
+      "remediationPr": 69,
+      "reviewedHeadSha": "323bf6ea911640b71946846f865cf7873c5fbe23",
+      "mergeCommitSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "auditorReportIds": [
+        "AUD-SCI-PR69-323bf6ea",
+        "AUD-SEC-PR69-323bf6ea",
+        "AUD-UX-PR69-323bf6ea",
+        "ARB-PR69-323bf6ea"
+      ]
     },
     {
       "id": "SCI-R10-001",
@@ -2555,8 +2610,16 @@
       "affectedCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
       "codeLocation": "dimension/renderer.js:442",
       "title": "ProceduralRendererAdapter.render() draws translucent objects in raw array order without back-to-front sorting by distance from camera eye",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 69
+      "status": "verified_closed",
+      "remediationPr": 69,
+      "reviewedHeadSha": "323bf6ea911640b71946846f865cf7873c5fbe23",
+      "mergeCommitSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "auditorReportIds": [
+        "AUD-SCI-PR69-323bf6ea",
+        "AUD-SEC-PR69-323bf6ea",
+        "AUD-UX-PR69-323bf6ea",
+        "ARB-PR69-323bf6ea"
+      ]
     },
     {
       "id": "SCI-R10-002",
@@ -2566,8 +2629,16 @@
       "affectedCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
       "codeLocation": "reality/expressions.js:982,1130-1143",
       "title": "RealityExpressions.evaluate() and compile() diverge on non-positive/non-finite entry.scale instead of rejecting invalid scales identically",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 69
+      "status": "verified_closed",
+      "remediationPr": 69,
+      "reviewedHeadSha": "323bf6ea911640b71946846f865cf7873c5fbe23",
+      "mergeCommitSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "auditorReportIds": [
+        "AUD-SCI-PR69-323bf6ea",
+        "AUD-SEC-PR69-323bf6ea",
+        "AUD-UX-PR69-323bf6ea",
+        "ARB-PR69-323bf6ea"
+      ]
     },
     {
       "id": "SCI-R10-003",
@@ -2577,8 +2648,16 @@
       "affectedCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
       "codeLocation": "foundry/enclosure-mesh.js:32",
       "title": "validateMechanical() gates port and buttonAperture checks behind if (dimsOk) without recording an error when !dimsOk, returning ok: true on invalid dimensions + negative diameter",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 69
+      "status": "verified_closed",
+      "remediationPr": 69,
+      "reviewedHeadSha": "323bf6ea911640b71946846f865cf7873c5fbe23",
+      "mergeCommitSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "auditorReportIds": [
+        "AUD-SCI-PR69-323bf6ea",
+        "AUD-SEC-PR69-323bf6ea",
+        "AUD-UX-PR69-323bf6ea",
+        "ARB-PR69-323bf6ea"
+      ]
     },
     {
       "id": "SCI-R10-004",
@@ -2588,8 +2667,115 @@
       "affectedCommitSha": "dfb80ad525c27307a22758a261d96486f3e01a8a",
       "codeLocation": "foundry/slicer.js:475-509",
       "title": "Slicer.estimatePrint() does not validate finiteness or physical bounds on volumeMm3, infillPercent, and filamentDiameter",
+      "status": "verified_closed",
+      "remediationPr": 69,
+      "reviewedHeadSha": "323bf6ea911640b71946846f865cf7873c5fbe23",
+      "mergeCommitSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "auditorReportIds": [
+        "AUD-SCI-PR69-323bf6ea",
+        "AUD-SEC-PR69-323bf6ea",
+        "AUD-UX-PR69-323bf6ea",
+        "ARB-PR69-323bf6ea"
+      ]
+    },
+    {
+      "id": "SEC-R11-001",
+      "severity": "P2",
+      "product": "release",
+      "discoveringAuditor": "zephyr-security-auditor",
+      "affectedCommitSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "codeLocation": "scripts/generate-release-checksums.cjs:212,305-328",
+      "title": "verifyChecksums() fails open on missing explicit options.manifest (ENOENT) and parseCliArgs() silently drops value-taking flags with missing values",
       "status": "fixed_pending_reaudit",
-      "remediationPr": 69
+      "remediationPr": 70
+    },
+    {
+      "id": "SEC-R11-002",
+      "severity": "P2",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-security-auditor",
+      "affectedCommitSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "codeLocation": "reality/expressions.js:305,865,1082,1294",
+      "title": "ALLOWED_FUNCTIONS is a plain object without own-property guards in evaluate(), typeCheck(), and compile(), allowing prototype-chain function names to crash with TypeError",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 70
+    },
+    {
+      "id": "ARB-R11-001",
+      "severity": "P2",
+      "product": "dimension",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "codeLocation": "dimension/core.js:232",
+      "title": "DimensionCore.renderer() (embedded in offline exports) does not sort translucent objects back-to-front by distance from camera eye",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 70
+    },
+    {
+      "id": "ARB-R11-002",
+      "severity": "P3",
+      "product": "dimension",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "codeLocation": "dimension/core.js:175",
+      "title": "DimensionCore.migrate() does not deduplicate duplicate object IDs, causing validate(migrate(raw)) to throw Invalid object",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 70
+    },
+    {
+      "id": "ARB-R11-003",
+      "severity": "P2",
+      "product": "dimension",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "codeLocation": "scripts/mutate-dimension-product-launch.cjs:41",
+      "title": "Mutant 3 uses a non-greedy regex on product-launch.json that stops at nested arrays and produces invalid JSON instead of semantic test kills",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 70
+    },
+    {
+      "id": "SCI-R11-01",
+      "severity": "P2",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "codeLocation": "reality/expressions.js:706",
+      "title": "normalizeSignature() accepts non-positive, NaN, and non-numeric scale factors and malformed dimensions arrays",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 70
+    },
+    {
+      "id": "SCI-R11-02",
+      "severity": "P2",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "codeLocation": "reality/expressions.js:987",
+      "title": "evaluate() short-circuits on entry.scale !== undefined without validating entry.unit, diverging from compile()",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 70
+    },
+    {
+      "id": "SCI-R11-03",
+      "severity": "P3",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "codeLocation": "foundry/enclosure-mesh.js:8,26",
+      "title": "collectButtonApertures() and validateMechanical() throw uncaught TypeError when buttonApertures or parts contains null or non-object entries",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 70
+    },
+    {
+      "id": "SCI-R11-04",
+      "severity": "P3",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
+      "codeLocation": "foundry/slicer.js:481",
+      "title": "estimatePrint() silently applies PLA density (1.24 g/cm^3) to unrecognized material names instead of throwing an unsupported-material error",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 70
     }
   ],
   "unattendedScheduledExecutions": []
