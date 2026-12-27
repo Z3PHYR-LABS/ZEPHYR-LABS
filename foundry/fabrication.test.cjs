@@ -3623,7 +3623,7 @@ test('PR #73 R7 falsification: float32 coplanar wall sweep (1.2..5.0 step 0.1), 
   }
 });
 
-test('PR #73 R8 falsification: validMechRects 4.0mm floor & accurate messages, convex 0.0458-deg tetrahedron & pleated bellows, strict assemblyState, 3D BVH 7996-tri Y-subdivided slab < 500ms, 3/4-seg collinear slits, falsy layoutReport, and prototype-inherited auditAll options', () => {
+test('PR #73 R8 falsification: validMechRects 4.0mm floor & accurate messages, convex 0.0458-deg tetrahedron & pleated bellows, strict assemblyState, 3D BVH 7996-tri Y-subdivided slab < 1500ms, 3/4-seg collinear slits, falsy layoutReport, and prototype-inherited auditAll options', () => {
   const Slicer = require('./slicer.js');
 
   const baseMech = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
@@ -3702,7 +3702,7 @@ test('PR #73 R8 falsification: validMechRects 4.0mm floor & accurate messages, c
     assert.strictEqual(repBadState.checks.fingerReach.status, 'invalid_assembly_state');
   }
 
-  // 4. ARB-PR73-R7-004: 7,996-tri Y-subdivided slab (x=[0,44], 1000 Y-strips) completes well under 500 ms via 3D AABB BVH
+  // 4. ARB-PR73-R7-004: 7,996-tri Y-subdivided slab (x=[0,44], 1000 Y-strips) completes well under 1500 ms post-warmup via 3D AABB BVH
   const makeYSubdividedSlab = (w, l, h, strips) => {
     const tris = [];
     const dy = l / strips;
@@ -3730,7 +3730,7 @@ test('PR #73 R8 falsification: validMechRects 4.0mm floor & accurate messages, c
   const ySlabAudit = Slicer.auditAll(p6, { base: { tris: ySlab }, lid: genuine6.lid }, null, { assemblyState: 'closed' });
   const tBvhMs = performance.now() - tBvh0;
   assert.strictEqual(ySlabAudit.slicer.manifoldAudit.base.ok, true, 'ARB-PR73-R7-004: 7,996-tri Y-subdivided slab must pass manifoldAudit');
-  assert.ok(tBvhMs < 2000, `ARB-PR73-R7-004: 7,996-tri Y-subdivided slab took ${tBvhMs.toFixed(1)} ms (must be < 2000 ms)`);
+  assert.ok(tBvhMs < 1500, `ARB-PR73-R7-004: 7,996-tri Y-subdivided slab took ${tBvhMs.toFixed(1)} ms (must be < 1500 ms post-warmup)`);
 
   // 5. ARB-PR73-R7-008 & SCI-PR73-R7-004: 3-segment AND 4-segment collinear backtracking zero-area slits return closed=false
   const threeSegSlit = Slicer.assembleContours([[[0, 0], [5, 0]], [[5, 0], [10, 0]], [[10, 0], [0, 0]]]);
@@ -3777,56 +3777,42 @@ test('PR #73 R9 falsification: honest open/lid-off fingerReach status & message,
     assert.match(repClosed.checks.fingerReach.message, /verified in manufactured lid mesh|verified through-lid/i);
   }
 
-  // 2. Item 4: Scale-invariant normalized coplanar fold-over check at micro-scale s = 0.0005 mm
-  // Construct a watertight mesh with two coplanar folded triangles on z = 0 sharing edge (0,0,0)-(s,0,0) with opposite vertices on the SAME +Y side:
-  // Wait: to keep |ab x ac| = 2.5e-7 > 1e-9 (non-degenerate in auditTopology) while unnormalized c1.c2 = 6.25e-14 < 1e-12:
-  // Build a non-degenerate micro-scale triangular bipyramid with a folded-back coplanar flap at z = 0!
-  // Base triangle T1 = [A(0,0,0), B(s,0,0), C(0,s,0)] (area2 = s^2 = 2.5e-7, normal +Z -> wait, bottom face needs -Z for +vol,
-  // folded face T2 = [B(s,0,0), A(0,0,0), D(s,s,0)] lies on z=0 on the SAME +Y side of edge A-B! Wait: C and D are BOTH at y = +s > 0!).
-  // Close T1 and T2 into a watertight positive-volume manifold via apex P(s/2, s/2, 2*s) above z=0 (Wait: T1 + T2 form a folded wing,
-  // let's make it strictly watertight 2-manifold edges:
-  // Vertices: A=(0,0,0), B=(s,0,0), C=(0,s,0), D=(s,s,0), P=(s/2, s/2, s)
-  // Wait: if T1=(A,C,B) [normal -Z] and T2=(A,B,D) [normal +Z], they share edge A-B with OPPOSITE directed orientations (C->B->A vs A->B->D),
-  // AND both C=(0,s,0) and D=(s,s,0) lie on the SAME +Y side of edge A-B, coplanar on z=0!
-  // Let's close the remaining 4 open boundary edges (A->C, C->B, B->D, D->A) — wait: A->C, C->B are on T1=(A,C,B) as A->C, C->B, B->A;
-  // T2=(A,B,D) has edges A->B (cancels B->A!), B->D, D->A!
-  // Remaining open boundary loop is: A->C -> B -> D -> A (a closed 4-edge loop!) — wait: C->B is edge (C,B), B->D is (B,D), D->A is (D,A), A->C is (A,C)!
-  // Connect that 4-edge boundary loop (in reverse: C->A, A->D, D->B, B->C) to apex P=(s/2, s/2, s):
-  //   F3=(C,A,P), F4=(A,D,P), F5=(D,B,P), F6=(B,C,P) -> Wait, check signed volume!
-  //   T1=(A,C,B) + F3+F6 = tetrahedron (A,C,B,P) (+vol = s^3/6)!
-  //   Wait: T2=(A,B,D) has normal +Z (inward relative to P above!), so tetrahedron (A,B,D,P) has -vol -> total vol = 0!
-  //   Shift P_top = (0.3*s, 0.3*s, 2*s) and add a thicker cap so volume > 0!
-  //   Even simpler: give T2=(A,B,D) a smaller area than T1=(A,C,B) so total signed volume = vol(T1,P) - vol(T2,P) > 0!!
-  //   Let s = 0.0005, A=(0,0,0), B=(s,0,0), C=(0, 2*s, 0) [area2 = 2*s^2 = 5e-7], D=(s, s, 0) [area2 = s^2 = 2.5e-7], P=(0.3*s, 0.6*s, 2*s):
-  //   Check c1 = (B-A)x(C-A) = (0,0, 2*s^2 = 5e-7), c2 = (B-A)x(D-A) = (0,0, s^2 = 2.5e-7):
-  //   Unnormalized c1.c2 = 1.25e-13 < 1e-12 (BYPASSED R8!), while normalized (c1.c2)/(|c1||c2|) = +1.0 > 1e-6 (CAUGHT BY R9!)!
-  //   And signed volume = (2*s^2 - s^2) * (2*s) / 6 = s^3 / 3 > 0!
-  //   And every edge has count === 2, dir === 0, single connected shell, vertex-manifold (A,B,C,D,P all have 1 cycle)!
-  //   Wait: check edges of T1=(A,C,B), T2=(A,B,D), F3=(C,A,P), F4=(A,D,P), F5=(D,B,P), F6=(B,C,P):
-  //   Vertices at B: T1=(A,C,B)[C->B,B->A], T2=(A,B,D)[A->B,B->D], F5=(D,B,P)[D->B,B->P], F6=(B,C,P)[B->C,P->B] -> single 4-tri cycle!
-  //   Vertices at A: T1[B->A,A->C], T2[D->A,A->B], F3[A->P,C->A], F4[P->A,A->D] -> single 4-tri cycle!
-  //   Vertices at C: T1, F3, F6 -> 3-tri cycle! D: T2, F4, F5 -> 3-tri cycle! P: F3,F4,F5,F6 -> 4-tri cycle!
-  //   100% non-degenerate, 100% edge-manifold, 100% single shell, 100% vertex-manifold, POSITIVE volume, ONLY defect = micro-scale coplanar fold-over!
-  const sMicro = 0.0005;
-  const mA = [0, 0, 0], mB = [sMicro, 0, 0], mC = [0, 2 * sMicro, 0], mD = [sMicro, sMicro, 0], mP = [0.3 * sMicro, 0.6 * sMicro, 1.0];
-  const microFolded = [
-    [mA, mC, mB],
-    [mA, mB, mD],
-    [mC, mA, mP],
-    [mA, mD, mP],
-    [mD, mB, mP],
-    [mB, mC, mP]
-  ];
+  // 2. R9 Item 4 / R10 Items 4 & 5: Non-masked scale-invariant coplanar fold-over at micro-scale s=0.0005mm AND macro-scale s=1e80mm
+  // Triangles 0=[v,u,w1] and 1=[u,v,w2] share edge (u,v) with opposite directed orientation and both w1, w2 on the same +Y side in z=0;
+  // side walls [w1,u,ap],[v,w1,ap],[w2,v,ap],[u,w2,ap] do NOT intersect each other, so the ONLY self-intersecting pair is [0, 1]!
+  const makeFoldMesh = (s, apexZ = 0.3 * s) => {
+    const u = [0, 0, 0], v = [s, 0, 0], w1 = [0.5 * s, s, 0], w2 = [0.5 * s, 0.5 * s, 0], ap = [0.5 * s, 0.7 * s, apexZ];
+    return [
+      [v, u, w1],
+      [u, v, w2],
+      [w1, u, ap],
+      [v, w1, ap],
+      [w2, v, ap],
+      [u, w2, ap]
+    ];
+  };
+  const microFolded = makeFoldMesh(0.0005);
   assert.throws(
     () => EnclosureMesh.auditTopology(microFolded),
-    /Self-intersecting mesh/i,
-    'R9 Item 4: EnclosureMesh.auditTopology must reject micro-scale s=0.0005mm coplanar fold-over as self-intersection (not degenerate)'
+    /between triangles 0 and 1/i,
+    'R10 Item 5: EnclosureMesh.auditTopology must reject micro-scale s=0.0005mm coplanar fold-over specifically on pair [0, 1]'
   );
   const pRef = { ...FoundryCore.defaults(), parts: [], mechanical: baseMech };
   const gRef = EnclosureMesh.build(pRef);
-  const microAudit = Slicer.auditAll(pRef, { base: { tris: microFolded }, lid: gRef.lid }, null, { assemblyState: 'open' });
+  // Give micro-scale base apexZ=1.0mm for Slicer.auditAll (z in [0,1] slices cleanly at 0.20mm while base pair [0,1] stays at s=0.0005mm!)
+  const microFoldedSlicer = makeFoldMesh(0.0005, 1.0);
+  const microAudit = Slicer.auditAll(pRef, { base: { tris: microFoldedSlicer }, lid: gRef.lid }, null, { assemblyState: 'open' });
   assert.strictEqual(microAudit.slicer.manifoldAudit.base.ok, false);
-  assert.strictEqual(microAudit.slicer.manifoldAudit.base.reason, 'self_intersection', 'R9 Item 4: Slicer analyzeManifoldMesh must reject micro-scale fold-over with reason self_intersection');
+  assert.strictEqual(microAudit.slicer.manifoldAudit.base.reason, 'self_intersection', 'R10 Item 5: Slicer analyzeManifoldMesh must reject micro-scale fold-over with reason self_intersection');
+  assert.deepStrictEqual(microAudit.slicer.manifoldAudit.base.pair, [0, 1], 'R10 Item 5: Slicer analyzeManifoldMesh must identify exact coplanar folded pair [0, 1]');
+
+  // Macro-scale s=1e80mm: c1x*c2x overflows to Infinity without pre-normalization, while pre-normalized dot product catches pair [0, 1]!
+  const macroFolded = makeFoldMesh(1e80);
+  assert.throws(
+    () => EnclosureMesh.auditTopology(macroFolded),
+    /between triangles 0 and 1/i,
+    'R10 Item 4/5: EnclosureMesh.auditTopology must reject macro-scale s=1e80mm coplanar fold-over on pair [0, 1] without float64 dot overflow'
+  );
 
   // 3. Item 5: Prototype-inherited wall and clearance in Slicer.auditWallThickness & Slicer.auditHumanFit
   const inheritedThinWall = Object.create({ ...FoundryCore.defaults(), parts: [], mechanical: baseMech, wall: 0.5 });
@@ -3836,7 +3822,7 @@ test('PR #73 R9 falsification: honest open/lid-off fingerReach status & message,
   assert.strictEqual(repInheritedCl.pass, false, 'R9 Item 5: prototype-inherited clearance=1.0 must fail auditHumanFit');
   assert.strictEqual(repInheritedCl.checks.wireRouting.pass, false);
 
-  // 4. Item 6: 1e110-scaled tetrahedron overflows volume/area to Infinity and MUST throw in EnclosureMesh.auditTopology
+  // 4. R9 Item 6 & R10 Item 6: 1e110-scaled tetrahedron overflows volume/area to Infinity -> throws in BOTH EnclosureMesh.auditTopology AND Slicer.sliceMesh
   const big = 1e110;
   const hugeTet = [
     [[0, 0, 0], [0, big, 0], [big, 0, 0]],
@@ -3848,6 +3834,21 @@ test('PR #73 R9 falsification: honest open/lid-off fingerReach status & message,
     () => EnclosureMesh.auditTopology(hugeTet),
     /non-finite|negative|zero|volume|area|inverted/i,
     'R9 Item 6: 1e110-scaled tetrahedron with non-finite volume/area must throw in EnclosureMesh.auditTopology'
+  );
+  assert.throws(
+    () => Slicer.sliceMesh(hugeTet, { layerHeight: big / 50 }),
+    /non-finite/i,
+    'R10 Item 6: Slicer.sliceMesh must throw on non-finite layer area / volume at 1e110 scale'
+  );
+
+  // 5. R10 Item 7: buttonCount === 0 closed solid lid with mechanical.buttonAperture: 6 must NOT say "declared on button"
+  const repZeroBtnSolid = Slicer.auditHumanFit(pNoBtnMech, null, { assemblyState: 'closed' }, gRef);
+  assert.strictEqual(repZeroBtnSolid.pass, false);
+  assert.strictEqual(repZeroBtnSolid.checks.fingerReach.status, 'mesh_lacks_aperture');
+  assert.doesNotMatch(
+    repZeroBtnSolid.checks.fingerReach.message,
+    /declared on button/i,
+    'R10 Item 7: buttonCount===0 mesh_lacks_aperture message must not falsely mention "declared on button"'
   );
 });
 

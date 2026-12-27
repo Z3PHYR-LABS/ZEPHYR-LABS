@@ -6,49 +6,18 @@ const FoundryLayout = (function layoutFactory() {
   if (typeof require === "function") {
     try { _utilTypes = require("node:util").types; } catch {}
   }
-  const _inspectSym = Symbol.for("nodejs.util.inspect.custom");
-  const _genProto = Object.getPrototypeOf((function* () {})());
+  const _clonedPlainProto = typeof structuredClone === "function" ? Object.getPrototypeOf(structuredClone({})) : null;
 
-  const _hasPlatformSlot = (v) => {
-    if (typeof URL === "function") {
-      const d = Object.getOwnPropertyDescriptor(URL.prototype, "href");
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
-    }
-    if (typeof URLSearchParams === "function") { try { URLSearchParams.prototype.has.call(v, ""); return true; } catch {} }
-    if (typeof WeakRef === "function") { try { WeakRef.prototype.deref.call(v); return true; } catch {} }
-    if (typeof FinalizationRegistry === "function") { try { FinalizationRegistry.prototype.unregister.call(v, {}); return true; } catch {} }
-    if (typeof Blob === "function") {
-      const d = Object.getOwnPropertyDescriptor(Blob.prototype, "size");
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
-    }
-    if (typeof Headers === "function") {
-      try { Headers.prototype.has.call(v, "x"); return true; } catch {}
-      if (typeof Headers.prototype[_inspectSym] === "function") { try { Headers.prototype[_inspectSym].call(v, 0, {}); return true; } catch {} }
-    }
-    if (typeof FormData === "function") {
-      try { FormData.prototype.has.call(v, "x"); return true; } catch {}
-      if (typeof FormData.prototype[_inspectSym] === "function") { try { FormData.prototype[_inspectSym].call(v, 0, {}); return true; } catch {} }
-    }
-    if (typeof AbortController === "function") {
-      const d = Object.getOwnPropertyDescriptor(AbortController.prototype, "signal");
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
-    }
-    if (typeof AbortSignal === "function") {
-      const d = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted");
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
-    }
-    if (typeof TextEncoder === "function") {
-      const d = Object.getOwnPropertyDescriptor(TextEncoder.prototype, "encoding");
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
-    }
-    if (typeof TextDecoder === "function") {
-      const d = Object.getOwnPropertyDescriptor(TextDecoder.prototype, "encoding");
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
-    }
+  const _hasWebIdlGetterSlot = (v) => {
+    if (typeof Event === "function") { const d = Object.getOwnPropertyDescriptor(Event.prototype, "type"); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
+    if (typeof AbortController === "function") { const d = Object.getOwnPropertyDescriptor(AbortController.prototype, "signal"); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
+    if (typeof AbortSignal === "function") { const d = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted"); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
+    if (typeof TextEncoder === "function") { const d = Object.getOwnPropertyDescriptor(TextEncoder.prototype, "encoding"); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
+    if (typeof TextDecoder === "function") { const d = Object.getOwnPropertyDescriptor(TextDecoder.prototype, "encoding"); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
     return false;
   };
 
-  const _hasBrowserInternalSlot = (v) => {
+  const _hasFallbackSlot = (v) => {
     try { Date.prototype.getTime.call(v); return true; } catch {}
     try { Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get.call(v); return true; } catch {}
     try { Object.getOwnPropertyDescriptor(Map.prototype, "size").get.call(v); return true; } catch {}
@@ -56,27 +25,22 @@ const FoundryLayout = (function layoutFactory() {
     try { WeakMap.prototype.has.call(v, v); return true; } catch {}
     try { WeakSet.prototype.has.call(v, v); return true; } catch {}
     try { Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get.call(v); return true; } catch {}
-    if (typeof SharedArrayBuffer === "function") {
-      const d = Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength");
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
-    }
+    if (typeof SharedArrayBuffer === "function") { const d = Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength"); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
     try { Object.getOwnPropertyDescriptor(DataView.prototype, "byteLength").get.call(v); return true; } catch {}
     try { Number.prototype.valueOf.call(v); return true; } catch {}
     try { String.prototype.valueOf.call(v); return true; } catch {}
     try { Boolean.prototype.valueOf.call(v); return true; } catch {}
     if (typeof BigInt === "function") { try { BigInt.prototype.valueOf.call(v); return true; } catch {} }
     try { Symbol.prototype.valueOf.call(v); return true; } catch {}
-    if (typeof Promise === "function") {
-      try {
-        const p = Promise.prototype.then.call(v, () => {}, () => {});
-        if (p && typeof p.catch === "function") p.catch(() => {});
-        return true;
-      } catch (e) {
-        if (!(e instanceof TypeError)) return true;
-      }
-    }
+    if (typeof URL === "function") { const d = Object.getOwnPropertyDescriptor(URL.prototype, "href"); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
+    if (typeof URLSearchParams === "function") { try { URLSearchParams.prototype.has.call(v, ""); return true; } catch {} }
+    if (typeof WeakRef === "function") { try { WeakRef.prototype.deref.call(v); return true; } catch {} }
+    if (typeof FinalizationRegistry === "function") { try { FinalizationRegistry.prototype.unregister.call(v, {}); return true; } catch {} }
+    if (typeof Blob === "function") { const d = Object.getOwnPropertyDescriptor(Blob.prototype, "size"); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
+    if (typeof Headers === "function") { try { Headers.prototype.has.call(v, "x"); return true; } catch {} const s = Symbol.for("nodejs.util.inspect.custom"); if (typeof Headers.prototype[s] === "function") { try { Headers.prototype[s].call(v, 0, {}); return true; } catch {} } }
+    if (typeof FormData === "function") { try { FormData.prototype.has.call(v, "x"); return true; } catch {} const s = Symbol.for("nodejs.util.inspect.custom"); if (typeof FormData.prototype[s] === "function") { try { FormData.prototype[s].call(v, 0, {}); return true; } catch {} } }
+    if (typeof Promise === "function") { try { const p = Promise.prototype.then.call(v, () => {}, () => {}); if (p && typeof p.catch === "function") p.catch(() => {}); return true; } catch (e) { if (!(e instanceof TypeError)) return true; } }
     if (typeof Error.isError === "function" && Error.isError(v)) return true;
-    try { _genProto.return.call(v); return true; } catch {}
     return false;
   };
 
@@ -84,37 +48,50 @@ const FoundryLayout = (function layoutFactory() {
     if (v === null || typeof v !== "object") return false;
     try {
       if (Array.isArray(v) || ArrayBuffer.isView(v)) return false;
-      if (Object.prototype.hasOwnProperty.call(v, Symbol.toStringTag)) return false;
-      const tag = Object.prototype.toString.call(v);
-      if (tag !== "[object Object]") return false;
+      if (Object.getOwnPropertySymbols(v).length > 0) return false;
+      if (Object.prototype.toString.call(v) !== "[object Object]") return false;
+      const proto = Object.getPrototypeOf(v);
+      if (proto !== null && proto !== Object.prototype) {
+        if (Object.getPrototypeOf(proto) !== null) return false;
+        const hopDesc = Object.getOwnPropertyDescriptor(proto, "hasOwnProperty");
+        const ctorDesc = Object.getOwnPropertyDescriptor(proto, "constructor");
+        if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== "function") return false;
+        if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== "function") return false;
+        const ctor = ctorDesc.value;
+        const pDesc = Object.getOwnPropertyDescriptor(ctor, "prototype");
+        if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
+        if (ctor.name !== "Object" || typeof ctor.getOwnPropertyDescriptor !== "function") return false;
+        if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(ctor))) return false;
+        if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(hopDesc.value))) return false;
+        if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(ctor.getOwnPropertyDescriptor))) return false;
+      }
       if (_utilTypes) {
         if (
-          _utilTypes.isMap(v) || _utilTypes.isSet(v) || _utilTypes.isWeakMap(v) || _utilTypes.isWeakSet(v) ||
-          _utilTypes.isPromise(v) || _utilTypes.isDate(v) || _utilTypes.isRegExp(v) || _utilTypes.isAnyArrayBuffer(v) ||
-          _utilTypes.isDataView(v) || _utilTypes.isBoxedPrimitive(v) || _utilTypes.isNativeError(v) ||
           (typeof _utilTypes.isProxy === "function" && _utilTypes.isProxy(v)) ||
+          (typeof _utilTypes.isDate === "function" && _utilTypes.isDate(v)) ||
+          (typeof _utilTypes.isRegExp === "function" && _utilTypes.isRegExp(v)) ||
+          (typeof _utilTypes.isMap === "function" && _utilTypes.isMap(v)) ||
+          (typeof _utilTypes.isSet === "function" && _utilTypes.isSet(v)) ||
+          (typeof _utilTypes.isWeakMap === "function" && _utilTypes.isWeakMap(v)) ||
+          (typeof _utilTypes.isWeakSet === "function" && _utilTypes.isWeakSet(v)) ||
+          (typeof _utilTypes.isPromise === "function" && _utilTypes.isPromise(v)) ||
+          (typeof _utilTypes.isAnyArrayBuffer === "function" && _utilTypes.isAnyArrayBuffer(v)) ||
+          (typeof _utilTypes.isDataView === "function" && _utilTypes.isDataView(v)) ||
+          (typeof _utilTypes.isBoxedPrimitive === "function" && _utilTypes.isBoxedPrimitive(v)) ||
+          (typeof _utilTypes.isNativeError === "function" && _utilTypes.isNativeError(v)) ||
           (typeof _utilTypes.isGeneratorObject === "function" && _utilTypes.isGeneratorObject(v)) ||
           (typeof _utilTypes.isModuleNamespaceObject === "function" && _utilTypes.isModuleNamespaceObject(v)) ||
+          (typeof _utilTypes.isArgumentsObject === "function" && _utilTypes.isArgumentsObject(v)) ||
           (typeof _utilTypes.isExternal === "function" && _utilTypes.isExternal(v))
         ) return false;
-      } else if (_hasBrowserInternalSlot(v)) {
+      }
+      if (_hasWebIdlGetterSlot(v)) return false;
+      if (_clonedPlainProto !== null) {
+        const cloned = structuredClone(v);
+        if (Object.getPrototypeOf(cloned) !== _clonedPlainProto) return false;
+      } else if (_hasFallbackSlot(v)) {
         return false;
       }
-      if (_hasPlatformSlot(v)) return false;
-      const proto = Object.getPrototypeOf(v);
-      if (proto === null || proto === Object.prototype) return true;
-      if (Object.getPrototypeOf(proto) !== null) return false;
-      const hopDesc = Object.getOwnPropertyDescriptor(proto, "hasOwnProperty");
-      const ctorDesc = Object.getOwnPropertyDescriptor(proto, "constructor");
-      if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== "function") return false;
-      if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== "function") return false;
-      const ctor = ctorDesc.value;
-      const pDesc = Object.getOwnPropertyDescriptor(ctor, "prototype");
-      if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
-      if (ctor.name !== "Object" || typeof ctor.getOwnPropertyDescriptor !== "function") return false;
-      if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(ctor))) return false;
-      if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(hopDesc.value))) return false;
-      if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(ctor.getOwnPropertyDescriptor))) return false;
       return true;
     } catch {
       return false;
@@ -138,10 +115,17 @@ const FoundryLayout = (function layoutFactory() {
         return cached;
       }
       if (Array.isArray(node)) {
+        if (node.length > 100000) {
+          throw new Error("Maximum clone array length exceeded");
+        }
+        if (node.length > 0 && Object.keys(node).length < node.length) {
+          throw new Error("Sparse arrays are not supported");
+        }
         active.add(node);
         const arr = new Array(node.length);
         let maxChildH = 0;
         for (let i = 0; i < node.length; i++) {
+          if (!(i in node)) throw new Error("Sparse arrays are not supported");
           const child = cloneRec(node[i], d + 1);
           arr[i] = child.value;
           if (child.height + 1 > maxChildH) maxChildH = child.height + 1;
@@ -197,7 +181,7 @@ const FoundryLayout = (function layoutFactory() {
   };
 
   const get = x => {
-    const pl = (x && typeof x === "object" && x.placement && typeof x.placement === "object") ? x.placement : {};
+    const pl = (x && typeof x === "object" && isPlainObj(x.placement)) ? x.placement : {};
     const keepouts = (Array.isArray(pl.keepouts) && pl.keepouts.length > 0)
       ? pl.keepouts
       : (Array.isArray(x?.keepouts) && x.keepouts.length > 0 ? x.keepouts : (pl.keepouts || []));
@@ -224,6 +208,19 @@ const FoundryLayout = (function layoutFactory() {
 
   function bounds(p) {
     if (!p || typeof p !== "object") throw Error("Invalid project definition.");
+    try {
+      if (Array.isArray(p) || ArrayBuffer.isView(p) || Object.getOwnPropertySymbols(p).length > 0 || Object.prototype.toString.call(p) !== "[object Object]") {
+        throw Error("Invalid project definition.");
+      }
+      if (_hasWebIdlGetterSlot(p)) throw Error("Invalid project definition.");
+      if (_clonedPlainProto !== null) {
+        if (Object.getPrototypeOf(structuredClone(p)) !== _clonedPlainProto) {
+          throw Error("Invalid project definition.");
+        }
+      }
+    } catch {
+      throw Error("Invalid project definition.");
+    }
     if (p.layoutSettings !== undefined && !isPlainObj(p.layoutSettings)) {
       throw Error("Invalid layoutSettings: expected a plain object.");
     }
@@ -245,6 +242,8 @@ const FoundryLayout = (function layoutFactory() {
       !finite(s.boardLift, 0, 20) ||
       !finite(s.lipDepth, 1e-6, 20) ||
       !finite(s.lipWidth, 1e-6, 20) ||
+      !finite(p.clearance, 3, 30) ||
+      !finite(p.height, 12, 70) ||
       !finite(w, 1, 220) ||
       !finite(l, 1, 250) ||
       !finite(top, 1, 70) ||
@@ -377,6 +376,9 @@ const FoundryLayout = (function layoutFactory() {
     obb(id, [x, y + h / 2, z], [w / 2, h / 2, l / 2], rot);
 
   function component(x) {
+    if (!isPlainObj(x) || (x.placement !== undefined && !isPlainObj(x.placement))) {
+      throw Error((x && typeof x.id === "string" ? x.id : "part") + ": invalid placement: expected a plain object.");
+    }
     const v = get(x);
     if (
       typeof v.inside !== "boolean" ||
@@ -915,6 +917,9 @@ const FoundryLayout = (function layoutFactory() {
 
   // --- Multi-Angle Deterministic Auto-Placement ---
   function pack(p) {
+    bounds(p);
+    if (!Array.isArray(p.parts)) throw Error("Invalid project parts.");
+    for (const item of p.parts) component(item);
     const result = safeClone(p);
     const d = bounds(result);
     const espBoard = board(result, d);

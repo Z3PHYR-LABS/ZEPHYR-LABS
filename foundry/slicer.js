@@ -346,6 +346,9 @@
 
       // Sum signed areas of all contours so inner holes cancel outer perimeters; require outward positive area
       const signedAreaSum = contours.reduce((sum, c) => sum + polygonArea(c.points), 0);
+      if (!Number.isFinite(signedAreaSum)) {
+        throw new Error('Invalid mesh: non-finite sliced layer area or volume.');
+      }
       let layerArea = 0;
       if (contours.length > 0) {
         if (signedAreaSum <= 1e-6) {
@@ -358,7 +361,11 @@
         }
       }
 
-      totalSlicedVolume += layerArea * layerHeight;
+      const nextVol = totalSlicedVolume + layerArea * layerHeight;
+      if (!Number.isFinite(layerArea) || !Number.isFinite(nextVol)) {
+        throw new Error('Invalid mesh: non-finite sliced layer area or volume.');
+      }
+      totalSlicedVolume = nextVol;
 
       layers.push({
         layerIndex: layers.length + 1,
@@ -367,6 +374,10 @@
         area: Math.round(layerArea * 100) / 100,
         closed: layerClosed
       });
+    }
+
+    if (!Number.isFinite(totalSlicedVolume)) {
+      throw new Error('Invalid mesh: non-finite sliced layer area or volume.');
     }
 
     if (layers.length === 0 || nonEmptyLayers === 0 || !(totalSlicedVolume > 1e-3)) {
@@ -650,50 +661,18 @@
   if (typeof require === 'function') {
     try { _utilTypes = require('node:util').types; } catch {}
   }
+  const _clonedPlainProto = typeof structuredClone === 'function' ? Object.getPrototypeOf(structuredClone({})) : null;
 
-  const _inspectSym = Symbol.for('nodejs.util.inspect.custom');
-  const _genProto = Object.getPrototypeOf((function* () {})());
-
-  const _hasPlatformSlot = (v) => {
-    if (typeof URL === 'function') {
-      const d = Object.getOwnPropertyDescriptor(URL.prototype, 'href');
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
-    }
-    if (typeof URLSearchParams === 'function') { try { URLSearchParams.prototype.has.call(v, ''); return true; } catch {} }
-    if (typeof WeakRef === 'function') { try { WeakRef.prototype.deref.call(v); return true; } catch {} }
-    if (typeof FinalizationRegistry === 'function') { try { FinalizationRegistry.prototype.unregister.call(v, {}); return true; } catch {} }
-    if (typeof Blob === 'function') {
-      const d = Object.getOwnPropertyDescriptor(Blob.prototype, 'size');
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
-    }
-    if (typeof Headers === 'function') {
-      try { Headers.prototype.has.call(v, 'x'); return true; } catch {}
-      if (typeof Headers.prototype[_inspectSym] === 'function') { try { Headers.prototype[_inspectSym].call(v, 0, {}); return true; } catch {} }
-    }
-    if (typeof FormData === 'function') {
-      try { FormData.prototype.has.call(v, 'x'); return true; } catch {}
-      if (typeof FormData.prototype[_inspectSym] === 'function') { try { FormData.prototype[_inspectSym].call(v, 0, {}); return true; } catch {} }
-    }
-    if (typeof AbortController === 'function') {
-      const d = Object.getOwnPropertyDescriptor(AbortController.prototype, 'signal');
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
-    }
-    if (typeof AbortSignal === 'function') {
-      const d = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted');
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
-    }
-    if (typeof TextEncoder === 'function') {
-      const d = Object.getOwnPropertyDescriptor(TextEncoder.prototype, 'encoding');
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
-    }
-    if (typeof TextDecoder === 'function') {
-      const d = Object.getOwnPropertyDescriptor(TextDecoder.prototype, 'encoding');
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
-    }
+  const _hasWebIdlGetterSlot = (v) => {
+    if (typeof Event === 'function') { const d = Object.getOwnPropertyDescriptor(Event.prototype, 'type'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
+    if (typeof AbortController === 'function') { const d = Object.getOwnPropertyDescriptor(AbortController.prototype, 'signal'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
+    if (typeof AbortSignal === 'function') { const d = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
+    if (typeof TextEncoder === 'function') { const d = Object.getOwnPropertyDescriptor(TextEncoder.prototype, 'encoding'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
+    if (typeof TextDecoder === 'function') { const d = Object.getOwnPropertyDescriptor(TextDecoder.prototype, 'encoding'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
     return false;
   };
 
-  const _hasBrowserInternalSlot = (v) => {
+  const _hasFallbackSlot = (v) => {
     try { Date.prototype.getTime.call(v); return true; } catch {}
     try { Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get.call(v); return true; } catch {}
     try { Object.getOwnPropertyDescriptor(Map.prototype, 'size').get.call(v); return true; } catch {}
@@ -701,27 +680,22 @@
     try { WeakMap.prototype.has.call(v, v); return true; } catch {}
     try { WeakSet.prototype.has.call(v, v); return true; } catch {}
     try { Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get.call(v); return true; } catch {}
-    if (typeof SharedArrayBuffer === 'function') {
-      const d = Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength');
-      if (d && d.get) { try { d.get.call(v); return true; } catch {} }
-    }
+    if (typeof SharedArrayBuffer === 'function') { const d = Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
     try { Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength').get.call(v); return true; } catch {}
     try { Number.prototype.valueOf.call(v); return true; } catch {}
     try { String.prototype.valueOf.call(v); return true; } catch {}
     try { Boolean.prototype.valueOf.call(v); return true; } catch {}
     if (typeof BigInt === 'function') { try { BigInt.prototype.valueOf.call(v); return true; } catch {} }
     try { Symbol.prototype.valueOf.call(v); return true; } catch {}
-    if (typeof Promise === 'function') {
-      try {
-        const p = Promise.prototype.then.call(v, () => {}, () => {});
-        if (p && typeof p.catch === 'function') p.catch(() => {});
-        return true;
-      } catch (e) {
-        if (!(e instanceof TypeError)) return true;
-      }
-    }
+    if (typeof URL === 'function') { const d = Object.getOwnPropertyDescriptor(URL.prototype, 'href'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
+    if (typeof URLSearchParams === 'function') { try { URLSearchParams.prototype.has.call(v, ''); return true; } catch {} }
+    if (typeof WeakRef === 'function') { try { WeakRef.prototype.deref.call(v); return true; } catch {} }
+    if (typeof FinalizationRegistry === 'function') { try { FinalizationRegistry.prototype.unregister.call(v, {}); return true; } catch {} }
+    if (typeof Blob === 'function') { const d = Object.getOwnPropertyDescriptor(Blob.prototype, 'size'); if (d && d.get) { try { d.get.call(v); return true; } catch {} } }
+    if (typeof Headers === 'function') { try { Headers.prototype.has.call(v, 'x'); return true; } catch {} const s = Symbol.for('nodejs.util.inspect.custom'); if (typeof Headers.prototype[s] === 'function') { try { Headers.prototype[s].call(v, 0, {}); return true; } catch {} } }
+    if (typeof FormData === 'function') { try { FormData.prototype.has.call(v, 'x'); return true; } catch {} const s = Symbol.for('nodejs.util.inspect.custom'); if (typeof FormData.prototype[s] === 'function') { try { FormData.prototype[s].call(v, 0, {}); return true; } catch {} } }
+    if (typeof Promise === 'function') { try { const p = Promise.prototype.then.call(v, () => {}, () => {}); if (p && typeof p.catch === 'function') p.catch(() => {}); return true; } catch (e) { if (!(e instanceof TypeError)) return true; } }
     if (typeof Error.isError === 'function' && Error.isError(v)) return true;
-    try { _genProto.return.call(v); return true; } catch {}
     return false;
   };
 
@@ -729,37 +703,50 @@
     if (v === null || typeof v !== 'object') return false;
     try {
       if (Array.isArray(v) || ArrayBuffer.isView(v)) return false;
-      if (Object.prototype.hasOwnProperty.call(v, Symbol.toStringTag)) return false;
-      const tag = Object.prototype.toString.call(v);
-      if (tag !== '[object Object]') return false;
+      if (Object.getOwnPropertySymbols(v).length > 0) return false;
+      if (Object.prototype.toString.call(v) !== '[object Object]') return false;
+      const proto = Object.getPrototypeOf(v);
+      if (proto !== null && proto !== Object.prototype) {
+        if (Object.getPrototypeOf(proto) !== null) return false;
+        const hopDesc = Object.getOwnPropertyDescriptor(proto, 'hasOwnProperty');
+        const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
+        if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== 'function') return false;
+        if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== 'function') return false;
+        const ctor = ctorDesc.value;
+        const pDesc = Object.getOwnPropertyDescriptor(ctor, 'prototype');
+        if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
+        if (ctor.name !== 'Object' || typeof ctor.getOwnPropertyDescriptor !== 'function') return false;
+        if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(ctor))) return false;
+        if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(hopDesc.value))) return false;
+        if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(ctor.getOwnPropertyDescriptor))) return false;
+      }
       if (_utilTypes) {
         if (
-          _utilTypes.isMap(v) || _utilTypes.isSet(v) || _utilTypes.isWeakMap(v) || _utilTypes.isWeakSet(v) ||
-          _utilTypes.isPromise(v) || _utilTypes.isDate(v) || _utilTypes.isRegExp(v) || _utilTypes.isAnyArrayBuffer(v) ||
-          _utilTypes.isDataView(v) || _utilTypes.isBoxedPrimitive(v) || _utilTypes.isNativeError(v) ||
           (typeof _utilTypes.isProxy === 'function' && _utilTypes.isProxy(v)) ||
+          (typeof _utilTypes.isDate === 'function' && _utilTypes.isDate(v)) ||
+          (typeof _utilTypes.isRegExp === 'function' && _utilTypes.isRegExp(v)) ||
+          (typeof _utilTypes.isMap === 'function' && _utilTypes.isMap(v)) ||
+          (typeof _utilTypes.isSet === 'function' && _utilTypes.isSet(v)) ||
+          (typeof _utilTypes.isWeakMap === 'function' && _utilTypes.isWeakMap(v)) ||
+          (typeof _utilTypes.isWeakSet === 'function' && _utilTypes.isWeakSet(v)) ||
+          (typeof _utilTypes.isPromise === 'function' && _utilTypes.isPromise(v)) ||
+          (typeof _utilTypes.isAnyArrayBuffer === 'function' && _utilTypes.isAnyArrayBuffer(v)) ||
+          (typeof _utilTypes.isDataView === 'function' && _utilTypes.isDataView(v)) ||
+          (typeof _utilTypes.isBoxedPrimitive === 'function' && _utilTypes.isBoxedPrimitive(v)) ||
+          (typeof _utilTypes.isNativeError === 'function' && _utilTypes.isNativeError(v)) ||
           (typeof _utilTypes.isGeneratorObject === 'function' && _utilTypes.isGeneratorObject(v)) ||
           (typeof _utilTypes.isModuleNamespaceObject === 'function' && _utilTypes.isModuleNamespaceObject(v)) ||
+          (typeof _utilTypes.isArgumentsObject === 'function' && _utilTypes.isArgumentsObject(v)) ||
           (typeof _utilTypes.isExternal === 'function' && _utilTypes.isExternal(v))
         ) return false;
-      } else if (_hasBrowserInternalSlot(v)) {
+      }
+      if (_hasWebIdlGetterSlot(v)) return false;
+      if (_clonedPlainProto !== null) {
+        const cloned = structuredClone(v);
+        if (Object.getPrototypeOf(cloned) !== _clonedPlainProto) return false;
+      } else if (_hasFallbackSlot(v)) {
         return false;
       }
-      if (_hasPlatformSlot(v)) return false;
-      const proto = Object.getPrototypeOf(v);
-      if (proto === null || proto === Object.prototype) return true;
-      if (Object.getPrototypeOf(proto) !== null) return false;
-      const hopDesc = Object.getOwnPropertyDescriptor(proto, 'hasOwnProperty');
-      const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
-      if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== 'function') return false;
-      if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== 'function') return false;
-      const ctor = ctorDesc.value;
-      const pDesc = Object.getOwnPropertyDescriptor(ctor, 'prototype');
-      if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
-      if (ctor.name !== 'Object' || typeof ctor.getOwnPropertyDescriptor !== 'function') return false;
-      if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(ctor))) return false;
-      if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(hopDesc.value))) return false;
-      if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(ctor.getOwnPropertyDescriptor))) return false;
       return true;
     } catch {
       return false;
@@ -923,7 +910,11 @@
       const c2x = ey * a2z - ez * a2y, c2y = ez * a2x - ex * a2z, c2z = ex * a2y - ey * a2x;
       const c1Len = Math.hypot(c1x, c1y, c1z);
       const c2Len = Math.hypot(c2x, c2y, c2z);
-      return c1Len > 0 && c2Len > 0 && ((c1x * c2x + c1y * c2y + c1z * c2z) / (c1Len * c2Len)) > 1e-6;
+      return (
+        Number.isFinite(c1Len) && c1Len > 0 &&
+        Number.isFinite(c2Len) && c2Len > 0 &&
+        ((c1x / c1Len) * (c2x / c2Len) + (c1y / c1Len) * (c2y / c2Len) + (c1z / c1Len) * (c2z / c2Len)) > 1e-6
+      );
     }
 
     if (sharedCount === 1) {
@@ -1216,7 +1207,8 @@
           for (let p = na.start; p < end; p++) {
             const ti = bvhIndices[p];
             for (let q = p + 1; q < end; q++) {
-              if (testTriPair(ti, bvhIndices[q])) return { ok: false, reason: 'self_intersection' };
+              const tj = bvhIndices[q];
+              if (testTriPair(ti, tj)) return { ok: false, reason: 'self_intersection', pair: [Math.min(ti, tj), Math.max(ti, tj)] };
             }
           }
         } else {
@@ -1225,7 +1217,8 @@
           for (let p = na.start; p < endA; p++) {
             const ti = bvhIndices[p];
             for (let q = nb.start; q < endB; q++) {
-              if (testTriPair(ti, bvhIndices[q])) return { ok: false, reason: 'self_intersection' };
+              const tj = bvhIndices[q];
+              if (testTriPair(ti, tj)) return { ok: false, reason: 'self_intersection', pair: [Math.min(ti, tj), Math.max(ti, tj)] };
             }
           }
         }
@@ -2039,7 +2032,9 @@
               : buttonStatus === 'lid_off_service_only'
                 ? 'Tactile button accessible for lid-off service/commissioning only (external actuation unverified per AGENTS.md).'
                 : 'Tactile buttons verified with manufactured through-lid aperture aligned with button.')
-        : (fingerReachFailMessages[buttonStatus] || 'Button clearance violation detected.')
+        : (buttonStatus === 'mesh_lacks_aperture' && buttons.length === 0
+            ? 'Declared mechanical lid aperture(s) not physically perforated through manufactured lid mesh (exported lid mesh remains solid; external actuation unverified per AGENTS.md).'
+            : (fingerReachFailMessages[buttonStatus] || 'Button clearance violation detected.'))
     };
 
     // 3. Friction-Fit Lid Assembly Tolerance

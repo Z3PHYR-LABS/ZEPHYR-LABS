@@ -574,17 +574,22 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     await page.locator('#csg-check').click();
     await page.locator('#reset').click();
     assert.equal(await page.locator('#csg-status').textContent(), '', 'UX-PR73-R7-003: #reset must clear stale #csg-status');
-    // R9 Item 7: toggling #port-enabled, undo, and redo clear stale #csg-status; part Remove clears stale #status error
+    // R9 Item 7 / R10 Item 10: toggling #port-enabled, undo, and redo clear stale #csg-status (text & class); part Remove clears stale #status error
     await page.locator('#csg-check').click();
     assert((await page.locator('#csg-status').textContent()).includes('solid-volume parity verified'), 'CSG status populates before port toggle');
     await page.locator('#port-enabled').click();
     assert.equal(await page.locator('#csg-status').textContent(), '', 'R9 Item 7: toggling #port-enabled must clear stale #csg-status');
+    assert.equal(await page.locator('#csg-status').getAttribute('class') || '', '', 'R10 Item 10: toggling #port-enabled must clear #csg-status class');
     await page.locator('#csg-check').click();
+    assert((await page.locator('#csg-status').textContent()).includes('solid-volume parity verified'), 'R10 Item 10: CSG status populates before undo');
     await page.locator('#undo').click();
     assert.equal(await page.locator('#csg-status').textContent(), '', 'R9 Item 7: #undo must clear stale #csg-status');
+    assert.equal(await page.locator('#csg-status').getAttribute('class') || '', '', 'R10 Item 10: #undo must clear #csg-status class');
     await page.locator('#csg-check').click();
+    assert((await page.locator('#csg-status').textContent()).includes('solid-volume parity verified'), 'R10 Item 10: CSG status populates before redo');
     await page.locator('#redo').click();
     assert.equal(await page.locator('#csg-status').textContent(), '', 'R9 Item 7: #redo must clear stale #csg-status');
+    assert.equal(await page.locator('#csg-status').getAttribute('class') || '', '', 'R10 Item 10: #redo must clear #csg-status class');
     await page.locator('#reset').click();
     await page.locator('#import').setInputFiles({
       name: 'bad-remove-status.json',
@@ -596,6 +601,31 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     await page.locator('#parts .part button').first().click();
     assert.equal(await page.locator('#status').textContent(), '', 'R9 Item 7: part Remove must clear stale #status text');
     assert.equal(await page.locator('#status').getAttribute('class') || '', '', 'R9 Item 7: part Remove must clear stale #status error class');
+    // UX-PR73-R9-001: editing #dim-boardWidth then clicking #dim-boardLength preserves focus on #dim-boardLength (INPUT)
+    await page.locator('#reset').click();
+    await page.locator('#dim-boardWidth').fill('32');
+    await page.locator('#dim-boardLength').click();
+    const activeAfterDimEdit = await page.evaluate(() => ({ id: document.activeElement?.id, tag: document.activeElement?.tagName }));
+    assert.equal(activeAfterDimEdit.id, 'dim-boardLength', `UX-PR73-R9-001: focus must stay on #dim-boardLength, got ${JSON.stringify(activeAfterDimEdit)}`);
+    assert.equal(activeAfterDimEdit.tag, 'INPUT');
+    // UX-PR73-R9-003: invalid import sets #status.error, then editing #dim-boardWidth clears #status text & class
+    await page.locator('#import').setInputFiles({
+      name: 'bad-dim-edit.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ ...partialMechProject, layoutSettings: { lipDepth: -3 } }))
+    });
+    await page.waitForFunction(() => /lipDepth/i.test(document.querySelector('#status').textContent));
+    assert.equal(await page.locator('#status').getAttribute('class'), 'error');
+    await page.locator('#dim-boardWidth').fill('30');
+    await page.locator('#dim-boardWidth').dispatchEvent('change');
+    assert.equal(await page.locator('#status').textContent(), '', 'UX-PR73-R9-003: editing #dim-boardWidth must clear stale #status.error text');
+    assert.equal(await page.locator('#status').getAttribute('class') || '', '', 'UX-PR73-R9-003: editing #dim-boardWidth must clear stale #status.error class');
+    // UX-PR73-R9-004: setting #cal-x to 1.5 disables #stl-base and sets #mesh-check class 'warning' mentioning 'Caliper scale'
+    await page.locator('#cal-x').fill('1.5');
+    await page.locator('#cal-x').dispatchEvent('change');
+    assert.equal(await page.locator('#stl-base').isDisabled(), true, 'UX-PR73-R9-004: out-of-range caliper scale must disable #stl-base');
+    assert.equal(await page.locator('#mesh-check').getAttribute('class'), 'warning', 'UX-PR73-R9-004: out-of-range caliper scale must set #mesh-check class to warning');
+    assert((await page.locator('#mesh-check').textContent()).includes('Caliper scale'), 'UX-PR73-R9-004: #mesh-check must mention Caliper scale warning');
     // UX-PR73-R6-002: corrupt parts[0].placement string in autosave triggers explicit recovery notice
     await page.evaluate(() => {
       localStorage.setItem('zephyr.foundry.autosave.v1', JSON.stringify({

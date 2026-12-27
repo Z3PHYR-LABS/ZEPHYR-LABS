@@ -739,6 +739,7 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   // 2. Item 2: Browser-mode VM load of foundry/core.js with `require` omitted
   const coreSrc = fs.readFileSync(path.join(__dirname, 'core.js'), 'utf8');
   const browserSandbox = {
+    structuredClone,
     module: { exports: {} },
     exports: {},
     globalThis: {},
@@ -809,7 +810,195 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   }
 }
 
-console.log('Passed 24 schema falsification checks.');
+// 25. PR #73 R10 falsification (SEC-PR73-R9-001/002/003/004/006, ARB-PR73-R9-001/003):
+// structuredClone-backed isPlainObj across ALL 5 modules in browser-mode VM (40+ exotic types + live generator preservation),
+// FoundryLayout.pack() pre-clone validation (all 7 cases), bounds clearance/height/exotic-root guards, FoundryCore.inspect exotic-root guard, and sparse-array DoS guard
+{
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const FoundryLayout = require('./layout.js');
+  const base = FoundryCore.defaults();
+
+  // 1. Item 1: Full exotic matrix in browser-mode VM (require omitted, structuredClone + Web Platform globals provided) across ALL 5 Foundry modules
+  const browserGlobals = {
+    structuredClone,
+    URL,
+    URLSearchParams,
+    Blob,
+    Headers,
+    FormData,
+    Request,
+    Response,
+    ReadableStream,
+    WritableStream,
+    TransformStream,
+    Event,
+    EventTarget,
+    MessageChannel,
+    MessagePort,
+    AbortController,
+    AbortSignal,
+    TextEncoder,
+    TextDecoder,
+    SharedArrayBuffer,
+    WeakRef,
+    FinalizationRegistry,
+    WebAssembly,
+    Intl
+  };
+  const loadInBrowserVm = (filename) => {
+    const src = fs.readFileSync(path.join(__dirname, filename), 'utf8');
+    const sb = { ...browserGlobals, module: { exports: {} }, exports: {}, globalThis: {} };
+    vm.runInNewContext(src, sb);
+    return sb.module.exports;
+  };
+  const BCore = loadInBrowserVm('core.js');
+  const BLayout = loadInBrowserVm('layout.js');
+  const BMesh = loadInBrowserVm('enclosure-mesh.js');
+  const BSlicer = loadInBrowserVm('slicer.js');
+
+  // Extract browser-only isPlainObj directly from foundry/app.js (up to `const undoStack`) in a browser VM
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const appHead = appSrc.slice(0, appSrc.indexOf('const undoStack='));
+  const appSb = { ...browserGlobals, globalThis: { FoundryCore: BCore }, document: { getElementById: () => null } };
+  const appIsPlainObj = vm.runInNewContext(appHead + '\nisPlainObj;', appSb);
+  assert.strictEqual(typeof appIsPlainObj, 'function');
+
+  const liveGen = (function* () { yield 42; })();
+  const liveGenRep = Object.setPrototypeOf(liveGen, null);
+  const mc = new MessageChannel();
+  mc.port1.close();
+  mc.port2.close();
+  const rejProm = Promise.reject(new Error('r10 expected rejection'));
+  rejProm.catch(() => {});
+  Object.setPrototypeOf(rejProm, null);
+
+  const boundProto = Object.create(null);
+  Object.defineProperty(boundProto, 'hasOwnProperty', { value: Object.prototype.hasOwnProperty });
+  Object.defineProperty(boundProto, 'constructor', { value: Object.bind(null) });
+  const commentProto = Object.create(null);
+  function FakeObj() { /* [native code] */ }
+  Object.defineProperty(FakeObj, 'name', { value: 'Object' });
+  Object.defineProperty(FakeObj, 'prototype', { value: commentProto, writable: false, enumerable: false, configurable: false });
+  FakeObj.getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  Object.defineProperty(commentProto, 'hasOwnProperty', { value: Object.prototype.hasOwnProperty });
+  Object.defineProperty(commentProto, 'constructor', { value: FakeObj });
+
+  const exoticMatrix = [
+    ['Intl.DateTimeFormat', Object.setPrototypeOf(new Intl.DateTimeFormat(), null)],
+    ['Intl.NumberFormat', Object.setPrototypeOf(new Intl.NumberFormat(), null)],
+    ['Intl.Collator', Object.setPrototypeOf(new Intl.Collator(), null)],
+    ['Intl.Locale', Object.setPrototypeOf(new Intl.Locale('en'), null)],
+    ['Request', Object.setPrototypeOf(new Request('https://example.invalid'), null)],
+    ['Response', Object.setPrototypeOf(new Response('ok'), null)],
+    ['ReadableStream', Object.setPrototypeOf(new ReadableStream(), null)],
+    ['WritableStream', Object.setPrototypeOf(new WritableStream(), null)],
+    ['TransformStream', Object.setPrototypeOf(new TransformStream(), null)],
+    ['Event', Object.setPrototypeOf(new Event('x'), null)],
+    ['EventTarget', Object.setPrototypeOf(new EventTarget(), null)],
+    ['MessagePort', Object.setPrototypeOf(mc.port1, null)],
+    ['WebAssembly.Memory', Object.setPrototypeOf(new WebAssembly.Memory({ initial: 1 }), null)],
+    ['WebAssembly.Table', Object.setPrototypeOf(new WebAssembly.Table({ initial: 1, element: 'anyfunc' }), null)],
+    ['WebAssembly.Global', Object.setPrototypeOf(new WebAssembly.Global({ value: 'i32' }, 0), null)],
+    ['ArrayIterator', Object.setPrototypeOf([1][Symbol.iterator](), null)],
+    ['MapIterator', Object.setPrototypeOf(new Map()[Symbol.iterator](), null)],
+    ['SetIterator', Object.setPrototypeOf(new Set()[Symbol.iterator](), null)],
+    ['StringIterator', Object.setPrototypeOf('a'[Symbol.iterator](), null)],
+    ['RegExpIterator', Object.setPrototypeOf('a'.matchAll(/a/g), null)],
+    ['Iterator.from([1])', Object.setPrototypeOf(Iterator.from([1]), null)],
+    ['AsyncGenerator', Object.setPrototypeOf((async function* () {})(), null)],
+    ['live sync Generator', liveGenRep],
+    ['arguments', Object.setPrototypeOf((function () { return arguments; })(), null)],
+    ['Math', Math],
+    ['Object.create(Math)', Object.create(Math)],
+    ['silent Proxy({})', new Proxy({}, {})],
+    ['Proxy(reparented Date)', new Proxy(Object.setPrototypeOf(new Date(), null), {})],
+    ['throwing Proxy', new Proxy({}, { getPrototypeOf() { throw new Error('trap'); }, getOwnPropertyDescriptor() { throw new Error('trap'); } })],
+    ['Headers', Object.setPrototypeOf(new Headers(), null)],
+    ['FormData', Object.setPrototypeOf(new FormData(), null)],
+    ['AbortController', Object.setPrototypeOf(new AbortController(), null)],
+    ['AbortSignal', Object.setPrototypeOf(new AbortController().signal, null)],
+    ['TextEncoder', Object.setPrototypeOf(new TextEncoder(), null)],
+    ['TextDecoder', Object.setPrototypeOf(new TextDecoder(), null)],
+    ['WeakRef', Object.setPrototypeOf(new WeakRef({}), null)],
+    ['FinalizationRegistry', Object.setPrototypeOf(new FinalizationRegistry(() => {}), null)],
+    ['URL', Object.setPrototypeOf(new URL('https://example.invalid'), null)],
+    ['URLSearchParams', Object.setPrototypeOf(new URLSearchParams(), null)],
+    ['Blob', Object.setPrototypeOf(new Blob([]), null)],
+    ['resolved Promise', Object.setPrototypeOf(Promise.resolve(1), null)],
+    ['rejected Promise', rejProm],
+    ['SharedArrayBuffer', Object.setPrototypeOf(new SharedArrayBuffer(4), null)],
+    ['bound-fn forged proto', Object.create(boundProto)],
+    ['comment forged proto', Object.create(commentProto)]
+  ];
+
+  const bBase = BCore.defaults();
+  for (const [label, exotic] of exoticMatrix) {
+    assert.strictEqual(appIsPlainObj(exotic), false, `R10 app.js isPlainObj must reject ${label}`);
+    assert.throws(() => BCore.parseImport({ ...bBase, mechanical: exotic }), /mechanical|plain|object/i, `R10 core.js (VM) must reject ${label}`);
+    assert.throws(() => BLayout.bounds({ ...bBase, layoutSettings: exotic }), /Invalid/i, `R10 layout.js (VM) must reject ${label}`);
+    assert.strictEqual(BMesh.validateMechanical({ ...bBase, mechanical: exotic }).ok, false, `R10 enclosure-mesh.js (VM) must reject ${label}`);
+    assert.strictEqual(BSlicer.auditHumanFit({ ...bBase, parts: [], mechanical: exotic }, null, { assemblyState: 'open' }).pass, false, `R10 slicer.js (VM) must reject ${label}`);
+  }
+  // Live sync generator must NOT have been mutated/terminated by probing across all 5 modules!
+  const genProto = Object.getPrototypeOf((function* () {})());
+  assert.deepStrictEqual(genProto.next.call(liveGenRep), { value: 42, done: false }, 'R10: probing live sync Generator must NOT terminate it');
+
+  // Genuine cross-realm plain object and Object.create(null) MUST still pass all 5 modules!
+  const crossMech = vm.runInNewContext('({ port: true })');
+  const nullMech = Object.assign(Object.create(null), { port: true });
+  for (const good of [crossMech, nullMech]) {
+    assert.strictEqual(appIsPlainObj(good), true, 'R10 app.js must accept genuine plain/cross-realm/null-proto object');
+    assert.doesNotThrow(() => BCore.parseImport({ ...bBase, mechanical: good }), 'R10 core.js (VM) must accept genuine plain object');
+    assert.doesNotThrow(() => BLayout.bounds({ ...bBase, mechanical: good }), 'R10 layout.js (VM) must accept genuine plain object');
+    assert.strictEqual(BMesh.validateMechanical({ ...bBase, mechanical: good }).ok, true, 'R10 enclosure-mesh.js (VM) must accept genuine plain object');
+    assert.strictEqual(BSlicer.auditHumanFit({ ...bBase, parts: [], mechanical: good }, null, { assemblyState: 'open' }).pass, true, 'R10 slicer.js (VM) must accept genuine plain object');
+  }
+
+  // 2. Item 2: All 7 FoundryLayout.pack() cases + bounds() clearance/height/exotic-root + FoundryCore.inspect() exotic-root
+  for (const [label, badProj] of [
+    ['layoutSettings: Date', { ...base, layoutSettings: new Date() }],
+    ['layoutSettings: Map', { ...base, layoutSettings: new Map() }],
+    ['layoutSettings: RegExp', { ...base, layoutSettings: /x/ }],
+    ['mechanical: Date', { ...base, mechanical: new Date() }],
+    ['mechanical: Error', { ...base, mechanical: new Error('e') }],
+    ['inherited wall: 0.5', Object.create({ ...base, wall: 0.5 })],
+    ['inherited layoutSettings lipDepth: -1', Object.create({ ...base, layoutSettings: { lipDepth: -1 } })],
+    ['inherited mechanical: []', Object.create({ ...base, mechanical: [] })],
+    ['non-plain part.placement', { ...base, parts: [{ id: 'btn1', type: 'button', pin: 19, placement: new Date() }] }],
+    ['inherited non-plain part.placement', { ...base, parts: [Object.create({ id: 'btn1', type: 'button', pin: 19, placement: 'bad' })] }]
+  ]) {
+    assert.throws(() => FoundryLayout.pack(badProj), /Invalid|placement/i, `R10 Item 2: FoundryLayout.pack must reject ${label}`);
+  }
+  for (const badBounds of [
+    { ...base, clearance: -10 },
+    { ...base, clearance: 1 },
+    { ...base, clearance: 35 },
+    { ...base, height: 5 },
+    { ...base, height: 75 },
+    Object.assign(new Date(), base)
+  ]) {
+    assert.throws(() => FoundryLayout.bounds(badBounds), /Invalid/i, 'R10 Item 2: FoundryLayout.bounds must reject out-of-range clearance/height or exotic root');
+  }
+  assert.ok(FoundryCore.inspect(Object.assign(new Date(), base)).errors.length > 0, 'R10 Item 2: FoundryCore.inspect must reject exotic Date root');
+
+  // 3. Item 3: Sparse-array DoS guard in safeClone() (< 10 ms) in BOTH FoundryCore.migrate() and FoundryLayout.pack()
+  const hugeSparse = [];
+  hugeSparse[1e8] = 1;
+  const medSparse = [];
+  medSparse[50000] = 1;
+  for (const [label, arr] of [['1e8 sparse', hugeSparse], ['50000 sparse', medSparse]]) {
+    const t0 = performance.now();
+    assert.throws(() => FoundryCore.migrate({ ...base, layoutSettings: { gap: 1, s: arr } }), /length|sparse/i, `R10 Item 3: migrate must reject ${label}`);
+    assert.throws(() => FoundryLayout.pack({ ...base, layoutSettings: { gap: 1, s: arr } }), /length|sparse/i, `R10 Item 3: pack must reject ${label}`);
+    const dt = performance.now() - t0;
+    assert.ok(dt < 20, `R10 Item 3: ${label} rejection took ${dt.toFixed(1)} ms (must be < 20 ms)`);
+  }
+}
+
+console.log('Passed 25 schema falsification checks.');
+
 
 
 
