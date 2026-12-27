@@ -2197,3 +2197,64 @@ test('SEC-R8-001 falsification: extractZip fails closed without EOCD and rejects
   }
 });
 
+test('SCI-R10-004: Slicer.estimatePrint validates finiteness and physical bounds on volumeMm3, infillPercent, and filamentDiameter', () => {
+  const Slicer = require('./slicer.js');
+
+  assert.throws(
+    () => Slicer.estimatePrint(NaN),
+    /volume/i,
+    'estimatePrint(NaN) must throw instead of emitting NaNh NaNm'
+  );
+  assert.throws(
+    () => Slicer.estimatePrint(-100),
+    /volume/i,
+    'estimatePrint(-100) must throw instead of emitting negative mass'
+  );
+  assert.throws(
+    () => Slicer.estimatePrint(Infinity),
+    /volume/i,
+    'estimatePrint(Infinity) must throw'
+  );
+  assert.throws(
+    () => Slicer.estimatePrint(1000, { infillPercent: 200 }),
+    /infill/i,
+    'estimatePrint with infillPercent=200 must throw instead of producing printedVolumeMm3 > volumeMm3'
+  );
+  assert.throws(
+    () => Slicer.estimatePrint(1000, { infillPercent: -10 }),
+    /infill/i,
+    'estimatePrint with negative infillPercent must throw'
+  );
+  assert.throws(
+    () => Slicer.estimatePrint(1000, { infillPercent: NaN }),
+    /infill/i,
+    'estimatePrint with NaN infillPercent must throw'
+  );
+  assert.throws(
+    () => Slicer.estimatePrint(1000, { filamentDiameter: 0 }),
+    /filamentDiameter/i,
+    'estimatePrint with filamentDiameter=0 must throw'
+  );
+  assert.throws(
+    () => Slicer.estimatePrint(1000, { filamentDiameter: -1.75 }),
+    /filamentDiameter/i,
+    'estimatePrint with negative filamentDiameter must throw'
+  );
+  assert.throws(
+    () => Slicer.estimatePrint(1000, { filamentDiameter: NaN }),
+    /filamentDiameter/i,
+    'estimatePrint with NaN filamentDiameter must throw'
+  );
+
+  // Valid boundary cases: volume=0, infill=0, infill=100
+  const est0 = Slicer.estimatePrint(0, { infillPercent: 0 });
+  assert.equal(est0.massGrams, 0);
+  assert.equal(est0.printedVolumeMm3, 0);
+  assert.ok(!/NaN/.test(est0.printTimeFormatted));
+
+  const est100 = Slicer.estimatePrint(1000, { infillPercent: 100 });
+  assert.ok(est100.printedVolumeMm3 <= est100.volumeMm3, 'printedVolumeMm3 must not exceed volumeMm3');
+  assert.ok(est100.massGrams > 0 && Number.isFinite(est100.massGrams));
+  assert.ok(!/NaN/.test(est100.printTimeFormatted));
+});
+

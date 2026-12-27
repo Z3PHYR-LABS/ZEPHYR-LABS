@@ -365,5 +365,27 @@ endsolid tetrahedron`;
   }
 }
 
-console.log('Passed 19 Foundry raw STL topology falsification checks.');
+// Test 20: SCI-R10-003 falsification — validateMechanical must report invalid enclosure dimensions and invalid buttonAperture diameter even when dimsOk is false
+{
+  const res = EnclosureMesh.validateMechanical({
+    boardWidth: -50,
+    boardLength: 10,
+    clearance: 0,
+    wall: 0.2,
+    height: 5,
+    mechanical: { port: true, buttonAperture: { diameter: -5 } }
+  });
+  assert.strictEqual(res.ok, false, 'SCI-R10-003: validateMechanical must return ok: false for invalid enclosure dimensions');
+  assert.ok(res.errors.length > 0, 'SCI-R10-003: validateMechanical must populate errors for invalid enclosure dimensions');
+  assert.ok(
+    res.errors.some(e => /Invalid enclosure dimensions/i.test(e)),
+    `SCI-R10-003: errors must report Invalid enclosure dimensions (got: ${JSON.stringify(res.errors)})`
+  );
+  assert.ok(
+    res.errors.some(e => /buttonAperture|diameter/i.test(e)),
+    `SCI-R10-003: errors must also report negative buttonAperture diameter even when dimsOk is false (got: ${JSON.stringify(res.errors)})`
+  );
+}
+
+console.log('Passed 20 Foundry raw STL topology falsification checks.');
 

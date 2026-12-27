@@ -957,4 +957,43 @@ test('Falsification (SCI-R7-02): ProceduralRendererAdapter renders translucent o
   adapter.dispose();
 });
 
+test('SCI-R10-001: ProceduralRendererAdapter sorts translucent objects back-to-front by distance from camera eye', () => {
+  const { canvas, gl } = createMockWebGLCanvas(300, 150);
+  gl.BLEND = 3042;
+  gl.SRC_ALPHA = 770;
+  gl.ONE_MINUS_SRC_ALPHA = 771;
+  gl.blendFunc = () => {};
+  gl.depthMask = () => {};
+
+  const drawZs = [];
+  const origDrawElements = gl.drawElements;
+  gl.drawElements = (mode, count, type, offset) => {
+    const pos = gl._getUniforms().get('uPos');
+    drawZs.push(pos ? pos[2] : null);
+    return origDrawElements(mode, count, type, offset);
+  };
+
+  const adapter = new ProceduralRendererAdapter(canvas);
+  const scene = {
+    schema: 1,
+    duration: 6,
+    mode: 'time',
+    background: '#10101d',
+    camera: { yaw: 0, pitch: 0, distance: 8, target: [0, 0, 0] },
+    objects: [
+      { id: 'near', shape: 'cube', color: '#ff0000', scale: 1, opacity: 0.4, from: [0, 0, 2, 0, 0, 0], to: [0, 0, 2, 0, 0, 0], easing: 'linear' },
+      { id: 'opaque', shape: 'cube', color: '#00ff00', scale: 1, opacity: 1.0, from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0], easing: 'linear' },
+      { id: 'far', shape: 'cube', color: '#0000ff', scale: 1, opacity: 0.6, from: [0, 0, -4, 0, 0, 0], to: [0, 0, -4, 0, 0, 0], easing: 'linear' }
+    ]
+  };
+  adapter.render(scene, 0);
+
+  assert.deepEqual(
+    drawZs,
+    [0, -4, 2],
+    `SCI-R10-001: Expected draw order [z=0 (opaque), z=-4 (far translucent), z=+2 (near translucent)], got [${drawZs.join(', ')}]`
+  );
+  adapter.dispose();
+});
+
 console.log(`Passed all ${passCount} Dimension renderer & pixel diffing falsification checks.`);

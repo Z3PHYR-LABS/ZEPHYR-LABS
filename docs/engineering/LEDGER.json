@@ -1195,9 +1195,18 @@
       "prNumber": 68,
       "kind": "governance",
       "decisionRef": "HD-2026-12-26-02",
+      "headSha": "28e5bef56e7e8a964fbd2fa904f737e4f3975b94",
+      "mergeCommit": "dfb80ad525c27307a22758a261d96486f3e01a8a",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-26-02 Round 9 zero-deferral remediation: fix SEC-R9-001 (desktop/after-pack.cjs lstatSync symlink rejection for resourcesDir and resources/app.asar), UX-R9-001 (Dimension button#export.primary hover WCAG AA/AAA contrast), UX-R9-002 (MotionScope popup.html <main> ARIA landmark), SCI-R9-01 (Foundry EnclosureMesh validateMechanical non-positive & sub-epsilon buttonAperture diameter rejection), and SCI-R9-02 (RealityExpressions.compile finite positive entry.scale precedence over entry.unit matching evaluate() & normalizeSignature()); reconcile PR #67 SHAs & Round 8 findings and register Round 9"
+    },
+    {
+      "prNumber": 69,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-26-02",
       "excludedFromProductMilestones": true,
       "mergeCommitResolution": "git_history_by_pr_number",
-      "scope": "HD-2026-12-26-02 Round 9 zero-deferral remediation: fix SEC-R9-001 (desktop/after-pack.cjs lstatSync symlink rejection for resourcesDir and resources/app.asar), UX-R9-001 (Dimension button#export.primary hover WCAG AA/AAA contrast), UX-R9-002 (MotionScope popup.html <main> ARIA landmark), SCI-R9-01 (Foundry EnclosureMesh validateMechanical non-positive & sub-epsilon buttonAperture diameter rejection), and SCI-R9-02 (RealityExpressions.compile finite positive entry.scale precedence over entry.unit matching evaluate() & normalizeSignature()); reconcile PR #67 SHAs & Round 8 findings and register Round 9"
+      "scope": "HD-2026-12-26-02 Round 10 zero-deferral remediation: fix ARB-R10-001 (scripts/mutate-foundry-placement.cjs syntactically valid Mutants 4/5/8 + vm.Script syntax assertion), ARB-R10-002 (SpatialCore.migrate canonical first body ID binding for springs on duplicate body IDs), SCI-R10-001 (Dimension ProceduralRendererAdapter back-to-front translucent sorting by distance from camera eye), SCI-R10-002 (RealityExpressions evaluate() & compile() identical finite positive entry.scale validation), SCI-R10-003 (Foundry EnclosureMesh validateMechanical Invalid enclosure dimensions error & unconditional buttonAperture diameter validation), and SCI-R10-004 (Foundry Slicer estimatePrint volumeMm3/infillPercent/filamentDiameter finiteness & physical bounds); reconcile PR #68 SHAs & Round 9 findings and register Round 10"
     }
   ],
   "rotation": {
@@ -1275,7 +1284,7 @@
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
       "releaseMilestonesCompleted": 6,
-      "governanceMergesExcluded": 32
+      "governanceMergesExcluded": 33
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",

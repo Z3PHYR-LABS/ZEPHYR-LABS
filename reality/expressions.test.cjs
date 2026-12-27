@@ -670,5 +670,46 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
   console.log('PASS: Check 16 - SCI-R9-02 evaluate() vs compile() scale/unit precedence parity');
 }
 
-console.log('ALL 16 REALITY EXPRESSIONS & SI AST FALSIFICATION TESTS PASSED.');
+// Check 17: SCI-R10-002 falsification — evaluate() and compile() must reject non-positive or non-finite entry.scale identically (with and without unit)
+{
+  const { parse, evaluate, compile } = RealityExpressions;
+  const ast = parse('0.5 * m * v^2');
+  const compiledWithUnit = compile(ast, { m: 'kg', v: 'm/s' });
+  const compiledUnitless = compile(parse('x + 1'), { x: { unit: '1' } });
+
+  for (const badScale of [-1, 0, NaN, Infinity, -Infinity, '0.001']) {
+    const ctxWithUnit = {
+      m: { value: 500, unit: 'g', scale: badScale },
+      v: { value: 10, unit: 'm/s' }
+    };
+    assert.throws(
+      () => evaluate(ast, ctxWithUnit),
+      /Invalid scale/i,
+      `evaluate() must throw invalid scale error for scale=${String(badScale)} with unit`
+    );
+    assert.throws(
+      () => compiledWithUnit(ctxWithUnit),
+      /Invalid scale/i,
+      `compile() must throw invalid scale error for scale=${String(badScale)} with unit`
+    );
+
+    const ctxWithoutUnit = {
+      x: { value: 5, scale: badScale }
+    };
+    assert.throws(
+      () => evaluate(parse('x + 1'), ctxWithoutUnit),
+      /Invalid scale/i,
+      `evaluate() must throw invalid scale error for scale=${String(badScale)} without unit`
+    );
+    assert.throws(
+      () => compiledUnitless(ctxWithoutUnit),
+      /Invalid scale/i,
+      `compile() must throw invalid scale error for scale=${String(badScale)} without unit`
+    );
+  }
+
+  console.log('PASS: Check 17 - SCI-R10-002 evaluate() & compile() reject non-positive/non-finite entry.scale identically');
+}
+
+console.log('ALL 17 REALITY EXPRESSIONS & SI AST FALSIFICATION TESTS PASSED.');
 

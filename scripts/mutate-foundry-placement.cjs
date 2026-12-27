@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const vm = require("vm");
 const { execFileSync } = require("child_process");
 
 console.log("--- Foundry 3D OBB & Keep-Out Mutation Verification ---");
@@ -32,15 +33,15 @@ const mutants = [
   {
     name: "Mutant 4: Disable connector plug keep-out obstruction detection",
     modify: src => src.replace(
-      /if \(type === "plug"\) \{[\s\S]*?message: `Connector insertion path obstructed by \$\{b\.id\}`[\s\S]*?\}/,
-      "if (false) {}"
+      /if \(type === "plug"\) \{\s*\n(\s*findings\.push\(\{\s*\n\s*severity: "error",\s*\n\s*a: parentId,\s*\n\s*b: b\.id,)/,
+      'if (false && type === "plug") {\n$1'
     )
   },
   {
     name: "Mutant 5: Disable connector wall collision check when no port cutout exists",
     modify: src => src.replace(
-      /if \(type === "plug"\) \{[\s\S]*?const m = wallMargin\(ko, d\);[\s\S]*?message: `Connector insertion blocked by enclosure wall \(no port cutout\)`[\s\S]*?\}/,
-      "if (false) {}"
+      /if \(type === "plug"\) \{\s*\n(\s*const m = wallMargin\(ko, d\);)/,
+      'if (false && type === "plug") {\n$1'
     )
   },
   {
@@ -59,10 +60,15 @@ const mutants = [
   },
   {
     name: "Mutant 8: Bypass port aperture dimension matching in checkPlugWallAperture",
-    modify: src => src.replace(
-      /if \(vx < portMinX - 1e-8[\s\S]*?reason: "exceeds_aperture"[\s\S]*?\}/,
-      "/* bypassed aperture dimension check */"
-    )
+    modify: src => src
+      .replace(
+        /if \(vx < portMinX - 1e-8 \|\| vx > portMaxX \+ 1e-8 \|\| vy < portMinY - 1e-8 \|\| vy > portMaxY \+ 1e-8\) \{/,
+        "if (false && (vx < portMinX - 1e-8 || vx > portMaxX + 1e-8 || vy < portMinY - 1e-8 || vy > portMaxY + 1e-8)) {"
+      )
+      .replace(
+        /if \(ix < portMinX - 1e-8 \|\| ix > portMaxX \+ 1e-8 \|\| iy < portMinY - 1e-8 \|\| iy > portMaxY \+ 1e-8\) \{/,
+        "if (false && (ix < portMinX - 1e-8 || ix > portMaxX + 1e-8 || iy < portMinY - 1e-8 || iy > portMaxY + 1e-8)) {"
+      )
   }
 ];
 
@@ -75,6 +81,13 @@ try {
 
     if (mutatedSource === originalSource) {
       console.error(`  ✗ [Mutant ${i + 1}] FAILED TO APPLY MUTATION: ${mutant.name}`);
+      process.exit(1);
+    }
+
+    try {
+      new vm.Script(mutatedSource, { filename: "foundry/layout.js" });
+    } catch (syntaxErr) {
+      console.error(`  ✗ [Mutant ${i + 1}] SYNTAX ERROR IN MUTANT: ${mutant.name}\n    ${syntaxErr.message}`);
       process.exit(1);
     }
 

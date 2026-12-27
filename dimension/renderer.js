@@ -415,12 +415,13 @@
 
       const { yaw, pitch } = cam;
       const tgt = cam.target || [0, 0, 0];
-      gl.uniform3fv(this.loc.uTarget, tgt);
-      gl.uniform3fv(this.loc.uEye, [
+      const eye = [
         tgt[0] + Math.sin(yaw) * Math.cos(pitch) * effDist,
         tgt[1] - Math.sin(pitch) * effDist,
         tgt[2] + Math.cos(yaw) * Math.cos(pitch) * effDist
-      ]);
+      ];
+      gl.uniform3fv(this.loc.uTarget, tgt);
+      gl.uniform3fv(this.loc.uEye, eye);
 
       // Evict stale imported mesh buffers
       const active = new Set(scene.objects.filter(o => o.shape === 'imported').map(o => o.mesh));
@@ -439,18 +440,30 @@
         const raw = o && typeof o.opacity === 'number' && Number.isFinite(o.opacity) ? o.opacity : 1;
         return Math.max(0, Math.min(1, raw));
       };
-      const ordered = [
-        ...scene.objects.filter(o => getOpacity(o) >= 1),
-        ...scene.objects.filter(o => getOpacity(o) < 1)
-      ];
-
-      for (const o of ordered) {
+      const distSqToEye = p => {
+        const dx = p[0] - eye[0];
+        const dy = p[1] - eye[1];
+        const dz = p[2] - eye[2];
+        return dx * dx + dy * dy + dz * dz;
+      };
+      const opaqueItems = [];
+      const translucentItems = [];
+      for (const o of scene.objects) {
         const b = this._getBuffer(o);
         if (!b) continue;
-
         const p = DimensionCore.pose(o, objectProgress);
-        const m = DimensionCore.assets ? DimensionCore.assets.material(o) : { metalness: o.metalness ?? 0.15, roughness: o.roughness ?? 0.42, emission: o.emission ?? 0 };
         const opacity = getOpacity(o);
+        if (opacity >= 1) {
+          opaqueItems.push({ o, b, p, opacity });
+        } else {
+          translucentItems.push({ o, b, p, opacity, distSq: distSqToEye(p) });
+        }
+      }
+      translucentItems.sort((a, b) => b.distSq - a.distSq);
+      const ordered = [...opaqueItems, ...translucentItems];
+
+      for (const { o, b, p, opacity } of ordered) {
+        const m = DimensionCore.assets ? DimensionCore.assets.material(o) : { metalness: o.metalness ?? 0.15, roughness: o.roughness ?? 0.42, emission: o.emission ?? 0 };
         const isTranslucent = opacity < 1;
 
         gl.uniform1f(this.loc.uMetal, m.metalness);
