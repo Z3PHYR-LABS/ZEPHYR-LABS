@@ -76,6 +76,7 @@ export function compareReports(baselineReport, currentReport, options = {}) {
     droppedFrames: (summaryB.droppedFrames ?? 0) - (summaryA.droppedFrames ?? 0),
     cls: summaryA.cls != null && summaryB.cls != null ? round(summaryB.cls - summaryA.cls, 4) : null,
     longTasks: (summaryB.longTasks ?? 0) - (summaryA.longTasks ?? 0),
+    loafs: (summaryB.loafs ?? summaryB.longAnimationFrames ?? 0) - (summaryA.loafs ?? summaryA.longAnimationFrames ?? 0),
     animations: (summaryB.animations ?? 0) - (summaryA.animations ?? 0)
   };
 
@@ -90,7 +91,8 @@ export function compareReports(baselineReport, currentReport, options = {}) {
     slowPercent: deltas.slowPercent == null ? 'neutral' : deltas.slowPercent < -0.5 ? 'improved' : deltas.slowPercent > 0.5 ? 'regressed' : 'neutral',
     droppedFrames: deltas.droppedFrames < 0 ? 'improved' : deltas.droppedFrames > 0 ? 'regressed' : 'neutral',
     cls: deltas.cls == null ? 'neutral' : deltas.cls < -0.01 ? 'improved' : deltas.cls > 0.01 ? 'regressed' : 'neutral',
-    longTasks: deltas.longTasks < 0 ? 'improved' : deltas.longTasks > 0 ? 'regressed' : 'neutral'
+    longTasks: deltas.longTasks < 0 ? 'improved' : deltas.longTasks > 0 ? 'regressed' : 'neutral',
+    loafs: deltas.loafs < 0 ? 'improved' : deltas.loafs > 0 ? 'regressed' : 'neutral'
   };
 
   // Cadence mismatch evaluation
@@ -266,7 +268,8 @@ export function exportComparisonCSV(compResult, options = {}) {
     ['Slow Percentage (%)', format(b.slowPercent), format(c.slowPercent), d.slowPercent != null ? `${d.slowPercent > 0 ? '+' : ''}${format(d.slowPercent)}%` : '—', badges.slowPercent],
     ['Estimated Dropped Frames', b.droppedFrames ?? 0, c.droppedFrames ?? 0, `${d.droppedFrames > 0 ? '+' : ''}${d.droppedFrames}`, badges.droppedFrames],
     ['Recorded CLS', format(b.cls, 4), format(c.cls, 4), d.cls != null ? `${d.cls > 0 ? '+' : ''}${format(d.cls, 4)}` : '—', badges.cls],
-    ['Long Tasks', b.longTasks ?? 0, c.longTasks ?? 0, `${d.longTasks > 0 ? '+' : ''}${d.longTasks}`, badges.longTasks]
+    ['Long Tasks', b.longTasks ?? 0, c.longTasks ?? 0, `${d.longTasks > 0 ? '+' : ''}${d.longTasks}`, badges.longTasks],
+    ['Long Animation Frames (LoAF)', b.loafs ?? b.longAnimationFrames ?? 0, c.loafs ?? c.longAnimationFrames ?? 0, `${(d.loafs ?? 0) > 0 ? '+' : ''}${d.loafs ?? 0}`, badges.loafs ?? 'neutral']
   ];
 
   if (compResult.cadenceWarning) {

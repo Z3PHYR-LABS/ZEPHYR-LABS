@@ -443,7 +443,42 @@ console.log('--- Foundry CSG & Volume Verification Falsification Tests ---');
     assert.ok(Math.abs(resultOrtho.audit.volume - 7) < 1e-4, 'Worker subtraction of OrthogonalCSG instances produces exact volume 7 mm^3');
   }
 
-  console.log('Passed all 20 Foundry CSG falsification & volume verification checks.');
+  // 21. SCI-0601 falsification: analytically coplanar non-dyadic faces must not create degenerate sliver triangles
+  {
+    const path = require('node:path');
+    const { pathToFileURL } = require('node:url');
+    const esmCsg = await import(pathToFileURL(path.resolve(__dirname, 'core/csg.js')).href);
+    const outerSpec = { size: [33.7, 87.3, 29.7], center: [16.85, 43.65, 14.85] };
+    const innerSpec = { size: [29.0, 82.6, 27.35], center: [16.85, 43.65, 2.35 + 27.35 / 2] };
+    const expectedVol = 33.7 * 87.3 * 29.7 - 29.0 * 82.6 * 27.35;
+
+    for (const [label, OrthoMod, auditFn] of [
+      ['CJS', OrthogonalCSG, auditManifold],
+      ['ESM', esmCsg.OrthogonalCSG, esmCsg.auditManifold]
+    ]) {
+      const a = OrthoMod.box(outerSpec);
+      const b = OrthoMod.box(innerSpec);
+      const diff = a.subtract(b);
+      const tris = diff.toTriangles();
+      const audit = auditFn(tris);
+      assert.equal(audit.watertight, true, `${label} OrthogonalCSG coplanar subtraction must be watertight`);
+      assert.ok(
+        Math.abs(audit.volume - expectedVol) < 1e-6,
+        `${label} OrthogonalCSG volume ${audit.volume} must match analytic ${expectedVol} within 1e-6`
+      );
+
+      // Union of the same two coplanar boxes triggers the 3.55e-15 top-face sliver pre-fix
+      const uni = a.union(b);
+      const uniAudit = auditFn(uni.toTriangles());
+      assert.equal(uniAudit.watertight, true, `${label} OrthogonalCSG coplanar union must be watertight`);
+      assert.ok(
+        Math.abs(uniAudit.volume - 33.7 * 87.3 * 29.7) < 1e-6,
+        `${label} OrthogonalCSG coplanar union volume must match outer box volume within 1e-6`
+      );
+    }
+  }
+
+  console.log('Passed all 21 Foundry CSG falsification & volume verification checks.');
 })().catch(err => {
   console.error(err);
   process.exit(1);

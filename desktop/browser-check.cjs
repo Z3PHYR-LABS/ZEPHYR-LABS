@@ -175,6 +175,35 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     // Reality 2D workbench + Verification Lab + Sweep Worker reachability
     await page.goto(base + '/reality/index.html');
     await page.waitForFunction(() => parseFloat(document.querySelector('#clock').textContent) > 0.1);
+    // UX-0602 falsification: spatial.html link must have WCAG AA contrast >= 4.5:1 on dark background (not default browser blue)
+    const spatialLinkContrast = await page.evaluate(() => {
+      const link = document.querySelector('a[href="spatial.html"]');
+      if (!link) return { found: false };
+      const fgStr = getComputedStyle(link).color;
+      const bgStr = getComputedStyle(document.body).backgroundColor;
+      const parseRgb = s => {
+        const m = String(s).match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/i);
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+      };
+      const relLum = ([r, g, b]) => {
+        const toLin = c => {
+          const v = c / 255;
+          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+      };
+      const fg = parseRgb(fgStr);
+      const bg = parseRgb(bgStr);
+      const l1 = relLum(fg), l2 = relLum(bg);
+      const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      return { found: true, fgStr, bgStr, ratio };
+    });
+    assert.equal(spatialLinkContrast.found, true, 'UX-0602: a[href="spatial.html"] must exist in reality/index.html');
+    assert.notEqual(spatialLinkContrast.fgStr, 'rgb(0, 0, 238)', 'UX-0602: spatial.html link must not render default browser blue rgb(0, 0, 238)');
+    assert.ok(
+      spatialLinkContrast.ratio >= 4.5,
+      `UX-0602: a[href="spatial.html"] contrast must be >= 4.5:1, got ${spatialLinkContrast.ratio.toFixed(2)}:1 (${spatialLinkContrast.fgStr} on ${spatialLinkContrast.bgStr})`
+    );
     const workerRes = await page.evaluate(async () => {
       const r = await fetch('./sweep-worker.js');
       return r.status;

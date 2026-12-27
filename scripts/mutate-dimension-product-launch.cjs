@@ -127,15 +127,30 @@ try {
   for (let i = 0; i < mutants.length; i++) {
     const mutant = mutants[i];
     let mutatedSource;
+    let originalSource;
     if (mutant.target === 'example') {
-      mutatedSource = mutant.mutate(originalExample);
+      originalSource = originalExample;
+      mutatedSource = mutant.mutate(originalSource);
+      if (mutatedSource === originalSource) {
+        throw new Error(`No-op mutation detected for ${mutant.name}: mutatedSource === originalSource`);
+      }
       fs.writeFileSync(EXAMPLE_PATH, mutatedSource, 'utf8');
     } else if (mutant.target === 'export') {
-      mutatedSource = mutant.mutate(originalExport);
+      originalSource = originalExport;
+      mutatedSource = mutant.mutate(originalSource);
+      if (mutatedSource === originalSource) {
+        throw new Error(`No-op mutation detected for ${mutant.name}: mutatedSource === originalSource`);
+      }
       fs.writeFileSync(EXPORT_PATH, mutatedSource, 'utf8');
     } else if (mutant.target === 'core') {
-      mutatedSource = mutant.mutate(originalCore);
+      originalSource = originalCore;
+      mutatedSource = mutant.mutate(originalSource);
+      if (mutatedSource === originalSource) {
+        throw new Error(`No-op mutation detected for ${mutant.name}: mutatedSource === originalSource`);
+      }
       fs.writeFileSync(CORE_PATH, mutatedSource, 'utf8');
+    } else {
+      throw new Error(`Unknown mutation target '${mutant.target}' for ${mutant.name}`);
     }
 
     let testFailed = false;

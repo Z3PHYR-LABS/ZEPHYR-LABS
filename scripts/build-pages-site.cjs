@@ -400,7 +400,7 @@ h2 {
   margin: 6px 0;
 }
 
-.panel a {
+.panel a:not(.btn) {
   color: var(--link);
 }
 

@@ -440,6 +440,43 @@ async function auditRoutesInBrowser(browser, origin, engineName) {
           overflow <= 2,
           `[${engineName} ${vp.name}] portal has horizontal overflow of ${overflow}px`
         );
+
+        // UX-0601 falsification: primary CTA button inside .panel must retain high-contrast dark ink on teal accent
+        const ctaCheck = await page.evaluate(() => {
+          const btn = document.querySelector('.panel a.btn-primary');
+          if (!btn) return { found: false };
+          const cs = getComputedStyle(btn);
+          const parseRgb = s => {
+            const m = String(s).match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/i);
+            return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+          };
+          const relLum = ([r, g, b]) => {
+            const toLin = c => {
+              const v = c / 255;
+              return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+          };
+          const fg = parseRgb(cs.color);
+          const bg = parseRgb(cs.backgroundColor);
+          let ratio = 0;
+          if (fg && bg) {
+            const l1 = relLum(fg);
+            const l2 = relLum(bg);
+            ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          }
+          return { found: true, color: cs.color, backgroundColor: cs.backgroundColor, ratio };
+        });
+        assert.equal(ctaCheck.found, true, `[${engineName} ${vp.name}] portal .panel a.btn-primary must exist`);
+        assert.equal(
+          ctaCheck.color,
+          'rgb(7, 34, 27)',
+          `[${engineName} ${vp.name}] UX-0601: portal .panel a.btn-primary color must be rgb(7, 34, 27), got ${ctaCheck.color}`
+        );
+        assert.ok(
+          ctaCheck.ratio >= 4.5,
+          `[${engineName} ${vp.name}] UX-0601: portal .panel a.btn-primary contrast ratio must be >= 4.5:1, got ${ctaCheck.ratio.toFixed(2)}:1 (${ctaCheck.color} on ${ctaCheck.backgroundColor})`
+        );
       }
 
       assert.deepEqual(pageErrors, [], `[${engineName} ${vp.name}] ${route} pageerror: ${pageErrors.join('; ')}`);

@@ -299,7 +299,8 @@
       }
     }
 
-    if (totalPeripheralCurrentMa > LIMITS.MAX_TOTAL_PERIPHERAL_MA) {
+    const roundedTotalMa = Math.round(totalPeripheralCurrentMa * 1000) / 1000;
+    if (roundedTotalMa > LIMITS.MAX_TOTAL_PERIPHERAL_MA) {
       warnings.push({
         code: 'CUMULATIVE_PERIPHERAL_OVERCURRENT',
         totalMa: Math.round(totalPeripheralCurrentMa * 10) / 10,

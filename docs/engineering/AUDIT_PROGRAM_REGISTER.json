@@ -190,6 +190,45 @@
           "summary": "Independently verified all 7 Round 5 findings (0 P0, 0 P1, 6 P2, 1 P3) against main 272c99db1b9c2b605e3e912566379ff904865cae and directed zero-deferral remediation in PR #64."
         }
       ]
+    },
+    {
+      "round": 6,
+      "auditedSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "recordedAt": "2026-12-27T02:18:00Z",
+      "clean": false,
+      "deduplicatedFindingsCount": 12,
+      "auditorReportIds": {
+        "scientific": "AUD-SCI-R6-1c6716f0",
+        "security": "AUD-SEC-R6-1c6716f0",
+        "product": "AUD-UX-R6-1c6716f0",
+        "arbiter": "ARB-R6-1c6716f0"
+      },
+      "auditors": [
+        {
+          "role": "scientific",
+          "agentId": "zephyr-scientific-auditor",
+          "reportId": "AUD-SCI-R6-1c6716f0",
+          "summary": "Audited Foundry OrthogonalCSG coplanar face epsilon deduplication, EnclosureMesh diagonal corner-touching buttonApertures non-manifold pinch, board-rules IEEE-754 200.0 mA boundary drift, Dimension vertex shader negative uScale normal clamping, and MotionScope compareReports/exportComparisonCSV LoAF coverage; reported 5 findings (SCI-0601 P1, SCI-0602 P1, SCI-0603 P2, SCI-0604 P1, SCI-0605 P3)."
+        },
+        {
+          "role": "security",
+          "agentId": "zephyr-security-auditor",
+          "reportId": "AUD-SEC-R6-1c6716f0",
+          "summary": "Audited ZIP symlink rejection creator OS coverage across Foundry extractZip and MotionScope ESM/CJS readPortableZip; reported 2 P3 findings for missing macOS/Darwin OS=19 symlink rejection (SEC-R6-001, SEC-R6-002)."
+        },
+        {
+          "role": "product",
+          "agentId": "zephyr-product-auditor",
+          "reportId": "AUD-UX-R6-1c6716f0",
+          "summary": "Audited WCAG 2.1 AA color contrast on GitHub Pages portal primary CTA button and Reality 2D spatial.html link; reported 2 P1 contrast findings (UX-0601, UX-0602)."
+        },
+        {
+          "role": "arbiter",
+          "agentId": "zephyr-final-arbiter",
+          "reportId": "ARB-R6-1c6716f0",
+          "summary": "Independently audited FoundryCore.parseImport caliperScale validation, mutate-dimension-product-launch.cjs no-op mutation guard, and SpatialCore.migrate deterministic duplicate body ID deduplication; reported 3 findings (ARB-R6-001 P2, ARB-R6-002 P3, ARB-R6-003 P3) and synthesized all 12 Round 6 findings (0 P0, 5 P1, 2 P2, 5 P3) for zero-deferral remediation in PR #65."
+        }
+      ]
     }
   ],
   "findings": [
@@ -1540,8 +1579,16 @@
       "affectedCommitSha": "272c99db1b9c2b605e3e912566379ff904865cae",
       "codeLocation": "foundry/board-rules.cjs:254, foundry/board-rules.js:238, foundry/core/board-rules.js:251",
       "title": "Non-LED/non-I2C part.currentMa is validated but never accumulated into totalPeripheralCurrentMa, missing CUMULATIVE_PERIPHERAL_OVERCURRENT",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 64
+      "status": "verified_closed",
+      "remediationPr": 64,
+      "reviewedHeadSha": "150f93dc5c5c4c0736bf7f3d4f6f5be75c26a53b",
+      "mergeCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "auditorReportIds": [
+        "AUD-SCI-PR64-150f93dc",
+        "AUD-SEC-PR64-150f93dc",
+        "AUD-UX-PR64-150f93dc",
+        "ARB-PR64-150f93dc"
+      ]
     },
     {
       "id": "SCI-R5-002",
@@ -1551,8 +1598,16 @@
       "affectedCommitSha": "272c99db1b9c2b605e3e912566379ff904865cae",
       "codeLocation": "dimension/renderer.js:439",
       "title": "ProceduralRendererAdapter.render() sums imported mesh VRAM before uploading newly added imported meshes, under-reporting Frame 1 vramEstimateBytes",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 64
+      "status": "verified_closed",
+      "remediationPr": 64,
+      "reviewedHeadSha": "150f93dc5c5c4c0736bf7f3d4f6f5be75c26a53b",
+      "mergeCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "auditorReportIds": [
+        "AUD-SCI-PR64-150f93dc",
+        "AUD-SEC-PR64-150f93dc",
+        "AUD-UX-PR64-150f93dc",
+        "ARB-PR64-150f93dc"
+      ]
     },
     {
       "id": "SCI-R5-003",
@@ -1562,8 +1617,16 @@
       "affectedCommitSha": "272c99db1b9c2b605e3e912566379ff904865cae",
       "codeLocation": "motionscope/metrics.cjs:656, motionscope/extension/metrics.js:689",
       "title": "summarize() and exportFramesCSV() misclassify VRR adaptive refresh intervals (<= 16.7ms) as droppedFrames / is_dropped=true when isLikelyVRR is true",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 64
+      "status": "verified_closed",
+      "remediationPr": 64,
+      "reviewedHeadSha": "150f93dc5c5c4c0736bf7f3d4f6f5be75c26a53b",
+      "mergeCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "auditorReportIds": [
+        "AUD-SCI-PR64-150f93dc",
+        "AUD-SEC-PR64-150f93dc",
+        "AUD-UX-PR64-150f93dc",
+        "ARB-PR64-150f93dc"
+      ]
     },
     {
       "id": "SEC-R5-001",
@@ -1573,8 +1636,16 @@
       "affectedCommitSha": "272c99db1b9c2b605e3e912566379ff904865cae",
       "codeLocation": "foundry/fabrication.js:288",
       "title": "extractZip() accepts UNIX symlinks, duplicate entry shadowing, CD/LFH filename mismatches, local data extending past cdOffset, and unbounded entry counts",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 64
+      "status": "verified_closed",
+      "remediationPr": 64,
+      "reviewedHeadSha": "150f93dc5c5c4c0736bf7f3d4f6f5be75c26a53b",
+      "mergeCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "auditorReportIds": [
+        "AUD-SCI-PR64-150f93dc",
+        "AUD-SEC-PR64-150f93dc",
+        "AUD-UX-PR64-150f93dc",
+        "ARB-PR64-150f93dc"
+      ]
     },
     {
       "id": "SEC-R5-002",
@@ -1584,8 +1655,16 @@
       "affectedCommitSha": "272c99db1b9c2b605e3e912566379ff904865cae",
       "codeLocation": "motionscope/extension/portable-zip.js:201, motionscope/portable-zip.cjs:196",
       "title": "readPortableZip() does not inspect Central Directory versionMadeBy and externalAttr to reject UNIX symlink entries",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 64
+      "status": "verified_closed",
+      "remediationPr": 64,
+      "reviewedHeadSha": "150f93dc5c5c4c0736bf7f3d4f6f5be75c26a53b",
+      "mergeCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "auditorReportIds": [
+        "AUD-SCI-PR64-150f93dc",
+        "AUD-SEC-PR64-150f93dc",
+        "AUD-UX-PR64-150f93dc",
+        "ARB-PR64-150f93dc"
+      ]
     },
     {
       "id": "SEC-R5-003",
@@ -1595,8 +1674,16 @@
       "affectedCommitSha": "272c99db1b9c2b605e3e912566379ff904865cae",
       "codeLocation": "foundry/fabrication.js:1853",
       "title": "parseSExpr() off-by-one depth check (depth > MAX_SEXPR_DEPTH) permits 65 nested parentheses when MAX_SEXPR_DEPTH = 64",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 64
+      "status": "verified_closed",
+      "remediationPr": 64,
+      "reviewedHeadSha": "150f93dc5c5c4c0736bf7f3d4f6f5be75c26a53b",
+      "mergeCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "auditorReportIds": [
+        "AUD-SCI-PR64-150f93dc",
+        "AUD-SEC-PR64-150f93dc",
+        "AUD-UX-PR64-150f93dc",
+        "ARB-PR64-150f93dc"
+      ]
     },
     {
       "id": "UX-R5-001",
@@ -1606,8 +1693,148 @@
       "affectedCommitSha": "272c99db1b9c2b605e3e912566379ff904865cae",
       "codeLocation": "foundry/style.css, dimension/style.css, reality/style.css",
       "title": "Visually hidden <input type='file'> inside <label class='button'> lacks .button:focus-within outline, failing WCAG 2.1 AA 2.4.7 Focus Visible",
+      "status": "verified_closed",
+      "remediationPr": 64,
+      "reviewedHeadSha": "150f93dc5c5c4c0736bf7f3d4f6f5be75c26a53b",
+      "mergeCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "auditorReportIds": [
+        "AUD-SCI-PR64-150f93dc",
+        "AUD-SEC-PR64-150f93dc",
+        "AUD-UX-PR64-150f93dc",
+        "ARB-PR64-150f93dc"
+      ]
+    },
+    {
+      "id": "SCI-0601",
+      "severity": "P1",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "codeLocation": "foundry/csg.cjs:24, foundry/core/csg.js:29",
+      "title": "OrthogonalCSG.range() deduplicates with Set without EPSILON tolerance, emitting degenerate IEEE-754 sliver triangles on coplanar faces",
       "status": "fixed_pending_reaudit",
-      "remediationPr": 64
+      "remediationPr": 65
+    },
+    {
+      "id": "SCI-0602",
+      "severity": "P1",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "codeLocation": "foundry/enclosure-mesh.js:51-60",
+      "title": "EnclosureMesh.build() emits non-manifold 4-face pinch edges when two lid buttonApertures touch diagonally at a corner",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 65
+    },
+    {
+      "id": "SCI-0603",
+      "severity": "P2",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "codeLocation": "foundry/board-rules.cjs:322, foundry/board-rules.js:302, foundry/core/board-rules.js:319",
+      "title": "IEEE-754 floating-point drift (199.3 + 0.3 + 0.4 > 200) triggers false-positive CUMULATIVE_PERIPHERAL_OVERCURRENT at exact 200.0 mA",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 65
+    },
+    {
+      "id": "SCI-0604",
+      "severity": "P1",
+      "product": "dimension",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "codeLocation": "dimension/renderer.js:279, dimension/core.js:226",
+      "title": "Vertex shader normal transform clamps negative uScale to +0.001, flipping normal sign and amplifying by 1000x",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 65
+    },
+    {
+      "id": "SCI-0605",
+      "severity": "P3",
+      "product": "motionscope",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "codeLocation": "motionscope/compare.cjs:57-90, motionscope/extension/compare.js:67-94",
+      "title": "compareReports() and exportComparisonCSV() omit Long Animation Frames (LoAF) deltas, badges, and CSV row across CJS and ESM",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 65
+    },
+    {
+      "id": "UX-0601",
+      "severity": "P1",
+      "product": "ecosystem",
+      "discoveringAuditor": "zephyr-product-auditor",
+      "affectedCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "codeLocation": "scripts/build-pages-site.cjs:403",
+      "title": ".panel a rule overrides .btn-primary ink color on GitHub Pages portal, yielding 1.13:1 WCAG AA contrast failure",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 65
+    },
+    {
+      "id": "UX-0602",
+      "severity": "P1",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-product-auditor",
+      "affectedCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "codeLocation": "reality/style.css:1",
+      "title": "reality/style.css defines no anchor color rule, leaving spatial.html link at default #0000ee on #10151c (1.95:1 contrast)",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 65
+    },
+    {
+      "id": "SEC-R6-001",
+      "severity": "P3",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-security-auditor",
+      "affectedCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "codeLocation": "foundry/fabrication.js:327",
+      "title": "extractZip() symlink check only inspects UNIX OS=3 and misses macOS/Darwin OS=19 POSIX S_IFLNK entries",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 65
+    },
+    {
+      "id": "SEC-R6-002",
+      "severity": "P3",
+      "product": "motionscope",
+      "discoveringAuditor": "zephyr-security-auditor",
+      "affectedCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "codeLocation": "motionscope/portable-zip.cjs:219, motionscope/extension/portable-zip.js:224",
+      "title": "readPortableZip() symlink check only inspects UNIX OS=3 and misses macOS/Darwin OS=19 POSIX S_IFLNK entries",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 65
+    },
+    {
+      "id": "ARB-R6-001",
+      "severity": "P2",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "codeLocation": "foundry/core.js:73",
+      "title": "FoundryCore.parseImport() and inspect() accept out-of-range/non-finite caliperScale values instead of validating [0.8, 1.2]",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 65
+    },
+    {
+      "id": "ARB-R6-002",
+      "severity": "P3",
+      "product": "ecosystem",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "codeLocation": "scripts/mutate-dimension-product-launch.cjs:127",
+      "title": "mutate-dimension-product-launch.cjs lacks mutatedSource === originalSource no-op mutation fail-fast guard",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 65
+    },
+    {
+      "id": "ARB-R6-003",
+      "severity": "P3",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "codeLocation": "reality/spatial-core.js:135",
+      "title": "SpatialCore.migrate() uses Math.random() for duplicate body ID deduplication, causing non-deterministic migration output",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 65
     }
   ],
   "unattendedScheduledExecutions": []

@@ -1159,9 +1159,18 @@
       "prNumber": 64,
       "kind": "governance",
       "decisionRef": "HD-2026-12-26-02",
+      "headSha": "150f93dc5c5c4c0736bf7f3d4f6f5be75c26a53b",
+      "mergeCommit": "1c6716f0f2fe89d663c3c7ab5dc363a3b73ae918",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-26-02 Round 5 zero-deferral remediation: fix SCI-R5-001 (Foundry non-LED/non-I2C currentMa accounting across board-rules CJS/browser/ESM), SCI-R5-002 (Dimension ProceduralRendererAdapter Frame 1 VRAM estimate after imported mesh upload), SCI-R5-003 (MotionScope VRR-aware dropped-frame threshold in ESM+CJS summarize & exportFramesCSV), SEC-R5-001 (Foundry extractZip UNIX symlink, duplicate entry, CD/LFH filename mismatch, cdOffset bounds, and MAX_ZIP_ENTRIES=1024 hardening), SEC-R5-002 (MotionScope ESM+CJS readPortableZip UNIX symlink rejection), SEC-R5-003 (Foundry parseSExpr exact MAX_SEXPR_DEPTH=64 guard), and UX-R5-001 (WCAG 2.1 AA 2.4.7 .button:focus-within outline across Foundry, Dimension, Reality); reconcile PR #63 SHAs & Round 4 findings and register Round 5"
+    },
+    {
+      "prNumber": 65,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-26-02",
       "excludedFromProductMilestones": true,
       "mergeCommitResolution": "git_history_by_pr_number",
-      "scope": "HD-2026-12-26-02 Round 5 zero-deferral remediation: fix SCI-R5-001 (Foundry non-LED/non-I2C currentMa accounting across board-rules CJS/browser/ESM), SCI-R5-002 (Dimension ProceduralRendererAdapter Frame 1 VRAM estimate after imported mesh upload), SCI-R5-003 (MotionScope VRR-aware dropped-frame threshold in ESM+CJS summarize & exportFramesCSV), SEC-R5-001 (Foundry extractZip UNIX symlink, duplicate entry, CD/LFH filename mismatch, cdOffset bounds, and MAX_ZIP_ENTRIES=1024 hardening), SEC-R5-002 (MotionScope ESM+CJS readPortableZip UNIX symlink rejection), SEC-R5-003 (Foundry parseSExpr exact MAX_SEXPR_DEPTH=64 guard), and UX-R5-001 (WCAG 2.1 AA 2.4.7 .button:focus-within outline across Foundry, Dimension, Reality); reconcile PR #63 SHAs & Round 4 findings and register Round 5"
+      "scope": "HD-2026-12-26-02 Round 6 zero-deferral remediation: fix SCI-0601 (Foundry OrthogonalCSG.range EPSILON deduplication in CJS+ESM), SCI-0602 (Foundry EnclosureMesh diagonal corner-touching/overlapping buttonApertures rejection), SCI-0603 (Foundry board-rules IEEE-754 200.0 mA boundary rounding across CJS/browser/ESM), SCI-0604 (Dimension sign-preserving negative uScale normal clamping in renderer.js & core.js), SCI-0605 (MotionScope compareReports/exportComparisonCSV LoAF delta, badge, and CSV row in CJS+ESM), UX-0601 (GitHub Pages portal .panel a:not(.btn) contrast fix), UX-0602 (Reality style.css WCAG AA anchor contrast), SEC-R6-001/002 (macOS/Darwin OS=19 ZIP symlink rejection in Foundry extractZip & MotionScope CJS+ESM readPortableZip), ARB-R6-001 (FoundryCore parseImport/inspect caliperScale [0.8,1.2] validation), ARB-R6-002 (mutate-dimension-product-launch.cjs no-op guard), and ARB-R6-003 (SpatialCore.migrate deterministic duplicate body ID deduplication); reconcile PR #64 SHAs & Round 5 findings and register Round 6"
     }
   ],
   "rotation": {
@@ -1239,7 +1248,7 @@
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
       "releaseMilestonesCompleted": 6,
-      "governanceMergesExcluded": 28
+      "governanceMergesExcluded": 29
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",

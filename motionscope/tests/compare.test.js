@@ -223,3 +223,24 @@ test('Falsification (SEC-R1-004): compare sanitizeCSVCell neutralizes leading-wh
   assert.equal(sanitizeCSVCell(' =1+1'), "' =1+1");
   assert.equal(sanitizeCSVCell('\n=1+1'), '"\'\n=1+1"');
 });
+
+test('Falsification (SCI-0605): compareReports and exportComparisonCSV include LoAF deltas, badges, and CSV row (ESM)', () => {
+  const before = createMockReport({
+    events: [
+      { kind: 'loaf', time: 100, duration: 80 },
+      { kind: 'loaf', time: 200, duration: 70 },
+      { kind: 'loaf', time: 300, duration: 60 },
+      { kind: 'loaf', time: 400, duration: 90 }
+    ]
+  });
+  const after = createMockReport({
+    events: [
+      { kind: 'loaf', time: 100, duration: 80 }
+    ]
+  });
+  const cmp = compareReports(before, after);
+  assert.equal(cmp.deltas.loafs, -3, 'ESM deltas.loafs must equal 1 - 4 = -3');
+  assert.equal(cmp.badges.loafs, 'improved', 'ESM badges.loafs must be improved when LoAF count decreases');
+  const csv = exportComparisonCSV(cmp);
+  assert.match(csv, /Long Animation Frames \(LoAF\),4,1,'-3,improved/, 'ESM exportComparisonCSV must include LoAF row with baseline, current, delta, and badge');
+});

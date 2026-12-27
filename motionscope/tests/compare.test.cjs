@@ -327,3 +327,25 @@ test('Falsification (ARB-PR58-004): motionscope/compare.cjs exports sanitizeCSVC
   assert.equal(compareMod.sanitizeCSVCell(null), '');
 });
 
+test('Falsification (SCI-0605): compareReports and exportComparisonCSV include LoAF deltas, badges, and CSV row (CJS)', () => {
+  const before = createMockReport({
+    events: [
+      { kind: 'loaf', time: 100, duration: 80 },
+      { kind: 'loaf', time: 200, duration: 70 },
+      { kind: 'loaf', time: 300, duration: 60 },
+      { kind: 'loaf', time: 400, duration: 90 }
+    ]
+  });
+  const after = createMockReport({
+    events: [
+      { kind: 'loaf', time: 100, duration: 80 }
+    ]
+  });
+  const cmp = compareReports(before, after);
+  assert.equal(cmp.deltas.loafs, -3, 'deltas.loafs must equal 1 - 4 = -3');
+  assert.equal(cmp.badges.loafs, 'improved', 'badges.loafs must be improved when LoAF count decreases');
+  const csv = exportComparisonCSV(cmp);
+  assert.match(csv, /Long Animation Frames \(LoAF\),4,1,'-3,improved/, 'exportComparisonCSV must include LoAF row with baseline, current, delta, and badge');
+});
+
+
