@@ -237,11 +237,15 @@
    */
   function polygonArea(points) {
     if (!points || points.length < 3) return 0;
+    const x0 = points[0][0];
+    const y0 = points[0][1];
     let sum = 0;
     const n = points.length;
     for (let i = 0; i < n; i++) {
-      const [x1, y1] = points[i];
-      const [x2, y2] = points[(i + 1) % n];
+      const x1 = points[i][0] - x0;
+      const y1 = points[i][1] - y0;
+      const x2 = points[(i + 1) % n][0] - x0;
+      const y2 = points[(i + 1) % n][1] - y0;
       sum += x1 * y2 - x2 * y1;
     }
     return sum / 2;
@@ -323,8 +327,12 @@
     const perturbOffsets = [1.3e-3, -1.3e-3, 2.7e-3, -2.7e-3, 1.3e-4, -1.3e-4, 2.7e-4, -2.7e-4];
     const maxShift = 0.1 * layerHeight;
 
-    const startZ = zMin + layerHeight * 0.5;
-    for (let z = startZ; z < zMax; z += layerHeight) {
+    if (!(zMin + layerHeight > zMin)) {
+      throw new Error('Invalid mesh: layerHeight is below floating-point precision at Z offset.');
+    }
+    for (let li = 0; ; li++) {
+      const z = zMin + (li + 0.5) * layerHeight;
+      if (!(z < zMax)) break;
       if (layers.length >= MAX_LAYERS) {
         throw new Error(`Slice layer count exceeded maximum allowed limit of ${MAX_LAYERS} layers`);
       }
@@ -417,15 +425,18 @@
    * In an orthogonal enclosure, wall thickness corresponds to the distance between outer and inner perimeters.
    */
   function auditWallThickness(project, minThicknessMm = 1.2) {
-    const safeStrLocal = v => {
-      try { return String(v); } catch {
-        try { return Object.prototype.toString.call(v); } catch { return '[unstringifiable]'; }
-      }
-    };
-    const hasOwnWall = Boolean(project && typeof project === 'object' && ('wall' in project));
-    const wall = hasOwnWall
-      ? (typeof project.wall === 'number' && Number.isFinite(project.wall) ? project.wall : NaN)
-      : 2.0;
+    if (!isPlainObj(project)) {
+      return {
+        pass: false,
+        nominalWall: NaN,
+        minRequiredWall: minThicknessMm,
+        margin: NaN,
+        message: 'Invalid project payload: expected a plain object.'
+      };
+    }
+    const hasOwnWall = _reflectApply(_hasOwn, project, ['wall']);
+    const rawWall = hasOwnWall ? project.wall : 2.0;
+    const wall = typeof rawWall === 'number' && Number.isFinite(rawWall) ? rawWall : NaN;
     const pass = wall >= minThicknessMm;
     return {
       pass,
@@ -434,7 +445,7 @@
       margin: Number.isFinite(wall) ? Math.round((wall - minThicknessMm) * 1000) / 1000 : NaN,
       message: pass
         ? `Wall thickness ${wall.toFixed(2)} mm satisfies minimum ${minThicknessMm.toFixed(2)} mm (supports ≥ 3 perimeters with 0.40 mm nozzle).`
-        : `Wall thickness ${Number.isFinite(wall) ? wall.toFixed(2) : safeStrLocal(project?.wall)} mm is below recommended minimum ${minThicknessMm.toFixed(2)} mm.`
+        : `Wall thickness ${Number.isFinite(wall) ? wall.toFixed(2) : safeStr(rawWall)} mm is below recommended minimum ${minThicknessMm.toFixed(2)} mm.`
     };
   }
 
@@ -634,6 +645,9 @@
     // interior infill fills the remaining core at infillPercent.
     const effectiveInfillFactor = Math.min(1, 0.65 + 0.35 * (infillPercent / 100));
     const printedVolumeMm3 = Math.min(volumeMm3, volumeMm3 * effectiveInfillFactor);
+    if (!Number.isFinite(volumeMm3 * 10) || !Number.isFinite(printedVolumeMm3 * 10)) {
+      throw new Error('Invalid volumeMm3: overflows finite bounds.');
+    }
     const volumeCm3 = printedVolumeMm3 / 1000;
     const massGrams = Math.round(volumeCm3 * density * 10) / 10;
 
@@ -668,20 +682,17 @@
     return !(hasNeg && hasPos);
   }
 
-  const safeStr = v => {
-    try { return String(v); } catch {
-      try { return Object.prototype.toString.call(v); } catch { return '[unstringifiable]'; }
-    }
-  };
-
   let _utilTypes = null;
   if (typeof require === 'function') {
     try { _utilTypes = require('node:util').types; } catch {}
   }
+  const _reflectApply = Reflect.apply;
+  const _TypeError = TypeError;
   const _getProto = Object.getPrototypeOf;
   const _getOwnDesc = Object.getOwnPropertyDescriptor;
   const _getOwnNames = Object.getOwnPropertyNames;
   const _getOwnSyms = Object.getOwnPropertySymbols;
+  const _hasOwn = Object.prototype.hasOwnProperty;
   const _objToStr = Object.prototype.toString;
   const _fnToStr = Function.prototype.toString;
   const _isArray = Array.isArray;
@@ -691,7 +702,16 @@
   const _isError = typeof Error.isError === 'function' ? Error.isError : null;
   const _subtle = typeof crypto === 'object' && crypto !== null ? crypto.subtle : null;
   const _promiseThen = typeof Promise === 'function' && Promise.prototype ? Promise.prototype.then : null;
+  const _MessagePort = typeof MessagePort === 'function' ? MessagePort : null;
+  const _wasmModExports = (typeof WebAssembly === 'object' && WebAssembly !== null && typeof WebAssembly.Module === 'function' && typeof WebAssembly.Module.exports === 'function') ? WebAssembly.Module.exports : null;
+  const _wasmModCtor = _wasmModExports ? WebAssembly.Module : null;
   const _inspectSym = Symbol.for('nodejs.util.inspect.custom');
+
+  const safeStr = v => {
+    try { return String(v); } catch {
+      try { return _reflectApply(_objToStr, v, []); } catch { return '[unstringifiable]'; }
+    }
+  };
 
   const _webIdlGetters = [];
   const _platformGetters = [];
@@ -727,6 +747,7 @@
     _addG(_platformGetters, WebAssembly.Memory, 'buffer');
     _addG(_platformGetters, WebAssembly.Table, 'length');
     _addG(_platformGetters, WebAssembly.Global, 'value');
+    _addG(_platformGetters, WebAssembly.Instance, 'exports');
   }
 
   _addG(_jsBuiltinGetters, RegExp, 'source');
@@ -756,6 +777,12 @@
     for (const k of ['DateTimeFormat', 'NumberFormat', 'Collator', 'PluralRules', 'RelativeTimeFormat', 'ListFormat', 'Segmenter', 'DisplayNames']) {
       if (typeof Intl[k] === 'function') _addM(_platformMethods, Intl[k].prototype, 'resolvedOptions', []);
     }
+    if (typeof Intl.Segmenter === 'function') {
+      try {
+        const segProto = _getProto(new Intl.Segmenter().segment(''));
+        _addM(_platformMethods, segProto, 'containing', [0]);
+      } catch {}
+    }
   }
 
   _addM(_jsBuiltinMethods, Date.prototype, 'getTime', []);
@@ -767,56 +794,126 @@
   if (typeof BigInt === 'function') _addM(_jsBuiltinMethods, BigInt.prototype, 'valueOf', []);
   _addM(_jsBuiltinMethods, Symbol.prototype, 'valueOf', []);
 
-  const _ErrorCtor = Error;
+  const _noop = () => {};
+  const _isMessageChannelLike = (v) => {
+    if (!_MessagePort || !_reflectApply(_hasOwn, v, ['port1']) || !_reflectApply(_hasOwn, v, ['port2'])) return false;
+    const d1 = _getOwnDesc(v, 'port1');
+    const d2 = _getOwnDesc(v, 'port2');
+    return Boolean(d1 && 'value' in d1 && d2 && 'value' in d2 && d1.value instanceof _MessagePort && d2.value instanceof _MessagePort);
+  };
+
   const _hasCapturedSlot = (v) => {
     if (_isError !== null && _isError(v)) return true;
+    if (_isMessageChannelLike(v)) return true;
+    if (_wasmModExports !== null) {
+      try { _reflectApply(_wasmModExports, _wasmModCtor, [v]); return true; } catch {}
+    }
     for (let i = 0; i < _platformGetters.length; i++) {
-      try { _platformGetters[i].call(v); return true; } catch {}
+      try { _reflectApply(_platformGetters[i], v, []); return true; } catch {}
     }
     for (let i = 0; i < _platformMethods.length; i++) {
-      try { _platformMethods[i][0].apply(v, _platformMethods[i][1]); return true; } catch {}
+      try { _reflectApply(_platformMethods[i][0], v, _platformMethods[i][1]); return true; } catch {}
     }
     if (!_utilTypes) {
       for (let i = 0; i < _jsBuiltinGetters.length; i++) {
-        try { _jsBuiltinGetters[i].call(v); return true; } catch {}
+        try { _reflectApply(_jsBuiltinGetters[i], v, []); return true; } catch {}
       }
       for (let i = 0; i < _jsBuiltinMethods.length; i++) {
-        try { _jsBuiltinMethods[i][0].apply(v, _jsBuiltinMethods[i][1]); return true; } catch {}
+        try { _reflectApply(_jsBuiltinMethods[i][0], v, _jsBuiltinMethods[i][1]); return true; } catch {}
       }
       if (_promiseThen !== null) {
+        const cDesc = _getOwnDesc(v, 'constructor');
+        if (cDesc && !('value' in cDesc)) return true;
         try {
-          const p = _promiseThen.call(v, () => {}, () => {});
-          if (p && typeof p.catch === 'function') p.catch(() => {});
+          const p = _reflectApply(_promiseThen, v, [_noop, _noop]);
+          if (p && typeof p.catch === 'function') p.catch(_noop);
           return true;
         } catch (e) {
-          if (!(e instanceof TypeError)) return true;
+          if (!(e instanceof _TypeError)) return true;
         }
       }
     }
     return false;
   };
 
+  const _isPlainProto = (proto) => {
+    if (proto === null || proto === Object.prototype) return true;
+    if (_getProto(proto) !== null) return false;
+    const hopDesc = _getOwnDesc(proto, 'hasOwnProperty');
+    const ctorDesc = _getOwnDesc(proto, 'constructor');
+    if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== 'function') return false;
+    if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== 'function') return false;
+    const ctor = ctorDesc.value;
+    const pDesc = _getOwnDesc(ctor, 'prototype');
+    if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
+    if (ctor.name !== 'Object' || typeof ctor.getOwnPropertyDescriptor !== 'function') return false;
+    if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, ctor, []))) return false;
+    if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, hopDesc.value, []))) return false;
+    if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, ctor.getOwnPropertyDescriptor, []))) return false;
+    return true;
+  };
+
+  const _isBoundedCloneable = (root) => {
+    const stack = [root];
+    const seen = new Set();
+    let budget = 64;
+    while (stack.length > 0) {
+      const cur = stack.pop();
+      if (seen.has(cur)) continue;
+      if (--budget < 0) return false;
+      seen.add(cur);
+      if (cur !== root) {
+        if (_getOwnSyms(cur).length > 0) return false;
+        if (!_isArray(cur) && !_isPlainProto(_getProto(cur))) return false;
+      }
+      if (_isArray(cur)) {
+        const len = cur.length;
+        if (len > 64) return false;
+        const names = _getOwnNames(cur);
+        if (names.length < len + 1 || names.length > 65) return false;
+        for (let i = 0; i < len; i++) {
+          const d = _getOwnDesc(cur, i);
+          if (!d || !('value' in d)) return false;
+          const val = d.value;
+          if (val !== null) {
+            const t = typeof val;
+            if (t === 'function' || t === 'symbol') return false;
+            if (t === 'object') {
+              if (_isView(val)) return false;
+              stack.push(val);
+            }
+          }
+        }
+        continue;
+      }
+      const ownNames = _getOwnNames(cur);
+      if (ownNames.length > 64) return false;
+      for (let i = 0; i < ownNames.length; i++) {
+        const d = _getOwnDesc(cur, ownNames[i]);
+        if (!d || !('value' in d)) return false;
+        const val = d.value;
+        if (val !== null) {
+          const t = typeof val;
+          if (t === 'function' || t === 'symbol') return false;
+          if (t === 'object') {
+            if (_isView(val)) return false;
+            stack.push(val);
+          }
+        }
+      }
+    }
+    return true;
+  };
+
+  // Note: In pure browser JS without node:util.types, ECMAScript provides no non-invasive predicate
+  // to distinguish an arbitrary Proxy wrapping non-cloneable function properties from a plain object.
   const isPlainObj = v => {
     if (v === null || typeof v !== 'object') return false;
     try {
       if (_isArray(v) || _isView(v)) return false;
       if (_getOwnSyms(v).length > 0) return false;
-      if (_objToStr.call(v) !== '[object Object]') return false;
-      const proto = _getProto(v);
-      if (proto !== null && proto !== Object.prototype) {
-        if (_getProto(proto) !== null) return false;
-        const hopDesc = _getOwnDesc(proto, 'hasOwnProperty');
-        const ctorDesc = _getOwnDesc(proto, 'constructor');
-        if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== 'function') return false;
-        if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== 'function') return false;
-        const ctor = ctorDesc.value;
-        const pDesc = _getOwnDesc(ctor, 'prototype');
-        if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
-        if (ctor.name !== 'Object' || typeof ctor.getOwnPropertyDescriptor !== 'function') return false;
-        if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_fnToStr.call(ctor))) return false;
-        if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(_fnToStr.call(hopDesc.value))) return false;
-        if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_fnToStr.call(ctor.getOwnPropertyDescriptor))) return false;
-      }
+      if (_reflectApply(_objToStr, v, []) !== '[object Object]') return false;
+      if (!_isPlainProto(_getProto(v))) return false;
       if (_subtle !== null && v === _subtle) return false;
       if (_utilTypes) {
         if (
@@ -835,46 +932,24 @@
           (typeof _utilTypes.isGeneratorObject === 'function' && _utilTypes.isGeneratorObject(v)) ||
           (typeof _utilTypes.isModuleNamespaceObject === 'function' && _utilTypes.isModuleNamespaceObject(v)) ||
           (typeof _utilTypes.isArgumentsObject === 'function' && _utilTypes.isArgumentsObject(v)) ||
-          (typeof _utilTypes.isExternal === 'function' && _utilTypes.isExternal(v))
+          (typeof _utilTypes.isExternal === 'function' && _utilTypes.isExternal(v)) ||
+          (typeof _utilTypes.isMapIterator === 'function' && _utilTypes.isMapIterator(v)) ||
+          (typeof _utilTypes.isSetIterator === 'function' && _utilTypes.isSetIterator(v)) ||
+          (typeof _utilTypes.isCryptoKey === 'function' && _utilTypes.isCryptoKey(v)) ||
+          (typeof _utilTypes.isKeyObject === 'function' && _utilTypes.isKeyObject(v))
         ) return false;
       }
-      let prevStackLimit, silenced = false;
-      try {
-        prevStackLimit = _ErrorCtor.stackTraceLimit;
-        if (typeof prevStackLimit === 'number' && prevStackLimit !== 0) {
-          _ErrorCtor.stackTraceLimit = 0;
-          silenced = true;
-        }
-      } catch {}
-      try {
-        for (let i = 0; i < _webIdlGetters.length; i++) {
-          try { _webIdlGetters[i].call(v); return false; } catch {}
-        }
-        if (_clonedPlainProto !== null) {
-          const ownNames = _getOwnNames(v);
-          if (ownNames.length <= 16) {
-            let shallowSafe = true;
-            for (let i = 0; i < ownNames.length; i++) {
-              const d = _getOwnDesc(v, ownNames[i]);
-              if (!d || !('value' in d) || (d.value !== null && (typeof d.value === 'object' || typeof d.value === 'function' || typeof d.value === 'symbol'))) {
-                shallowSafe = false;
-                break;
-              }
-            }
-            if (shallowSafe) {
-              const cloned = _sc(v);
-              if (_getProto(cloned) !== _clonedPlainProto) return false;
-              return true;
-            }
-          }
-        }
-        if (_hasCapturedSlot(v)) return false;
-        return true;
-      } finally {
-        if (silenced) {
-          try { _ErrorCtor.stackTraceLimit = prevStackLimit; } catch {}
-        }
+      if (_isMessageChannelLike(v)) return false;
+      for (let i = 0; i < _webIdlGetters.length; i++) {
+        try { _reflectApply(_webIdlGetters[i], v, []); return false; } catch {}
       }
+      if (_clonedPlainProto !== null && _isBoundedCloneable(v)) {
+        const cloned = _sc(v);
+        if (_getProto(cloned) !== _clonedPlainProto) return false;
+        return true;
+      }
+      if (_hasCapturedSlot(v)) return false;
+      return true;
     } catch {
       return false;
     }
@@ -983,11 +1058,19 @@
   }
 
   function segPiercesTri3D(p, q, tri, n, d, i0, i1, strictParam = false) {
-    const dp = n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - d;
-    const dq = n[0] * q[0] + n[1] * q[1] + n[2] * q[2] - d;
-    if ((dp > 1e-9 && dq > 1e-9) || (dp < -1e-9 && dq < -1e-9)) return false;
+    const t0 = tri[0];
+    const dp = n[0] * (p[0] - t0[0]) + n[1] * (p[1] - t0[1]) + n[2] * (p[2] - t0[2]);
+    const dq = n[0] * (q[0] - t0[0]) + n[1] * (q[1] - t0[1]) + n[2] * (q[2] - t0[2]);
+    const segScale = Math.max(
+      Math.hypot(p[0] - t0[0], p[1] - t0[1], p[2] - t0[2]),
+      Math.hypot(q[0] - t0[0], q[1] - t0[1], q[2] - t0[2]),
+      Math.hypot(tri[1][0] - t0[0], tri[1][1] - t0[1], tri[1][2] - t0[2]),
+      Math.hypot(tri[2][0] - t0[0], tri[2][1] - t0[1], tri[2][2] - t0[2])
+    );
+    const sepTol = Math.max(1e-9, 1e-14 * segScale);
+    if ((dp > sepTol && dq > sepTol) || (dp < -sepTol && dq < -sepTol)) return false;
     const denom = dp - dq;
-    if (Math.abs(denom) <= 1e-12) {
+    if (Math.abs(denom) <= Math.max(1e-12, 1e-14 * segScale)) {
       // Segment lies in triangle's plane
       return segIntersectsTri2DProjected(p, q, tri, i0, i1, strictParam);
     }
@@ -1030,7 +1113,7 @@
       const a2x = w2[0] - u[0], a2y = w2[1] - u[1], a2z = w2[2] - u[2];
       const distW2 = Math.abs(n1[0] * a2x + n1[1] * a2y + n1[2] * a2z);
       const edgeScale = Math.hypot(a2x, a2y, a2z);
-      if (distW2 > Math.max(1e-9, 1e-11 * edgeScale)) return false;
+      if (distW2 > Math.max(1e-9, 1e-14 * edgeScale)) return false;
       const opp1 = 3 - s1a - s1b;
       const v = t1[s1b];
       const w1 = t1[opp1];
@@ -1053,9 +1136,14 @@
       const o2a = (s2a + 1) % 3, o2b = (s2a + 2) % 3;
       const dotN = n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2];
       if (Math.abs(Math.abs(dotN) - 1) <= 1e-6) {
-        const d10 = Math.abs(n1[0] * t2[o2a][0] + n1[1] * t2[o2a][1] + n1[2] * t2[o2a][2] - d1);
-        const d11 = Math.abs(n1[0] * t2[o2b][0] + n1[1] * t2[o2b][1] + n1[2] * t2[o2b][2] - d1);
-        if (d10 <= 1e-7 && d11 <= 1e-7) {
+        const refPt = t1[s1a];
+        const p0x = t2[o2a][0] - refPt[0], p0y = t2[o2a][1] - refPt[1], p0z = t2[o2a][2] - refPt[2];
+        const p1x = t2[o2b][0] - refPt[0], p1y = t2[o2b][1] - refPt[1], p1z = t2[o2b][2] - refPt[2];
+        const d10 = Math.abs(n1[0] * p0x + n1[1] * p0y + n1[2] * p0z);
+        const d11 = Math.abs(n1[0] * p1x + n1[1] * p1y + n1[2] * p1z);
+        const pairScale = Math.max(Math.hypot(p0x, p0y, p0z), Math.hypot(p1x, p1y, p1z));
+        const copTol = Math.max(1e-7, 1e-12 * pairScale);
+        if (d10 <= copTol && d11 <= copTol) {
           return trisOverlap2DProjected(t1, t2, ax1[0], ax1[1], 1e-8);
         }
       }
@@ -1065,17 +1153,27 @@
     }
 
     // sharedCount === 0 (disjoint triangles)
-    const d20 = n1[0] * t2[0][0] + n1[1] * t2[0][1] + n1[2] * t2[0][2] - d1;
-    const d21 = n1[0] * t2[1][0] + n1[1] * t2[1][1] + n1[2] * t2[1][2] - d1;
-    const d22 = n1[0] * t2[2][0] + n1[1] * t2[2][1] + n1[2] * t2[2][2] - d1;
-    if ((d20 > 1e-9 && d21 > 1e-9 && d22 > 1e-9) || (d20 < -1e-9 && d21 < -1e-9 && d22 < -1e-9)) return false;
+    const r1 = t1[0], r2 = t2[0];
+    const d20 = n1[0] * (t2[0][0] - r1[0]) + n1[1] * (t2[0][1] - r1[1]) + n1[2] * (t2[0][2] - r1[2]);
+    const d21 = n1[0] * (t2[1][0] - r1[0]) + n1[1] * (t2[1][1] - r1[1]) + n1[2] * (t2[1][2] - r1[2]);
+    const d22 = n1[0] * (t2[2][0] - r1[0]) + n1[1] * (t2[2][1] - r1[1]) + n1[2] * (t2[2][2] - r1[2]);
+    const pairScale = Math.max(
+      Math.hypot(t2[0][0] - r1[0], t2[0][1] - r1[1], t2[0][2] - r1[2]),
+      Math.hypot(t2[1][0] - r1[0], t2[1][1] - r1[1], t2[1][2] - r1[2]),
+      Math.hypot(t2[2][0] - r1[0], t2[2][1] - r1[1], t2[2][2] - r1[2]),
+      Math.hypot(t1[1][0] - r2[0], t1[1][1] - r2[1], t1[1][2] - r2[2]),
+      Math.hypot(t1[2][0] - r2[0], t1[2][1] - r2[1], t1[2][2] - r2[2])
+    );
+    const sepTol = Math.max(1e-9, 1e-14 * pairScale);
+    if ((d20 > sepTol && d21 > sepTol && d22 > sepTol) || (d20 < -sepTol && d21 < -sepTol && d22 < -sepTol)) return false;
 
-    const d10 = n2[0] * t1[0][0] + n2[1] * t1[0][1] + n2[2] * t1[0][2] - d2;
-    const d11 = n2[0] * t1[1][0] + n2[1] * t1[1][1] + n2[2] * t1[1][2] - d2;
-    const d12 = n2[0] * t1[2][0] + n2[1] * t1[2][1] + n2[2] * t1[2][2] - d2;
-    if ((d10 > 1e-9 && d11 > 1e-9 && d12 > 1e-9) || (d10 < -1e-9 && d11 < -1e-9 && d12 < -1e-9)) return false;
+    const d10 = n2[0] * (t1[0][0] - r2[0]) + n2[1] * (t1[0][1] - r2[1]) + n2[2] * (t1[0][2] - r2[2]);
+    const d11 = n2[0] * (t1[1][0] - r2[0]) + n2[1] * (t1[1][1] - r2[1]) + n2[2] * (t1[1][2] - r2[2]);
+    const d12 = n2[0] * (t1[2][0] - r2[0]) + n2[1] * (t1[2][1] - r2[1]) + n2[2] * (t1[2][2] - r2[2]);
+    if ((d10 > sepTol && d11 > sepTol && d12 > sepTol) || (d10 < -sepTol && d11 < -sepTol && d12 < -sepTol)) return false;
 
-    if (Math.abs(d20) <= 1e-7 && Math.abs(d21) <= 1e-7 && Math.abs(d22) <= 1e-7) {
+    const copTol = Math.max(1e-7, 1e-12 * pairScale);
+    if (Math.abs(d20) <= copTol && Math.abs(d21) <= copTol && Math.abs(d22) <= copTol) {
       return trisOverlap2DProjected(t1, t2, ax1[0], ax1[1], 1e-8);
     }
 
@@ -1575,8 +1673,21 @@
     const assemblyState = opts.assemblyState === undefined ? 'closed' : opts.assemblyState;
     const validAssemblyState = assemblyState === 'closed' || assemblyState === 'open';
     const allowLidOffService = opts.allowLidOffService === true;
+    if (!isPlainObj(project)) {
+      return {
+        pass: false,
+        checks: {
+          connectorShroud: { pass: false, portWidth: NaN, portHeight: NaN, portBottom: NaN, portWidthMargin: NaN, portHeightMargin: NaN, message: 'Invalid project payload: expected a plain object.' },
+          fingerReach: { pass: false, status: 'invalid_project', buttonCount: 0, assemblyState, message: 'Invalid project payload: expected a plain object.' },
+          frictionFit: { pass: false, fitToleranceMm: NaN, message: 'Invalid project payload: expected a plain object.' },
+          wireRouting: { pass: false, clearanceMm: NaN, message: 'Invalid project payload: expected a plain object.' },
+          layoutInterference: { pass: false, findingsCount: 0, message: 'Invalid project payload: expected a plain object.' }
+        },
+        findings: ['Invalid project payload: expected a plain object.']
+      };
+    }
     const readDim = (obj, key, fallback) => {
-      if (!obj || typeof obj !== 'object' || !(key in obj)) {
+      if (!_reflectApply(_hasOwn, obj, [key])) {
         return fallback;
       }
       const v = obj[key];
@@ -1586,7 +1697,9 @@
     // Upfront enclosure dimensions validation (even when buttons.length === 0)
     const bw = readDim(project, 'boardWidth', 28);
     const bl = readDim(project, 'boardLength', 52);
-    const cl = readDim(project, 'clearance', 6);
+    const hasOwnClearance = _reflectApply(_hasOwn, project, ['clearance']);
+    const rawClearance = hasOwnClearance ? project.clearance : 6;
+    const cl = typeof rawClearance === 'number' && Number.isFinite(rawClearance) ? rawClearance : NaN;
     const wl = readDim(project, 'wall', 2);
     const encH = readDim(project, 'height', 22);
     const dimsValid =
@@ -1602,7 +1715,8 @@
     }
 
     // 1. USB Connector Shroud Clearance
-    const mech = isPlainObj(project?.mechanical) ? project.mechanical : {};
+    const mechRaw = _reflectApply(_hasOwn, project, ['mechanical']) ? project.mechanical : undefined;
+    const mech = isPlainObj(mechRaw) ? mechRaw : {};
     const portWidth = mech.portWidth !== undefined ? mech.portWidth : 12;
     const portHeight = mech.portHeight !== undefined ? mech.portHeight : 8;
     const portBottom = mech.portBottom !== undefined ? mech.portBottom : 4;
@@ -1687,14 +1801,25 @@
       failButton('invalid_assembly_state');
       findings.push(`Invalid assemblyState '${safeStr(assemblyState)}': expected 'closed' or 'open'.`);
     }
-    const hasPartsArray = project?.parts === undefined || Array.isArray(project.parts);
+    const partsRaw = _reflectApply(_hasOwn, project, ['parts']) ? project.parts : undefined;
+    const hasPartsArray = partsRaw === undefined || _isArray(partsRaw);
     let buttons = [];
     if (!hasPartsArray) {
       failButton('invalid_parts');
       findings.push('Invalid project.parts: expected an array.');
-    } else if (Array.isArray(project?.parts)) {
-      for (let i = 0; i < project.parts.length; i++) {
-        const part = project.parts[i];
+    } else if (_isArray(partsRaw)) {
+      if (partsRaw.length > 20) {
+        failButton('invalid_parts');
+        findings.push('Invalid project.parts: exceeds maximum allowed limit of 20 components.');
+      }
+      const pLimit = Math.min(partsRaw.length, 20);
+      for (let i = 0; i < pLimit; i++) {
+        if (!_reflectApply(_hasOwn, partsRaw, [i])) {
+          failButton('invalid_aperture_entry');
+          findings.push(`Invalid project.parts[${i}]: expected a plain object.`);
+          continue;
+        }
+        const part = partsRaw[i];
         if (!isPlainObj(part)) {
           failButton('invalid_aperture_entry');
           findings.push(`Invalid project.parts[${i}]: expected a plain object.`);
@@ -1714,42 +1839,42 @@
       return NaN;
     };
 
-    const validateAperture = (ap, label) => {
+    const validateAperture = (ap, label, source = 'button') => {
       if (typeof ap === 'number') {
         if (!Number.isFinite(ap) || !(ap > 1e-4)) {
-          failButton('invalid_aperture_entry');
+          failButton('invalid_aperture_entry', source);
           findings.push(`Invalid ${label}: expected finite positive diameter > 0.0001 mm.`);
           return false;
         }
         return true;
       }
       if (!isPlainObj(ap)) {
-        failButton('invalid_aperture_entry');
+        failButton('invalid_aperture_entry', source);
         findings.push(`Invalid ${label}: expected plain object or finite positive number.`);
         return false;
       }
       if (ap.diameter !== undefined && (typeof ap.diameter !== 'number' || !Number.isFinite(ap.diameter) || !(ap.diameter > 1e-4))) {
-        failButton('invalid_aperture_entry');
+        failButton('invalid_aperture_entry', source);
         findings.push(`Invalid ${label}.diameter: expected finite positive number > 0.0001 mm.`);
         return false;
       }
       if (ap.width !== undefined && (typeof ap.width !== 'number' || !Number.isFinite(ap.width) || !(ap.width > 1e-4))) {
-        failButton('invalid_aperture_entry');
+        failButton('invalid_aperture_entry', source);
         findings.push(`Invalid ${label}.width: expected finite positive number > 0.0001 mm.`);
         return false;
       }
       if (ap.diameter !== undefined && ap.width !== undefined && Math.abs(ap.diameter - ap.width) > 1e-4) {
-        failButton('invalid_aperture_entry');
+        failButton('invalid_aperture_entry', source);
         findings.push(`Invalid ${label}: conflicting diameter (${ap.diameter}) and width (${ap.width}).`);
         return false;
       }
       if (ap.x !== undefined && (typeof ap.x !== 'number' || !Number.isFinite(ap.x))) {
-        failButton('invalid_aperture_entry');
+        failButton('invalid_aperture_entry', source);
         findings.push(`Invalid ${label}.x: expected finite number.`);
         return false;
       }
       if (ap.y !== undefined && (typeof ap.y !== 'number' || !Number.isFinite(ap.y))) {
-        failButton('invalid_aperture_entry');
+        failButton('invalid_aperture_entry', source);
         findings.push(`Invalid ${label}.y: expected finite number.`);
         return false;
       }
@@ -1759,23 +1884,23 @@
     const MAX_BUTTON_APERTURES = 20;
     const validMechRects = [];
     if (mech.buttonApertures !== undefined && mech.buttonApertures !== null) {
-      if (!Array.isArray(mech.buttonApertures)) {
-        failButton('invalid_aperture_entry');
+      if (!_isArray(mech.buttonApertures)) {
+        failButton('invalid_aperture_entry', 'mechanical');
         findings.push('Invalid mechanical.buttonApertures: expected array.');
       } else {
         if (mech.buttonApertures.length > MAX_BUTTON_APERTURES) {
-          failButton('invalid_aperture_entry');
+          failButton('invalid_aperture_entry', 'mechanical');
           findings.push(`Invalid mechanical.buttonApertures: exceeds maximum allowed limit of ${MAX_BUTTON_APERTURES} entries (got ${mech.buttonApertures.length}).`);
         }
         const seenMechApIds = new Set();
         const limit = Math.min(mech.buttonApertures.length, MAX_BUTTON_APERTURES);
         for (let i = 0; i < limit; i++) {
-          const entry = mech.buttonApertures[i];
-          const okEntry = validateAperture(entry, `mechanical.buttonApertures[${i}]`);
+          const entry = _reflectApply(_hasOwn, mech.buttonApertures, [i]) ? mech.buttonApertures[i] : undefined;
+          const okEntry = validateAperture(entry, `mechanical.buttonApertures[${i}]`, 'mechanical');
           if (isPlainObj(entry) && typeof entry.id === 'string' && entry.id.trim().length > 0) {
             const normId = entry.id.trim();
             if (seenMechApIds.has(normId)) {
-              failButton('invalid_aperture_entry');
+              failButton('invalid_aperture_entry', 'mechanical');
               findings.push(`Duplicate mechanical.buttonApertures id '${safeStr(normId)}'.`);
             } else {
               seenMechApIds.add(normId);
@@ -1792,10 +1917,10 @@
               source: 'mech'
             };
             if (rect.x1 < 0 || rect.x2 > w || rect.y1 < 0 || rect.y2 > l) {
-              failButton('aperture_out_of_envelope');
+              failButton('aperture_out_of_envelope', 'mechanical');
               findings.push(`mechanical.buttonApertures[${i}] exceeds outer lid envelope [0..${w.toFixed(1)}, 0..${l.toFixed(1)}].`);
             } else if (rect.x1 < minCavX || rect.x2 > maxCavX || rect.y1 < minCavY || rect.y2 > maxCavY) {
-              failButton('aperture_intersects_lip');
+              failButton('aperture_intersects_lip', 'mechanical');
               findings.push(`mechanical.buttonApertures[${i}] intersects lid locating lip cavity bounds.`);
             } else {
               validMechRects.push(rect);
@@ -1806,7 +1931,7 @@
     }
     let singularMechApValid = false;
     if (mech.buttonAperture !== undefined && mech.buttonAperture !== null) {
-      singularMechApValid = validateAperture(mech.buttonAperture, 'mechanical.buttonAperture');
+      singularMechApValid = validateAperture(mech.buttonAperture, 'mechanical.buttonAperture', 'mechanical');
       if (singularMechApValid && dimsValid) {
         const entry = mech.buttonAperture;
         const d = extractApDia(entry);
@@ -1814,10 +1939,10 @@
         const cy = (isPlainObj(entry) && entry.y !== undefined) ? entry.y : (l / 2);
         const rect = { id: 'mech-button', cx, cy, dia: d, x1: cx - d / 2, x2: cx + d / 2, y1: cy - d / 2, y2: cy + d / 2, source: 'mech' };
         if (rect.x1 < 0 || rect.x2 > w || rect.y1 < 0 || rect.y2 > l) {
-          failButton('aperture_out_of_envelope');
+          failButton('aperture_out_of_envelope', 'mechanical');
           findings.push(`mechanical.buttonAperture exceeds outer lid envelope [0..${w.toFixed(1)}, 0..${l.toFixed(1)}].`);
         } else if (rect.x1 < minCavX || rect.x2 > maxCavX || rect.y1 < minCavY || rect.y2 > maxCavY) {
-          failButton('aperture_intersects_lip');
+          failButton('aperture_intersects_lip', 'mechanical');
           findings.push(`mechanical.buttonAperture intersects lid locating lip cavity bounds.`);
         } else {
           validMechRects.push(rect);
@@ -2057,13 +2182,13 @@
             failButton('aperture_out_of_envelope');
             findings.push(`Button '${btnId}' projected lid center (${bx.toFixed(1)}, ${by.toFixed(1)}) lies outside outer lid envelope (0..${w.toFixed(1)}, 0..${l.toFixed(1)}).`);
           } else if (dia < 4.0) {
-            failButton('aperture_too_small');
+            failButton('aperture_too_small', apIsFromMech ? 'mechanical' : 'button');
             findings.push(`Button '${btnId}' actuator aperture diameter (${dia} mm) is below 4.0 mm finger access minimum.`);
           } else if (assemblyState === 'closed' && !allowLidOffService) {
             // Require manufactured aperture in enclosure mesh (HD-2026-12-24-03 / AGENTS.md)
             // Metadata alone cannot certify actuation without real through-opening in lid mesh
             if (!lidTris) {
-              failButton('mesh_unverified');
+              failButton('mesh_unverified', apIsFromMech ? 'mechanical' : 'button');
               findings.push(`Tactile button '${btnId}' declares actuator metadata, but enclosure lid mesh was not provided to verify manufactured physical opening (external actuation unverified per AGENTS.md).`);
             } else {
               const { lidMeshValid, lidTopologyValid, lidHasSolidPerimeter } = getLidCheck();
@@ -2083,8 +2208,12 @@
                 hasAnySolidFaceAtXY(lidTris, apBx, apBy) ||
                 hasSolidFaceInDiskXY(lidTris, apBx, apBy, clearDiskRadius);
               if (solidAtButton) {
-                failButton('mesh_lacks_aperture');
-                findings.push(`Actuator metadata declared on button '${btnId}', but manufactured lid mesh contains no through-aperture aligned with button (exported lid mesh remains solid; external actuation unverified per AGENTS.md).`);
+                failButton('mesh_lacks_aperture', apIsFromMech ? 'mechanical' : 'button');
+                findings.push(
+                  apIsFromMech
+                    ? `Declared mechanical lid aperture aligned with button '${btnId}' is not physically perforated through manufactured lid mesh (exported lid mesh remains solid; external actuation unverified per AGENTS.md).`
+                    : `Actuator metadata declared on button '${btnId}', but manufactured lid mesh contains no through-aperture aligned with button (exported lid mesh remains solid; external actuation unverified per AGENTS.md).`
+                );
               } else if (buttonPass) {
                 buttonStatus = 'aperture_verified';
               }
@@ -2154,7 +2283,10 @@
     const mechFailMessages = {
       mesh_lacks_aperture: 'Declared mechanical lid aperture(s) not physically perforated through manufactured lid mesh (exported lid mesh remains solid; external actuation unverified per AGENTS.md).',
       mesh_unverified: 'Enclosure lid mesh was not provided to verify declared mechanical lid aperture(s) (external actuation unverified per AGENTS.md).',
-      aperture_too_small: 'Declared mechanical lid aperture diameter is below the 4.0 mm finger access minimum.'
+      aperture_too_small: 'Declared mechanical lid aperture diameter is below the 4.0 mm finger access minimum.',
+      aperture_out_of_envelope: 'Declared mechanical lid aperture lies outside the outer lid envelope.',
+      aperture_intersects_lip: 'Declared mechanical lid aperture intersects the lid locating lip cavity boundary.',
+      invalid_aperture_entry: 'Invalid or non-finite mechanical lid aperture parameters detected.'
     };
     checks.fingerReach = {
       pass: buttonPass,
@@ -2196,9 +2328,7 @@
     }
 
     // 4. Internal Wire Routing Margin
-    const hasOwnClearance = Boolean(project && typeof project === 'object' && ('clearance' in project));
-    const rawClearance = hasOwnClearance ? project.clearance : 6;
-    const clearance = typeof rawClearance === 'number' && Number.isFinite(rawClearance) ? rawClearance : NaN;
+    const clearance = cl;
     // Standard 28-30 AWG silicone hookup wire has 1.2 mm outer diameter with 3.0 mm bend radius
     const wireRoutingPass = clearance >= 4.0;
     checks.wireRouting = {

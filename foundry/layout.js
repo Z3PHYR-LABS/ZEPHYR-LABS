@@ -6,6 +6,8 @@ const FoundryLayout = (function layoutFactory() {
   if (typeof require === "function") {
     try { _utilTypes = require("node:util").types; } catch {}
   }
+  const _reflectApply = Reflect.apply;
+  const _TypeError = TypeError;
   const _getProto = Object.getPrototypeOf;
   const _getOwnDesc = Object.getOwnPropertyDescriptor;
   const _getOwnNames = Object.getOwnPropertyNames;
@@ -20,6 +22,9 @@ const FoundryLayout = (function layoutFactory() {
   const _isError = typeof Error.isError === "function" ? Error.isError : null;
   const _subtle = typeof crypto === "object" && crypto !== null ? crypto.subtle : null;
   const _promiseThen = typeof Promise === "function" && Promise.prototype ? Promise.prototype.then : null;
+  const _MessagePort = typeof MessagePort === "function" ? MessagePort : null;
+  const _wasmModExports = (typeof WebAssembly === "object" && WebAssembly !== null && typeof WebAssembly.Module === "function" && typeof WebAssembly.Module.exports === "function") ? WebAssembly.Module.exports : null;
+  const _wasmModCtor = _wasmModExports ? WebAssembly.Module : null;
   const _inspectSym = Symbol.for("nodejs.util.inspect.custom");
 
   const _webIdlGetters = [];
@@ -56,6 +61,7 @@ const FoundryLayout = (function layoutFactory() {
     _addG(_platformGetters, WebAssembly.Memory, "buffer");
     _addG(_platformGetters, WebAssembly.Table, "length");
     _addG(_platformGetters, WebAssembly.Global, "value");
+    _addG(_platformGetters, WebAssembly.Instance, "exports");
   }
 
   _addG(_jsBuiltinGetters, RegExp, "source");
@@ -85,6 +91,12 @@ const FoundryLayout = (function layoutFactory() {
     for (const k of ["DateTimeFormat", "NumberFormat", "Collator", "PluralRules", "RelativeTimeFormat", "ListFormat", "Segmenter", "DisplayNames"]) {
       if (typeof Intl[k] === "function") _addM(_platformMethods, Intl[k].prototype, "resolvedOptions", []);
     }
+    if (typeof Intl.Segmenter === "function") {
+      try {
+        const segProto = _getProto(new Intl.Segmenter().segment(""));
+        _addM(_platformMethods, segProto, "containing", [0]);
+      } catch {}
+    }
   }
 
   _addM(_jsBuiltinMethods, Date.prototype, "getTime", []);
@@ -96,56 +108,126 @@ const FoundryLayout = (function layoutFactory() {
   if (typeof BigInt === "function") _addM(_jsBuiltinMethods, BigInt.prototype, "valueOf", []);
   _addM(_jsBuiltinMethods, Symbol.prototype, "valueOf", []);
 
-  const _ErrorCtor = Error;
+  const _noop = () => {};
+  const _isMessageChannelLike = (v) => {
+    if (!_MessagePort || !_reflectApply(_hasOwn, v, ["port1"]) || !_reflectApply(_hasOwn, v, ["port2"])) return false;
+    const d1 = _getOwnDesc(v, "port1");
+    const d2 = _getOwnDesc(v, "port2");
+    return Boolean(d1 && "value" in d1 && d2 && "value" in d2 && d1.value instanceof _MessagePort && d2.value instanceof _MessagePort);
+  };
+
   const _hasCapturedSlot = (v) => {
     if (_isError !== null && _isError(v)) return true;
+    if (_isMessageChannelLike(v)) return true;
+    if (_wasmModExports !== null) {
+      try { _reflectApply(_wasmModExports, _wasmModCtor, [v]); return true; } catch {}
+    }
     for (let i = 0; i < _platformGetters.length; i++) {
-      try { _platformGetters[i].call(v); return true; } catch {}
+      try { _reflectApply(_platformGetters[i], v, []); return true; } catch {}
     }
     for (let i = 0; i < _platformMethods.length; i++) {
-      try { _platformMethods[i][0].apply(v, _platformMethods[i][1]); return true; } catch {}
+      try { _reflectApply(_platformMethods[i][0], v, _platformMethods[i][1]); return true; } catch {}
     }
     if (!_utilTypes) {
       for (let i = 0; i < _jsBuiltinGetters.length; i++) {
-        try { _jsBuiltinGetters[i].call(v); return true; } catch {}
+        try { _reflectApply(_jsBuiltinGetters[i], v, []); return true; } catch {}
       }
       for (let i = 0; i < _jsBuiltinMethods.length; i++) {
-        try { _jsBuiltinMethods[i][0].apply(v, _jsBuiltinMethods[i][1]); return true; } catch {}
+        try { _reflectApply(_jsBuiltinMethods[i][0], v, _jsBuiltinMethods[i][1]); return true; } catch {}
       }
       if (_promiseThen !== null) {
+        const cDesc = _getOwnDesc(v, "constructor");
+        if (cDesc && !("value" in cDesc)) return true;
         try {
-          const p = _promiseThen.call(v, () => {}, () => {});
-          if (p && typeof p.catch === "function") p.catch(() => {});
+          const p = _reflectApply(_promiseThen, v, [_noop, _noop]);
+          if (p && typeof p.catch === "function") p.catch(_noop);
           return true;
         } catch (e) {
-          if (!(e instanceof TypeError)) return true;
+          if (!(e instanceof _TypeError)) return true;
         }
       }
     }
     return false;
   };
 
+  const _isPlainProto = (proto) => {
+    if (proto === null || proto === Object.prototype) return true;
+    if (_getProto(proto) !== null) return false;
+    const hopDesc = _getOwnDesc(proto, "hasOwnProperty");
+    const ctorDesc = _getOwnDesc(proto, "constructor");
+    if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== "function") return false;
+    if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== "function") return false;
+    const ctor = ctorDesc.value;
+    const pDesc = _getOwnDesc(ctor, "prototype");
+    if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
+    if (ctor.name !== "Object" || typeof ctor.getOwnPropertyDescriptor !== "function") return false;
+    if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, ctor, []))) return false;
+    if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, hopDesc.value, []))) return false;
+    if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, ctor.getOwnPropertyDescriptor, []))) return false;
+    return true;
+  };
+
+  const _isBoundedCloneable = (root) => {
+    const stack = [root];
+    const seen = new Set();
+    let budget = 64;
+    while (stack.length > 0) {
+      const cur = stack.pop();
+      if (seen.has(cur)) continue;
+      if (--budget < 0) return false;
+      seen.add(cur);
+      if (cur !== root) {
+        if (_getOwnSyms(cur).length > 0) return false;
+        if (!_isArray(cur) && !_isPlainProto(_getProto(cur))) return false;
+      }
+      if (_isArray(cur)) {
+        const len = cur.length;
+        if (len > 64) return false;
+        const names = _getOwnNames(cur);
+        if (names.length < len + 1 || names.length > 65) return false;
+        for (let i = 0; i < len; i++) {
+          const d = _getOwnDesc(cur, i);
+          if (!d || !("value" in d)) return false;
+          const val = d.value;
+          if (val !== null) {
+            const t = typeof val;
+            if (t === "function" || t === "symbol") return false;
+            if (t === "object") {
+              if (_isView(val)) return false;
+              stack.push(val);
+            }
+          }
+        }
+        continue;
+      }
+      const ownNames = _getOwnNames(cur);
+      if (ownNames.length > 64) return false;
+      for (let i = 0; i < ownNames.length; i++) {
+        const d = _getOwnDesc(cur, ownNames[i]);
+        if (!d || !("value" in d)) return false;
+        const val = d.value;
+        if (val !== null) {
+          const t = typeof val;
+          if (t === "function" || t === "symbol") return false;
+          if (t === "object") {
+            if (_isView(val)) return false;
+            stack.push(val);
+          }
+        }
+      }
+    }
+    return true;
+  };
+
+  // Note: In pure browser JS without node:util.types, ECMAScript provides no non-invasive predicate
+  // to distinguish an arbitrary Proxy wrapping non-cloneable function properties from a plain object.
   const isPlainObj = v => {
     if (v === null || typeof v !== "object") return false;
     try {
       if (_isArray(v) || _isView(v)) return false;
       if (_getOwnSyms(v).length > 0) return false;
-      if (_objToStr.call(v) !== "[object Object]") return false;
-      const proto = _getProto(v);
-      if (proto !== null && proto !== Object.prototype) {
-        if (_getProto(proto) !== null) return false;
-        const hopDesc = _getOwnDesc(proto, "hasOwnProperty");
-        const ctorDesc = _getOwnDesc(proto, "constructor");
-        if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== "function") return false;
-        if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== "function") return false;
-        const ctor = ctorDesc.value;
-        const pDesc = _getOwnDesc(ctor, "prototype");
-        if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
-        if (ctor.name !== "Object" || typeof ctor.getOwnPropertyDescriptor !== "function") return false;
-        if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_fnToStr.call(ctor))) return false;
-        if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(_fnToStr.call(hopDesc.value))) return false;
-        if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_fnToStr.call(ctor.getOwnPropertyDescriptor))) return false;
-      }
+      if (_reflectApply(_objToStr, v, []) !== "[object Object]") return false;
+      if (!_isPlainProto(_getProto(v))) return false;
       if (_subtle !== null && v === _subtle) return false;
       if (_utilTypes) {
         if (
@@ -164,46 +246,24 @@ const FoundryLayout = (function layoutFactory() {
           (typeof _utilTypes.isGeneratorObject === "function" && _utilTypes.isGeneratorObject(v)) ||
           (typeof _utilTypes.isModuleNamespaceObject === "function" && _utilTypes.isModuleNamespaceObject(v)) ||
           (typeof _utilTypes.isArgumentsObject === "function" && _utilTypes.isArgumentsObject(v)) ||
-          (typeof _utilTypes.isExternal === "function" && _utilTypes.isExternal(v))
+          (typeof _utilTypes.isExternal === "function" && _utilTypes.isExternal(v)) ||
+          (typeof _utilTypes.isMapIterator === "function" && _utilTypes.isMapIterator(v)) ||
+          (typeof _utilTypes.isSetIterator === "function" && _utilTypes.isSetIterator(v)) ||
+          (typeof _utilTypes.isCryptoKey === "function" && _utilTypes.isCryptoKey(v)) ||
+          (typeof _utilTypes.isKeyObject === "function" && _utilTypes.isKeyObject(v))
         ) return false;
       }
-      let prevStackLimit, silenced = false;
-      try {
-        prevStackLimit = _ErrorCtor.stackTraceLimit;
-        if (typeof prevStackLimit === "number" && prevStackLimit !== 0) {
-          _ErrorCtor.stackTraceLimit = 0;
-          silenced = true;
-        }
-      } catch {}
-      try {
-        for (let i = 0; i < _webIdlGetters.length; i++) {
-          try { _webIdlGetters[i].call(v); return false; } catch {}
-        }
-        if (_clonedPlainProto !== null) {
-          const ownNames = _getOwnNames(v);
-          if (ownNames.length <= 16) {
-            let shallowSafe = true;
-            for (let i = 0; i < ownNames.length; i++) {
-              const d = _getOwnDesc(v, ownNames[i]);
-              if (!d || !("value" in d) || (d.value !== null && (typeof d.value === "object" || typeof d.value === "function" || typeof d.value === "symbol"))) {
-                shallowSafe = false;
-                break;
-              }
-            }
-            if (shallowSafe) {
-              const cloned = _sc(v);
-              if (_getProto(cloned) !== _clonedPlainProto) return false;
-              return true;
-            }
-          }
-        }
-        if (_hasCapturedSlot(v)) return false;
-        return true;
-      } finally {
-        if (silenced) {
-          try { _ErrorCtor.stackTraceLimit = prevStackLimit; } catch {}
-        }
+      if (_isMessageChannelLike(v)) return false;
+      for (let i = 0; i < _webIdlGetters.length; i++) {
+        try { _reflectApply(_webIdlGetters[i], v, []); return false; } catch {}
       }
+      if (_clonedPlainProto !== null && _isBoundedCloneable(v)) {
+        const cloned = _sc(v);
+        if (_getProto(cloned) !== _clonedPlainProto) return false;
+        return true;
+      }
+      if (_hasCapturedSlot(v)) return false;
+      return true;
     } catch {
       return false;
     }
@@ -218,7 +278,7 @@ const FoundryLayout = (function layoutFactory() {
         throw new Error("Sparse arrays are not supported");
       }
       for (let i = 0; i < arr.length; i++) {
-        if (!(i in arr)) throw new Error("Sparse arrays are not supported");
+        if (!_reflectApply(_hasOwn, arr, [i])) throw new Error("Sparse arrays are not supported");
       }
     }
   };
@@ -271,8 +331,8 @@ const FoundryLayout = (function layoutFactory() {
     return cloneRec(obj, depth).value;
   };
 
-  const settings = p => {
-    const ls = (p && typeof p === "object" && isPlainObj(p.layoutSettings)) ? p.layoutSettings : {};
+  const settingsFromLs = lsRaw => {
+    const ls = isPlainObj(lsRaw) ? lsRaw : {};
     return {
       gap: 1,
       boardHeight: 9,
@@ -286,8 +346,14 @@ const FoundryLayout = (function layoutFactory() {
     };
   };
 
+  const settings = p => {
+    const lsRaw = (p && typeof p === "object" && _reflectApply(_hasOwn, p, ["layoutSettings"])) ? p.layoutSettings : undefined;
+    return settingsFromLs(lsRaw);
+  };
+
   const mechanicalSettings = p => {
-    const m = (p && typeof p === "object" && isPlainObj(p.mechanical)) ? p.mechanical : {};
+    const mRaw = (p && typeof p === "object" && _reflectApply(_hasOwn, p, ["mechanical"])) ? p.mechanical : undefined;
+    const m = isPlainObj(mRaw) ? mRaw : {};
     return {
       port: true,
       portWidth: 12,
@@ -299,18 +365,22 @@ const FoundryLayout = (function layoutFactory() {
     };
   };
 
-  const get = x => {
-    const pl = (x && typeof x === "object" && _hasOwn.call(x, "placement") && isPlainObj(x.placement)) ? x.placement : {};
-    const ownKeepouts = (x && typeof x === "object" && _hasOwn.call(x, "keepouts") && _isArray(x.keepouts)) ? x.keepouts : null;
-    const keepouts = (_isArray(pl.keepouts) && pl.keepouts.length > 0)
-      ? pl.keepouts
-      : (ownKeepouts && ownKeepouts.length > 0 ? ownKeepouts : (pl.keepouts || []));
-    const hasExplicitRotation = _isArray(pl.rotation) && pl.rotation.length === 3 && pl.rotation.every(Number.isFinite);
+  const getFromPlacement = (x, plRaw) => {
+    const pl = isPlainObj(plRaw) ? plRaw : {};
+    const plKeepouts = _reflectApply(_hasOwn, pl, ["keepouts"]) && _isArray(pl.keepouts) ? pl.keepouts : null;
+    const ownKeepouts = (x && typeof x === "object" && _reflectApply(_hasOwn, x, ["keepouts"]) && _isArray(x.keepouts)) ? x.keepouts : null;
+    const keepouts = (plKeepouts && plKeepouts.length > 0)
+      ? plKeepouts
+      : (ownKeepouts && ownKeepouts.length > 0 ? ownKeepouts : (plKeepouts || []));
+    const plRot = _reflectApply(_hasOwn, pl, ["rotation"]) ? pl.rotation : undefined;
+    const plYaw = _reflectApply(_hasOwn, pl, ["yaw"]) ? pl.yaw : undefined;
+    const plTurn = _reflectApply(_hasOwn, pl, ["turn"]) ? pl.turn : undefined;
+    const hasExplicitRotation = _isArray(plRot) && plRot.length === 3 && plRot.every(Number.isFinite);
     const resolvedRotation = hasExplicitRotation
-      ? [...pl.rotation]
-      : (typeof pl.yaw === "number" && Number.isFinite(pl.yaw)
-          ? [0, pl.yaw, 0]
-          : (pl.turn === true ? [0, 90, 0] : [0, 0, 0]));
+      ? [...plRot]
+      : (typeof plYaw === "number" && Number.isFinite(plYaw)
+          ? [0, plYaw, 0]
+          : (plTurn === true ? [0, 90, 0] : [0, 0, 0]));
     return {
       inside: false,
       x: 0,
@@ -326,35 +396,46 @@ const FoundryLayout = (function layoutFactory() {
     };
   };
 
+  const get = x => {
+    const plRaw = (x && typeof x === "object" && _reflectApply(_hasOwn, x, ["placement"])) ? x.placement : undefined;
+    return getFromPlacement(x, plRaw);
+  };
+
   function bounds(p) {
     if (!isPlainObj(p)) throw Error("Invalid project definition.");
-    if (p.layoutSettings !== undefined && !isPlainObj(p.layoutSettings)) {
+    const lsRaw = _reflectApply(_hasOwn, p, ["layoutSettings"]) ? p.layoutSettings : undefined;
+    if (lsRaw !== undefined && !isPlainObj(lsRaw)) {
       throw Error("Invalid layoutSettings: expected a plain object.");
     }
-    if (p.mechanical !== undefined && !isPlainObj(p.mechanical)) {
+    const mechRaw = _reflectApply(_hasOwn, p, ["mechanical"]) ? p.mechanical : undefined;
+    if (mechRaw !== undefined && !isPlainObj(mechRaw)) {
       throw Error("Invalid mechanical: expected a plain object.");
     }
-    const s = settings(p);
-    if (!finite(p.wall, 1.2, 5)) {
+    const s = settingsFromLs(lsRaw);
+    const wall = _reflectApply(_hasOwn, p, ["wall"]) ? p.wall : undefined;
+    const bw = _reflectApply(_hasOwn, p, ["boardWidth"]) ? p.boardWidth : undefined;
+    const bl = _reflectApply(_hasOwn, p, ["boardLength"]) ? p.boardLength : undefined;
+    const cl = _reflectApply(_hasOwn, p, ["clearance"]) ? p.clearance : undefined;
+    const ht = _reflectApply(_hasOwn, p, ["height"]) ? p.height : undefined;
+    if (!finite(wall, 1.2, 5)) {
       throw Error("Invalid board envelope, interior or clearance.");
     }
-    const wall = p.wall;
-    const w = p.boardWidth + 2 * p.clearance;
-    const l = p.boardLength + 2 * p.clearance;
-    const top = p.height - wall - 2;
+    const w = bw + 2 * cl;
+    const l = bl + 2 * cl;
+    const top = ht - wall - 2;
     if (
       !finite(s.gap, 0, 10) ||
       !finite(s.boardHeight, 1.6, 40) ||
       !finite(s.boardLift, 0, 20) ||
       !finite(s.lipDepth, 1e-6, 20) ||
       !finite(s.lipWidth, 1e-6, 20) ||
-      !finite(p.clearance, 3, 30) ||
-      !finite(p.height, 12, 70) ||
+      !finite(cl, 3, 30) ||
+      !finite(ht, 12, 70) ||
       !finite(w, 1, 220) ||
       !finite(l, 1, 250) ||
       !finite(top, 1, 70) ||
-      !finite(p.boardWidth, 15, 100) ||
-      !finite(p.boardLength, 20, 150)
+      !finite(bw, 15, 100) ||
+      !finite(bl, 20, 150)
     ) {
       throw Error("Invalid board envelope, interior or clearance.");
     }
@@ -485,13 +566,15 @@ const FoundryLayout = (function layoutFactory() {
     if (!isPlainObj(x)) {
       throw Error("Invalid part entry: expected a plain object.");
     }
-    if (typeof x.id !== "string" || x.id.trim().length === 0) {
+    const partId = _reflectApply(_hasOwn, x, ["id"]) ? x.id : undefined;
+    if (typeof partId !== "string" || partId.trim().length === 0) {
       throw Error("Invalid part id: expected non-empty string.");
     }
-    if (_hasOwn.call(x, "placement") && x.placement !== undefined && !isPlainObj(x.placement)) {
-      throw Error(x.id + ": invalid placement: expected a plain object.");
+    const plRaw = _reflectApply(_hasOwn, x, ["placement"]) ? x.placement : undefined;
+    if (plRaw !== undefined && !isPlainObj(plRaw)) {
+      throw Error(partId + ": invalid placement: expected a plain object.");
     }
-    const v = get(x);
+    const v = getFromPlacement(x, plRaw);
     if (
       typeof v.inside !== "boolean" ||
       typeof v.turn !== "boolean" ||
@@ -788,9 +871,12 @@ const FoundryLayout = (function layoutFactory() {
   // --- Parametric Keep-Out Zones ---
   function getKeepouts(item, componentOBB, d) {
     const keepouts = [];
-    const itemKeepouts = (Array.isArray(item.placement?.keepouts) && item.placement.keepouts.length > 0)
-      ? item.placement.keepouts
-      : (Array.isArray(item.keepouts) && item.keepouts.length > 0 ? item.keepouts : (item.placement?.keepouts || item.keepouts || []));
+    const pl = (item && typeof item === "object" && _reflectApply(_hasOwn, item, ["placement"]) && isPlainObj(item.placement)) ? item.placement : null;
+    const plKeepouts = (pl && _reflectApply(_hasOwn, pl, ["keepouts"]) && _isArray(pl.keepouts)) ? pl.keepouts : null;
+    const ownKeepouts = (item && typeof item === "object" && _reflectApply(_hasOwn, item, ["keepouts"]) && _isArray(item.keepouts)) ? item.keepouts : null;
+    const itemKeepouts = (plKeepouts && plKeepouts.length > 0)
+      ? plKeepouts
+      : (ownKeepouts && ownKeepouts.length > 0 ? ownKeepouts : (plKeepouts || ownKeepouts || []));
 
     // 1. User-specified or part-specific keepouts
     for (const ko of itemKeepouts) {
@@ -878,6 +964,10 @@ const FoundryLayout = (function layoutFactory() {
   // --- Full System Inspection ---
   function inspect(p) {
     const d = bounds(p);
+    if (!_reflectApply(_hasOwn, p, ["parts"]) || !_isArray(p.parts)) {
+      throw Error("Invalid project parts.");
+    }
+    assertDenseBoundedArray(p.parts);
     const espBoard = board(p, d);
     const boxes = [espBoard];
     const keepouts = [...(espBoard.keepouts || [])];
@@ -1030,8 +1120,14 @@ const FoundryLayout = (function layoutFactory() {
   // --- Multi-Angle Deterministic Auto-Placement ---
   function pack(p) {
     bounds(p);
-    if (!_hasOwn.call(p, "parts") || !_isArray(p.parts)) throw Error("Invalid project parts.");
-    for (const item of p.parts) component(item);
+    if (!_reflectApply(_hasOwn, p, ["parts"]) || !_isArray(p.parts)) throw Error("Invalid project parts.");
+    assertDenseBoundedArray(p.parts);
+    const seenIds = new Set();
+    for (const item of p.parts) {
+      component(item);
+      if (seenIds.has(item.id)) throw Error("Duplicate part id '" + item.id + "'.");
+      seenIds.add(item.id);
+    }
     const result = safeClone(p);
     const d = bounds(result);
     const espBoard = board(result, d);
@@ -1138,7 +1234,7 @@ const FoundryLayout = (function layoutFactory() {
           y: best.y,
           turn: best.turn,
           rotation: [0, best.yaw, 0],
-          keepouts: (Array.isArray(q.keepouts) && q.keepouts.length > 0) ? q.keepouts : (item.keepouts || [])
+          keepouts: (_isArray(q.keepouts) && q.keepouts.length > 0) ? q.keepouts : (_reflectApply(_hasOwn, item, ["keepouts"]) && _isArray(item.keepouts) ? item.keepouts : [])
         };
         placedBoxes.push(best.b);
         placedKeepouts.push(...best.keepouts);

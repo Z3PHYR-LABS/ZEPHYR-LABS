@@ -3952,6 +3952,134 @@ test('PR #73 R11 falsification: translated-origin signed volume, rotated macro-s
   assert.match(repMech3.checks.fingerReach.message, /mechanical/i, 'R11 Item 6: aperture_too_small on mechanical aperture must cite mechanical aperture');
 });
 
+test('PR #73 R12 falsification: EnclosureMesh.audit shifted volume, Slicer.sliceMesh 1e9/1e14 shifted shoelace & Z stepping, estimatePrint overflow guard, tight 1e-14 coplanarity + rotated shared===1 at 1e9, and complete mechanical fingerReach attribution', () => {
+  const Slicer = require('./slicer.js');
+  const baseMech = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+  const pRef = { ...FoundryCore.defaults(), parts: [], mechanical: baseMech };
+  const gRef = EnclosureMesh.build(pRef);
+
+  const makeBox = (ox, oy, oz, dx, dy, dz) => {
+    const x0 = ox, x1 = ox + dx, y0 = oy, y1 = oy + dy, z0 = oz, z1 = oz + dz;
+    return [
+      [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], [[x0, y0, z0], [x1, y1, z0], [x1, y0, z0]],
+      [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1]], [[x0, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+      [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1]], [[x0, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+      [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1]], [[x0, y1, z0], [x1, y1, z1], [x1, y1, z0]],
+      [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1]], [[x0, y0, z0], [x0, y1, z1], [x0, y1, z0]],
+      [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], [[x1, y0, z0], [x1, y1, z1], [x1, y0, z1]]
+    ];
+  };
+
+  // 1. Item 4: EnclosureMesh.audit(tris) origin-shifted signed volume accuracy (< 1e-6 rel error)
+  for (const [s, off] of [[0.01, 1e4], [0.1, 1e5], [0.1, 1e7]]) {
+    const cube = makeBox(off, off, off, s, s, s);
+    const expectedVol = s * s * s;
+    const res = EnclosureMesh.audit(cube);
+    assert.strictEqual(res.watertight, true, `R12 Item 4: EnclosureMesh.audit cube s=${s}@${off} must be watertight`);
+    assert.ok(Math.abs(res.volume - expectedVol) / expectedVol < 1e-6, `R12 Item 4: EnclosureMesh.audit volume error too high (got ${res.volume}, expected ${expectedVol})`);
+  }
+
+  // 2. Item 4: Slicer.sliceMesh origin-shifted polygonArea (10x10x1 @ 1e9,1e9,0) & index-based Z stepping (z=[1e14,1e14+1], lh=0.02 -> 50 layers, vol=100)
+  const farXYBox = makeBox(1e9, 1e9, 0, 10, 10, 1);
+  const slicedXY = Slicer.sliceMesh(farXYBox, { layerHeight: 0.2 });
+  assert.strictEqual(slicedXY.allContoursClosed, true);
+  assert.strictEqual(slicedXY.totalSlicedVolume, 100, `R12 Item 4: 10x10x1@(1e9,1e9,0) sliced volume must be 100, got ${slicedXY.totalSlicedVolume}`);
+
+  const farZBox = makeBox(0, 0, 1e14, 10, 10, 1);
+  const slicedZ = Slicer.sliceMesh(farZBox, { layerHeight: 0.02 });
+  assert.strictEqual(slicedZ.allContoursClosed, true);
+  assert.strictEqual(slicedZ.layerCount, 50, `R12 Item 4: z=[1e14,1e14+1] lh=0.02 must yield 50 layers, got ${slicedZ.layerCount}`);
+  assert.strictEqual(slicedZ.totalSlicedVolume, 100, `R12 Item 4: z=[1e14,1e14+1] sliced volume must be 100, got ${slicedZ.totalSlicedVolume}`);
+
+  // Below float64 ULP at z=1e17: zMin + layerHeight === zMin -> must throw instead of infinite loop!
+  assert.throws(
+    () => Slicer.sliceMesh(makeBox(0, 0, 1e17, 10, 10, 1e3), { layerHeight: 0.02 }),
+    /precision|ULP|exceeds|limit/i,
+    'R12 Item 4: sliceMesh must throw when layerHeight <= ULP at Z offset'
+  );
+
+  // 3. Item 4: Slicer.estimatePrint(1.8e307) throws on overflow instead of returning Infinity
+  assert.throws(
+    () => Slicer.estimatePrint(1.8e307),
+    /overflow|finite/i,
+    'R12 Item 4: estimatePrint(1.8e307) must throw on finite overflow'
+  );
+
+  // 4. Item 4: Tightened 1e-14 coplanar tolerance accepts convex thin tetrahedra (s=1e6, apexZ=1e-6) and (s=1e8, apexZ=1e-4)
+  for (const [s, apexZ] of [[1e6, 1e-6], [1e8, 1e-4]]) {
+    const thinTet = [
+      [[0, 0, 0], [0, s, 0], [s, 0, 0]],
+      [[0, 0, 0], [s, 0, 0], [0.3 * s, 0.3 * s, apexZ]],
+      [[s, 0, 0], [0, s, 0], [0.3 * s, 0.3 * s, apexZ]],
+      [[0, s, 0], [0, 0, 0], [0.3 * s, 0.3 * s, apexZ]]
+    ];
+    assert.strictEqual(EnclosureMesh.auditTopology(thinTet).watertight, true, `R12 Item 4: convex thin tet s=${s} apexZ=${apexZ} must pass`);
+  }
+
+  // Rotated shared===1 coplanar overlapping bowtie closed into watertight volume at off=1e9 -> MUST reject as self-intersection
+  const rotPt = (p, rx, ry, rz) => {
+    const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
+    let [x, y, z] = p;
+    [y, z] = [y * cx - z * sx, y * sx + z * cx];
+    [x, z] = [x * cy + z * sy, -x * sy + z * cy];
+    [x, y] = [x * cz - y * sz, x * sz + y * cz];
+    return [x, y, z];
+  };
+  const off = 1e9;
+  const shiftRot = (p) => { const r = rotPt(p, 0.5, 0.7, 0.3); return [r[0] + off, r[1] + off, r[2] + off]; };
+  // Two coplanar triangles sharing ONLY vertex A=(0,0,0) on z=0: T0=(A,C,B) [area=50] and T1=(A,E,D) overlapping T0's interior!
+  const A = [0, 0, 0], B = [10, 0, 0], C = [0, 10, 0], D = [6, 2, 0], E = [2, 6, 0], P = [3, 3, 5];
+  // Build watertight positive-volume tetrahedron (A,C,B,P) + overlapping coplanar shared-vertex tetrahedron? Wait: 2 shells would fail shell check;
+  // Build a single watertight 6-face mesh where T0 and T1 share ONLY vertex A on z=0 and overlap coplanarly!
+  // Base loop around z=0: A->C->B->D->E->A? Better: T0=(A,C,B), T1=(A,D,E) [normal +Z], close edges (C,B),(B,A),(A,C) and (D,E),(E,A),(A,D):
+  // Connect shared vertex A with non-coplanar bridge face (B,A,D) lifted? Simpler: pyramid on pentagon (A,B,C,D,E) with overlapping chord:
+  // Vertices on z=0: A=(0,0,0), B=(10,0,0), C=(10,10,0), D=(2,8,0), E=(6,2,0) (edge C-D and B-E cross -> shared===1 triangles (A,C,B) and (A,E,D) overlap coplanarly!).
+  // Close boundary cycle A-B-C-D-E-A with apex P=(4,4,8):
+  //   Bottom: T0=(A,C,B) [edges A->C, C->B, B->A], T1=(A,D,C) [edges A->D, D->C, C->A], T2=(A,E,D) [edges A->E, E->D, D->A]
+  //   Check edges: A-C cancels! A-D cancels! Remaining open boundary loop: B->A, A->E, E->D, D->C, C->B!
+  //   Notice T0=(A,C,B) and T2=(A,E,D) share ONLY vertex A (shared === 1!), lie strictly in z=0, AND E=(6,2,0) lies strictly inside T0=(A,C,B)!!
+  //   Wait: check orientation of T0=(A,C,B) [normal -Z], T1=(A,D,C) [normal -Z], T2=(A,E,D) [normal +Z, folded back over T0/T1!]:
+  //   Check signed volume: area(T0)=50 (+), area(T1)=30 (+), area(T2)=-14 (-) -> net signed area = +66 > 0 -> positive volume!
+  //   Side faces closing loop (A->B, B->C, C->D, D->E, E->A) to apex P=(4,4,8):
+  //     F3=(A,B,P), F4=(B,C,P), F5=(C,D,P), F6=(D,E,P), F7=(E,A,P) -> every edge count=2, dir=0, single shell, vertex-manifold!
+  const sh1Mesh = [
+    [A, C, B], [A, D, C], [A, E, D],
+    [A, B, P], [B, C, P], [C, D, P], [D, E, P], [E, A, P]
+  ].map(tri => tri.map(shiftRot));
+  assert.throws(
+    () => EnclosureMesh.auditTopology(sh1Mesh),
+    /Self-intersecting mesh/i,
+    'R12 Item 4: rotated shared===1 coplanar overlap at off=1e9 must be caught as self-intersection'
+  );
+
+  // 5. Item 5: Complete mechanical fingerReach failure attribution (lip-intersecting, out-of-envelope, AND inside button borrowing mechanical.buttonAperture)
+  const pMechLip = { ...FoundryCore.defaults(), parts: [], mechanical: { ...baseMech, buttonAperture: { x: 5, y: 5, diameter: 6 } } };
+  const repMechLip = Slicer.auditHumanFit(pMechLip, null, { assemblyState: 'open' });
+  assert.strictEqual(repMechLip.pass, false);
+  assert.strictEqual(repMechLip.checks.fingerReach.status, 'aperture_intersects_lip');
+  assert.match(repMechLip.checks.fingerReach.message, /mechanical/i, 'R12 Item 5: lip-intersecting mechanical aperture must cite mechanical aperture');
+  assert.doesNotMatch(repMechLip.checks.fingerReach.message, /declared button/i);
+
+  const pMechOut = { ...FoundryCore.defaults(), parts: [], mechanical: { ...baseMech, buttonAperture: { x: 999, y: 999, diameter: 6 } } };
+  const repMechOut = Slicer.auditHumanFit(pMechOut, null, { assemblyState: 'open' });
+  assert.strictEqual(repMechOut.pass, false);
+  assert.strictEqual(repMechOut.checks.fingerReach.status, 'aperture_out_of_envelope');
+  assert.match(repMechOut.checks.fingerReach.message, /mechanical/i, 'R12 Item 5: out-of-envelope mechanical aperture must cite mechanical aperture');
+
+  const pBorrowedSolid = {
+    ...FoundryCore.defaults(),
+    wall: 2, height: 24,
+    mechanical: { ...baseMech, buttonAperture: 6 },
+    parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0 } }]
+  };
+  const repBorrowed = Slicer.auditHumanFit(pBorrowedSolid, null, { assemblyState: 'closed' }, gRef);
+  assert.strictEqual(repBorrowed.pass, false);
+  assert.strictEqual(repBorrowed.checks.fingerReach.status, 'mesh_lacks_aperture');
+  assert.match(repBorrowed.checks.fingerReach.message, /mechanical/i, 'R12 Item 5: inside button borrowing mechanical.buttonAperture on solid lid must cite mechanical aperture');
+  assert.doesNotMatch(repBorrowed.checks.fingerReach.message, /declared on button/i);
+});
+
+
 
 
 

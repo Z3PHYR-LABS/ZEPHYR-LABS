@@ -29,6 +29,8 @@ const FoundryCore = (function makeFoundry() {
   if (typeof require === 'function') {
     try { _utilTypes = require('node:util').types; } catch {}
   }
+  const _reflectApply = Reflect.apply;
+  const _TypeError = TypeError;
   const _getProto = Object.getPrototypeOf;
   const _getOwnDesc = Object.getOwnPropertyDescriptor;
   const _getOwnNames = Object.getOwnPropertyNames;
@@ -43,6 +45,9 @@ const FoundryCore = (function makeFoundry() {
   const _isError = typeof Error.isError === 'function' ? Error.isError : null;
   const _subtle = typeof crypto === 'object' && crypto !== null ? crypto.subtle : null;
   const _promiseThen = typeof Promise === 'function' && Promise.prototype ? Promise.prototype.then : null;
+  const _MessagePort = typeof MessagePort === 'function' ? MessagePort : null;
+  const _wasmModExports = (typeof WebAssembly === 'object' && WebAssembly !== null && typeof WebAssembly.Module === 'function' && typeof WebAssembly.Module.exports === 'function') ? WebAssembly.Module.exports : null;
+  const _wasmModCtor = _wasmModExports ? WebAssembly.Module : null;
   const _inspectSym = Symbol.for('nodejs.util.inspect.custom');
 
   const _webIdlGetters = [];
@@ -79,6 +84,7 @@ const FoundryCore = (function makeFoundry() {
     _addG(_platformGetters, WebAssembly.Memory, 'buffer');
     _addG(_platformGetters, WebAssembly.Table, 'length');
     _addG(_platformGetters, WebAssembly.Global, 'value');
+    _addG(_platformGetters, WebAssembly.Instance, 'exports');
   }
 
   _addG(_jsBuiltinGetters, RegExp, 'source');
@@ -108,6 +114,12 @@ const FoundryCore = (function makeFoundry() {
     for (const k of ['DateTimeFormat', 'NumberFormat', 'Collator', 'PluralRules', 'RelativeTimeFormat', 'ListFormat', 'Segmenter', 'DisplayNames']) {
       if (typeof Intl[k] === 'function') _addM(_platformMethods, Intl[k].prototype, 'resolvedOptions', []);
     }
+    if (typeof Intl.Segmenter === 'function') {
+      try {
+        const segProto = _getProto(new Intl.Segmenter().segment(''));
+        _addM(_platformMethods, segProto, 'containing', [0]);
+      } catch {}
+    }
   }
 
   _addM(_jsBuiltinMethods, Date.prototype, 'getTime', []);
@@ -119,56 +131,126 @@ const FoundryCore = (function makeFoundry() {
   if (typeof BigInt === 'function') _addM(_jsBuiltinMethods, BigInt.prototype, 'valueOf', []);
   _addM(_jsBuiltinMethods, Symbol.prototype, 'valueOf', []);
 
-  const _ErrorCtor = Error;
+  const _noop = () => {};
+  const _isMessageChannelLike = (v) => {
+    if (!_MessagePort || !_reflectApply(_hasOwn, v, ['port1']) || !_reflectApply(_hasOwn, v, ['port2'])) return false;
+    const d1 = _getOwnDesc(v, 'port1');
+    const d2 = _getOwnDesc(v, 'port2');
+    return Boolean(d1 && 'value' in d1 && d2 && 'value' in d2 && d1.value instanceof _MessagePort && d2.value instanceof _MessagePort);
+  };
+
   const _hasCapturedSlot = (v) => {
     if (_isError !== null && _isError(v)) return true;
+    if (_isMessageChannelLike(v)) return true;
+    if (_wasmModExports !== null) {
+      try { _reflectApply(_wasmModExports, _wasmModCtor, [v]); return true; } catch {}
+    }
     for (let i = 0; i < _platformGetters.length; i++) {
-      try { _platformGetters[i].call(v); return true; } catch {}
+      try { _reflectApply(_platformGetters[i], v, []); return true; } catch {}
     }
     for (let i = 0; i < _platformMethods.length; i++) {
-      try { _platformMethods[i][0].apply(v, _platformMethods[i][1]); return true; } catch {}
+      try { _reflectApply(_platformMethods[i][0], v, _platformMethods[i][1]); return true; } catch {}
     }
     if (!_utilTypes) {
       for (let i = 0; i < _jsBuiltinGetters.length; i++) {
-        try { _jsBuiltinGetters[i].call(v); return true; } catch {}
+        try { _reflectApply(_jsBuiltinGetters[i], v, []); return true; } catch {}
       }
       for (let i = 0; i < _jsBuiltinMethods.length; i++) {
-        try { _jsBuiltinMethods[i][0].apply(v, _jsBuiltinMethods[i][1]); return true; } catch {}
+        try { _reflectApply(_jsBuiltinMethods[i][0], v, _jsBuiltinMethods[i][1]); return true; } catch {}
       }
       if (_promiseThen !== null) {
+        const cDesc = _getOwnDesc(v, 'constructor');
+        if (cDesc && !('value' in cDesc)) return true;
         try {
-          const p = _promiseThen.call(v, () => {}, () => {});
-          if (p && typeof p.catch === 'function') p.catch(() => {});
+          const p = _reflectApply(_promiseThen, v, [_noop, _noop]);
+          if (p && typeof p.catch === 'function') p.catch(_noop);
           return true;
         } catch (e) {
-          if (!(e instanceof TypeError)) return true;
+          if (!(e instanceof _TypeError)) return true;
         }
       }
     }
     return false;
   };
 
+  const _isPlainProto = (proto) => {
+    if (proto === null || proto === Object.prototype) return true;
+    if (_getProto(proto) !== null) return false;
+    const hopDesc = _getOwnDesc(proto, 'hasOwnProperty');
+    const ctorDesc = _getOwnDesc(proto, 'constructor');
+    if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== 'function') return false;
+    if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== 'function') return false;
+    const ctor = ctorDesc.value;
+    const pDesc = _getOwnDesc(ctor, 'prototype');
+    if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
+    if (ctor.name !== 'Object' || typeof ctor.getOwnPropertyDescriptor !== 'function') return false;
+    if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, ctor, []))) return false;
+    if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, hopDesc.value, []))) return false;
+    if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, ctor.getOwnPropertyDescriptor, []))) return false;
+    return true;
+  };
+
+  const _isBoundedCloneable = (root) => {
+    const stack = [root];
+    const seen = new Set();
+    let budget = 64;
+    while (stack.length > 0) {
+      const cur = stack.pop();
+      if (seen.has(cur)) continue;
+      if (--budget < 0) return false;
+      seen.add(cur);
+      if (cur !== root) {
+        if (_getOwnSyms(cur).length > 0) return false;
+        if (!_isArray(cur) && !_isPlainProto(_getProto(cur))) return false;
+      }
+      if (_isArray(cur)) {
+        const len = cur.length;
+        if (len > 64) return false;
+        const names = _getOwnNames(cur);
+        if (names.length < len + 1 || names.length > 65) return false;
+        for (let i = 0; i < len; i++) {
+          const d = _getOwnDesc(cur, i);
+          if (!d || !('value' in d)) return false;
+          const val = d.value;
+          if (val !== null) {
+            const t = typeof val;
+            if (t === 'function' || t === 'symbol') return false;
+            if (t === 'object') {
+              if (_isView(val)) return false;
+              stack.push(val);
+            }
+          }
+        }
+        continue;
+      }
+      const ownNames = _getOwnNames(cur);
+      if (ownNames.length > 64) return false;
+      for (let i = 0; i < ownNames.length; i++) {
+        const d = _getOwnDesc(cur, ownNames[i]);
+        if (!d || !('value' in d)) return false;
+        const val = d.value;
+        if (val !== null) {
+          const t = typeof val;
+          if (t === 'function' || t === 'symbol') return false;
+          if (t === 'object') {
+            if (_isView(val)) return false;
+            stack.push(val);
+          }
+        }
+      }
+    }
+    return true;
+  };
+
+  // Note: In pure browser JS without node:util.types, ECMAScript provides no non-invasive predicate
+  // to distinguish an arbitrary Proxy wrapping non-cloneable function properties from a plain object.
   const isPlainObj = v => {
     if (v === null || typeof v !== 'object') return false;
     try {
       if (_isArray(v) || _isView(v)) return false;
       if (_getOwnSyms(v).length > 0) return false;
-      if (_objToStr.call(v) !== '[object Object]') return false;
-      const proto = _getProto(v);
-      if (proto !== null && proto !== Object.prototype) {
-        if (_getProto(proto) !== null) return false;
-        const hopDesc = _getOwnDesc(proto, 'hasOwnProperty');
-        const ctorDesc = _getOwnDesc(proto, 'constructor');
-        if (!hopDesc || hopDesc.enumerable || typeof hopDesc.value !== 'function') return false;
-        if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== 'function') return false;
-        const ctor = ctorDesc.value;
-        const pDesc = _getOwnDesc(ctor, 'prototype');
-        if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
-        if (ctor.name !== 'Object' || typeof ctor.getOwnPropertyDescriptor !== 'function') return false;
-        if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_fnToStr.call(ctor))) return false;
-        if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(_fnToStr.call(hopDesc.value))) return false;
-        if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_fnToStr.call(ctor.getOwnPropertyDescriptor))) return false;
-      }
+      if (_reflectApply(_objToStr, v, []) !== '[object Object]') return false;
+      if (!_isPlainProto(_getProto(v))) return false;
       if (_subtle !== null && v === _subtle) return false;
       if (_utilTypes) {
         if (
@@ -187,46 +269,24 @@ const FoundryCore = (function makeFoundry() {
           (typeof _utilTypes.isGeneratorObject === 'function' && _utilTypes.isGeneratorObject(v)) ||
           (typeof _utilTypes.isModuleNamespaceObject === 'function' && _utilTypes.isModuleNamespaceObject(v)) ||
           (typeof _utilTypes.isArgumentsObject === 'function' && _utilTypes.isArgumentsObject(v)) ||
-          (typeof _utilTypes.isExternal === 'function' && _utilTypes.isExternal(v))
+          (typeof _utilTypes.isExternal === 'function' && _utilTypes.isExternal(v)) ||
+          (typeof _utilTypes.isMapIterator === 'function' && _utilTypes.isMapIterator(v)) ||
+          (typeof _utilTypes.isSetIterator === 'function' && _utilTypes.isSetIterator(v)) ||
+          (typeof _utilTypes.isCryptoKey === 'function' && _utilTypes.isCryptoKey(v)) ||
+          (typeof _utilTypes.isKeyObject === 'function' && _utilTypes.isKeyObject(v))
         ) return false;
       }
-      let prevStackLimit, silenced = false;
-      try {
-        prevStackLimit = _ErrorCtor.stackTraceLimit;
-        if (typeof prevStackLimit === 'number' && prevStackLimit !== 0) {
-          _ErrorCtor.stackTraceLimit = 0;
-          silenced = true;
-        }
-      } catch {}
-      try {
-        for (let i = 0; i < _webIdlGetters.length; i++) {
-          try { _webIdlGetters[i].call(v); return false; } catch {}
-        }
-        if (_clonedPlainProto !== null) {
-          const ownNames = _getOwnNames(v);
-          if (ownNames.length <= 16) {
-            let shallowSafe = true;
-            for (let i = 0; i < ownNames.length; i++) {
-              const d = _getOwnDesc(v, ownNames[i]);
-              if (!d || !('value' in d) || (d.value !== null && (typeof d.value === 'object' || typeof d.value === 'function' || typeof d.value === 'symbol'))) {
-                shallowSafe = false;
-                break;
-              }
-            }
-            if (shallowSafe) {
-              const cloned = _sc(v);
-              if (_getProto(cloned) !== _clonedPlainProto) return false;
-              return true;
-            }
-          }
-        }
-        if (_hasCapturedSlot(v)) return false;
-        return true;
-      } finally {
-        if (silenced) {
-          try { _ErrorCtor.stackTraceLimit = prevStackLimit; } catch {}
-        }
+      if (_isMessageChannelLike(v)) return false;
+      for (let i = 0; i < _webIdlGetters.length; i++) {
+        try { _reflectApply(_webIdlGetters[i], v, []); return false; } catch {}
       }
+      if (_clonedPlainProto !== null && _isBoundedCloneable(v)) {
+        const cloned = _sc(v);
+        if (_getProto(cloned) !== _clonedPlainProto) return false;
+        return true;
+      }
+      if (_hasCapturedSlot(v)) return false;
+      return true;
     } catch {
       return false;
     }
@@ -241,14 +301,14 @@ const FoundryCore = (function makeFoundry() {
         throw new Error('Sparse arrays are not supported');
       }
       for (let i = 0; i < arr.length; i++) {
-        if (!(i in arr)) throw new Error('Sparse arrays are not supported');
+        if (!_reflectApply(_hasOwn, arr, [i])) throw new Error('Sparse arrays are not supported');
       }
     }
   };
 
   const safeStr = v => {
     try { return String(v); } catch {
-      try { return _objToStr.call(v); } catch { return '[unstringifiable]'; }
+      try { return _reflectApply(_objToStr, v, []); } catch { return '[unstringifiable]'; }
     }
   };
 
@@ -296,6 +356,65 @@ const FoundryCore = (function makeFoundry() {
     active.delete(val);
     visited.set(val, maxChildH);
     return maxChildH;
+  }
+
+  function clonePlainJsonValues(root, maxDepth = 64) {
+    const active = new Set();
+    const memo = new Map();
+    const walk = (val, path, depth) => {
+      if (depth > maxDepth) {
+        throw Error("Invalid project file: maximum object nesting depth exceeded at '" + path + "'.");
+      }
+      if (val === null || val === undefined) return { value: val, height: 0 };
+      const t = typeof val;
+      if (t === 'boolean' || t === 'number' || t === 'string') return { value: val, height: 0 };
+      if (t === 'function' || t === 'symbol' || t === 'bigint') {
+        throw Error("Invalid project file: unsupported non-JSON value type '" + t + "' at '" + path + "'.");
+      }
+      if (active.has(val)) {
+        throw Error("Invalid project file: circular reference detected at '" + path + "'.");
+      }
+      if (memo.has(val)) {
+        const cached = memo.get(val);
+        if (depth + cached.height > maxDepth) {
+          throw Error("Invalid project file: maximum object nesting depth exceeded at '" + path + "'.");
+        }
+        return cached;
+      }
+      if (_isArray(val)) {
+        assertDenseBoundedArray(val);
+        active.add(val);
+        const out = new Array(val.length);
+        let maxChildH = 0;
+        for (let i = 0; i < val.length; i++) {
+          const ch = walk(val[i], path + '[' + i + ']', depth + 1);
+          out[i] = ch.value;
+          if (ch.height + 1 > maxChildH) maxChildH = ch.height + 1;
+        }
+        active.delete(val);
+        const entry = { value: out, height: maxChildH };
+        memo.set(val, entry);
+        return entry;
+      }
+      if (!isPlainObj(val)) {
+        throw Error("Invalid project file: expected plain object at '" + path + "'.");
+      }
+      active.add(val);
+      const out = {};
+      let maxChildH = 0;
+      for (const key of Object.keys(val)) {
+        const childVal = val[key];
+        const ch = walk(childVal, path + '.' + key, depth + 1);
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+        out[key] = ch.value;
+        if (ch.height + 1 > maxChildH) maxChildH = ch.height + 1;
+      }
+      active.delete(val);
+      const entry = { value: out, height: maxChildH };
+      memo.set(val, entry);
+      return entry;
+    };
+    return walk(root, 'root', 0).value;
   }
 
   function safeClone(obj, depth = 0, maxDepth = 64, memo = new Map(), active = new Set()) {
@@ -384,31 +503,37 @@ const FoundryCore = (function makeFoundry() {
     if (!isPlainObj(raw)) {
       throw Error("Invalid project file: expected a JSON object.");
     }
-    if (!Array.isArray(raw.parts)) {
+    const clean = clonePlainJsonValues(raw);
+    const partsVal = _reflectApply(_hasOwn, clean, ['parts']) ? clean.parts : undefined;
+    if (!_isArray(partsVal)) {
       throw Error("Invalid project file: missing or non-array 'parts' field.");
     }
-    if (typeof raw.board !== 'string' || raw.board.trim().length === 0) {
+    const boardVal = _reflectApply(_hasOwn, clean, ['board']) ? clean.board : undefined;
+    if (typeof boardVal !== 'string' || boardVal.trim().length === 0) {
       throw Error("Invalid project file: missing or invalid 'board' identifier.");
     }
     for (const k of ["boardWidth", "boardLength", "clearance", "wall", "height"]) {
-      if (typeof raw[k] !== "number" || !Number.isFinite(raw[k])) {
+      const dv = _reflectApply(_hasOwn, clean, [k]) ? clean[k] : undefined;
+      if (typeof dv !== "number" || !Number.isFinite(dv)) {
         throw Error("Invalid project file: missing or non-numeric enclosure dimension '" + k + "'.");
       }
     }
-    if (raw.caliperScale !== undefined && !isPlainObj(raw.caliperScale)) {
+    const calVal = _reflectApply(_hasOwn, clean, ['caliperScale']) ? clean.caliperScale : undefined;
+    if (calVal !== undefined && !isPlainObj(calVal)) {
       throw Error("Invalid project file: 'caliperScale' must be an object with finite x, y, z factors within [0.8, 1.2].");
     }
-    if (raw.mechanical !== undefined && !isPlainObj(raw.mechanical)) {
+    const mechVal = _reflectApply(_hasOwn, clean, ['mechanical']) ? clean.mechanical : undefined;
+    if (mechVal !== undefined && !isPlainObj(mechVal)) {
       throw Error("Invalid project file: 'mechanical' must be a plain object.");
     }
-    if (raw.mechanical && raw.mechanical.buttonApertures !== undefined && raw.mechanical.buttonApertures !== null && !Array.isArray(raw.mechanical.buttonApertures)) {
+    if (mechVal && mechVal.buttonApertures !== undefined && mechVal.buttonApertures !== null && !_isArray(mechVal.buttonApertures)) {
       throw Error("Invalid project file: 'mechanical.buttonApertures' must be an array.");
     }
-    if (raw.layoutSettings !== undefined && !isPlainObj(raw.layoutSettings)) {
+    const lsVal = _reflectApply(_hasOwn, clean, ['layoutSettings']) ? clean.layoutSettings : undefined;
+    if (lsVal !== undefined && !isPlainObj(lsVal)) {
       throw Error("Invalid project file: 'layoutSettings' must be a plain object.");
     }
-    assertPlainJsonValues(raw);
-    const p = migrate(raw);
+    const p = migrate(clean);
     const r = inspect(p);
     if (r.errors.length) {
       throw Error(r.errors.join(" "));
@@ -426,13 +551,20 @@ const FoundryCore = (function makeFoundry() {
     if (!isPlainObj(p)) {
       return { errors: ["Invalid project payload: must be a plain object."], warnings: [] };
     }
-    if (p.schema !== 1) {
-      errors.push("Unsupported schema version " + safeStr(p.schema) + " (expected schema 1).");
+    const schemaVal = _reflectApply(_hasOwn, p, ['schema']) ? p.schema : undefined;
+    const boardVal = _reflectApply(_hasOwn, p, ['board']) ? p.board : undefined;
+    const partsVal = _reflectApply(_hasOwn, p, ['parts']) ? p.parts : undefined;
+    const calVal = _reflectApply(_hasOwn, p, ['caliperScale']) ? p.caliperScale : undefined;
+    const lsVal = _reflectApply(_hasOwn, p, ['layoutSettings']) ? p.layoutSettings : undefined;
+    const mechVal = _reflectApply(_hasOwn, p, ['mechanical']) ? p.mechanical : undefined;
+
+    if (schemaVal !== 1) {
+      errors.push("Unsupported schema version " + safeStr(schemaVal) + " (expected schema 1).");
     }
-    if (p.board !== "esp32-devkit-classic") {
-      errors.push("Unsupported board '" + safeStr(p.board) + "': only classic ESP32 DevKit is currently supported.");
+    if (boardVal !== "esp32-devkit-classic") {
+      errors.push("Unsupported board '" + safeStr(boardVal) + "': only classic ESP32 DevKit is currently supported.");
     }
-    if (!Array.isArray(p.parts) || p.parts.length > 20) {
+    if (!_isArray(partsVal) || partsVal.length > 20) {
       errors.push("Project parts must be an array with 0 to 20 components.");
       return { errors, warnings };
     }
@@ -444,19 +576,23 @@ const FoundryCore = (function makeFoundry() {
       ["wall", 1.2, 5],
       ["height", 12, 70]
     ];
+    const dimVals = {};
+    let dimsOkForLayout = true;
     for (const [k, min, max] of dimRanges) {
-      const v = p[k];
+      const v = _reflectApply(_hasOwn, p, [k]) ? p[k] : undefined;
+      dimVals[k] = v;
       if (typeof v !== "number" || !Number.isFinite(v) || v < min || v > max) {
         errors.push("Invalid " + k + ": expected finite number between " + min + " and " + max + " mm.");
+        dimsOkForLayout = false;
       }
     }
 
-    if (p.caliperScale !== undefined) {
-      if (!isPlainObj(p.caliperScale)) {
+    if (calVal !== undefined) {
+      if (!isPlainObj(calVal)) {
         errors.push("Invalid caliperScale: expected an object with finite x, y, z factors within [0.8, 1.2].");
       } else {
         for (const axis of ['x', 'y', 'z']) {
-          const sv = p.caliperScale[axis];
+          const sv = _reflectApply(_hasOwn, calVal, [axis]) ? calVal[axis] : undefined;
           if (sv !== undefined && (typeof sv !== 'number' || !Number.isFinite(sv) || sv < 0.8 || sv > 1.2)) {
             errors.push("Invalid caliperScale." + axis + ": expected finite number between 0.8 and 1.2.");
           }
@@ -464,16 +600,15 @@ const FoundryCore = (function makeFoundry() {
       }
     }
 
-    const dimsOkForLayout = dimRanges.every(([k, min, max]) => typeof p[k] === "number" && Number.isFinite(p[k]) && p[k] >= min && p[k] <= max);
-    if (dimsOkForLayout && (p.height - p.wall - 2) < 1) {
+    if (dimsOkForLayout && (dimVals.height - dimVals.wall - 2) < 1) {
       errors.push("Invalid enclosure interior height: height - wall - 2 must be at least 1 mm.");
     }
 
-    if (p.layoutSettings !== undefined) {
-      if (!isPlainObj(p.layoutSettings)) {
+    if (lsVal !== undefined) {
+      if (!isPlainObj(lsVal)) {
         errors.push("Invalid layoutSettings: expected a plain object.");
       } else {
-        const ls = p.layoutSettings;
+        const ls = lsVal;
         for (const [k, min, max] of [["gap", 0, 10], ["boardHeight", 1.6, 40], ["boardLift", 0, 20]]) {
           if (ls[k] !== undefined && (typeof ls[k] !== "number" || !Number.isFinite(ls[k]) || ls[k] < min || ls[k] > max)) {
             errors.push("Invalid layoutSettings." + k + ": expected finite number between " + min + " and " + max + " mm.");
@@ -493,8 +628,8 @@ const FoundryCore = (function makeFoundry() {
     }
 
     let mechanicalPlainOk = true;
-    if (p.mechanical !== undefined) {
-      if (!isPlainObj(p.mechanical)) {
+    if (mechVal !== undefined) {
+      if (!isPlainObj(mechVal)) {
         errors.push("Invalid mechanical: expected a plain object.");
         mechanicalPlainOk = false;
       }
@@ -508,12 +643,21 @@ const FoundryCore = (function makeFoundry() {
       MeshMod = globalThis.EnclosureMesh;
     }
     if (MeshMod && typeof MeshMod.validateMechanical === "function") {
-      const mechRes = MeshMod.validateMechanical(p);
+      const snap = {
+        boardWidth: dimVals.boardWidth,
+        boardLength: dimVals.boardLength,
+        clearance: dimVals.clearance,
+        wall: dimVals.wall,
+        height: dimVals.height,
+        parts: partsVal
+      };
+      if (mechVal !== undefined) snap.mechanical = mechVal;
+      const mechRes = MeshMod.validateMechanical(snap);
       for (const errMsg of mechRes.errors) {
         if (!errors.includes(errMsg)) errors.push(errMsg);
       }
     } else {
-      const m = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 0, fit: 0.35, ...(p.mechanical !== undefined && mechanicalPlainOk ? p.mechanical : {}) };
+      const m = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 0, fit: 0.35, ...(mechVal !== undefined && mechanicalPlainOk ? mechVal : {}) };
       const eps = 1e-4;
       const extractApDia = ap => typeof ap === 'number' ? ap : (ap.diameter !== undefined ? ap.diameter : (ap.width !== undefined ? ap.width : 6));
       const validateApFields = (ap, label) => {
@@ -533,7 +677,7 @@ const FoundryCore = (function makeFoundry() {
         }
       };
 
-      if (p.mechanical !== undefined && mechanicalPlainOk) {
+      if (mechVal !== undefined && mechanicalPlainOk) {
         if (typeof m.port !== 'boolean') errors.push("mechanical.port must be boolean.");
         for (const [k, min, max] of [
           ["portWidth", 4, 30],
@@ -546,25 +690,25 @@ const FoundryCore = (function makeFoundry() {
             errors.push("Invalid mechanical." + k + ": expected finite number between " + min + " and " + max + " mm.");
           }
         }
-        if (p.mechanical.buttonAperture !== undefined && p.mechanical.buttonAperture !== null) {
-          const ba = p.mechanical.buttonAperture;
+        if (mechVal.buttonAperture !== undefined && mechVal.buttonAperture !== null) {
+          const ba = mechVal.buttonAperture;
           if (!isPlainObj(ba) && !(typeof ba === 'number' && Number.isFinite(ba) && ba > eps)) {
             errors.push("Invalid mechanical.buttonAperture: expected object or finite positive number.");
           } else {
             validateApFields(ba, "mechanical.buttonAperture");
           }
         }
-        if (p.mechanical.buttonApertures !== undefined && p.mechanical.buttonApertures !== null) {
-          if (!Array.isArray(p.mechanical.buttonApertures)) {
+        if (mechVal.buttonApertures !== undefined && mechVal.buttonApertures !== null) {
+          if (!_isArray(mechVal.buttonApertures)) {
             errors.push("Invalid mechanical.buttonApertures: expected array.");
           } else {
-            if (p.mechanical.buttonApertures.length > 20) {
+            if (mechVal.buttonApertures.length > 20) {
               errors.push("Invalid mechanical.buttonApertures: exceeds maximum allowed limit of 20 entries.");
             }
             const seenIds = new Set();
-            const limit = Math.min(p.mechanical.buttonApertures.length, 20);
+            const limit = Math.min(mechVal.buttonApertures.length, 20);
             for (let i = 0; i < limit; i++) {
-              const ba = p.mechanical.buttonApertures[i];
+              const ba = _reflectApply(_hasOwn, mechVal.buttonApertures, [i]) ? mechVal.buttonApertures[i] : undefined;
               if (!isPlainObj(ba) && !(typeof ba === 'number' && Number.isFinite(ba) && ba > eps)) {
                 errors.push("Invalid mechanical.buttonApertures entry at index " + i + ": expected object or finite positive number.");
               } else {
@@ -582,7 +726,7 @@ const FoundryCore = (function makeFoundry() {
 
       const dimsOk = dimsOkForLayout;
       if (m.port === true && dimsOk && errors.length === 0) {
-        const t = p.wall, w = p.boardWidth + 2 * (p.clearance + t), h = p.height;
+        const t = dimVals.wall, w = dimVals.boardWidth + 2 * (dimVals.clearance + t), h = dimVals.height;
         const x = w / 2 + m.portOffset - m.portWidth / 2, z = m.portBottom;
         if (x < t + 1 || x + m.portWidth > w - t - 1 || z < t + 1 || z + m.portHeight > h - 1) {
           errors.push("Port opening must leave at least 1 mm of material beyond the floor, side walls and rim (check mechanical.portBottom, portHeight, portWidth, portOffset).");
@@ -590,13 +734,13 @@ const FoundryCore = (function makeFoundry() {
       }
 
       // Unconditional fallback aperture collection, cavity bounds & cross-aperture overlap verification when EnclosureMesh is absent
-      const t = dimsOk ? p.wall : 0;
-      const w = dimsOk ? (p.boardWidth + 2 * (p.clearance + t)) : 0;
-      const l = dimsOk ? (p.boardLength + 2 * (p.clearance + t)) : 0;
+      const t = dimsOk ? dimVals.wall : 0;
+      const w = dimsOk ? (dimVals.boardWidth + 2 * (dimVals.clearance + t)) : 0;
+      const l = dimsOk ? (dimVals.boardLength + 2 * (dimVals.clearance + t)) : 0;
       const collectedAps = [];
       const secondaryAps = [];
-      for (let i = 0; i < p.parts.length; i++) {
-        const part = p.parts[i];
+      for (let i = 0; i < partsVal.length; i++) {
+        const part = _reflectApply(_hasOwn, partsVal, [i]) ? partsVal[i] : undefined;
         if (!isPlainObj(part) || part.type !== 'button' || !isPlainObj(part.placement) || !part.placement.inside) continue;
         const pl = part.placement;
         const pid = safeStr(part.id !== undefined ? part.id : i);
@@ -633,9 +777,9 @@ const FoundryCore = (function makeFoundry() {
           }
         }
       }
-      if (p.mechanical !== undefined && mechanicalPlainOk) {
-        if (p.mechanical.buttonAperture !== undefined && p.mechanical.buttonAperture !== null) {
-          const ba = p.mechanical.buttonAperture;
+      if (mechVal !== undefined && mechanicalPlainOk) {
+        if (mechVal.buttonAperture !== undefined && mechVal.buttonAperture !== null) {
+          const ba = mechVal.buttonAperture;
           if (isPlainObj(ba) || (typeof ba === 'number' && Number.isFinite(ba))) {
             const dia = extractApDia(ba), rad = typeof dia === 'number' ? dia / 2 : NaN;
             const bx = isPlainObj(ba) && ba.x !== undefined ? (typeof ba.x === 'number' ? ba.x : NaN) : (w / 2);
@@ -643,10 +787,10 @@ const FoundryCore = (function makeFoundry() {
             collectedAps.push({ id: 'mech-button', dia, x1: bx - rad, x2: bx + rad, y1: by - rad, y2: by + rad });
           }
         }
-        if (Array.isArray(p.mechanical.buttonApertures)) {
-          const limit = Math.min(p.mechanical.buttonApertures.length, 20);
+        if (_isArray(mechVal.buttonApertures)) {
+          const limit = Math.min(mechVal.buttonApertures.length, 20);
           for (let i = 0; i < limit; i++) {
-            const ba = p.mechanical.buttonApertures[i];
+            const ba = _reflectApply(_hasOwn, mechVal.buttonApertures, [i]) ? mechVal.buttonApertures[i] : undefined;
             if (!isPlainObj(ba) && !(typeof ba === 'number' && Number.isFinite(ba))) continue;
             const dia = extractApDia(ba), rad = typeof dia === 'number' ? dia / 2 : NaN;
             const bx = isPlainObj(ba) && ba.x !== undefined ? (typeof ba.x === 'number' ? ba.x : NaN) : (w / 2);
@@ -675,37 +819,48 @@ const FoundryCore = (function makeFoundry() {
     }
 
     const validateKeepoutsList = (kos, label) => {
-      if (!Array.isArray(kos)) {
+      if (!_isArray(kos)) {
         errors.push(label + ": keepouts must be an array.");
         return;
       }
-      for (let i = 0; i < kos.length; i++) {
+      if (kos.length > 50) {
+        errors.push(label + ": keepouts exceeds maximum allowed limit of 50 entries.");
+        return;
+      }
+      const limit = Math.min(kos.length, 50);
+      for (let i = 0; i < limit; i++) {
+        if (!_reflectApply(_hasOwn, kos, [i])) {
+          errors.push(label + ": keepouts[" + i + "] must be a plain object.");
+          continue;
+        }
         const ko = kos[i];
         if (!isPlainObj(ko)) {
           errors.push(label + ": keepouts[" + i + "] must be a plain object.");
           continue;
         }
-        if (ko.size !== undefined && (!Array.isArray(ko.size) || ko.size.length !== 3 || !ko.size.every(v => typeof v === 'number' && Number.isFinite(v) && v > 0))) {
+        if (ko.size !== undefined && (!_isArray(ko.size) || ko.size.length !== 3 || !ko.size.every(v => typeof v === 'number' && Number.isFinite(v) && v > 0))) {
           errors.push(label + ": keepouts[" + i + "].size must be an array of 3 positive finite numbers.");
         }
-        if (ko.offset !== undefined && (!Array.isArray(ko.offset) || ko.offset.length !== 3 || !ko.offset.every(v => typeof v === 'number' && Number.isFinite(v)))) {
+        if (ko.offset !== undefined && (!_isArray(ko.offset) || ko.offset.length !== 3 || !ko.offset.every(v => typeof v === 'number' && Number.isFinite(v)))) {
           errors.push(label + ": keepouts[" + i + "].offset must be an array of 3 finite numbers.");
         }
-        if (ko.rotation !== undefined && (!Array.isArray(ko.rotation) || ko.rotation.length !== 3 || !ko.rotation.every(v => typeof v === 'number' && Number.isFinite(v)))) {
+        if (ko.rotation !== undefined && (!_isArray(ko.rotation) || ko.rotation.length !== 3 || !ko.rotation.every(v => typeof v === 'number' && Number.isFinite(v)))) {
           errors.push(label + ": keepouts[" + i + "].rotation must be an array of 3 finite numbers.");
         }
       }
     };
 
-    for (const x of p.parts) {
+    for (let pi = 0; pi < partsVal.length; pi++) {
+      const x = _reflectApply(_hasOwn, partsVal, [pi]) ? partsVal[pi] : undefined;
       if (!isPlainObj(x) || !Object.hasOwn(types, x.type) || typeof x.id !== "string" || !/^[a-z][a-z0-9_]{0,23}$/.test(x.id) || ids.has(x.id)) {
         errors.push("Invalid or duplicate component ID in parts.");
         continue;
       }
       ids.add(x.id);
 
-      if (x.keepouts !== undefined) {
-        validateKeepoutsList(x.keepouts, x.id);
+      const xKeepouts = _reflectApply(_hasOwn, x, ['keepouts']) ? x.keepouts : undefined;
+      if (xKeepouts !== undefined) {
+        validateKeepoutsList(xKeepouts, x.id);
       }
 
       if (x.placement !== undefined) {

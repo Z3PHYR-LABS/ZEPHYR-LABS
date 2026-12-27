@@ -1183,7 +1183,218 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   assert.throws(() => FoundryLayout.pack(inheritedPartsRoot), /Invalid/i, 'R11 Item 3: pack must reject prototype-inherited parts');
 }
 
-console.log('Passed 26 schema falsification checks.');
+// 27. PR #73 R12 falsification (ARB-PR73-R11-001/002/005/007, SEC-PR73-R11-001..006/008, SCI-PR73-R11-003/004):
+// Bounded tree cloneability + _reflectApply monkey-patch immunity + zero Error.stackTraceLimit mutation + zero Promise.constructor getter hit,
+// WebAssembly.Module/Instance + Intl.Segments + MessageChannel + nested/20-key Proxy/Generator/Iterator exotics,
+// sparse-array prototype-pollution & O(1)-capped scans across all modules, Slicer root parity, Object.prototype pollution, and getter hits <= 1
+{
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const FoundryLayout = require('./layout.js');
+  const EnclosureMesh = require('./enclosure-mesh.js');
+  const Slicer = require('./slicer.js');
+  const base = FoundryCore.defaults();
+
+  const browserGlobals = {
+    structuredClone, crypto, URL, URLSearchParams, Blob, Headers, FormData, Request, Response,
+    ReadableStream, WritableStream, TransformStream, CompressionStream, DecompressionStream,
+    TextEncoderStream, TextDecoderStream, ByteLengthQueuingStrategy, CountQueuingStrategy,
+    Event, EventTarget, MessageChannel, MessagePort, AbortController, AbortSignal,
+    TextEncoder, TextDecoder, SharedArrayBuffer, WeakRef, FinalizationRegistry, WebAssembly, Intl
+  };
+  const loadVm = (file) => {
+    const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
+    const sb = { ...browserGlobals, module: { exports: {} }, exports: {}, globalThis: {} };
+    vm.runInNewContext(src, sb);
+    return sb.module.exports;
+  };
+  const BCore = loadVm('core.js'), BLayout = loadVm('layout.js'), BMesh = loadVm('enclosure-mesh.js'), BSlicer = loadVm('slicer.js');
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const appHead = appSrc.slice(0, appSrc.indexOf('const undoStack='));
+  const appIsPlainObj = vm.runInNewContext(appHead + '\nisPlainObj;', { ...browserGlobals, globalThis: { FoundryCore: BCore }, document: { getElementById: () => null } });
+
+  // 1. Item 1: Bare + nested + 20-key exotic variants across ALL 5 modules in browser VM
+  const wasmBytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+  const twentyKeys = Object.fromEntries(Array.from({ length: 20 }, (_, i) => ['k' + i, i]));
+  const nestedObj = { port: true, nested: { a: 1 } };
+  const liveGenNested = Object.assign(Object.setPrototypeOf((function* () { yield 99; })(), null), nestedObj);
+  const mc1 = new MessageChannel(); mc1.port1.close(); mc1.port2.close();
+  const mc2 = new MessageChannel(); mc2.port1.close(); mc2.port2.close();
+
+  const r12Exotics = [
+    ['Proxy(nested)', new Proxy({ ...nestedObj }, {})],
+    ['Proxy(20 keys)', new Proxy({ ...twentyKeys }, {})],
+    ['AsyncGenerator + nested', Object.assign(Object.setPrototypeOf((async function* () {})(), null), nestedObj)],
+    ['live Generator + nested', liveGenNested],
+    ['WebAssembly.Module', Object.setPrototypeOf(new WebAssembly.Module(wasmBytes), null)],
+    ['WebAssembly.Module + nested', Object.assign(Object.setPrototypeOf(new WebAssembly.Module(wasmBytes), null), nestedObj)],
+    ['WebAssembly.Instance', Object.setPrototypeOf(new WebAssembly.Instance(new WebAssembly.Module(wasmBytes)), null)],
+    ['MapIterator + nested', Object.assign(Object.setPrototypeOf(new Map()[Symbol.iterator](), null), nestedObj)],
+    ['ArrayIterator + nested', Object.assign(Object.setPrototypeOf([1][Symbol.iterator](), null), nestedObj)],
+    ['Intl.Segments', Object.setPrototypeOf(new Intl.Segmenter().segment('hi'), null)],
+    ['Intl.Segments + nested', Object.assign(Object.setPrototypeOf(new Intl.Segmenter().segment('hi'), null), nestedObj)],
+    ['MessageChannel bare', Object.setPrototypeOf(mc1, null)],
+    ['MessageChannel + nested', Object.assign(Object.setPrototypeOf(mc2, null), nestedObj)]
+  ];
+  const bBase = BCore.defaults();
+  for (const [label, ex] of r12Exotics) {
+    assert.strictEqual(appIsPlainObj(ex), false, `R12 app.js must reject ${label}`);
+    assert.throws(() => BCore.parseImport({ ...bBase, mechanical: ex }), /mechanical|plain|object/i, `R12 core.js (VM) must reject ${label}`);
+    assert.throws(() => BLayout.bounds({ ...bBase, layoutSettings: ex }), /Invalid/i, `R12 layout.js (VM) must reject ${label}`);
+    assert.strictEqual(BMesh.validateMechanical({ ...bBase, mechanical: ex }).ok, false, `R12 enclosure-mesh.js (VM) must reject ${label}`);
+    assert.strictEqual(BSlicer.auditHumanFit({ ...bBase, parts: [], mechanical: ex }, null, { assemblyState: 'open' }).pass, false, `R12 slicer.js (VM) must reject ${label}`);
+  }
+  assert.deepStrictEqual(Object.getPrototypeOf((function* () {})()).next.call(liveGenNested), { value: 99, done: false }, 'R12: live Generator + nested remains unmutated');
+
+  // 2. Item 1: Zero constructor-getter hits on reparented Promise & zero Error.stackTraceLimit mutation
+  let ctorGetterHits = 0;
+  const promWithCtorGetter = Object.setPrototypeOf(Promise.resolve(1), null);
+  Object.defineProperty(promWithCtorGetter, 'constructor', { enumerable: true, get() { ctorGetterHits++; return Object; } });
+  assert.strictEqual(appIsPlainObj(promWithCtorGetter), false, 'R12: reparented Promise with constructor getter must be rejected');
+  assert.strictEqual(ctorGetterHits, 0, 'R12: isPlainObj must NOT invoke constructor getter on reparented Promise');
+
+  const origDesc = Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit');
+  let stackLimitSets = 0;
+  let stackLimitVal = Error.stackTraceLimit;
+  Object.defineProperty(Error, 'stackTraceLimit', {
+    configurable: true,
+    enumerable: true,
+    get() { return stackLimitVal; },
+    set(v) { stackLimitSets++; stackLimitVal = v; }
+  });
+  try {
+    assert.strictEqual(FoundryCore.inspect(base).errors.length, 0);
+    assert.strictEqual(stackLimitSets, 0, 'R12: isPlainObj must NEVER mutate Error.stackTraceLimit');
+  } finally {
+    if (origDesc) Object.defineProperty(Error, 'stackTraceLimit', origDesc);
+  }
+
+  // 3. Item 1: Immunity to post-load Function.prototype.call / apply / globalThis.TypeError monkey-patching
+  const origCall = Function.prototype.call;
+  const origApply = Function.prototype.apply;
+  const origTE = globalThis.TypeError;
+  try {
+    Function.prototype.call = function () { throw new Error('tampered call'); };
+    Function.prototype.apply = function () { throw new Error('tampered apply'); };
+    globalThis.TypeError = function FakeTE() {};
+    assert.strictEqual(appIsPlainObj({ port: true }), true, 'R12: plain object survives call/apply/TypeError monkey-patching');
+    assert.strictEqual(appIsPlainObj(Object.setPrototypeOf(new Date(), null)), false, 'R12: Date still rejected under call/apply/TypeError monkey-patching');
+    assert.strictEqual(EnclosureMesh.validateMechanical({ ...base, mechanical: Object.setPrototypeOf(new Date(), null) }).ok, false, 'R12: validateMechanical resists call/apply monkey-patching');
+  } finally {
+    Function.prototype.call = origCall;
+    Function.prototype.apply = origApply;
+    globalThis.TypeError = origTE;
+  }
+
+  // 4. Item 2: Sparse-array prototype pollution bypass + bounded caps across ALL modules (< 20 ms) + pack duplicate IDs
+  const sparseWithHole = new Array(2);
+  sparseWithHole[1] = 1;
+  Array.prototype[0] = 99;
+  Object.prototype[1] = 88;
+  try {
+    const holeAt1 = new Array(2);
+    holeAt1[0] = 1;
+    assert.throws(() => FoundryCore.parseImport({ ...base, layoutSettings: { gap: 1, a: sparseWithHole } }), /sparse/i, 'R12 Item 2: Array.prototype[0] must not bypass sparse detection in parseImport');
+    assert.throws(() => FoundryCore.migrate({ ...base, layoutSettings: { gap: 1, a: holeAt1 } }), /sparse/i, 'R12 Item 2: Object.prototype[1] must not bypass sparse detection in migrate');
+    assert.throws(() => FoundryLayout.pack({ ...base, layoutSettings: { gap: 1, a: sparseWithHole } }), /sparse/i, 'R12 Item 2: Array.prototype[0] must not bypass sparse detection in pack');
+  } finally {
+    delete Array.prototype[0];
+    delete Object.prototype[1];
+  }
+
+  const dense200k = new Array(200000).fill({ id: 'led1', type: 'led', pin: 18, resistance: 330 });
+  const sp5m = []; sp5m[5e6] = 6;
+  const sp500k = []; sp500k[500000] = { id: 'led1', type: 'led' };
+  const sp200k = []; sp200k[200000] = { type: 'rf', size: [4, 4, 4] };
+  const sp50k = []; sp50k[50000] = { id: 'btn1', type: 'button' };
+
+  const assertUnder20 = (label, fn) => {
+    const t0 = performance.now();
+    fn();
+    const dt = performance.now() - t0;
+    assert.ok(dt < 20, `R12 Item 2: ${label} took ${dt.toFixed(1)} ms (must be < 20 ms)`);
+  };
+  assertUnder20('pack(200k dense parts)', () => {
+    assert.throws(() => FoundryLayout.pack({ ...base, parts: dense200k }), /length/i, 'R12 Item 2: pack must reject 200k dense parts immediately');
+  });
+  assert.throws(() => FoundryLayout.pack({ ...base, parts: [{ id: 'dup1', type: 'led', pin: 18, resistance: 330 }, { id: 'dup1', type: 'button', pin: 19 }] }), /duplicate/i, 'R12 Item 2: pack must reject duplicate part IDs');
+  assertUnder20('Core.inspect(buttonApertures: sparse[5e6])', () => {
+    assert.ok(FoundryCore.inspect({ ...base, mechanical: { port: true, buttonApertures: sp5m } }).errors.length > 0, 'R12 Item 2: Core.inspect must reject sparse[5e6] buttonApertures');
+  });
+  assertUnder20('validateMechanical(parts: sparse[500k])', () => {
+    assert.strictEqual(EnclosureMesh.validateMechanical({ ...base, parts: sp500k }).ok, false, 'R12 Item 2: validateMechanical must reject sparse[500k] parts');
+  });
+  assertUnder20('Core.inspect(keepouts: sparse[200k])', () => {
+    assert.ok(FoundryCore.inspect({ ...base, parts: [{ id: 'led1', type: 'led', pin: 18, resistance: 330, keepouts: sp200k }] }).errors.length > 0, 'R12 Item 2: Core.inspect must reject sparse[200k] keepouts');
+  });
+  assertUnder20('auditHumanFit(parts: sparse[50k])', () => {
+    assert.strictEqual(Slicer.auditHumanFit({ ...base, parts: sp50k }, null, { assemblyState: 'open' }).pass, false, 'R12 Item 2: auditHumanFit must reject sparse[50k] parts');
+  });
+
+  // 5. Item 3: Unified Slicer root parity (13 exotic roots), Object.prototype pollution immunity, and single-read getter counts <= 1
+  const gRef = EnclosureMesh.build({ ...base, parts: [], mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 } });
+  const exotic13 = [
+    null, [], Object.assign(new Date(), base), Object.assign(new Map(), base), Object.assign(/x/, base),
+    Object.assign(new Error('e'), base), Object.assign(new Uint8Array(2), base), Object.assign(Promise.resolve(1), base),
+    new Proxy({ ...base }, {}), Object.assign(new (class C {})(), base), Object.create(base),
+    Object.assign(new CompressionStream('gzip'), base), Object.assign(new WebAssembly.Module(wasmBytes), base)
+  ];
+  for (const root of exotic13) {
+    assert.strictEqual(Slicer.auditHumanFit(root, null, { assemblyState: 'open' }).pass, false, 'R12 Item 3: auditHumanFit (open) must reject exotic root');
+    assert.strictEqual(Slicer.auditHumanFit(root, null, { assemblyState: 'closed' }, gRef).pass, false, 'R12 Item 3: auditHumanFit (closed) must reject exotic root');
+    assert.strictEqual(Slicer.auditWallThickness(root).pass, false, 'R12 Item 3: auditWallThickness must reject exotic root');
+    assert.strictEqual(Slicer.auditAll(root, gRef, null, { assemblyState: 'open' }).pass, false, 'R12 Item 3: auditAll must reject exotic root');
+  }
+
+  Object.prototype.keepouts = [{ type: 'rf', size: [4, 4, 4] }];
+  Object.prototype.id = 'polluted_id';
+  Object.prototype.parts = [{ id: 'p_btn', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0 } }];
+  Object.prototype.clearance = 1.0;
+  try {
+    assert.deepStrictEqual(FoundryLayout.get({ id: 'led1', type: 'led', placement: { inside: true } }).keepouts, [], 'R12 Item 3: Layout.get must ignore Object.prototype.keepouts');
+    assert.throws(() => FoundryLayout.component({ type: 'led', placement: { inside: true } }), /Invalid part id/i, 'R12 Item 3: Layout.component must ignore Object.prototype.id');
+    const noPartsProj = { ...base }; delete noPartsProj.parts;
+    assert.throws(() => FoundryLayout.inspect(noPartsProj), /Invalid/i, 'R12 Item 3: Layout.inspect must ignore Object.prototype.parts');
+    const noClProj = { ...base, parts: [], mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 } };
+    delete noClProj.clearance;
+    assert.strictEqual(Slicer.auditHumanFit(noClProj, null, { assemblyState: 'open' }).checks.wireRouting.pass, true, 'R12 Item 3: auditHumanFit must ignore Object.prototype.clearance');
+  } finally {
+    delete Object.prototype.keepouts;
+    delete Object.prototype.id;
+    delete Object.prototype.parts;
+    delete Object.prototype.clearance;
+  }
+
+  // Single-read getter counts <= 1
+  const countGetter = (obj, prop, val) => {
+    let hits = 0;
+    Object.defineProperty(obj, prop, { enumerable: true, configurable: true, get() { hits++; return val; } });
+    return () => hits;
+  };
+  const pVM = { ...base };
+  const vmMechHits = countGetter(pVM, 'mechanical', { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 });
+  assert.strictEqual(EnclosureMesh.validateMechanical(pVM).ok, true);
+  assert.ok(vmMechHits() <= 1, `R12 Item 3: validateMechanical read mechanical ${vmMechHits()} times (must be <= 1)`);
+
+  const pBnd = { ...base };
+  const bndLsHits = countGetter(pBnd, 'layoutSettings', { gap: 1, boardHeight: 9, boardLift: 3, lipDepth: 2, lipWidth: 2 });
+  FoundryLayout.bounds(pBnd);
+  assert.ok(bndLsHits() <= 1, `R12 Item 3: Layout.bounds read layoutSettings ${bndLsHits()} times (must be <= 1)`);
+
+  const partG = { id: 'led1', type: 'led' };
+  const plHits = countGetter(partG, 'placement', { inside: true, x: 0, z: 0, y: 1 });
+  FoundryLayout.get(partG);
+  assert.ok(plHits() <= 1, `R12 Item 3: Layout.get read placement ${plHits()} times (must be <= 1)`);
+
+  const pPI = { ...base };
+  const piMechHits = countGetter(pPI, 'mechanical', { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 });
+  FoundryCore.parseImport(pPI);
+  assert.ok(piMechHits() <= 1, `R12 Item 3: parseImport read mechanical ${piMechHits()} times (must be <= 1)`);
+}
+
+console.log('Passed 27 schema falsification checks.');
+
 
 
 

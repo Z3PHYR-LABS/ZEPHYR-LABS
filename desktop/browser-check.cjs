@@ -613,6 +613,15 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const activeAfterDimEdit = await page.evaluate(() => ({ id: document.activeElement?.id, tag: document.activeElement?.tagName }));
     assert.equal(activeAfterDimEdit.id, 'dim-boardLength', `UX-PR73-R9-001: focus must stay on #dim-boardLength, got ${JSON.stringify(activeAfterDimEdit)}`);
     assert.equal(activeAfterDimEdit.tag, 'INPUT');
+    // UX-PR73-R11-001: no-op numeric edit ('330.0' on 330) preserves #redo stack
+    await page.locator('#reset').click();
+    await page.locator('#part-led1-resistance').fill('470');
+    await page.locator('#part-led1-resistance').dispatchEvent('change');
+    await page.locator('#undo').click();
+    assert.equal(await page.locator('#redo').isDisabled(), false, 'UX-PR73-R11-001: #redo enabled after undo');
+    await page.locator('#part-led1-resistance').fill('330.0');
+    await page.locator('#part-led1-resistance').press('Tab');
+    assert.equal(await page.locator('#redo').isDisabled(), false, 'UX-PR73-R11-001: no-op numeric edit 330.0 must preserve #redo stack');
     // UX-PR73-R9-003: invalid import sets #status.error, then editing #dim-boardWidth clears #status text & class
     await page.locator('#import').setInputFiles({
       name: 'bad-dim-edit.json',
