@@ -581,6 +581,38 @@ test('SEC-R8-005 falsification: verifyChecksums rejects tampered schemaVersion, 
   }
 });
 
+test('SEC-R11-001 falsification: verifyChecksums rejects missing explicit manifest and parseCliArgs rejects missing flag values', () => {
+  const tmp = makeTempDir('zephyr-sec-r11-001-');
+  try {
+    const dir = path.join(tmp, 'release');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'zephyr-foundry-1.0.0-win-x64.zip'), 'mock-zip-content', 'utf8');
+    checksums.generateChecksums(dir, { version: '1.0.0', tag: 'v1.0.0', commit: 'a'.repeat(40) });
+
+    const missingManifest = path.join(tmp, 'does-not-exist-manifest.json');
+    assert.throws(
+      () => checksums.verifyChecksums(dir, { manifest: missingManifest }),
+      /Missing manifest file/i,
+      'verifyChecksums must throw when explicit options.manifest does not exist'
+    );
+
+    for (const flag of ['--manifest', '--sums', '--out-sums', '--out-manifest', '--version', '--tag', '--commit']) {
+      assert.throws(
+        () => checksums.parseCliArgs(['node', 's', dir, '--verify', flag]),
+        /missing|requires/i,
+        `parseCliArgs must throw when ${flag} lacks a value`
+      );
+      assert.throws(
+        () => checksums.parseCliArgs(['node', 's', dir, flag, '--verify']),
+        /missing|requires/i,
+        `parseCliArgs must throw when ${flag} is followed by another flag`
+      );
+    }
+  } finally {
+    rmrf(tmp);
+  }
+});
+
 console.log(`\nRelease Windows x64 tests finished: ${passed} passed, ${failed} failed.`);
 if (failed > 0) {
   console.error('Failed tests:', failures.join(', '));

@@ -711,5 +711,67 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
   console.log('PASS: Check 17 - SCI-R10-002 evaluate() & compile() reject non-positive/non-finite entry.scale identically');
 }
 
-console.log('ALL 17 REALITY EXPRESSIONS & SI AST FALSIFICATION TESTS PASSED.');
+// Check 18: SEC-R11-002 falsification — evaluate(), typeCheck(), and compile() reject prototype-chain & unknown function names with controlled Error (not TypeError)
+{
+  const { evaluate, typeCheck, compile, DIM_NONE } = RealityExpressions;
+  const fns = { evaluate, typeCheck, compile };
+  for (const apiName of ['evaluate', 'typeCheck', 'compile']) {
+    for (const fnName of ['toString', 'constructor', '__proto__', 'nonexistent']) {
+      const syntheticAst = {
+        type: 'FunctionCall',
+        name: fnName,
+        args: [{ type: 'Number', value: 1, scale: 1, dimensions: DIM_NONE }]
+      };
+      assert.throws(
+        () => fns[apiName](syntheticAst, {}),
+        err => err instanceof Error && !(err instanceof TypeError) && /Unknown or disallowed function/i.test(err.message),
+        `SEC-R11-002: ${apiName}() must throw controlled Error (not TypeError) for function "${fnName}"`
+      );
+    }
+  }
+  console.log('PASS: Check 18 - SEC-R11-002 own-property guard & null-prototype ALLOWED_FUNCTIONS');
+}
+
+// Check 19: SCI-R11-01 falsification — normalizeSignature() rejects non-positive/non-finite/non-numeric scale and malformed dimensions arrays
+{
+  const { parse, compile } = RealityExpressions;
+  const ast = parse('x');
+  const badSigs = [
+    { x: { scale: -2 } },
+    { x: { scale: 0 } },
+    { x: { scale: NaN } },
+    { x: { scale: Infinity } },
+    { x: { scale: 'bad' } },
+    { x: { dimensions: [1, 0] } },
+    { x: { dimensions: [1, 0, 0, 0, 0, 0, NaN] } },
+    { x: { dimensions: 'invalid' } }
+  ];
+  for (const badSig of badSigs) {
+    assert.throws(
+      () => compile(ast, badSig),
+      err => err instanceof Error && !(err instanceof TypeError),
+      `SCI-R11-01: compile() must reject malformed signature ${JSON.stringify(badSig)}`
+    );
+  }
+  console.log('PASS: Check 19 - SCI-R11-01 normalizeSignature rejects invalid scale & malformed dimensions');
+}
+
+// Check 20: SCI-R11-02 falsification — evaluate() validates entry.unit even when entry.scale is supplied (parity with compile())
+{
+  const { parse, evaluate, compile } = RealityExpressions;
+  const ast = parse('x + 2 [m]');
+  assert.throws(
+    () => compile(ast, { x: { scale: 2, unit: 'not_a_unit' } }),
+    /Unrecognized unit identifier/i,
+    'SCI-R11-02: compile() must reject unrecognized unit even with scale'
+  );
+  assert.throws(
+    () => evaluate(ast, { x: { value: 5, scale: 2, unit: 'not_a_unit' } }),
+    /Unrecognized unit identifier/i,
+    'SCI-R11-02: evaluate() must reject unrecognized unit even when entry.scale is supplied'
+  );
+  console.log('PASS: Check 20 - SCI-R11-02 evaluate() validates entry.unit even when entry.scale is defined');
+}
+
+console.log('ALL 20 REALITY EXPRESSIONS & SI AST FALSIFICATION TESTS PASSED.');
 

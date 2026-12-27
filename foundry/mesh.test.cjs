@@ -387,5 +387,24 @@ endsolid tetrahedron`;
   );
 }
 
-console.log('Passed 20 Foundry raw STL topology falsification checks.');
+// Test 21: SCI-R11-03 falsification — validateMechanical handles null/non-object entries in buttonApertures and parts without throwing TypeError
+{
+  const FoundryCore = require('./core.js');
+  const validProject = FoundryCore.defaults();
+  const resNullAperture = EnclosureMesh.validateMechanical({
+    ...validProject,
+    mechanical: { ...(validProject.mechanical || {}), buttonApertures: [null] }
+  });
+  assert.strictEqual(resNullAperture.ok, false, 'SCI-R11-03: buttonApertures: [null] must return ok: false');
+  assert.ok(Array.isArray(resNullAperture.errors) && resNullAperture.errors.length > 0, 'SCI-R11-03: buttonApertures: [null] must report an error');
+
+  const resNullPart = EnclosureMesh.validateMechanical({
+    ...validProject,
+    parts: [null]
+  });
+  assert.strictEqual(resNullPart.ok, false, 'SCI-R11-03: parts: [null] must return ok: false without throwing TypeError');
+  assert.ok(Array.isArray(resNullPart.errors) && resNullPart.errors.length > 0, 'SCI-R11-03: parts: [null] must report an error');
+}
+
+console.log('Passed 21 Foundry raw STL topology falsification checks.');
 

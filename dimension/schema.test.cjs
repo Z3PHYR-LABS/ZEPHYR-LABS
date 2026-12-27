@@ -298,4 +298,31 @@ console.log('--- Dimension Schema & Falsification Tests ---');
   }
 }
 
-console.log('Passed 15 Dimension schema falsification checks.');
+// 16. ARB-R11-002 falsification: DimensionCore.migrate deterministically deduplicates duplicate object IDs within 32-char limit
+{
+  const base = DimensionCore.defaults();
+  const longId = 'x'.repeat(32);
+  const raw = {
+    ...base,
+    objects: [
+      { ...base.objects[0], id: 'dup' },
+      { ...base.objects[0], id: 'dup' },
+      { ...base.objects[0], id: longId },
+      { ...base.objects[0], id: longId }
+    ]
+  };
+  const migrated = DimensionCore.migrate(raw);
+  const validated = DimensionCore.validate(migrated);
+  const ids = validated.objects.map(o => o.id);
+  assert.equal(new Set(ids).size, 4, `ARB-R11-002: All deduplicated IDs must be unique, got ${JSON.stringify(ids)}`);
+  for (const id of ids) {
+    assert.ok(id.length >= 1 && id.length <= 32, `ARB-R11-002: Deduplicated ID "${id}" must be 1..32 chars`);
+  }
+  assert.deepEqual(
+    DimensionCore.migrate(migrated).objects.map(o => o.id),
+    ids,
+    'ARB-R11-002: migrate() must be idempotent on deduplicated IDs'
+  );
+}
+
+console.log('Passed 16 Dimension schema falsification checks.');
