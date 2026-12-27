@@ -709,6 +709,9 @@
           if (!Array.isArray(val.dimensions) || val.dimensions.length !== DIM_COUNT || !val.dimensions.every(Number.isFinite)) {
             throw new Error(`Invalid dimensions for signature variable "${key}": expected array of ${DIM_COUNT} finite numbers.`);
           }
+          if (parsed && !dimsEqual(parsed.dimensions, val.dimensions)) {
+            throw new Error(`Dimensional mismatch for signature variable "${key}": unit [${val.unit}] has dimensions [${formatDimensions(parsed.dimensions)}], which conflicts with explicit dimensions [${formatDimensions(val.dimensions)}].`);
+          }
         }
         if (val.scale !== undefined) {
           if (typeof val.scale !== 'number' || !Number.isFinite(val.scale) || val.scale <= 0) {
@@ -1001,6 +1004,14 @@
           }
           // Validate unit string even when explicit scale is provided (parity with compile())
           const parsedUnit = typeof entry.unit === 'string' ? parseCompoundUnit(entry.unit) : null;
+          if (entry.dimensions !== undefined) {
+            if (!Array.isArray(entry.dimensions) || entry.dimensions.length !== DIM_COUNT || !entry.dimensions.every(Number.isFinite)) {
+              throw new Error(`Invalid dimensions for context variable "${name}": expected array of ${DIM_COUNT} finite numbers.`);
+            }
+            if (parsedUnit && !dimsEqual(parsedUnit.dimensions, entry.dimensions)) {
+              throw new Error(`Dimensional mismatch for context variable "${name}": unit [${entry.unit}] has dimensions [${formatDimensions(parsedUnit.dimensions)}], which conflicts with explicit dimensions [${formatDimensions(entry.dimensions)}].`);
+            }
+          }
           const scale = entry.scale !== undefined ? entry.scale : (parsedUnit ? parsedUnit.scale : 1.0);
           const res = entry.value * scale;
           if (!Number.isFinite(res)) {
@@ -1164,13 +1175,16 @@
                   throw new Error(`Context variable "${name}" supplied unit [${entry.unit}] with dimensions [${formatDimensions(u.dimensions)}], which does not match signature dimensions [${formatDimensions(sigDims)}].`);
                 }
                 sc = hasExplicitScale ? entry.scale : u.scale;
-              } else if (Array.isArray(entry.dimensions)) {
+              } else if (hasExplicitScale) {
+                sc = entry.scale;
+              }
+              if (entry.dimensions !== undefined) {
+                if (!Array.isArray(entry.dimensions) || entry.dimensions.length !== DIM_COUNT || !entry.dimensions.every(Number.isFinite)) {
+                  throw new Error(`Invalid dimensions for context variable "${name}": expected array of ${DIM_COUNT} finite numbers.`);
+                }
                 if (!dimsEqual(entry.dimensions, sigDims)) {
                   throw new Error(`Context variable "${name}" supplied dimensions [${formatDimensions(entry.dimensions)}], which does not match signature dimensions [${formatDimensions(sigDims)}].`);
                 }
-                if (hasExplicitScale) sc = entry.scale;
-              } else if (hasExplicitScale) {
-                sc = entry.scale;
               }
               const res = entry.value * sc;
               if (!Number.isFinite(res)) {

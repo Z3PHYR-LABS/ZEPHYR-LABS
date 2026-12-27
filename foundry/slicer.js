@@ -584,13 +584,22 @@
     }
 
     // 2. Tactile Button Finger Access Reach & External Actuation Path
-    const buttons = (project?.parts || []).filter(p => p.type === 'button');
+    const buttons = (project?.parts || []).filter(p => p && typeof p === 'object' && p.type === 'button');
     let buttonPass = true;
     let buttonStatus = 'verified';
     const failButton = (status) => {
       if (buttonPass) buttonStatus = status;
       buttonPass = false;
     };
+    if (Array.isArray(mech.buttonApertures)) {
+      for (let i = 0; i < mech.buttonApertures.length; i++) {
+        const entry = mech.buttonApertures[i];
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          failButton('invalid_aperture_entry');
+          findings.push(`Invalid mechanical.buttonApertures entry at index ${i}: expected object.`);
+        }
+      }
+    }
     for (const btn of buttons) {
       const pl = btn.placement || {};
       if (pl.inside) {
@@ -607,7 +616,7 @@
         // enclosed buttons cannot be actuated externally unless a modeled access aperture/plunger path exists
         // AND produces an actual through-opening in the manufactured lid mesh (not metadata alone).
         const pathInfo = pl.actuatorPath || pl.aperture;
-        const mechAp = (mech.buttonApertures && mech.buttonApertures.find(a => a.id === btn.id)) || mech.buttonAperture;
+        const mechAp = (Array.isArray(mech.buttonApertures) && mech.buttonApertures.find(a => a && typeof a === 'object' && !Array.isArray(a) && a.id === btn.id)) || mech.buttonAperture;
         const ap = pathInfo || mechAp;
         const hasAperture = Boolean(ap);
         if (!hasAperture) {

@@ -251,6 +251,31 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   assert.equal(FoundryCore.migrate({ schema: 1, board: 'esp32-devkit-classic', parts: [] }).schema, 1);
 }
 
-console.log('Passed 15 schema falsification checks.');
+// 16. ARB-R12-003 falsification: parseImport() and inspect() must reject non-plain-object mechanical
+{
+  const base = FoundryCore.defaults();
+  for (const badMech of [[], 'invalid', 123, true, null]) {
+    assert.throws(
+      () => FoundryCore.parseImport({ ...base, mechanical: badMech }),
+      /mechanical/i,
+      `ARB-R12-003: parseImport() must reject mechanical=${JSON.stringify(badMech)}`
+    );
+    const res = FoundryCore.inspect({ ...base, mechanical: badMech });
+    assert.ok(
+      res.errors.some(e => /mechanical/i.test(e)),
+      `ARB-R12-003: inspect() must report error for mechanical=${JSON.stringify(badMech)}, got ${JSON.stringify(res.errors)}`
+    );
+  }
+  const omitted = { ...base };
+  delete omitted.mechanical;
+  assert.doesNotThrow(() => FoundryCore.parseImport(omitted), 'ARB-R12-003: parseImport() must accept omitted mechanical');
+  assert.equal(FoundryCore.inspect(omitted).errors.length, 0, 'ARB-R12-003: inspect() must accept omitted mechanical');
+  const validObj = { ...base, mechanical: { port: true, fit: 0.35 } };
+  assert.doesNotThrow(() => FoundryCore.parseImport(validObj), 'ARB-R12-003: parseImport() must accept plain-object mechanical');
+  assert.equal(FoundryCore.inspect(validObj).errors.length, 0, 'ARB-R12-003: inspect() must accept plain-object mechanical');
+}
+
+console.log('Passed 16 schema falsification checks.');
+
 
 

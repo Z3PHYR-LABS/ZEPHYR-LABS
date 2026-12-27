@@ -2277,3 +2277,26 @@ test('SCI-R11-04 falsification: estimatePrint rejects unrecognized material name
   }
 });
 
+test('SCI-R12-004 falsification: auditHumanFit handles mechanical.buttonApertures: [null] without throwing TypeError and returns pass: false', () => {
+  const Slicer = require('./slicer.js');
+  const project = FoundryCore.defaults();
+  project.parts = [
+    { id: 'btn1', type: 'button', pin: 14, placement: { inside: true, x: 0, y: 0 } }
+  ];
+  project.mechanical = {
+    ...(project.mechanical || {}),
+    port: true,
+    buttonApertures: [null]
+  };
+  let report;
+  assert.doesNotThrow(() => {
+    report = Slicer.auditHumanFit(project, null, { assemblyState: 'closed' });
+  }, 'SCI-R12-004: auditHumanFit must not throw TypeError on buttonApertures: [null]');
+  assert.equal(report.pass, false, 'SCI-R12-004: auditHumanFit must return pass: false for buttonApertures: [null]');
+  assert.ok(
+    report.findings.some(f => /buttonApertures/i.test(f)),
+    `SCI-R12-004: findings must report invalid buttonApertures entry (got: ${JSON.stringify(report.findings)})`
+  );
+});
+
+

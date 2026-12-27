@@ -170,22 +170,30 @@ const DimensionFactory=(function makeDimension(){
         pitch: typeof cloned.camera.pitch === 'number' && Number.isFinite(cloned.camera.pitch) ? cloned.camera.pitch : base.camera.pitch,
         distance: typeof cloned.camera.distance === 'number' && Number.isFinite(cloned.camera.distance) ? cloned.camera.distance : base.camera.distance
       } : base.camera,
-      objects: Array.isArray(cloned.objects) ? (() => { const seenIds = new Set(); return cloned.objects.map((o, idx) => {
-        if (!o || typeof o !== 'object') return null;
-        const rawId = typeof o.id === 'string' && /^[a-z0-9_-]{1,32}$/i.test(o.id) ? o.id : ('obj_' + (idx + 1));
-        let id = rawId;
-        if (seenIds.has(id)) {
-          let suffix = 1;
-          let candidate;
-          do {
-            const suffixStr = '-' + suffix;
-            const baseId = rawId.slice(0, Math.max(1, 32 - suffixStr.length));
-            candidate = baseId + suffixStr;
-            suffix++;
-          } while (seenIds.has(candidate));
-          id = candidate;
-        }
-        seenIds.add(id);
+      objects: Array.isArray(cloned.objects) ? (() => {
+        const reservedIds = new Set();
+        cloned.objects.forEach((o, idx) => {
+          if (!o || typeof o !== 'object') return;
+          const rawId = typeof o.id === 'string' && /^[a-z0-9_-]{1,32}$/i.test(o.id) ? o.id : ('obj_' + (idx + 1));
+          reservedIds.add(rawId);
+        });
+        const seenIds = new Set();
+        return cloned.objects.map((o, idx) => {
+          if (!o || typeof o !== 'object') return null;
+          const rawId = typeof o.id === 'string' && /^[a-z0-9_-]{1,32}$/i.test(o.id) ? o.id : ('obj_' + (idx + 1));
+          let id = rawId;
+          if (seenIds.has(id)) {
+            let suffix = 1;
+            let candidate;
+            do {
+              const suffixStr = '-' + suffix;
+              const baseId = rawId.slice(0, Math.max(1, 32 - suffixStr.length));
+              candidate = baseId + suffixStr;
+              suffix++;
+            } while (seenIds.has(candidate) || reservedIds.has(candidate));
+            id = candidate;
+          }
+          seenIds.add(id);
         const shape = shapes.includes(o.shape) || o.shape === 'imported' ? o.shape : 'cube';
         const color = typeof o.color === 'string' && hex(o.color) ? o.color : '#a78bfa';
         const scale = (Array.isArray(o.scale) && o.scale.length === 3 && o.scale.every(v => num(v, 0.1, 3)))

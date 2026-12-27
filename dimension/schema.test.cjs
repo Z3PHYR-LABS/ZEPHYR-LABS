@@ -325,4 +325,25 @@ console.log('--- Dimension Schema & Falsification Tests ---');
   );
 }
 
-console.log('Passed 16 Dimension schema falsification checks.');
+// 17. ARB-R12-002 falsification: DimensionCore.migrate must not let duplicate IDs steal later unique IDs
+{
+  const base = DimensionCore.defaults();
+  const raw = {
+    ...base,
+    objects: [
+      { ...base.objects[0], id: 'orb' },
+      { ...base.objects[0], id: 'orb' },
+      { ...base.objects[0], id: 'orb-1' }
+    ]
+  };
+  const migrated = DimensionCore.migrate(raw);
+  assert.deepEqual(
+    migrated.objects.map(o => o.id),
+    ['orb', 'orb-2', 'orb-1'],
+    `ARB-R12-002: duplicate 'orb' must skip reserved 'orb-1' and use 'orb-2', got ${JSON.stringify(migrated.objects.map(o => o.id))}`
+  );
+  assert.doesNotThrow(() => DimensionCore.validate(migrated), 'ARB-R12-002: migrated scene must pass validate()');
+}
+
+console.log('Passed 17 Dimension schema falsification checks.');
+

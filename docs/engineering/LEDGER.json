@@ -1213,9 +1213,18 @@
       "prNumber": 70,
       "kind": "governance",
       "decisionRef": "HD-2026-12-26-02",
+      "headSha": "67ea92fafba13b6e24b3b00772987dd1548c0ef6",
+      "mergeCommit": "3b40308bf39d54faa61fdf6e1d1099858bb0c732",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-26-02 Round 11 zero-deferral remediation: fix SEC-R11-001 (generate-release-checksums.cjs explicit --manifest ENOENT fail-closed & CLI flag value validation), SEC-R11-002 (RealityExpressions null-prototype ALLOWED_FUNCTIONS & own-property guards in evaluate/typeCheck/compile), ARB-R11-001 (DimensionCore.renderer back-to-front translucent sorting), ARB-R11-002 (DimensionCore.migrate deterministic <=32-char duplicate ID deduplication), ARB-R11-003 (mutate-dimension-product-launch.cjs structured JSON Mutant 3 & syntax/JSON validity guards), SCI-R11-01 (RealityExpressions normalizeSignature scale/dimensions validation), SCI-R11-02 (RealityExpressions evaluate entry.unit validation parity when scale is set), SCI-R11-03 (Foundry EnclosureMesh null/non-object buttonApertures/parts guards), and SCI-R11-04 (Foundry Slicer estimatePrint strict material table validation); reconcile PR #69 SHAs & Round 10 findings and register Round 11"
+    },
+    {
+      "prNumber": 71,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-26-02",
       "excludedFromProductMilestones": true,
       "mergeCommitResolution": "git_history_by_pr_number",
-      "scope": "HD-2026-12-26-02 Round 11 zero-deferral remediation: fix SEC-R11-001 (generate-release-checksums.cjs explicit --manifest ENOENT fail-closed & CLI flag value validation), SEC-R11-002 (RealityExpressions null-prototype ALLOWED_FUNCTIONS & own-property guards in evaluate/typeCheck/compile), ARB-R11-001 (DimensionCore.renderer back-to-front translucent sorting), ARB-R11-002 (DimensionCore.migrate deterministic <=32-char duplicate ID deduplication), ARB-R11-003 (mutate-dimension-product-launch.cjs structured JSON Mutant 3 & syntax/JSON validity guards), SCI-R11-01 (RealityExpressions normalizeSignature scale/dimensions validation), SCI-R11-02 (RealityExpressions evaluate entry.unit validation parity when scale is set), SCI-R11-03 (Foundry EnclosureMesh null/non-object buttonApertures/parts guards), and SCI-R11-04 (Foundry Slicer estimatePrint strict material table validation); reconcile PR #69 SHAs & Round 10 findings and register Round 11"
+      "scope": "HD-2026-12-26-02 Round 12 zero-deferral remediation: fix SCI-R12-001 (RealityExpressions normalizeSignature conflicting unit/dimensions rejection), SCI-R12-002 (RealityExpressions compile/evaluate entry.dimensions validation alongside entry.unit), SCI-R12-003 (Foundry EnclosureMesh singular buttonAperture & part.placement.aperture/actuatorPath validation), SCI-R12-004 (Foundry Slicer auditHumanFit null/non-object buttonApertures guard & structured failure), ARB-R12-001 (Reality SpatialCore.migrate reserved-ID pre-collection preventing duplicate ID stealing & spring miswiring), ARB-R12-002 (DimensionCore.migrate reserved-ID pre-collection preventing duplicate ID stealing), and ARB-R12-003 (FoundryCore parseImport/inspect/migrate plain-object mechanical validation); reconcile PR #70 SHAs & Round 11 findings and register Round 12"
     }
   ],
   "rotation": {
@@ -1293,7 +1302,7 @@
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
       "releaseMilestonesCompleted": 6,
-      "governanceMergesExcluded": 34
+      "governanceMergesExcluded": 35
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",
