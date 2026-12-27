@@ -254,6 +254,15 @@ function verifyChecksums(inputDir, options = {}) {
     if (!manifest || !Array.isArray(manifest.files)) {
       throw new Error('Malformed release-manifest.json: missing files array');
     }
+    if (manifest.schemaVersion !== 1) {
+      throw new Error(`Unsupported release-manifest.json schemaVersion: expected 1, got ${JSON.stringify(manifest.schemaVersion)}`);
+    }
+    if (manifest.algorithm !== 'sha256') {
+      throw new Error(`Unsupported release-manifest.json algorithm: expected "sha256", got ${JSON.stringify(manifest.algorithm)}`);
+    }
+    if (manifest.fileCount !== verifiedFiles.length) {
+      throw new Error(`release-manifest.json fileCount (${manifest.fileCount}) does not match SHA256SUMS.txt (${verifiedFiles.length})`);
+    }
     if (manifest.files.length !== verifiedFiles.length) {
       throw new Error(`release-manifest.json file count (${manifest.files.length}) does not match SHA256SUMS.txt (${verifiedFiles.length})`);
     }

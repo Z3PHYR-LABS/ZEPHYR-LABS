@@ -739,6 +739,12 @@ function buildPagesSite({ repoRoot = REPO_ROOT, outDir = DEFAULT_OUT_DIR } = {})
     const dest = path.join(motionScopeDest, rel);
     copySafeFile(src, dest, absRepo);
   }
+  // UX-R8-01: Stage motionscope/index.html from report.html so trailing-slash /motionscope/ resolves online & offline
+  copySafeFile(
+    path.join(absRepo, 'motionscope', 'extension', 'report.html'),
+    path.join(motionScopeDest, 'index.html'),
+    absRepo
+  );
   verifyMotionScopeStudioAssets(motionScopeDest);
 
   // 3. Write Portal static files (before sw.js so we can hash them deterministically)

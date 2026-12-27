@@ -592,18 +592,18 @@ test('Falsification: offset aperture preserves identical access path covering bu
   assert.ok(pyCode.includes('origin=(31.50, 29.50, -1)'), 'CadQuery must place box cutout at (31.50, 29.50) covering button (32, 30)');
   assert.ok(pyCode.includes('.box(6.00, 6.00'), 'CadQuery must use identical 6.00x6.00mm footprint');
 
-  // Falsification: aperture offset so far that it DOES NOT cover button (x: 39, y: 32.5 -> span [36..42], button at 32 is covered)
+  // Falsification: aperture offset so far that it DOES NOT cover button (x: 37, y: 32.5 -> span [34..40], strictly inside inner cavity [3.8501..40.1499], button at 32 is covered)
   const projFar = JSON.parse(JSON.stringify(baseProject));
   projFar.mechanical = projFar.mechanical || {};
-  projFar.mechanical.buttonApertures = [{ id: 'user_button', diameter: 6, x: 39.0, y: 32.5 }];
+  projFar.mechanical.buttonApertures = [{ id: 'user_button', diameter: 6, x: 37.0, y: 32.5 }];
   const farMeshes = EnclosureMesh.build(projFar);
   const farRes = Slicer.auditAll(projFar, farMeshes, layout, { assemblyState: 'closed' });
   assert.equal(farRes.pass, false, 'Far-offset aperture not covering button must fail auditAll');
   assert.equal(farRes.humanFit.checks.fingerReach.status, 'mesh_lacks_aperture');
-  assert.equal(Slicer.auditHumanFit.hasSolidFaceAt(farMeshes.lid.tris, 32, 30, 0), true, 'Button at (32, 30) must remain solid/covered when aperture is at 39mm');
+  assert.equal(Slicer.auditHumanFit.hasSolidFaceAt(farMeshes.lid.tris, 32, 30, 0), true, 'Button at (32, 30) must remain solid/covered when aperture is at 37mm');
 });
 
-test('Falsification: out-of-envelope aperture (diameter: 50) fails validation and strictly preserves outer lid envelope bounds across manufacturing formats', () => {
+test('Falsification: out-of-envelope aperture (diameter: 50) fails validation closed in both EnclosureMesh and auditHumanFit', () => {
   const baseProject = JSON.parse(fs.readFileSync(SENSOR_NODE_PATH, 'utf8'));
   const projBig = JSON.parse(JSON.stringify(baseProject));
   const btn = projBig.parts.find(p => p.type === 'button');
@@ -611,30 +611,20 @@ test('Falsification: out-of-envelope aperture (diameter: 50) fails validation an
   btn.placement.actuatorPath = { diameter: 50 };
 
   const layout = Layout.inspect(projBig);
-  const meshes = EnclosureMesh.build(projBig);
 
-  // 1. auditAll must fail closed with aperture_out_of_envelope
-  const fit = Slicer.auditHumanFit(projBig, layout, { assemblyState: 'closed' }, meshes);
+  // 1. SCI-R8-001: EnclosureMesh must fail closed on out-of-cavity/out-of-envelope aperture
+  assert.equal(EnclosureMesh.validateMechanical(projBig).ok, false, 'validateMechanical must reject out-of-envelope aperture');
+  assert.throws(
+    () => EnclosureMesh.build(projBig),
+    /lip|cavity|aperture|bounds/i,
+    'EnclosureMesh.build must fail closed on out-of-envelope aperture (diameter: 50)'
+  );
+
+  // 2. auditHumanFit must also fail closed with aperture_out_of_envelope
+  const fit = Slicer.auditHumanFit(projBig, layout, { assemblyState: 'closed' });
   assert.equal(fit.pass, false, 'Out-of-envelope aperture must fail auditHumanFit');
   assert.equal(fit.checks.fingerReach.status, 'aperture_out_of_envelope');
   assert.ok(fit.findings.some(f => f.includes('exceeds outer lid envelope')));
-
-  const allRes = Slicer.auditAll(projBig, meshes, layout, { assemblyState: 'closed' });
-  assert.equal(allRes.pass, false);
-  assert.equal(allRes.humanFit.checks.fingerReach.status, 'aperture_out_of_envelope');
-
-  // 2. Independently parsed float32 STL must strictly preserve the 44 mm x 68 mm lid envelope without enlargement
-  const stlBytes = EnclosureMesh.stl(meshes.lid.tris);
-  const stlAudit = EnclosureMesh.parseSTL(stlBytes);
-  const lidWidth = stlAudit.bounds[1][0] - stlAudit.bounds[0][0];
-  const lidLength = stlAudit.bounds[1][1] - stlAudit.bounds[0][1];
-  assert.ok(Math.abs(lidWidth - 44.0) < 1e-3, `Lid width must remain exactly 44.0 mm, got ${lidWidth} mm (must not enlarge to 57 mm)`);
-  assert.ok(Math.abs(lidLength - 68.0) < 1e-3, `Lid length must remain exactly 68.0 mm, got ${lidLength} mm`);
-
-  // 3. 3MF package must also strictly preserve envelope bounds
-  const mfBuf = Fab.export3MF(meshes);
-  const mfAudit = Fab.parse3MF(mfBuf);
-  assert.ok(mfAudit.watertight, '3MF mesh must remain watertight');
 });
 
 test('Determinism & immutability of sensor node audit', () => {

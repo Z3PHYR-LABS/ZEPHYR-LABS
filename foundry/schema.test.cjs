@@ -235,5 +235,22 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   assert.deepEqual(okProj.caliperScale, { x: 1.01, y: 0.99, z: 1.0 });
 }
 
-console.log('Passed 14 schema falsification checks.');
+// 15. SEC-R8-006 falsification: migrate() must fail closed on invalid schema values (consistent with DimensionCore/MotionScopeSchema/SpatialCore)
+{
+  const invalidSchemas = [-1, 2, '1', NaN, null, {}];
+  for (const bad of invalidSchemas) {
+    assert.throws(
+      () => FoundryCore.migrate({ schema: bad, board: 'esp32-devkit-classic', parts: [] }),
+      /schema/i,
+      `FoundryCore.migrate must reject invalid schema=${JSON.stringify(bad)}`
+    );
+  }
+  assert.equal(FoundryCore.migrate({ board: 'esp32-devkit-classic', parts: [] }).schema, 1);
+  assert.equal(FoundryCore.migrate({ schema: undefined, board: 'esp32-devkit-classic', parts: [] }).schema, 1);
+  assert.equal(FoundryCore.migrate({ schema: 0, board: 'esp32-devkit-classic', parts: [] }).schema, 1);
+  assert.equal(FoundryCore.migrate({ schema: 1, board: 'esp32-devkit-classic', parts: [] }).schema, 1);
+}
+
+console.log('Passed 15 schema falsification checks.');
+
 

@@ -554,11 +554,12 @@ async function verifyServiceWorkerOfflineReload(browser, origin) {
   const statusText = await page.textContent('#offline-status');
   assert.match(statusText || '', /Offline/i, `Expected offline status text, got: ${statusText}`);
 
-  // UX-R7-001: Offline trailing-slash directory navigation must resolve to the app's index.html (not Portal HTML)
+  // UX-R7-001 & UX-R8-01: Offline trailing-slash directory navigation must resolve to the app's index.html (not Portal HTML)
   for (const { route, titleRe } of [
     { route: '/foundry/', titleRe: /Zephyr Foundry/i },
     { route: '/dimension/', titleRe: /Zephyr Dimension/i },
-    { route: '/reality/', titleRe: /Zephyr Reality/i }
+    { route: '/reality/', titleRe: /Zephyr Reality/i },
+    { route: '/motionscope/', titleRe: /MotionScope · Report/i }
   ]) {
     await page.goto(`${origin}${route}`, { waitUntil: 'load', timeout: 20000 });
     await page.waitForTimeout(150);
@@ -566,10 +567,10 @@ async function verifyServiceWorkerOfflineReload(browser, origin) {
     assert.match(
       title,
       titleRe,
-      `UX-R7-001: Offline trailing-slash route ${route} resolved to wrong document title "${title}" (expected ${titleRe})`
+      `UX-R7-001/UX-R8-01: Offline trailing-slash route ${route} resolved to wrong document title "${title}" (expected ${titleRe})`
     );
     const bodyLen = await page.evaluate(() => (document.body?.innerText || '').trim().length);
-    assert.ok(bodyLen > 20, `UX-R7-001: Offline trailing-slash route ${route} rendered empty body`);
+    assert.ok(bodyLen > 20, `UX-R7-001/UX-R8-01: Offline trailing-slash route ${route} rendered empty body`);
   }
 
   for (const route of APP_ROUTES.filter(r => r !== '/')) {
@@ -590,7 +591,7 @@ async function verifyServiceWorkerOfflineReload(browser, origin) {
   assert.deepEqual(badResponses, [], `Offline SW reload 4xx/5xx responses: ${badResponses.join('; ')}`);
 
   await context.close();
-  return { cachedCount, offlineRoutesVerified: APP_ROUTES.length + 3 };
+  return { cachedCount, offlineRoutesVerified: APP_ROUTES.length + 4 };
 }
 
 async function main() {

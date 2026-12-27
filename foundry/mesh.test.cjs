@@ -280,11 +280,16 @@ endsolid tetrahedron`;
 {
   const FoundryCore = require('./core.js');
   const p = FoundryCore.defaults();
-  p.mechanical = { buttonAperture: { x: 6.85, y: 6.85, diameter: 6 } };
+  p.mechanical = {
+    buttonApertures: [
+      { id: 'b_f64_a', x: 12.1 + 0.2, y: 12, diameter: 6 },
+      { id: 'b_f64_b', x: 12.3, y: 24, diameter: 6 }
+    ]
+  };
   const m = EnclosureMesh.build(p);
   const stlBuf = EnclosureMesh.stl(m.lid.tris, 'lid');
   const parsed = EnclosureMesh.parseSTL(stlBuf);
-  assert.strictEqual(parsed.watertight, true, 'Lid STL with buttonAperture at (6.85, 6.85) must be watertight');
+  assert.strictEqual(parsed.watertight, true, 'Lid STL with near-duplicate float64 buttonAperture X coords must be watertight');
   assert.strictEqual(parsed.degenerateFaces, 0, 'Lid STL must have zero degenerate faces');
 }
 
@@ -317,4 +322,28 @@ endsolid tetrahedron`;
   assert.strictEqual(parsedSep.watertight, true, 'Separated buttonApertures must produce watertight lid STL');
 }
 
-console.log('Passed 17 Foundry raw STL topology falsification checks.');
+// Test 18: SCI-R8-001 falsification — buttonAperture intersecting or corner-pinching lid locating lip must be rejected
+{
+  const FoundryCore = require('./core.js');
+  const pLipPinch = {
+    ...FoundryCore.defaults(),
+    boardWidth: 40,
+    boardLength: 50,
+    clearance: 5,
+    wall: 2.0,
+    mechanical: {
+      fit: 0.35,
+      buttonApertures: [{ id: 'b_lip_pinch', x: 2.35, y: 2.35, diameter: 3.0 }]
+    }
+  };
+  const check = EnclosureMesh.validateMechanical(pLipPinch);
+  assert.strictEqual(check.ok, false, 'validateMechanical must reject buttonAperture corner-pinching lid locating lip');
+  assert.throws(
+    () => EnclosureMesh.build(pLipPinch),
+    /lip|cavity|aperture|bounds|pinch/i,
+    'EnclosureMesh.build must reject buttonAperture corner-pinching lid locating lip'
+  );
+}
+
+console.log('Passed 18 Foundry raw STL topology falsification checks.');
+

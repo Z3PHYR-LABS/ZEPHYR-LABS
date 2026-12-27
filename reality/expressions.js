@@ -1150,6 +1150,12 @@
 
             if (sigScale === 1.0) {
               return (ctx) => {
+                if (!ctx || typeof ctx !== 'object') {
+                  throw new Error('Evaluation context must be an object.');
+                }
+                if (!Object.prototype.hasOwnProperty.call(ctx, name)) {
+                  throw new Error(`Variable "${name}" is missing or not a finite number.`);
+                }
                 const v = ctx[name];
                 if (typeof v === 'number' && Number.isFinite(v)) return v;
                 if (v && typeof v === 'object' && typeof v.value === 'number' && Number.isFinite(v.value)) {
@@ -1159,6 +1165,12 @@
               };
             }
             return (ctx) => {
+              if (!ctx || typeof ctx !== 'object') {
+                throw new Error('Evaluation context must be an object.');
+              }
+              if (!Object.prototype.hasOwnProperty.call(ctx, name)) {
+                throw new Error(`Variable "${name}" is missing or not a finite number.`);
+              }
               const v = ctx[name];
               if (typeof v === 'number' && Number.isFinite(v)) {
                 const res = v * sigScale;
@@ -1328,6 +1340,9 @@
 
     // Return decorated function with metadata
     const runner = function (context = {}) {
+      if (!context || typeof context !== 'object') {
+        throw new Error('Evaluation context must be an object.');
+      }
       const res = compiledFn(context);
       if (!Number.isFinite(res)) {
         throw new Error(`Compiled expression evaluated to non-finite number: ${res}`);

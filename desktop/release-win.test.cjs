@@ -467,6 +467,71 @@ test('SEC-R2-002 falsification: after-pack.cjs rejects path traversal in product
   }
 });
 
+test('SEC-R8-003 falsification: verifyNoWaivedPackagesInResources fails closed on symlinked directories inside resources/app.asar.unpacked', () => {
+  const afterPack = require('./after-pack.cjs');
+  const tmp = makeTempDir('zephyr-sec-r8-003-');
+  try {
+    const resourcesDir = path.join(tmp, 'resources');
+    const unpackedDir = path.join(resourcesDir, 'app.asar.unpacked');
+    const outsideDir = path.join(tmp, 'outside-waived');
+    fs.mkdirSync(unpackedDir, { recursive: true });
+    fs.mkdirSync(path.join(outsideDir, 'node_modules', 'tar'), { recursive: true });
+    fs.writeFileSync(path.join(outsideDir, 'node_modules', 'tar', 'index.js'), 'module.exports = {};\n', 'utf8');
+
+    // Build minimal valid ASAR header
+    const jsonBuf = Buffer.from(JSON.stringify({ files: { 'main.cjs': { size: 10, offset: '0' } } }), 'utf8');
+    const paddedLen = (jsonBuf.length + 3) & ~3;
+    const header = Buffer.alloc(16 + paddedLen);
+    header.writeUInt32LE(4, 0);
+    header.writeUInt32LE(paddedLen + 8, 4);
+    header.writeUInt32LE(paddedLen + 4, 8);
+    header.writeUInt32LE(jsonBuf.length, 12);
+    jsonBuf.copy(header, 16);
+    fs.writeFileSync(path.join(resourcesDir, 'app.asar'), header);
+
+    // Symlink a directory containing node_modules/tar/index.js inside app.asar.unpacked
+    fs.symlinkSync(outsideDir, path.join(unpackedDir, 'linked-vendor'), 'dir');
+
+    assert.throws(
+      () => afterPack.verifyNoWaivedPackagesInResources(resourcesDir),
+      /symlink/i,
+      'verifyNoWaivedPackagesInResources must reject symlinked directories inside resources/app.asar.unpacked'
+    );
+  } finally {
+    rmrf(tmp);
+  }
+});
+
+test('SEC-R8-005 falsification: verifyChecksums rejects tampered schemaVersion, algorithm, and fileCount in release-manifest.json', () => {
+  const tmp = makeTempDir('zephyr-sec-r8-005-');
+  try {
+    const dir = path.join(tmp, 'release');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'zephyr-foundry-1.0.0-win-x64.zip'), 'mock-zip-content', 'utf8');
+    checksums.generateChecksums(dir, { version: '1.0.0', tag: 'v1.0.0', commit: 'a'.repeat(40) });
+    assert.equal(checksums.verifyChecksums(dir).ok, true);
+
+    const manifestPath = path.join(dir, 'release-manifest.json');
+    const origManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+
+    for (const [field, badVal, pattern] of [
+      ['schemaVersion', 2, /schemaVersion/i],
+      ['algorithm', 'md5', /algorithm/i],
+      ['fileCount', 99, /fileCount/i]
+    ]) {
+      const tampered = { ...origManifest, [field]: badVal };
+      fs.writeFileSync(manifestPath, JSON.stringify(tampered, null, 2) + '\n', 'utf8');
+      assert.throws(
+        () => checksums.verifyChecksums(dir),
+        pattern,
+        `verifyChecksums must reject tampered release-manifest.json ${field}=${JSON.stringify(badVal)}`
+      );
+    }
+  } finally {
+    rmrf(tmp);
+  }
+});
+
 console.log(`\nRelease Windows x64 tests finished: ${passed} passed, ${failed} failed.`);
 if (failed > 0) {
   console.error('Failed tests:', failures.join(', '));

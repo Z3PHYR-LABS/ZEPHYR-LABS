@@ -398,3 +398,34 @@ test('AUD-PR31-05 falsification: jank.html #btn-thrash genuinely forces layout r
   assert.match(handler, /target\.style\.width\s*=\s*[^;]*\bi\b/, 'btn-thrash must vary target.style.width per iteration using loop index i');
   assert.match(handler, /target\.offset(Width|Height)/, 'btn-thrash must read offsetWidth or offsetHeight inside loop to force reflow');
 });
+
+test('SEC-R8-002 falsification: readPortableZip rejects unparsed gap bytes between Central Directory end and EOCD in both CJS and ESM', async () => {
+  const { optimizedReport } = makeBeforeAfterReports();
+  const { bytes } = buildPortableReportZip(optimizedReport);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocdPos = -1;
+  for (let i = bytes.length - 22; i >= 0; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocdPos = i; break; }
+  }
+  assert(eocdPos > 0, 'EOCD must exist');
+
+  // Insert 32 arbitrary bytes between end of Central Directory and EOCD without changing cdSize
+  const gap = new Uint8Array(32).fill(0xaa);
+  const mutated = new Uint8Array(bytes.length + gap.length);
+  mutated.set(bytes.subarray(0, eocdPos), 0);
+  mutated.set(gap, eocdPos);
+  mutated.set(bytes.subarray(eocdPos), eocdPos + gap.length);
+
+  assert.throws(
+    () => readPortableZip(mutated),
+    /central directory|trailing|unconsumed|gap|eocd/i,
+    'CJS readPortableZip must reject gap bytes between Central Directory end and EOCD'
+  );
+  const esmMod = await import('../extension/portable-zip.js');
+  assert.throws(
+    () => esmMod.readPortableZip(mutated),
+    /central directory|trailing|unconsumed|gap|eocd/i,
+    'ESM readPortableZip must reject gap bytes between Central Directory end and EOCD'
+  );
+});
+

@@ -160,12 +160,26 @@ function readAsarFileList(asarPath) {
 
 function listRelativeTree(dirPath, prefix = '') {
   const out = [];
-  if (!fs.existsSync(dirPath)) return out;
+  let rootStat;
+  try {
+    rootStat = fs.lstatSync(dirPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return out;
+    throw err;
+  }
+  if (rootStat.isSymbolicLink()) {
+    throw new Error(`Symlink not permitted inside packaged resources: ${prefix || path.basename(dirPath)}`);
+  }
+  if (!rootStat.isDirectory()) return out;
   for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const fullPath = path.join(dirPath, entry.name);
+    if (entry.isSymbolicLink() || fs.lstatSync(fullPath).isSymbolicLink()) {
+      throw new Error(`Symlink not permitted inside packaged resources: ${rel}`);
+    }
     out.push(rel);
     if (entry.isDirectory()) {
-      out.push(...listRelativeTree(path.join(dirPath, entry.name), rel));
+      out.push(...listRelativeTree(fullPath, rel));
     }
   }
   return out;
