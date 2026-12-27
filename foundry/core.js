@@ -57,7 +57,7 @@ const FoundryCore = (function makeFoundry() {
       height: typeof cloned.height === 'number' ? cloned.height : base.height,
       parts: Array.isArray(cloned.parts) ? cloned.parts.map(item => safeClone(item)) : base.parts
     };
-    if (cloned.mechanical && typeof cloned.mechanical === 'object') {
+    if (cloned.mechanical && typeof cloned.mechanical === 'object' && !Array.isArray(cloned.mechanical)) {
       migrated.mechanical = safeClone(cloned.mechanical);
     }
     if (cloned.layoutSettings && typeof cloned.layoutSettings === 'object') {
@@ -90,6 +90,9 @@ const FoundryCore = (function makeFoundry() {
     }
     if (raw.caliperScale !== undefined && (typeof raw.caliperScale !== 'object' || raw.caliperScale === null || Array.isArray(raw.caliperScale))) {
       throw Error("Invalid project file: 'caliperScale' must be an object with finite x, y, z factors within [0.8, 1.2].");
+    }
+    if (raw.mechanical !== undefined && (typeof raw.mechanical !== 'object' || raw.mechanical === null || Array.isArray(raw.mechanical))) {
+      throw Error("Invalid project file: 'mechanical' must be a plain object.");
     }
     const p = migrate(raw);
     const r = inspect(p);
@@ -147,22 +150,25 @@ const FoundryCore = (function makeFoundry() {
       }
     }
 
-    if (p.mechanical && typeof p.mechanical === 'object') {
-      let MeshMod = null;
-      if (typeof require === "function") {
-        try { MeshMod = require("./enclosure-mesh.js"); } catch {}
-      }
-      if (!MeshMod && typeof globalThis !== "undefined" && globalThis.EnclosureMesh) {
-        MeshMod = globalThis.EnclosureMesh;
-      }
-      if (MeshMod && typeof MeshMod.validateMechanical === "function") {
-        const mechRes = MeshMod.validateMechanical(p);
-        for (const errMsg of mechRes.errors) {
-          if (!errors.includes(errMsg)) errors.push(errMsg);
-        }
+    if (p.mechanical !== undefined) {
+      if (!p.mechanical || typeof p.mechanical !== 'object' || Array.isArray(p.mechanical)) {
+        errors.push("Invalid mechanical: expected a plain object.");
       } else {
-        const m = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 0, fit: 0.35, ...p.mechanical };
-        if (typeof m.port !== 'boolean') errors.push("mechanical.port must be boolean.");
+        let MeshMod = null;
+        if (typeof require === "function") {
+          try { MeshMod = require("./enclosure-mesh.js"); } catch {}
+        }
+        if (!MeshMod && typeof globalThis !== "undefined" && globalThis.EnclosureMesh) {
+          MeshMod = globalThis.EnclosureMesh;
+        }
+        if (MeshMod && typeof MeshMod.validateMechanical === "function") {
+          const mechRes = MeshMod.validateMechanical(p);
+          for (const errMsg of mechRes.errors) {
+            if (!errors.includes(errMsg)) errors.push(errMsg);
+          }
+        } else {
+          const m = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 0, fit: 0.35, ...p.mechanical };
+          if (typeof m.port !== 'boolean') errors.push("mechanical.port must be boolean.");
         for (const [k, min, max] of [
           ["portWidth", 4, 30],
           ["portHeight", 3, 20],
@@ -181,6 +187,7 @@ const FoundryCore = (function makeFoundry() {
           if (x < t + 1 || x + m.portWidth > w - t - 1 || z < t + 1 || z + m.portHeight > h - 1) {
             errors.push("Port opening must leave at least 1 mm of material beyond the floor, side walls and rim (check mechanical.portBottom, portHeight, portWidth, portOffset).");
           }
+        }
         }
       }
     }

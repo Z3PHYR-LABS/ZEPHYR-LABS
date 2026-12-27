@@ -125,8 +125,17 @@ const SpatialCore = (function spatialCore() {
     const bodyIdToIndex = new Map();
     const bodies = [];
     const usedIds = new Set();
+    const reservedIds = new Set();
+    const bodyLimit = Math.min(rawBodies.length, 32);
 
-    for (let idx = 0; idx < Math.min(rawBodies.length, 32); idx++) {
+    for (let idx = 0; idx < bodyLimit; idx++) {
+      const b = rawBodies[idx];
+      if (!b || typeof b !== 'object') continue;
+      const baseId = typeof b.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(b.id) ? b.id : 'body-' + idx;
+      reservedIds.add(baseId);
+    }
+
+    for (let idx = 0; idx < bodyLimit; idx++) {
       const b = rawBodies[idx];
       if (!b || typeof b !== 'object') continue;
 
@@ -138,7 +147,7 @@ const SpatialCore = (function spatialCore() {
           const suffixStr = '-' + suffix;
           id = baseId.slice(0, Math.max(1, 64 - suffixStr.length)) + suffixStr;
           suffix++;
-        } while (usedIds.has(id));
+        } while (usedIds.has(id) || reservedIds.has(id));
       }
       usedIds.add(id);
 

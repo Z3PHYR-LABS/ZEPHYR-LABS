@@ -406,5 +406,42 @@ endsolid tetrahedron`;
   assert.ok(Array.isArray(resNullPart.errors) && resNullPart.errors.length > 0, 'SCI-R11-03: parts: [null] must report an error');
 }
 
-console.log('Passed 21 Foundry raw STL topology falsification checks.');
+// Test 22: SCI-R12-003 falsification — validateMechanical & build reject malformed singular buttonAperture and part.placement.aperture/actuatorPath
+{
+  const FoundryCore = require('./core.js');
+  const validProject = FoundryCore.defaults();
+
+  for (const badAp of ['6mm', true, []]) {
+    const pBadMech = {
+      ...validProject,
+      mechanical: { ...(validProject.mechanical || {}), buttonAperture: badAp }
+    };
+    const check = EnclosureMesh.validateMechanical(pBadMech);
+    assert.strictEqual(check.ok, false, `SCI-R12-003: validateMechanical must reject buttonAperture=${JSON.stringify(badAp)}`);
+    assert.throws(
+      () => EnclosureMesh.build(pBadMech),
+      /buttonAperture|expected object or finite/i,
+      `SCI-R12-003: build() must throw for buttonAperture=${JSON.stringify(badAp)}`
+    );
+  }
+
+  for (const badPlacementAp of ['bad', true, []]) {
+    const pBadPartAp = {
+      ...validProject,
+      parts: [
+        { id: 'btn1', type: 'button', pin: 14, placement: { inside: true, x: 0, y: 0, aperture: badPlacementAp } }
+      ]
+    };
+    const check = EnclosureMesh.validateMechanical(pBadPartAp);
+    assert.strictEqual(check.ok, false, `SCI-R12-003: validateMechanical must reject part.placement.aperture=${JSON.stringify(badPlacementAp)}`);
+    assert.throws(
+      () => EnclosureMesh.build(pBadPartAp),
+      /aperture|actuatorPath|expected object or finite/i,
+      `SCI-R12-003: build() must throw for part.placement.aperture=${JSON.stringify(badPlacementAp)}`
+    );
+  }
+}
+
+console.log('Passed 22 Foundry raw STL topology falsification checks.');
+
 

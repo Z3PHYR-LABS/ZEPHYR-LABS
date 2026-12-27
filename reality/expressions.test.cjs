@@ -773,5 +773,53 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
   console.log('PASS: Check 20 - SCI-R11-02 evaluate() validates entry.unit even when entry.scale is defined');
 }
 
-console.log('ALL 20 REALITY EXPRESSIONS & SI AST FALSIFICATION TESTS PASSED.');
+// Check 21: SCI-R12-001 falsification — normalizeSignature() must reject conflicting val.unit and val.dimensions
+{
+  const { parse, typeCheck, compile } = RealityExpressions;
+  const ast = parse('x');
+  const conflictingSig = { x: { unit: 'km', dimensions: [1, 0, 0, 0, 0, 0, 0] } };
+  assert.throws(
+    () => typeCheck(ast, conflictingSig),
+    /Dimensional mismatch|conflict/i,
+    'SCI-R12-001: typeCheck() must throw on conflicting unit (km) and dimensions (mass)'
+  );
+  assert.throws(
+    () => compile(ast, conflictingSig),
+    /Dimensional mismatch|conflict/i,
+    'SCI-R12-001: compile() must throw on conflicting unit (km) and dimensions (mass)'
+  );
+
+  const consistentSig = { x: { unit: 'km', dimensions: [0, 1, 0, 0, 0, 0, 0] } };
+  const tc = typeCheck(ast, consistentSig);
+  assert.strictEqual(tc.valid, true, 'SCI-R12-001: typeCheck() must accept consistent unit and dimensions');
+  const fn = compile(ast, consistentSig);
+  assert.strictEqual(fn({ x: 2 }), 2000, 'SCI-R12-001: compile() must preserve km scale (1000) for consistent signature');
+  console.log('PASS: Check 21 - SCI-R12-001 normalizeSignature() rejects conflicting unit & dimensions');
+}
+
+// Check 22: SCI-R12-002 falsification — compile() and evaluate() must validate entry.dimensions even when entry.unit is also present
+{
+  const { parse, compile, evaluate } = RealityExpressions;
+  const ast = parse('d / t');
+  const fn = compile(ast, { d: 'm', t: 's' });
+  const badCtx = { d: { value: 10, unit: 'm', dimensions: [1, 0, 0, 0, 0, 0, 0] }, t: 2 };
+  assert.throws(
+    () => fn(badCtx),
+    /dimensions|mismatch|conflict/i,
+    'SCI-R12-002: compile() must throw dimensional mismatch when entry.dimensions conflicts with entry.unit/signature'
+  );
+  assert.throws(
+    () => evaluate(ast, badCtx),
+    /dimensions|mismatch|conflict/i,
+    'SCI-R12-002: evaluate() must throw dimensional mismatch when entry.dimensions conflicts with entry.unit'
+  );
+
+  const goodCtx = { d: { value: 10, unit: 'm', dimensions: [0, 1, 0, 0, 0, 0, 0] }, t: 2 };
+  assert.strictEqual(fn(goodCtx), 5, 'SCI-R12-002: compile() must succeed when entry.unit and entry.dimensions agree');
+  assert.strictEqual(evaluate(ast, goodCtx), 5, 'SCI-R12-002: evaluate() must succeed when entry.unit and entry.dimensions agree');
+  console.log('PASS: Check 22 - SCI-R12-002 compile() & evaluate() validate entry.dimensions alongside entry.unit');
+}
+
+console.log('ALL 22 REALITY EXPRESSIONS & SI AST FALSIFICATION TESTS PASSED.');
+
 
