@@ -319,7 +319,38 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   assert.deepEqual(FoundryCore.migrate(validLS).layoutSettings, { autoArrange: true });
 }
 
-console.log('Passed 18 schema falsification checks.');
+// 19. UX-PR73-R3-001 / SCI-PR73-R3-003 / ARB-PR73-R3-002 falsification:
+// FoundryCore.inspect() and parseImport() must run EnclosureMesh.validateMechanical() even when p.mechanical is omitted
+{
+  const invalidPlacements = [
+    { inside: true, x: 0, z: 0, actuatorPath: 6, aperture: 1e-5 },
+    { inside: true, x: 0, z: 0, actuatorPath: 1e-5 },
+    { inside: true, x: 0, z: 0, actuatorPath: -5 },
+    { inside: true, x: 'bad', z: 0, actuatorPath: 6 },
+    { inside: true, x: 50, z: 0, actuatorPath: 6 }
+  ];
+
+  for (const placement of invalidPlacements) {
+    const pWithoutMech = FoundryCore.defaults();
+    delete pWithoutMech.mechanical;
+    pWithoutMech.parts = [
+      { id: 'btn1', type: 'button', pin: 19, placement }
+    ];
+    const insp = FoundryCore.inspect(pWithoutMech);
+    assert.ok(
+      insp.errors.length > 0,
+      `UX-PR73-R3-001: inspect() must report errors when mechanical is omitted for invalid placement ${JSON.stringify(placement)}`
+    );
+    assert.throws(
+      () => FoundryCore.parseImport(pWithoutMech),
+      /Invalid|aperture|actuatorPath|cavity|placement/i,
+      `UX-PR73-R3-001: parseImport() must reject omitted-mechanical project with invalid placement ${JSON.stringify(placement)}`
+    );
+  }
+}
+
+console.log('Passed 19 schema falsification checks.');
+
 
 
 

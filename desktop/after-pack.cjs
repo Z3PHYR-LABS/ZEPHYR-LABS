@@ -128,6 +128,16 @@ function resolveDarwinExecutable(context) {
   );
 }
 
+const MAX_ASAR_DEPTH = 64;
+
+function safeFormatAsarValue(value) {
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+}
+
 function readAsarFileList(asarPath) {
   let stat;
   try {
@@ -149,45 +159,66 @@ function readAsarFileList(asarPath) {
     throw new Error(`Truncated ASAR header in ${asarPath}`);
   }
   // Standard Chromium Pickle ASAR header: [uint32(4), uint32(headerSize), uint32(headerSize-4), uint32(jsonLen), utf8 json...]
+  const pickleMagic = buf.readUInt32LE(0);
   const headerPickleSize = buf.readUInt32LE(4);
+  const payloadPickleSize = buf.readUInt32LE(8);
   const jsonLen = buf.readUInt32LE(12);
+  const paddedJsonLen = jsonLen + ((4 - (jsonLen % 4)) % 4);
   const jsonStart = 16;
   const jsonEnd = jsonStart + jsonLen;
-  if (headerPickleSize < 8 || jsonEnd > buf.length) {
+  if (
+    pickleMagic !== 4 ||
+    headerPickleSize < 8 ||
+    payloadPickleSize !== headerPickleSize - 4 ||
+    payloadPickleSize < 4 ||
+    jsonLen > payloadPickleSize - 4 ||
+    paddedJsonLen !== payloadPickleSize - 4 ||
+    8 + headerPickleSize > buf.length ||
+    jsonEnd > buf.length
+  ) {
     throw new Error(`Invalid ASAR pickle header bounds in ${asarPath}`);
   }
   const tree = JSON.parse(buf.subarray(jsonStart, jsonEnd).toString('utf8'));
   if (!tree || typeof tree !== 'object' || Array.isArray(tree)) {
     throw new Error(`Invalid ASAR header: missing files object in ${asarPath}`);
   }
-  if (Object.prototype.hasOwnProperty.call(tree, 'link') && tree.link !== undefined && tree.link !== null) {
-    throw new Error(`ASAR internal symlink entry not permitted: <root> -> ${String(tree.link)}`);
+  if (Object.prototype.hasOwnProperty.call(tree, 'link')) {
+    throw new Error(`ASAR internal symlink entry not permitted: <root> -> ${safeFormatAsarValue(tree.link)}`);
   }
   if (!tree.files || typeof tree.files !== 'object' || Array.isArray(tree.files)) {
     throw new Error(`Invalid ASAR header: missing files object in ${asarPath}`);
   }
   const entries = [];
-  function walk(node, prefix) {
-    if (!node || typeof node !== 'object') return;
-    if (Object.prototype.hasOwnProperty.call(node, 'link') && node.link !== undefined && node.link !== null) {
-      throw new Error(`ASAR internal symlink entry not permitted: ${prefix || '<root>'} -> ${String(node.link)}`);
+  const stack = [{ node: tree, prefix: '', depth: 0 }];
+  while (stack.length > 0) {
+    const { node, prefix, depth } = stack.pop();
+    if (depth > MAX_ASAR_DEPTH) {
+      throw new Error(`ASAR header exceeds maximum nesting depth (${MAX_ASAR_DEPTH}) in ${asarPath}`);
     }
-    if (!node.files || typeof node.files !== 'object' || Array.isArray(node.files)) return;
+    const nextDirs = [];
     for (const [name, child] of Object.entries(node.files)) {
       const rel = prefix ? `${prefix}/${name}` : name;
-      if (child && typeof child === 'object' && Object.prototype.hasOwnProperty.call(child, 'link') && child.link !== undefined && child.link !== null) {
-        throw new Error(`ASAR internal symlink entry not permitted: ${rel} -> ${String(child.link)}`);
+      if (!child || typeof child !== 'object' || Array.isArray(child)) {
+        throw new Error(`Invalid ASAR header entry at ${rel}: expected plain object in ${asarPath}`);
+      }
+      if (Object.prototype.hasOwnProperty.call(child, 'link')) {
+        throw new Error(`ASAR internal symlink entry not permitted: ${rel} -> ${safeFormatAsarValue(child.link)}`);
       }
       entries.push(rel);
-      if (child && typeof child === 'object' && Object.prototype.hasOwnProperty.call(child, 'files')) {
+      if (Object.prototype.hasOwnProperty.call(child, 'files')) {
         if (!child.files || typeof child.files !== 'object' || Array.isArray(child.files)) {
           throw new Error(`Invalid ASAR header: missing files object at ${rel} in ${asarPath}`);
         }
-        walk(child, rel);
+        if (depth + 1 > MAX_ASAR_DEPTH) {
+          throw new Error(`ASAR header exceeds maximum nesting depth (${MAX_ASAR_DEPTH}) in ${asarPath}`);
+        }
+        nextDirs.push({ node: child, prefix: rel, depth: depth + 1 });
       }
     }
+    for (let i = nextDirs.length - 1; i >= 0; i--) {
+      stack.push(nextDirs[i]);
+    }
   }
-  walk(tree, '');
   return entries;
 }
 

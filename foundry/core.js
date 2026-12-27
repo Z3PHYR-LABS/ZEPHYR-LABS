@@ -162,47 +162,49 @@ const FoundryCore = (function makeFoundry() {
       }
     }
 
+    let mechanicalPlainOk = true;
     if (p.mechanical !== undefined) {
       if (!p.mechanical || typeof p.mechanical !== 'object' || Array.isArray(p.mechanical)) {
         errors.push("Invalid mechanical: expected a plain object.");
-      } else {
-        let MeshMod = null;
-        if (typeof require === "function") {
-          try { MeshMod = require("./enclosure-mesh.js"); } catch {}
+        mechanicalPlainOk = false;
+      }
+    }
+
+    let MeshMod = null;
+    if (typeof require === "function") {
+      try { MeshMod = require("./enclosure-mesh.js"); } catch {}
+    }
+    if (!MeshMod && typeof globalThis !== "undefined" && globalThis.EnclosureMesh) {
+      MeshMod = globalThis.EnclosureMesh;
+    }
+    if (MeshMod && typeof MeshMod.validateMechanical === "function") {
+      const mechRes = MeshMod.validateMechanical(p);
+      for (const errMsg of mechRes.errors) {
+        if (!errors.includes(errMsg)) errors.push(errMsg);
+      }
+    } else if (p.mechanical !== undefined && mechanicalPlainOk) {
+      if (p.mechanical.buttonApertures !== undefined && p.mechanical.buttonApertures !== null && !Array.isArray(p.mechanical.buttonApertures)) {
+        errors.push("Invalid mechanical.buttonApertures: expected array.");
+      }
+      const m = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 0, fit: 0.35, ...p.mechanical };
+      if (typeof m.port !== 'boolean') errors.push("mechanical.port must be boolean.");
+      for (const [k, min, max] of [
+        ["portWidth", 4, 30],
+        ["portHeight", 3, 20],
+        ["portBottom", 0, 60],
+        ["portOffset", -40, 40],
+        ["fit", 0.15, 1]
+      ]) {
+        if (typeof m[k] !== "number" || !Number.isFinite(m[k]) || m[k] < min || m[k] > max) {
+          errors.push("Invalid mechanical." + k + ": expected finite number between " + min + " and " + max + " mm.");
         }
-        if (!MeshMod && typeof globalThis !== "undefined" && globalThis.EnclosureMesh) {
-          MeshMod = globalThis.EnclosureMesh;
-        }
-        if (MeshMod && typeof MeshMod.validateMechanical === "function") {
-          const mechRes = MeshMod.validateMechanical(p);
-          for (const errMsg of mechRes.errors) {
-            if (!errors.includes(errMsg)) errors.push(errMsg);
-          }
-        } else {
-          if (p.mechanical.buttonApertures !== undefined && p.mechanical.buttonApertures !== null && !Array.isArray(p.mechanical.buttonApertures)) {
-            errors.push("Invalid mechanical.buttonApertures: expected array.");
-          }
-          const m = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 0, fit: 0.35, ...p.mechanical };
-          if (typeof m.port !== 'boolean') errors.push("mechanical.port must be boolean.");
-        for (const [k, min, max] of [
-          ["portWidth", 4, 30],
-          ["portHeight", 3, 20],
-          ["portBottom", 0, 60],
-          ["portOffset", -40, 40],
-          ["fit", 0.15, 1]
-        ]) {
-          if (typeof m[k] !== "number" || !Number.isFinite(m[k]) || m[k] < min || m[k] > max) {
-            errors.push("Invalid mechanical." + k + ": expected finite number between " + min + " and " + max + " mm.");
-          }
-        }
-        const dimsOk = dimRanges.every(([k, min, max]) => typeof p[k] === "number" && Number.isFinite(p[k]) && p[k] >= min && p[k] <= max);
-        if (m.port === true && dimsOk && errors.length === 0) {
-          const t = p.wall, w = p.boardWidth + 2 * (p.clearance + t), h = p.height;
-          const x = w / 2 + m.portOffset - m.portWidth / 2, z = m.portBottom;
-          if (x < t + 1 || x + m.portWidth > w - t - 1 || z < t + 1 || z + m.portHeight > h - 1) {
-            errors.push("Port opening must leave at least 1 mm of material beyond the floor, side walls and rim (check mechanical.portBottom, portHeight, portWidth, portOffset).");
-          }
-        }
+      }
+      const dimsOk = dimRanges.every(([k, min, max]) => typeof p[k] === "number" && Number.isFinite(p[k]) && p[k] >= min && p[k] <= max);
+      if (m.port === true && dimsOk && errors.length === 0) {
+        const t = p.wall, w = p.boardWidth + 2 * (p.clearance + t), h = p.height;
+        const x = w / 2 + m.portOffset - m.portWidth / 2, z = m.portBottom;
+        if (x < t + 1 || x + m.portWidth > w - t - 1 || z < t + 1 || z + m.portHeight > h - 1) {
+          errors.push("Port opening must leave at least 1 mm of material beyond the floor, side walls and rim (check mechanical.portBottom, portHeight, portWidth, portOffset).");
         }
       }
     }

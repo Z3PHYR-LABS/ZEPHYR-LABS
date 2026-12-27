@@ -711,10 +711,92 @@ test('PR73 Advisory C falsification: readAsarFileList and verifyNoWaivedPackages
   }
 });
 
+test('SEC-PR73-R3-005 / ARB-PR73-R3-004 falsification: readAsarFileList validates all 4 Pickle header uint32s, rejects any own link property, non-plain children, and >64 nesting depth', () => {
+  const afterPack = require('./after-pack.cjs');
+  const tmp = makeTempDir('zephyr-sec-pr73-r3-005-');
+  try {
+    const buildValidAsar = (treeObj) => {
+      const jsonBuf = Buffer.from(JSON.stringify(treeObj), 'utf8');
+      const paddedLen = jsonBuf.length + ((4 - (jsonBuf.length % 4)) % 4);
+      const header = Buffer.alloc(16 + paddedLen);
+      header.writeUInt32LE(4, 0);
+      header.writeUInt32LE(paddedLen + 8, 4);
+      header.writeUInt32LE(paddedLen + 4, 8);
+      header.writeUInt32LE(jsonBuf.length, 12);
+      jsonBuf.copy(header, 16);
+      return header;
+    };
+
+    // Baseline valid ASAR succeeds
+    const validPath = path.join(tmp, 'valid.asar');
+    fs.writeFileSync(validPath, buildValidAsar({ files: { 'index.html': { size: 1, offset: '0' }, sub: { files: { 'a.js': { size: 2, offset: '1' } } } } }));
+    const validList = afterPack.readAsarFileList(validPath);
+    assert.deepEqual(validList, ['index.html', 'sub', 'sub/a.js']);
+
+    // 1. Corrupt Pickle header fields
+    const baseValid = buildValidAsar({ files: { 'index.html': { size: 1, offset: '0' } } });
+    const corruptCases = [
+      { name: 'p0 !== 4', mutate: (b) => b.writeUInt32LE(5, 0) },
+      { name: 'p2 !== p1 - 4', mutate: (b) => b.writeUInt32LE(b.readUInt32LE(4) - 8, 8) },
+      { name: 'headerPickleSize > buf.length', mutate: (b) => { b.writeUInt32LE(999999, 4); b.writeUInt32LE(999995, 8); } },
+      { name: 'unaligned jsonLen/payloadPickleSize', mutate: (b) => { b.writeUInt32LE(b.readUInt32LE(12) - 4, 12); } }
+    ];
+    for (const c of corruptCases) {
+      const mut = Buffer.from(baseValid);
+      c.mutate(mut);
+      const p = path.join(tmp, `corrupt-${c.name.replace(/[^a-z0-9]+/gi, '_')}.asar`);
+      fs.writeFileSync(p, mut);
+      assert.throws(
+        () => afterPack.readAsarFileList(p),
+        /Invalid ASAR pickle header bounds/i,
+        `SEC-PR73-R3-005: readAsarFileList must reject ${c.name}`
+      );
+    }
+
+    // 2. Own 'link' property regardless of value (null, false, 0, '', { toString: null })
+    for (const [idx, badLink] of [null, false, 0, '', { toString: null }].entries()) {
+      const p = path.join(tmp, `link-${idx}.asar`);
+      fs.writeFileSync(p, buildValidAsar({ files: { escape: { link: badLink } } }));
+      assert.throws(
+        () => afterPack.readAsarFileList(p),
+        err => !(err instanceof TypeError) && /ASAR internal symlink entry not permitted/i.test(err.message),
+        `SEC-PR73-R3-005: readAsarFileList must reject own link=${JSON.stringify(badLink)} without TypeError`
+      );
+    }
+
+    // 3. Non-plain-object child entries (null, 123, [])
+    for (const [idx, badChild] of [null, 123, []].entries()) {
+      const p = path.join(tmp, `badchild-${idx}.asar`);
+      fs.writeFileSync(p, buildValidAsar({ files: { bad: badChild } }));
+      assert.throws(
+        () => afterPack.readAsarFileList(p),
+        /Invalid ASAR header entry|plain object/i,
+        `SEC-PR73-R3-005: readAsarFileList must reject non-plain child ${JSON.stringify(badChild)}`
+      );
+    }
+
+    // 4. 70-level deep nesting throws explicit depth error (not RangeError)
+    let deep = { files: { 'leaf.txt': { size: 1, offset: '0' } } };
+    for (let d = 0; d < 70; d++) {
+      deep = { files: { [`d${d}`]: deep } };
+    }
+    const deepPath = path.join(tmp, 'deep70.asar');
+    fs.writeFileSync(deepPath, buildValidAsar(deep));
+    assert.throws(
+      () => afterPack.readAsarFileList(deepPath),
+      err => !(err instanceof RangeError) && /maximum nesting depth/i.test(err.message),
+      'SEC-PR73-R3-005: 70-level nested ASAR must fail with maximum nesting depth error (not RangeError)'
+    );
+  } finally {
+    rmrf(tmp);
+  }
+});
+
 console.log(`\nRelease Windows x64 tests finished: ${passed} passed, ${failed} failed.`);
 if (failed > 0) {
   console.error('Failed tests:', failures.join(', '));
   process.exitCode = 1;
 }
+
 
 

@@ -536,8 +536,40 @@
     return !(hasNeg && hasPos);
   }
 
+  function isValidTri(tri) {
+    if (!Array.isArray(tri) || tri.length < 3) return false;
+    for (let k = 0; k < 3; k++) {
+      const v = tri[k];
+      if (!Array.isArray(v) || v.length < 3) return false;
+      if (
+        typeof v[0] !== 'number' || !Number.isFinite(v[0]) ||
+        typeof v[1] !== 'number' || !Number.isFinite(v[1]) ||
+        typeof v[2] !== 'number' || !Number.isFinite(v[2])
+      ) return false;
+    }
+    return true;
+  }
+
+  function validateLidMeshTris(tris) {
+    if (!Array.isArray(tris) || tris.length === 0) return false;
+    for (let i = 0; i < tris.length; i++) {
+      if (!(i in tris) || !isValidTri(tris[i])) return false;
+    }
+    return true;
+  }
+
   function hasSolidFaceAt(tris, px, py, targetZ) {
-    for (const [v0, v1, v2] of tris) {
+    if (
+      !Array.isArray(tris) ||
+      typeof px !== 'number' || !Number.isFinite(px) ||
+      typeof py !== 'number' || !Number.isFinite(py) ||
+      typeof targetZ !== 'number' || !Number.isFinite(targetZ)
+    ) return false;
+    for (let i = 0; i < tris.length; i++) {
+      if (!(i in tris)) continue;
+      const tri = tris[i];
+      if (!isValidTri(tri)) continue;
+      const [v0, v1, v2] = tri;
       if (Math.abs(v0[2] - targetZ) < 1e-3 && Math.abs(v1[2] - targetZ) < 1e-3 && Math.abs(v2[2] - targetZ) < 1e-3) {
         if (pointInTri2D(px, py, v0, v1, v2)) return true;
       }
@@ -546,12 +578,62 @@
   }
 
   function hasAnySolidFaceAtXY(tris, px, py) {
-    for (const tri of tris) {
-      if (!Array.isArray(tri) || tri.length < 3) continue;
+    if (
+      !Array.isArray(tris) ||
+      typeof px !== 'number' || !Number.isFinite(px) ||
+      typeof py !== 'number' || !Number.isFinite(py)
+    ) return false;
+    for (let i = 0; i < tris.length; i++) {
+      if (!(i in tris)) continue;
+      const tri = tris[i];
+      if (!isValidTri(tri)) continue;
       const [v0, v1, v2] = tri;
-      if (!v0 || !v1 || !v2) continue;
       const area2 = Math.abs((v1[0] - v0[0]) * (v2[1] - v0[1]) - (v1[1] - v0[1]) * (v2[0] - v0[0]));
       if (area2 > 1e-9 && pointInTri2D(px, py, v0, v1, v2)) return true;
+    }
+    return false;
+  }
+
+  function distPointToSegSq2D(px, py, ax, ay, bx, by) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq <= 1e-18) {
+      const ex = px - ax;
+      const ey = py - ay;
+      return ex * ex + ey * ey;
+    }
+    let t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const cx = ax + t * dx;
+    const cy = ay + t * dy;
+    const ex = px - cx;
+    const ey = py - cy;
+    return ex * ex + ey * ey;
+  }
+
+  function hasSolidFaceInDiskXY(tris, cx, cy, radius) {
+    if (
+      !Array.isArray(tris) ||
+      typeof cx !== 'number' || !Number.isFinite(cx) ||
+      typeof cy !== 'number' || !Number.isFinite(cy) ||
+      typeof radius !== 'number' || !Number.isFinite(radius) || !(radius > 0)
+    ) return false;
+    const rSq = radius * radius;
+    for (let i = 0; i < tris.length; i++) {
+      if (!(i in tris)) continue;
+      const tri = tris[i];
+      if (!isValidTri(tri)) continue;
+      const [v0, v1, v2] = tri;
+      const area2 = Math.abs((v1[0] - v0[0]) * (v2[1] - v0[1]) - (v1[1] - v0[1]) * (v2[0] - v0[0]));
+      if (!(area2 > 1e-9)) continue;
+      if (
+        pointInTri2D(cx, cy, v0, v1, v2) ||
+        distPointToSegSq2D(cx, cy, v0[0], v0[1], v1[0], v1[1]) < rSq ||
+        distPointToSegSq2D(cx, cy, v1[0], v1[1], v2[0], v2[1]) < rSq ||
+        distPointToSegSq2D(cx, cy, v2[0], v2[1], v0[0], v0[1]) < rSq
+      ) return true;
     }
     return false;
   }
@@ -565,6 +647,7 @@
     const checks = {};
     const assemblyState = options.assemblyState || 'closed';
     const allowLidOffService = options.allowLidOffService === true;
+    const safeStr = v => { try { return String(v); } catch { return Object.prototype.toString.call(v); } };
 
     // 1. USB Connector Shroud Clearance
     const isPlainObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -583,6 +666,9 @@
     const portHeightMargin = typeof portHeight === 'number' && Number.isFinite(portHeight) ? (portHeight - standardShroudHeight) : NaN;
 
     const portPass = Boolean(mech.port === true && portWidthValid && portHeightValid && portBottomValid && portWidthMargin >= 0.5 && portHeightMargin >= 0.5 && portBottom >= 2.0);
+    const portDisabledMsg = mech.port === false
+      ? 'Connector opening is disabled (mechanical.port is false).'
+      : 'Connector opening is disabled or invalid (mechanical.port must be true).';
     checks.connectorShroud = {
       pass: portPass,
       portWidth,
@@ -592,10 +678,16 @@
       portHeightMargin: Math.round(portHeightMargin * 100) / 100,
       message: portPass
         ? `Port aperture (${portWidth} × ${portHeight} mm) accommodates standard cable overmold (${standardShroudWidth} × ${standardShroudHeight} mm) with ≥${Math.min(portWidthMargin, portHeightMargin).toFixed(1)} mm margin.`
-        : `Port aperture is insufficient for standard USB cable insertion.`
+        : (mech.port !== true
+            ? portDisabledMsg
+            : `Port aperture is insufficient for standard USB cable insertion.`)
     };
     if (!portPass) {
-      findings.push(`Connector shroud clearance failed: port size ${portWidth}×${portHeight} mm.`);
+      findings.push(
+        mech.port !== true
+          ? `Connector shroud clearance failed: ${portDisabledMsg.charAt(0).toLowerCase()}${portDisabledMsg.slice(1)}`
+          : `Connector shroud clearance failed: port size ${safeStr(portWidth)}×${safeStr(portHeight)} mm.`
+      );
     }
 
     // 2. Tactile Button Finger Access Reach & External Actuation Path
@@ -658,6 +750,39 @@
       singularMechApValid = validateAperture(mech.buttonAperture, 'mechanical.buttonAperture');
     }
 
+    const bw = project?.boardWidth !== undefined ? (typeof project.boardWidth === 'number' && Number.isFinite(project.boardWidth) ? project.boardWidth : NaN) : 28;
+    const bl = project?.boardLength !== undefined ? (typeof project.boardLength === 'number' && Number.isFinite(project.boardLength) ? project.boardLength : NaN) : 52;
+    const cl = project?.clearance !== undefined ? (typeof project.clearance === 'number' && Number.isFinite(project.clearance) ? project.clearance : NaN) : 6;
+    const wl = project?.wall !== undefined ? (typeof project.wall === 'number' && Number.isFinite(project.wall) ? project.wall : NaN) : 2;
+    const w = bw + 2 * (cl + wl);
+    const l = bl + 2 * (cl + wl);
+    const lidTris = meshes?.lid?.tris || options.meshes?.lid?.tris;
+    let lidCheckCache = null;
+    const getLidCheck = () => {
+      if (lidCheckCache !== null) return lidCheckCache;
+      const lidMeshValid = validateLidMeshTris(lidTris);
+      const dimsValidForLid = Number.isFinite(w) && w > 0 && Number.isFinite(l) && l > 0 && Number.isFinite(wl) && wl > 0;
+      let lidHasSolidPerimeter = false;
+      if (lidMeshValid && dimsValidForLid) {
+        const wallProbe = Math.min(0.5, wl / 4);
+        const perimeterPoints = [
+          [wallProbe, wallProbe],
+          [w - wallProbe, wallProbe],
+          [wallProbe, l - wallProbe],
+          [w - wallProbe, l - wallProbe],
+          [w / 2, wallProbe],
+          [w / 2, l - wallProbe],
+          [wallProbe, l / 2],
+          [w - wallProbe, l / 2]
+        ];
+        lidHasSolidPerimeter = perimeterPoints.every(
+          ([px, py]) => hasSolidFaceAt(lidTris, px, py, 0) && hasSolidFaceAt(lidTris, px, py, wl)
+        );
+      }
+      lidCheckCache = { lidMeshValid, lidHasSolidPerimeter };
+      return lidCheckCache;
+    };
+
     for (const btn of buttons) {
       const pl = isPlainObj(btn.placement) ? btn.placement : {};
       if (pl.inside) {
@@ -671,8 +796,8 @@
               ? 0
               : (typeof pl.y === 'number' && Number.isFinite(pl.y) && pl.y >= 0 ? pl.y : NaN));
         const btnH = pl.h === undefined ? 6 : (typeof pl.h === 'number' && Number.isFinite(pl.h) && pl.h >= 0 ? pl.h : NaN);
-        const encHeight = typeof project?.height === 'number' ? project.height : NaN;
-        const encWall = typeof project?.wall === 'number' ? project.wall : NaN;
+        const encHeight = typeof project?.height === 'number' && Number.isFinite(project.height) && project.height > 0 ? project.height : NaN;
+        const encWall = typeof project?.wall === 'number' && Number.isFinite(project.wall) && project.wall > 0 ? project.wall : NaN;
         const freeHeadroom = (encHeight - encWall - 2) - (btnBaseH + btnH);
         if (!Number.isFinite(freeHeadroom) || freeHeadroom < 0) {
           failButton('ceiling_collision');
@@ -681,7 +806,7 @@
               ? `Button ${btn.id} penetrates upper ceiling / lid (headroom ${freeHeadroom.toFixed(1)} mm < 0 mm).`
               : (has3DElevation && typeof pl.y === 'number' && Number.isFinite(pl.y) && pl.y < 0
                   ? `Button ${btn.id} has negative vertical elevation (y=${pl.y} mm < 0 mm; penetrates enclosure floor).`
-                  : `Button ${btn.id} has non-finite height/elevation parameters (cannot verify ceiling clearance).`)
+                  : `Button ${btn.id} has invalid or non-finite height/wall/elevation parameters (cannot verify ceiling clearance).`)
           );
           continue;
         }
@@ -736,12 +861,6 @@
           } else if (typeof ap.width === 'number') {
             dia = ap.width;
           }
-          const bw = project?.boardWidth !== undefined ? (typeof project.boardWidth === 'number' && Number.isFinite(project.boardWidth) ? project.boardWidth : NaN) : 28;
-          const bl = project?.boardLength !== undefined ? (typeof project.boardLength === 'number' && Number.isFinite(project.boardLength) ? project.boardLength : NaN) : 52;
-          const cl = project?.clearance !== undefined ? (typeof project.clearance === 'number' && Number.isFinite(project.clearance) ? project.clearance : NaN) : 6;
-          const wl = project?.wall !== undefined ? (typeof project.wall === 'number' && Number.isFinite(project.wall) ? project.wall : NaN) : 2;
-          const w = bw + 2 * (cl + wl);
-          const l = bl + 2 * (cl + wl);
           const bx = w / 2 + btnPx;
           const by = l / 2 + btnPy;
           const apBx = (isPlainObj(ap) && ap.x !== undefined) ? ap.x : bx;
@@ -765,20 +884,16 @@
           } else if (assemblyState === 'closed' && !allowLidOffService) {
             // Require manufactured aperture in enclosure mesh (HD-2026-12-24-03 / AGENTS.md)
             // Metadata alone cannot certify actuation without real through-opening in lid mesh
-            const lidTris = meshes?.lid?.tris || options.meshes?.lid?.tris;
             if (!lidTris) {
               failButton('mesh_unverified');
               findings.push(`Tactile button '${btn.id}' declares actuator metadata, but enclosure lid mesh was not provided to verify manufactured physical opening (external actuation unverified per AGENTS.md).`);
             } else {
+              const { lidMeshValid, lidHasSolidPerimeter } = getLidCheck();
               const buttonInsideAperture = bx > apX1 && bx < apX2 && by > apY1 && by < apY2;
-              const wallProbe = Math.min(0.5, (wl > 0 ? wl : 2) / 4);
-              const lidHasSolidPerimeter =
-                Array.isArray(lidTris) &&
-                lidTris.length > 0 &&
-                [[wallProbe, wallProbe], [w - wallProbe, wallProbe], [wallProbe, l - wallProbe], [w - wallProbe, l - wallProbe]].every(
-                  ([px, py]) => hasSolidFaceAt(lidTris, px, py, 0) && hasSolidFaceAt(lidTris, px, py, wl)
-                );
+              const clearDiskRadius = Math.max(0.1, dia / 2 - 0.05);
               const solidAtButton =
+                !lidMeshValid ||
+                !(Number.isFinite(wl) && wl > 0) ||
                 !buttonInsideAperture ||
                 !lidHasSolidPerimeter ||
                 hasSolidFaceAt(lidTris, bx, by, 0) ||
@@ -786,7 +901,8 @@
                 hasSolidFaceAt(lidTris, apBx, apBy, 0) ||
                 hasSolidFaceAt(lidTris, apBx, apBy, wl) ||
                 hasAnySolidFaceAtXY(lidTris, bx, by) ||
-                hasAnySolidFaceAtXY(lidTris, apBx, apBy);
+                hasAnySolidFaceAtXY(lidTris, apBx, apBy) ||
+                hasSolidFaceInDiskXY(lidTris, apBx, apBy, clearDiskRadius);
               if (solidAtButton) {
                 failButton('mesh_lacks_aperture');
                 findings.push(`Actuator metadata declared on button '${btn.id}', but manufactured lid mesh contains no through-aperture aligned with button (exported lid mesh remains solid; external actuation unverified per AGENTS.md).`);
@@ -829,10 +945,10 @@
         ? `Lid locating lip tolerance (${fit.toFixed(2)} mm) provides secure tool-less friction retention for hand assembly.`
         : (Number.isFinite(fit)
             ? `Lid fit tolerance (${fit.toFixed(2)} mm) outside recommended 0.20-0.50 mm range.`
-            : `Lid fit tolerance (${String(rawFit)}) is invalid or non-finite.`)
+            : `Lid fit tolerance (${safeStr(rawFit)}) is invalid or non-finite.`)
     };
     if (!fitPass) {
-      findings.push(`Lid fit tolerance ${Number.isFinite(fit) ? fit : String(rawFit)} mm outside 0.20-0.50 mm range.`);
+      findings.push(`Lid fit tolerance ${Number.isFinite(fit) ? fit : safeStr(rawFit)} mm outside 0.20-0.50 mm range.`);
     }
 
     // 4. Internal Wire Routing Margin
@@ -847,10 +963,10 @@
         ? `Enclosure clearance (${clearance.toFixed(1)} mm) provides safe routing corridor for 28-30 AWG jumper wires around board headers.`
         : (Number.isFinite(clearance)
             ? `Enclosure clearance (${clearance.toFixed(1)} mm) is too narrow for comfortable hand wire routing (< 4.0 mm).`
-            : `Enclosure clearance (${String(rawClearance)}) is invalid or non-finite.`)
+            : `Enclosure clearance (${safeStr(rawClearance)}) is invalid or non-finite.`)
     };
     if (!wireRoutingPass) {
-      findings.push(`Clearance ${Number.isFinite(clearance) ? clearance : String(rawClearance)} mm is below 4.0 mm wire routing minimum.`);
+      findings.push(`Clearance ${Number.isFinite(clearance) ? clearance : safeStr(rawClearance)} mm is below 4.0 mm wire routing minimum.`);
     }
 
     // 5. OBB Layout & Interference

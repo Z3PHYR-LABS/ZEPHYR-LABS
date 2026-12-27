@@ -2606,6 +2606,178 @@ test('ARB-PR73-R2-003 falsification: auditHumanFit rejects blind-pocket (capped 
   assert.strictEqual(repBaffled.checks.fingerReach.status, 'mesh_lacks_aperture');
 });
 
+test('UX-PR73-R3-002 falsification: auditHumanFit reports disabled port distinctly when mechanical.port is false', () => {
+  const Slicer = require('./slicer.js');
+  const p = { ...FoundryCore.defaults(), parts: [], mechanical: { port: false } };
+  const rep = Slicer.auditHumanFit(p, null, { assemblyState: 'closed' });
+  assert.strictEqual(rep.pass, false);
+  assert.strictEqual(rep.checks.connectorShroud.pass, false);
+  assert.match(rep.checks.connectorShroud.message, /disabled/i, `Expected disabled message, got: ${rep.checks.connectorShroud.message}`);
+  assert.ok(!/insufficient/i.test(rep.checks.connectorShroud.message), 'Disabled port message must not say insufficient');
+  assert.ok(rep.findings.length > 0 && /disabled/i.test(rep.findings[0]), `Expected disabled finding, got: ${JSON.stringify(rep.findings)}`);
+  assert.ok(!/12×8/.test(rep.findings[0]), `Disabled port finding must not misleadingly cite 12×8, got: ${rep.findings[0]}`);
+});
+
+test('SEC/SCI/ARB-PR73-R3 falsification: auditHumanFit rejects pinhole lids, baffled/half-capped apertures, 4-corner-patch fake lids, negative/zero wall, NaN/malformed lidTris while certifying genuine perforated lids', () => {
+  const Slicer = require('./slicer.js');
+
+  const makeProj = (dia = 6, overrides = {}) => ({
+    ...FoundryCore.defaults(),
+    wall: 2,
+    height: 24,
+    mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 },
+    parts: [
+      { id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, actuatorPath: dia } }
+    ],
+    ...overrides
+  });
+
+  // Helper: build rectangular ring around a center hole (cx, cy) with outer [x0,x1]x[y0,y1] and inner hole [hx0,hx1]x[hy0,hy1] at z
+  const quadXY = (x0, y0, x1, y1, z) => [
+    [[x0, y0, z], [x1, y0, z], [x1, y1, z]],
+    [[x0, y0, z], [x1, y1, z], [x0, y1, z]]
+  ];
+  const ringWithHoleAtZ = (x0, y0, x1, y1, hx0, hy0, hx1, hy1, z) => [
+    ...quadXY(x0, y0, x1, hy0, z),
+    ...quadXY(x0, hy1, x1, y1, z),
+    ...quadXY(x0, hy0, hx0, hy1, z),
+    ...quadXY(hx1, hy0, x1, hy1, z)
+  ];
+
+  // Genuine perforated lids (dia=6, minimum dia=4.0, and float32 STL round-tripped) must PASS
+  for (const dia of [6, 4.0]) {
+    const p = makeProj(dia);
+    const meshes = EnclosureMesh.build(p);
+    const rep = Slicer.auditHumanFit(p, null, { assemblyState: 'closed' }, meshes);
+    assert.strictEqual(rep.pass, true, `Genuine perforated lid (dia=${dia}) must pass auditHumanFit (findings: ${JSON.stringify(rep.findings)})`);
+    assert.strictEqual(rep.checks.fingerReach.status, 'aperture_verified');
+
+    // Float32 binary STL round-trip lid triangles must ALSO pass
+    const stlBuf = EnclosureMesh.stl(meshes.lid.tris, 'lid');
+    const view = new DataView(stlBuf);
+    const triCount = view.getUint32(80, true);
+    const f32Tris = [];
+    let off = 84;
+    for (let i = 0; i < triCount; i++) {
+      off += 12; // skip normal
+      const tri = [];
+      for (let v = 0; v < 3; v++) {
+        tri.push([view.getFloat32(off, true), view.getFloat32(off + 4, true), view.getFloat32(off + 8, true)]);
+        off += 12;
+      }
+      off += 2;
+      f32Tris.push(tri);
+    }
+    const repF32 = Slicer.auditHumanFit(p, null, { assemblyState: 'closed' }, { lid: { tris: f32Tris } });
+    assert.strictEqual(repF32.pass, true, `Float32 STL round-tripped lid (dia=${dia}) must pass auditHumanFit (findings: ${JSON.stringify(repF32.findings)})`);
+    assert.strictEqual(repF32.checks.fingerReach.status, 'aperture_verified');
+  }
+
+  const p6 = makeProj(6);
+  const genuine6 = EnclosureMesh.build(p6);
+
+  // 1. Watertight pinhole lids (0.2 mm, 1.0 mm, 2.0 mm) paired with actuatorPath: 6
+  for (const pinDia of [0.2, 1.0, 2.0]) {
+    const pPin = makeProj(pinDia);
+    const pinMeshes = EnclosureMesh.build(pPin);
+    const rep = Slicer.auditHumanFit(p6, null, { assemblyState: 'closed' }, pinMeshes);
+    assert.strictEqual(rep.pass, false, `Watertight ${pinDia} mm pinhole lid paired with actuatorPath: 6 must fail`);
+    assert.strictEqual(rep.checks.fingerReach.pass, false);
+    assert.strictEqual(rep.checks.fingerReach.status, 'mesh_lacks_aperture');
+  }
+
+  // 2. z = wl/2 baffle with 0.02 mm and 0.2x0.2 mm center pinhole inside [19..25]x[31..37]
+  for (const hole of [0.02, 0.2]) {
+    const half = hole / 2;
+    const baffleTris = ringWithHoleAtZ(19, 31, 25, 37, 22 - half, 34 - half, 22 + half, 34 + half, 1.0);
+    const rep = Slicer.auditHumanFit(p6, null, { assemblyState: 'closed' }, { lid: { tris: [...genuine6.lid.tris, ...baffleTris] } });
+    assert.strictEqual(rep.pass, false, `z=wl/2 baffle with ${hole} mm pinhole must fail`);
+    assert.strictEqual(rep.checks.fingerReach.status, 'mesh_lacks_aperture');
+  }
+
+  // 3. z = wl/2 half-aperture cap leaving 3.01 mm clear width AND 2x2 mm narrowed collar
+  const halfCapTris = quadXY(19, 31, 21.99, 37, 1.0); // leaves [21.99..25] = 3.01 mm clear, center (22, 34) open!
+  const repHalfCap = Slicer.auditHumanFit(p6, null, { assemblyState: 'closed' }, { lid: { tris: [...genuine6.lid.tris, ...halfCapTris] } });
+  assert.strictEqual(repHalfCap.pass, false, 'z=wl/2 half-aperture cap leaving 3.01 mm clear width must fail');
+  assert.strictEqual(repHalfCap.checks.fingerReach.status, 'mesh_lacks_aperture');
+
+  const collar2mm = ringWithHoleAtZ(19, 31, 25, 37, 21, 33, 23, 35, 1.0);
+  const repCollar = Slicer.auditHumanFit(p6, null, { assemblyState: 'closed' }, { lid: { tris: [...genuine6.lid.tris, ...collar2mm] } });
+  assert.strictEqual(repCollar.pass, false, '2x2 mm narrowed collar inside 6 mm aperture must fail');
+  assert.strictEqual(repCollar.checks.fingerReach.status, 'mesh_lacks_aperture');
+
+  // 4. 4-corner-patch fake lid (only 4 tiny patches at corners at z=0 and z=2, no edges/body)
+  const w = 44, l = 68;
+  const cornerPatch = (x, y) => [...quadXY(x, y, x + 1, y + 1, 0), ...quadXY(x, y, x + 1, y + 1, 2)];
+  const fakeCornerLid = [
+    ...cornerPatch(0, 0),
+    ...cornerPatch(w - 1, 0),
+    ...cornerPatch(0, l - 1),
+    ...cornerPatch(w - 1, l - 1)
+  ];
+  const repFakeCorner = Slicer.auditHumanFit(p6, null, { assemblyState: 'closed' }, { lid: { tris: fakeCornerLid } });
+  assert.strictEqual(repFakeCorner.pass, false, '4-corner-patch fake lid must fail auditHumanFit');
+  assert.strictEqual(repFakeCorner.checks.fingerReach.status, 'mesh_lacks_aperture');
+
+  // 5. Negative wall (-10, height 20) headroom bypass must fail closed with ceiling_collision
+  const pNegWall = makeProj(6, { wall: -10, height: 20 });
+  const repNegWall = Slicer.auditHumanFit(pNegWall, null, { assemblyState: 'closed' }, genuine6);
+  assert.strictEqual(repNegWall.pass, false, 'Negative wall (-10) must fail auditHumanFit');
+  assert.strictEqual(repNegWall.checks.fingerReach.status, 'ceiling_collision');
+
+  // 6. Zero-thickness wall=0 2D planar sheet lid must fail closed
+  const pZeroWall = makeProj(6, { wall: 0, height: 24 });
+  const sheetLid = ringWithHoleAtZ(0, 0, 40, 64, 17, 29, 23, 35, 0);
+  const repZeroWall = Slicer.auditHumanFit(pZeroWall, null, { assemblyState: 'closed' }, { lid: { tris: sheetLid } });
+  assert.strictEqual(repZeroWall.pass, false, 'Zero-thickness wall=0 2D sheet lid must fail auditHumanFit');
+  assert.strictEqual(repZeroWall.checks.fingerReach.pass, false);
+
+  // 7. Triangle with NaN or Infinity coordinates appended to genuine lid must fail closed
+  for (const badCoord of [NaN, Infinity, -Infinity]) {
+    const poisoned = [...genuine6.lid.tris, [[badCoord, 0, 0], [1, 0, 0], [0, 1, 0]]];
+    const repBad = Slicer.auditHumanFit(p6, null, { assemblyState: 'closed' }, { lid: { tris: poisoned } });
+    assert.strictEqual(repBad.pass, false, `Lid mesh containing ${badCoord} coordinate must fail closed`);
+    assert.strictEqual(repBad.checks.fingerReach.status, 'mesh_lacks_aperture');
+  }
+
+  // 8. Malformed / null / sparse lidTris must fail closed without throwing TypeError
+  const sparseTris = [];
+  sparseTris[1] = genuine6.lid.tris[0];
+  for (const badTris of [[null], [[]], [[null, null, null]], sparseTris]) {
+    let repMalformed;
+    assert.doesNotThrow(() => {
+      repMalformed = Slicer.auditHumanFit(p6, null, { assemblyState: 'closed' }, { lid: { tris: badTris } });
+    }, 'Malformed lidTris must not throw unhandled TypeError');
+    assert.strictEqual(repMalformed.pass, false, 'Malformed lidTris must return pass: false');
+    assert.strictEqual(repMalformed.checks.fingerReach.pass, false);
+    assert.strictEqual(repMalformed.checks.fingerReach.status, 'mesh_lacks_aperture');
+  }
+});
+
+test('SEC-PR73-R3-003 falsification: auditHumanFit handles null-prototype and broken-toString fit/clearance without throwing TypeError', () => {
+  const Slicer = require('./slicer.js');
+
+  const weirdFitCases = [Object.create(null), { toString: null }];
+  for (const weirdFit of weirdFitCases) {
+    const p = { ...FoundryCore.defaults(), parts: [], mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: weirdFit } };
+    let rep;
+    assert.doesNotThrow(() => {
+      rep = Slicer.auditHumanFit(p, null, { assemblyState: 'closed' });
+    }, 'Null-prototype or broken-toString mechanical.fit must not throw TypeError');
+    assert.strictEqual(rep.pass, false);
+    assert.strictEqual(rep.checks.frictionFit.pass, false);
+  }
+
+  const pClear = { ...FoundryCore.defaults(), parts: [], clearance: Object.create(null), mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 } };
+  let repClear;
+  assert.doesNotThrow(() => {
+    repClear = Slicer.auditHumanFit(pClear, null, { assemblyState: 'closed' });
+  }, 'Null-prototype clearance must not throw TypeError');
+  assert.strictEqual(repClear.pass, false);
+  assert.strictEqual(repClear.checks.wireRouting.pass, false);
+});
+
+
 
 
 

@@ -448,14 +448,57 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert.equal(await page.locator('#mech-portWidth').inputValue(), '14', 'UX-PR73-002: partial mechanical import must apply portWidth=14');
     assert((await page.locator('#slicer-check').textContent()).includes('Slicer & fit audit passed'), 'UX-PR73-002: partial mechanical import omitting port must pass #slicer-check');
     assert.equal(await page.locator('#slicer-check').getAttribute('class'), 'ok', 'UX-PR73-002: partial mechanical import must set #slicer-check class to ok');
-    // Malformed mechanical import must still be rejected and preserve active valid project
+    const slicerReportPartial = JSON.parse(await download('#slicer-report'));
+    assert.equal(slicerReportPartial.pass, true, 'UX-PR73-002: #slicer-report JSON must pass for partial mechanical import');
+    assert.equal(slicerReportPartial.humanFit.checks.connectorShroud.pass, true, 'UX-PR73-002: #slicer-report connectorShroud must pass');
+    assert.equal(slicerReportPartial.humanFit.checks.connectorShroud.portWidth, 14, 'UX-PR73-002: #slicer-report portWidth must equal 14');
+    // Malformed mechanical import must still be rejected with message citing 'mechanical' and preserve active valid project
     await page.locator('#import').setInputFiles({
       name: 'malformed-mech.json',
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify({ ...partialMechProject, mechanical: 'not-an-object' }))
     });
-    await page.waitForFunction(() => !document.querySelector('#status').textContent.includes('Project loaded') && document.querySelector('#status').textContent.length > 0);
+    await page.waitForFunction(() => /mechanical/i.test(document.querySelector('#status').textContent));
     assert.equal(await page.locator('#slicer-check').getAttribute('class'), 'ok', 'UX-PR73-002: rejected malformed mechanical import must preserve active valid project');
+    // UX-PR73-R3-001: omitted-mechanical invalid-aperture JSON must be rejected without mutating active project or localStorage autosave
+    const autosaveBeforeBadAp = await page.evaluate(() => localStorage.getItem('zephyr.foundry.autosave.v1'));
+    const partsCountBeforeBadAp = await page.locator('#parts .part').count();
+    const badOmittedMechProject = {
+      schema: 1,
+      board: 'esp32-devkit-classic',
+      boardWidth: 28,
+      boardLength: 52,
+      clearance: 6,
+      wall: 2,
+      height: 22,
+      parts: [
+        { id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, actuatorPath: 1e-5 } }
+      ]
+    };
+    await page.locator('#import').setInputFiles({
+      name: 'bad-omitted-mech.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(badOmittedMechProject))
+    });
+    await page.waitForFunction(() => /actuatorPath|aperture|0\.0001/i.test(document.querySelector('#status').textContent));
+    assert(!((await page.locator('#status').textContent()).includes('Project loaded')), 'UX-PR73-R3-001: rejected omitted-mechanical invalid-aperture import must not report Project loaded');
+    assert.equal(await page.locator('#parts .part').count(), partsCountBeforeBadAp, 'UX-PR73-R3-001: rejected import must preserve active parts');
+    assert.equal(await page.evaluate(() => localStorage.getItem('zephyr.foundry.autosave.v1')), autosaveBeforeBadAp, 'UX-PR73-R3-001: rejected import must not overwrite localStorage autosave');
+    // UX-PR73-R3-003: #kicad must stay disabled whenever #mesh-check is in error state (even if ERC has 0 errors)
+    await page.evaluate(() => {
+      const origBuild = globalThis.EnclosureMesh.build;
+      globalThis.EnclosureMesh.build = () => { throw new Error('Simulated mesh failure for UX-PR73-R3-003'); };
+      try {
+        render();
+      } finally {
+        globalThis.EnclosureMesh.build = origBuild;
+      }
+    });
+    assert.equal(await page.locator('#valid').textContent(), 'RULE CHECK PASSED', 'UX-PR73-R3-003 setup: ERC must be passing during simulated mesh error');
+    assert.equal(await page.locator('#mesh-check').getAttribute('class'), 'error', 'UX-PR73-R3-003 setup: #mesh-check must be in error state');
+    assert.equal(await page.locator('#kicad').isDisabled(), true, 'UX-PR73-R3-003: #kicad must remain disabled while #mesh-check is in error state');
+    await page.locator('#reset').click();
+    assert.equal(await page.locator('#kicad').isDisabled(), false, 'UX-PR73-R3-003: #kicad re-enables once mesh and ERC pass');
     assertCleanPageDiagnostics(diagnostics);
     console.log('Foundry browser validation/export passed');
 
