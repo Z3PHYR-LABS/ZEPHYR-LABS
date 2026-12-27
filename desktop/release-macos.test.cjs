@@ -354,6 +354,43 @@ async function main() {
     assert.equal(nonEnoentCalls.length, 1, 'verifyMacBinaryArch must NOT fall back to file -b on non-ENOENT lipo failure');
     assert.equal(nonEnoentCalls[0].cmd, 'lipo');
 
+    // SEC-PR62-001 / ARB-PR62-001: colon-spoofed script descriptors & trailing script text MUST be rejected
+    assert.throws(
+      () => smoke.assertMacBinaryArchOutput('a /x:Mach-O 64-bit executable arm64 script, ASCII text executable\n', 'arm64', 'crafted'),
+      /mach-o|unrecognized/i
+    );
+    assert.throws(
+      () => smoke.assertMacBinaryArchOutput('a x: Mach-O 64-bit arm64 script, ASCII text executable\n', 'arm64', 'crafted'),
+      /mach-o|unrecognized/i
+    );
+    assert.throws(
+      () => smoke.assertMacBinaryArchOutput('Mach-O 64-bit executable arm64 script, ASCII text executable\n', 'arm64', 'crafted'),
+      /mach-o|unrecognized/i
+    );
+
+    // Real temp-file verifyMacBinaryArch test with crafted shebang script when lipo returns ENOENT
+    const tmpScriptDir = makeTempDir('zephyr-sec-pr62-001-');
+    try {
+      const spoofScript = path.join(tmpScriptDir, 'spoof-macho');
+      fs.writeFileSync(spoofScript, '#!/usr/bin/env x: Mach-O 64-bit arm64\necho pwn\n', { mode: 0o755 });
+      const { execFileSync: realExecFileSync } = require('node:child_process');
+      assert.throws(
+        () => smoke.verifyMacBinaryArch(spoofScript, 'arm64', {
+          execFileSync(cmd, args, opts) {
+            if (cmd === 'lipo') {
+              const e = new Error('spawnSync lipo ENOENT');
+              e.code = 'ENOENT';
+              throw e;
+            }
+            return realExecFileSync(cmd, args, opts);
+          }
+        }),
+        /mach-o|unrecognized/i
+      );
+    } finally {
+      rmrf(tmpScriptDir);
+    }
+
     // verifyMacAppCodesign runs codesign --verify --deep --strict and fails closed on non-zero exit
     const csCalls = [];
     const csOk = smoke.verifyMacAppCodesign('/Volumes/Zephyr/Zephyr Foundry.app', {

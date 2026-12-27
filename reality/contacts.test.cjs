@@ -1014,3 +1014,100 @@ test('SCI-R3-002 falsification: 1000:1 mass-ratio 3D revolute chain with out-of-
   assert.ok(maxAxisErr < 0.05, `Expected maxAxisErr < 0.05 rad, got ${maxAxisErr.toFixed(4)} rad`);
   assert.ok(maxPosErr < 0.05, `Expected maxPosErr < 0.05 m, got ${maxPosErr.toFixed(4)} m`);
 });
+
+test('SCI-PR62-001 falsification: 3D revolute chains across moderate and extreme mass ratios [3, 5, 9.9, 10, 1000] stay finite with bounded energy and drift', () => {
+  const dt = 1 / 60;
+  const steps = 300;
+  const g = 9.81;
+
+  for (const ratio of [3, 5, 9.9, 10, 1000]) {
+    const mLight = 1.0 / ratio;
+    const mHeavy = 1.0;
+
+    const anchor = createColliderBody({
+      id: `a_${ratio}`,
+      fixed: true,
+      p: [0, 3, 0],
+      shape: { type: 'box', halfExtents: [0.2, 0.2, 0.2] }
+    });
+    const light = createColliderBody({
+      id: `l_${ratio}`,
+      m: mLight,
+      p: [0.5, 3, 0],
+      v: [0, 0, 0],
+      omega: [0.5, 0.5, 0.5],
+      shape: { type: 'box', halfExtents: [0.5, 0.1, 0.1] }
+    });
+    const heavy = createColliderBody({
+      id: `h_${ratio}`,
+      m: mHeavy,
+      p: [1.5, 3, 0],
+      v: [0, 0, 0],
+      omega: [0.5, 0.5, 0.5],
+      shape: { type: 'box', halfExtents: [0.5, 0.2, 0.2] }
+    });
+
+    const j1 = createRevoluteJoint(anchor, light, {
+      localAnchorA: [0, 0, 0],
+      localAnchorB: [-0.5, 0, 0],
+      localAxisA: [0, 0, 1],
+      localAxisB: [0, 0, 1]
+    });
+    const j2 = createRevoluteJoint(light, heavy, {
+      localAnchorA: [0.5, 0, 0],
+      localAnchorB: [-0.5, 0, 0],
+      localAxisA: [0, 0, 1],
+      localAxisB: [0, 0, 1]
+    });
+
+    const scene = {
+      gravity: [0, -g, 0],
+      bodies: [anchor, light, heavy],
+      planes: [],
+      joints: [j1, j2]
+    };
+
+    const totalEnergy = () => {
+      const ke = auditSceneEnergyAndMomentum(scene).totalEnergy;
+      const pe = light.m * g * light.p[1] + heavy.m * g * heavy.p[1];
+      return ke + pe;
+    };
+
+    const E0 = totalEnergy();
+    let maxTotalEnergy = E0;
+    let maxPosErr = 0;
+    let maxAxisErr = 0;
+
+    for (let i = 0; i < steps; i++) {
+      stepRigidScene(scene, dt);
+      const E = totalEnergy();
+      if (E > maxTotalEnergy) maxTotalEnergy = E;
+
+      for (const j of [j1, j2]) {
+        const pA = Vec3.add(j.bodyA.p, Quaternion.rotateVector(j.bodyA.q, j.localAnchorA));
+        const pB = Vec3.add(j.bodyB.p, Quaternion.rotateVector(j.bodyB.q, j.localAnchorB));
+        const posErr = Vec3.mag(Vec3.sub(pB, pA));
+        if (posErr > maxPosErr) maxPosErr = posErr;
+
+        const axA = Quaternion.rotateVector(j.bodyA.q, j.localAxisA);
+        const axB = Quaternion.rotateVector(j.bodyB.q, j.localAxisB);
+        const axisErr = Math.atan2(Vec3.mag(Vec3.cross(axA, axB)), Vec3.dot(axA, axB));
+        if (axisErr > maxAxisErr) maxAxisErr = axisErr;
+      }
+    }
+
+    assert.ok(
+      maxTotalEnergy <= E0 + 0.5,
+      `ratio=${ratio}: maxTotalEnergy (${maxTotalEnergy.toFixed(3)} J) exceeded E0 + 0.5 (${(E0 + 0.5).toFixed(3)} J)`
+    );
+    assert.ok(
+      maxAxisErr < 0.05,
+      `ratio=${ratio}: maxAxisErr (${maxAxisErr.toFixed(4)} rad) must be < 0.05 rad`
+    );
+    assert.ok(
+      maxPosErr < 0.05,
+      `ratio=${ratio}: maxPosErr (${maxPosErr.toFixed(4)} m) must be < 0.05 m`
+    );
+  }
+});
+

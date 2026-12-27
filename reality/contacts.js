@@ -947,8 +947,9 @@
     }
 
     const joints = Array.isArray(scene.joints) ? scene.joints : [];
+    const hasRevolute = joints.some(j => j && j.type === 'revolute');
 
-    // Automatic substepping + increased solver budget for extreme mass-ratio joint chains (e.g., 1000:1)
+    // Automatic substepping + NGS stabilization for mass-ratio joint chains (massRatio > 2) and multi-joint revolute chains
     if (joints.length > 0 && !options._isSubstep) {
       let minM = Infinity;
       let maxM = 0;
@@ -963,14 +964,16 @@
         }
       }
       const massRatio = (minM < Infinity && maxM > 0) ? (maxM / minM) : 1;
-      if (massRatio > 10) {
-        const logR = Math.log10(massRatio);
-        const substeps = Math.min(12, Math.max(4, Math.ceil(logR * 3)));
+      if (massRatio > 2 || (hasRevolute && joints.length > 1)) {
+        const logR = Math.max(1, Math.log10(Math.max(1, massRatio)));
+        const substeps = massRatio > 10
+          ? Math.min(12, Math.max(4, Math.ceil(logR * 3)))
+          : Math.max(2, Math.ceil(logR * 2));
         const baseIters = Number.isInteger(options.iterations) && options.iterations > 0 ? options.iterations : 15;
         const subOptions = Object.assign({}, options, {
           _isSubstep: true,
           iterations: Math.max(baseIters, Math.min(80, Math.ceil(baseIters + 20 * logR))),
-          positionIterations: Math.max(Number.isInteger(options.positionIterations) ? options.positionIterations : 0, Math.min(80, Math.ceil(20 * logR))),
+          positionIterations: Math.max(Number.isInteger(options.positionIterations) ? options.positionIterations : 0, Math.min(80, Math.max(20, Math.ceil(20 * logR)))),
           jointBaumgarte: isFiniteNumber(options.jointBaumgarte) ? options.jointBaumgarte : 0,
           angularBaumgarte: isFiniteNumber(options.angularBaumgarte) ? options.angularBaumgarte : 0
         });
@@ -983,11 +986,17 @@
     }
 
     const iterations = Number.isInteger(options.iterations) && options.iterations > 0 ? options.iterations : 15;
-    const positionIterations = Number.isInteger(options.positionIterations) && options.positionIterations >= 0 ? options.positionIterations : 0;
+    const positionIterations = Number.isInteger(options.positionIterations) && options.positionIterations >= 0
+      ? options.positionIterations
+      : (hasRevolute ? 16 : 0);
     const restitutionThreshold = isFiniteNumber(options.restitutionThreshold) ? options.restitutionThreshold : 0.25;
     const baumgarte = isFiniteNumber(options.baumgarte) ? clamp(options.baumgarte, 0, 1) : 0.2;
-    const jointBaumgarte = isFiniteNumber(options.jointBaumgarte) ? clamp(options.jointBaumgarte, 0, 1) : baumgarte;
-    const angularBaumgarte = isFiniteNumber(options.angularBaumgarte) ? clamp(options.angularBaumgarte, 0, 1) : baumgarte;
+    const jointBaumgarte = isFiniteNumber(options.jointBaumgarte)
+      ? clamp(options.jointBaumgarte, 0, 1)
+      : (positionIterations > 0 ? 0 : baumgarte);
+    const angularBaumgarte = isFiniteNumber(options.angularBaumgarte)
+      ? clamp(options.angularBaumgarte, 0, 1)
+      : (positionIterations > 0 ? 0 : baumgarte);
     const slop = isFiniteNumber(options.slop) ? Math.max(0, options.slop) : 0.005;
     const maxBias = isFiniteNumber(options.maxBias) ? Math.max(0, options.maxBias) : 2.0;
     const warmStarting = options.warmStarting !== false;
