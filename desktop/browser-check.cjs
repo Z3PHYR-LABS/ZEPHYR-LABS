@@ -421,6 +421,41 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert.equal(await page.locator('#valid').textContent(), 'CHECK REQUIRED');
     assert(await page.locator('#ino').isDisabled());
     assert(await page.locator('#kicad').isDisabled());
+    // ARB-PR73-R2-001 / UX-PR73-002: importing valid project JSON with partial mechanical: { portWidth: 14 } (omitting port)
+    // must keep #port-enabled checked and #slicer-check passing ('ok'), while malformed mechanical imports remain rejected.
+    const partialMechProject = {
+      schema: 1,
+      board: 'esp32-devkit-classic',
+      boardWidth: 28,
+      boardLength: 52,
+      clearance: 6,
+      wall: 2,
+      height: 22,
+      mechanical: { portWidth: 14 },
+      parts: [
+        { id: 'led1', type: 'led', pin: 18, resistance: 330 },
+        { id: 'btn1', type: 'button', pin: 19 },
+        { id: 'sensor1', type: 'i2c', address: 60 }
+      ]
+    };
+    await page.locator('#import').setInputFiles({
+      name: 'partial-mech.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(partialMechProject))
+    });
+    await page.waitForFunction(() => document.querySelector('#status').textContent.includes('Project loaded'));
+    assert.equal(await page.locator('#port-enabled').isChecked(), true, 'UX-PR73-002: partial mechanical import omitting port must keep #port-enabled checked');
+    assert.equal(await page.locator('#mech-portWidth').inputValue(), '14', 'UX-PR73-002: partial mechanical import must apply portWidth=14');
+    assert((await page.locator('#slicer-check').textContent()).includes('Slicer & fit audit passed'), 'UX-PR73-002: partial mechanical import omitting port must pass #slicer-check');
+    assert.equal(await page.locator('#slicer-check').getAttribute('class'), 'ok', 'UX-PR73-002: partial mechanical import must set #slicer-check class to ok');
+    // Malformed mechanical import must still be rejected and preserve active valid project
+    await page.locator('#import').setInputFiles({
+      name: 'malformed-mech.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ ...partialMechProject, mechanical: 'not-an-object' }))
+    });
+    await page.waitForFunction(() => !document.querySelector('#status').textContent.includes('Project loaded') && document.querySelector('#status').textContent.length > 0);
+    assert.equal(await page.locator('#slicer-check').getAttribute('class'), 'ok', 'UX-PR73-002: rejected malformed mechanical import must preserve active valid project');
     assertCleanPageDiagnostics(diagnostics);
     console.log('Foundry browser validation/export passed');
 

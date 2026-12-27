@@ -545,6 +545,17 @@
     return false;
   }
 
+  function hasAnySolidFaceAtXY(tris, px, py) {
+    for (const tri of tris) {
+      if (!Array.isArray(tri) || tri.length < 3) continue;
+      const [v0, v1, v2] = tri;
+      if (!v0 || !v1 || !v2) continue;
+      const area2 = Math.abs((v1[0] - v0[0]) * (v2[1] - v0[1]) - (v1[1] - v0[1]) * (v2[0] - v0[0]));
+      if (area2 > 1e-9 && pointInTri2D(px, py, v0, v1, v2)) return true;
+    }
+    return false;
+  }
+
   /**
    * Human Fit Evidence: validates tactile accessibility, port shroud clearance,
    * friction-fit retention, and internal wiring channels.
@@ -765,13 +776,17 @@
                 Array.isArray(lidTris) &&
                 lidTris.length > 0 &&
                 [[wallProbe, wallProbe], [w - wallProbe, wallProbe], [wallProbe, l - wallProbe], [w - wallProbe, l - wallProbe]].every(
-                  ([px, py]) => hasSolidFaceAt(lidTris, px, py, 0)
+                  ([px, py]) => hasSolidFaceAt(lidTris, px, py, 0) && hasSolidFaceAt(lidTris, px, py, wl)
                 );
               const solidAtButton =
                 !buttonInsideAperture ||
                 !lidHasSolidPerimeter ||
                 hasSolidFaceAt(lidTris, bx, by, 0) ||
-                hasSolidFaceAt(lidTris, apBx, apBy, 0);
+                hasSolidFaceAt(lidTris, bx, by, wl) ||
+                hasSolidFaceAt(lidTris, apBx, apBy, 0) ||
+                hasSolidFaceAt(lidTris, apBx, apBy, wl) ||
+                hasAnySolidFaceAtXY(lidTris, bx, by) ||
+                hasAnySolidFaceAtXY(lidTris, apBx, apBy);
               if (solidAtButton) {
                 failButton('mesh_lacks_aperture');
                 findings.push(`Actuator metadata declared on button '${btn.id}', but manufactured lid mesh contains no through-aperture aligned with button (exported lid mesh remains solid; external actuation unverified per AGENTS.md).`);

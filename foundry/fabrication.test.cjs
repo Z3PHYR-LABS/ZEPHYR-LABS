@@ -2562,6 +2562,51 @@ test('PR73 Advisory A falsification: auditHumanFit rejects non-finite and non-nu
   }
 });
 
+test('ARB-PR73-R2-003 falsification: auditHumanFit rejects blind-pocket (capped at z=wl) and baffled (membrane at z=wl/2) lids while certifying genuine through-perforated lids', () => {
+  const Slicer = require('./slicer.js');
+
+  const proj = FoundryCore.defaults();
+  proj.wall = 2;
+  proj.mechanical = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+  proj.parts = [
+    { id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, actuatorPath: 6 } }
+  ];
+
+  // Genuine perforated lid from EnclosureMesh.build()
+  const genuineMeshes = EnclosureMesh.build(proj);
+  const repGenuine = Slicer.auditHumanFit(proj, null, { assemblyState: 'closed' }, genuineMeshes);
+  assert.strictEqual(repGenuine.pass, true, 'ARB-PR73-R2-003: genuine perforated lid must pass auditHumanFit');
+  assert.strictEqual(repGenuine.checks.fingerReach.pass, true);
+  assert.strictEqual(repGenuine.checks.fingerReach.status, 'aperture_verified');
+
+  // Aperture centered at (w/2, l/2) = (22, 34), diameter 6 -> [19..25] x [31..37]
+  const capQuadAtZ = (z) => [
+    [[19, 31, z], [25, 31, z], [25, 37, z]],
+    [[19, 31, z], [25, 37, z], [19, 37, z]]
+  ];
+
+  // 1. Blind-pocket lid: open at z=0, capped at z=wl (z=2)
+  const blindPocketMeshes = {
+    ...genuineMeshes,
+    lid: { ...genuineMeshes.lid, tris: [...genuineMeshes.lid.tris, ...capQuadAtZ(proj.wall)] }
+  };
+  const repBlind = Slicer.auditHumanFit(proj, null, { assemblyState: 'closed' }, blindPocketMeshes);
+  assert.strictEqual(repBlind.pass, false, 'ARB-PR73-R2-003: blind-pocket lid capped at z=wl must fail auditHumanFit');
+  assert.strictEqual(repBlind.checks.fingerReach.pass, false);
+  assert.strictEqual(repBlind.checks.fingerReach.status, 'mesh_lacks_aperture');
+
+  // 2. Baffled lid: open at z=0 and z=wl, internal solid membrane at z=wl/2 (z=1)
+  const baffledMeshes = {
+    ...genuineMeshes,
+    lid: { ...genuineMeshes.lid, tris: [...genuineMeshes.lid.tris, ...capQuadAtZ(proj.wall / 2)] }
+  };
+  const repBaffled = Slicer.auditHumanFit(proj, null, { assemblyState: 'closed' }, baffledMeshes);
+  assert.strictEqual(repBaffled.pass, false, 'ARB-PR73-R2-003: baffled lid with internal membrane at z=wl/2 must fail auditHumanFit');
+  assert.strictEqual(repBaffled.checks.fingerReach.pass, false);
+  assert.strictEqual(repBaffled.checks.fingerReach.status, 'mesh_lacks_aperture');
+});
+
+
 
 
 

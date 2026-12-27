@@ -541,7 +541,37 @@ endsolid tetrahedron`;
   }
 }
 
-console.log('Passed 25 Foundry raw STL topology falsification checks.');
+// Test 26: ARB-PR73-R2-002 falsification — sub-epsilon (<= 1e-4 mm) shadowed or direct part.placement.aperture/actuatorPath rejected
+{
+  const FoundryCore = require('./core.js');
+  const validProject = FoundryCore.defaults();
+
+  const subEpsPlacements = [
+    { inside: true, x: 0, z: 0, actuatorPath: 6, aperture: 1e-5 },
+    { inside: true, x: 0, z: 0, actuatorPath: 1e-5 }
+  ];
+
+  for (const placement of subEpsPlacements) {
+    const pBad = {
+      ...validProject,
+      parts: [{ id: 'btn1', type: 'button', pin: 19, placement }]
+    };
+    const check = EnclosureMesh.validateMechanical(pBad);
+    assert.strictEqual(
+      check.ok,
+      false,
+      `ARB-PR73-R2-002: validateMechanical must reject sub-epsilon placement ${JSON.stringify(placement)}`
+    );
+    assert.throws(
+      () => EnclosureMesh.build(pBad),
+      /0\.0001|positive|aperture|actuatorPath/i,
+      `ARB-PR73-R2-002: build() must throw for sub-epsilon placement ${JSON.stringify(placement)}`
+    );
+  }
+}
+
+console.log('Passed 26 Foundry raw STL topology falsification checks.');
+
 
 
 
