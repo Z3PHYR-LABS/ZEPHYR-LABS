@@ -32,13 +32,16 @@ function createDimensionCurves() {
     return Array.isArray(q) && q.length === 4 && q.every(isFiniteNumber) && Math.hypot(...q) > EPSILON;
   }
 
-  function safeClone(obj) {
+  function safeClone(obj, depth = 0, maxDepth = 64) {
+    if (depth > maxDepth) {
+      throw new Error('Maximum clone depth exceeded');
+    }
     if (obj === null || typeof obj !== 'object') return obj;
-    if (Array.isArray(obj)) return obj.map(safeClone);
+    if (Array.isArray(obj)) return obj.map(item => safeClone(item, depth + 1, maxDepth));
     const out = Object.create(null);
     for (const key of Object.keys(obj)) {
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-      out[key] = safeClone(obj[key]);
+      out[key] = safeClone(obj[key], depth + 1, maxDepth);
     }
     return Object.assign({}, out);
   }

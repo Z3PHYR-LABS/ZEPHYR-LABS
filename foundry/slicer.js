@@ -95,7 +95,7 @@
     // Deduplicate points (e.g., plane passing through a vertex) and orient segment by triangle outward normal
     const unique = [];
     for (const pt of segments) {
-      if (!unique.some(u => Math.hypot(u[0] - pt[0], u[1] - pt[1]) < 1e-4)) {
+      if (!unique.some(u => Math.hypot(u[0] - pt[0], u[1] - pt[1]) < 1e-6)) {
         unique.push(pt);
       }
     }
@@ -104,7 +104,7 @@
       let p0 = unique[0];
       let p1 = unique[1];
       const dist = Math.hypot(p0[0] - p1[0], p0[1] - p1[1]);
-      if (dist > 0.05) {
+      if (dist > 1e-6) {
         const n = cross(sub(b, a), sub(c, a));
         const orient = (p1[1] - p0[1]) * n[0] - (p1[0] - p0[0]) * n[1];
         if (orient < 0) {
@@ -138,25 +138,39 @@
         const tail = contour[contour.length - 1];
         const head = contour[0];
 
+        if (contour.length >= 4 && Math.hypot(head[0] - tail[0], head[1] - tail[1]) < 1e-4) {
+          break;
+        }
+
+        let bestIdx = -1;
+        let bestMode = 0; // 1 = append to tail, 2 = prepend to head
+        let bestDist = 0.05;
+
         for (let i = 0; i < remaining.length; i++) {
           const seg = remaining[i];
           const dTailStart = Math.hypot(tail[0] - seg[0][0], tail[1] - seg[0][1]);
-
-          if (dTailStart < 0.05) {
-            contour.push(seg[1]);
-            remaining.splice(i, 1);
-            extended = true;
-            break;
+          if (dTailStart < bestDist) {
+            bestDist = dTailStart;
+            bestIdx = i;
+            bestMode = 1;
           }
 
           const dHeadEnd = Math.hypot(head[0] - seg[1][0], head[1] - seg[1][1]);
-
-          if (dHeadEnd < 0.05) {
-            contour.unshift(seg[0]);
-            remaining.splice(i, 1);
-            extended = true;
-            break;
+          if (dHeadEnd < bestDist) {
+            bestDist = dHeadEnd;
+            bestIdx = i;
+            bestMode = 2;
           }
+        }
+
+        if (bestIdx !== -1) {
+          const seg = remaining.splice(bestIdx, 1)[0];
+          if (bestMode === 1) {
+            contour.push(seg[1]);
+          } else {
+            contour.unshift(seg[0]);
+          }
+          extended = true;
         }
       }
 
@@ -319,9 +333,9 @@
       if (nz < -0.01) {
         downwardFacets++;
         const overhangAngleDeg = Math.asin(Math.min(1, Math.abs(nz))) * (180 / Math.PI);
-        const zLevel = Math.min(a[2], b[2], c[2]);
+        const zLevel = Math.max(a[2], b[2], c[2]);
 
-        // If touching the build platform (z ~ 0), it's supported by the build plate
+        // Only exclude facets whose entire geometry lies on the build platform (z ~ 0)
         if (zLevel > 0.1) {
           if (overhangAngleDeg > maxOverhangAngleDeg) {
             overhangTris.push({

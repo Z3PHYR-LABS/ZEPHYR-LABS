@@ -73,6 +73,45 @@
           "summary": "Performed independent Round 2 audit of Dimension glTF 2.0 binary parser (non-finite POSITION, float indices, negative offsets), WebGL context-loss handling across 3D renderers, and audit register accounting; reported 3 findings (ARB-R2-001..003, 1 P1) and synthesized 15 deduplicated Round 2 findings."
         }
       ]
+    },
+    {
+      "round": 3,
+      "auditedSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
+      "recordedAt": "2026-12-26T23:54:00Z",
+      "clean": false,
+      "deduplicatedFindingsCount": 8,
+      "auditorReportIds": {
+        "scientific": "AUD-SCI-R3-e72529fb",
+        "security": "AUD-SEC-R3-e72529fb",
+        "product": "AUD-UX-R3-e72529fb",
+        "arbiter": "ARB-R3-e72529fb"
+      },
+      "auditors": [
+        {
+          "role": "scientific",
+          "agentId": "zephyr-scientific-auditor",
+          "reportId": "AUD-SCI-R3-e72529fb",
+          "summary": "Audited Foundry slicer short-segment handling and build-plate overhang exclusion, and Reality 1000:1 mass-ratio 3D revolute chains under out-of-plane perturbation; reported 3 findings (SCI-R3-001 P1, SCI-R3-002 P1, SCI-R3-003 P2)."
+        },
+        {
+          "role": "security",
+          "agentId": "zephyr-security-auditor",
+          "reportId": "AUD-SEC-R3-e72529fb",
+          "summary": "Audited release checksum symlink guards, macOS packaged-smoke Mach-O/lipo verification, safeClone recursion depth bounds, and Foundry GLB finite vertex validation; reported 4 findings (SEC-R3-001 P1, SEC-R3-002 P1, SEC-R3-003 P2, SEC-R3-004 P3)."
+        },
+        {
+          "role": "product",
+          "agentId": "zephyr-product-auditor",
+          "reportId": "AUD-UX-R3-e72529fb",
+          "summary": "Audited responsive mobile 390x844 layouts across all 4 apps; reported 1 P2 finding (UX-3001: MotionScope report.html #comparison A/B table causes 31px page horizontal overflow at 390x844)."
+        },
+        {
+          "role": "arbiter",
+          "agentId": "zephyr-final-arbiter",
+          "reportId": "ARB-R3-e72529fb",
+          "summary": "Independently verified all 8 Round 3 findings (4 P1, 3 P2, 1 P3) against main e72529fbd14d097c1a57ec88c29e0726a89f4bdf and directed zero-deferral remediation in PR #62."
+        }
+      ]
     }
   ],
   "findings": [
@@ -717,8 +756,16 @@
       "affectedCommitSha": "1ff51c8fe7f862999762ffa84e1e3c3d7f5d1085",
       "codeLocation": "foundry/app.js, foundry/index.html, dimension/app.js, dimension/index.html, reality/app.js, reality/index.html",
       "title": "Cross-product Undo/Redo history stack and localStorage autosave recovery",
-      "status": "remediated_pending_audit",
-      "remediationPr": 61
+      "status": "verified_closed",
+      "remediationPr": 61,
+      "reviewedHeadSha": "7270c2357402131903dc306c596725c5296e866d",
+      "mergeCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
+      "auditorReportIds": [
+        "AUD-SCI-PR61-7270c235-R2",
+        "AUD-SEC-PR61-7270c235-R2",
+        "AUD-UX-PR61-7270c235-R2",
+        "ARB-PR61-R2-7270c235"
+      ]
     },
     {
       "id": "UX-R2-002",
@@ -959,8 +1006,104 @@
       "affectedCommitSha": "d1bdff08346534f10788ae59fcffeb2ab107f032",
       "codeLocation": "desktop/release-macos.test.cjs",
       "title": "publishSection static policy audit in desktop/release-macos.test.cjs lacks explicit assertion that inputs.arm64_only != true",
-      "status": "remediated_pending_audit",
-      "remediationPr": 61
+      "status": "verified_closed",
+      "remediationPr": 61,
+      "reviewedHeadSha": "7270c2357402131903dc306c596725c5296e866d",
+      "mergeCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
+      "auditorReportIds": [
+        "AUD-SCI-PR61-7270c235-R2",
+        "AUD-SEC-PR61-7270c235-R2",
+        "AUD-UX-PR61-7270c235-R2",
+        "ARB-PR61-R2-7270c235"
+      ]
+    },
+    {
+      "id": "SCI-R3-001",
+      "severity": "P1",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
+      "codeLocation": "foundry/slicer.js:107",
+      "title": "intersectTriangleWithPlane drops valid short segments (dist <= 0.05 mm), breaking contour loops and losing 9.2%-45.8% volume on curved watertight meshes",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 62
+    },
+    {
+      "id": "SCI-R3-002",
+      "severity": "P1",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
+      "codeLocation": "reality/contacts.js:865",
+      "title": "1000:1 mass-ratio 3D revolute chain explodes under out-of-plane perturbation due to missing angular NGS projection and un-attenuated angularBaumgarte",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 62
+    },
+    {
+      "id": "SCI-R3-003",
+      "severity": "P2",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
+      "codeLocation": "foundry/slicer.js:322",
+      "title": "auditOverhangs skips steep overhanging facets touching z=0 at a single vertex by checking Math.min instead of Math.max <= 0.1",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 62
+    },
+    {
+      "id": "SEC-R3-001",
+      "severity": "P1",
+      "product": "release",
+      "discoveringAuditor": "zephyr-security-auditor",
+      "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
+      "codeLocation": "scripts/generate-release-checksums.cjs",
+      "title": "skipSet skips SHA256SUMS.txt and release-manifest.json before lstatSync, allowing symlink overwrite in generateChecksums and dangling-symlink bypass in verifyChecksums",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 62
+    },
+    {
+      "id": "SEC-R3-002",
+      "severity": "P1",
+      "product": "desktop",
+      "discoveringAuditor": "zephyr-security-auditor",
+      "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
+      "codeLocation": "desktop/packaged-smoke.cjs:626-692",
+      "title": "Unanchored file -b fallback in verifyMacBinaryArch accepts crafted scripts and falls back on non-ENOENT lipo failures",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 62
+    },
+    {
+      "id": "SEC-R3-003",
+      "severity": "P2",
+      "product": "ecosystem",
+      "discoveringAuditor": "zephyr-security-auditor",
+      "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
+      "codeLocation": "foundry/core.js, dimension/core.js, dimension/export.js, dimension/story.js, dimension/curves.js, reality/*.js, motionscope/schema.cjs, motionscope/extension/schema.js",
+      "title": "Unbounded recursion in safeClone crashes with RangeError on deeply nested JSON payloads",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 62
+    },
+    {
+      "id": "SEC-R3-004",
+      "severity": "P3",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-security-auditor",
+      "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
+      "codeLocation": "foundry/fabrication.js:2080-2084",
+      "title": "exportGLB accepts non-finite vertex coordinates (NaN, Infinity, -Infinity), serializing invalid null glTF 2.0 accessor min/max",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 62
+    },
+    {
+      "id": "UX-3001",
+      "severity": "P2",
+      "product": "motionscope",
+      "discoveringAuditor": "zephyr-product-auditor",
+      "affectedCommitSha": "e72529fbd14d097c1a57ec88c29e0726a89f4bdf",
+      "codeLocation": "motionscope/extension/report.css:459-474",
+      "title": "MotionScope report.html #comparison A/B table expands past 390px viewport causing 31px page-level horizontal overflow",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 62
     }
   ],
   "unattendedScheduledExecutions": []

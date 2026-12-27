@@ -285,6 +285,45 @@ test('generate-release-checksums.cjs generates deterministic sums/manifest, pass
     assert.throws(() => checksums.verifyChecksums(dir), /duplicate/i);
     fs.writeFileSync(manifestPath, origManifestText);
     assert.equal(checksums.verifyChecksums(dir).ok, true);
+
+    // SEC-R3-001 NEGATIVE: live and dangling symlinks for SHA256SUMS.txt and release-manifest.json
+    // must be rejected in BOTH generateChecksums and verifyChecksums
+    const secDir = path.join(tmp, 'sec-r3-001');
+    fs.mkdirSync(secDir, { recursive: true });
+    fs.writeFileSync(path.join(secDir, 'artifact.bin'), 'real-release-binary');
+    const victimFile = path.join(tmp, 'victim.txt');
+    fs.writeFileSync(victimFile, 'untouched-victim');
+    const danglingTarget = path.join(tmp, 'does-not-exist.txt');
+
+    // 1. Live symlinked SHA256SUMS.txt rejected by generateChecksums (no overwrite of victim)
+    fs.symlinkSync(victimFile, path.join(secDir, 'SHA256SUMS.txt'));
+    assert.throws(() => checksums.generateChecksums(secDir), /symlink/i);
+    assert.equal(fs.readFileSync(victimFile, 'utf8'), 'untouched-victim', 'Victim file must not be overwritten via symlinked SHA256SUMS.txt');
+    fs.unlinkSync(path.join(secDir, 'SHA256SUMS.txt'));
+
+    // 2. Live symlinked release-manifest.json rejected by generateChecksums (no overwrite of victim)
+    fs.symlinkSync(victimFile, path.join(secDir, 'release-manifest.json'));
+    assert.throws(() => checksums.generateChecksums(secDir), /symlink/i);
+    assert.equal(fs.readFileSync(victimFile, 'utf8'), 'untouched-victim', 'Victim file must not be overwritten via symlinked release-manifest.json');
+    fs.unlinkSync(path.join(secDir, 'release-manifest.json'));
+
+    // 3. Dangling symlinked SHA256SUMS.txt rejected by generateChecksums and verifyChecksums
+    fs.symlinkSync(danglingTarget, path.join(secDir, 'SHA256SUMS.txt'));
+    assert.throws(() => checksums.generateChecksums(secDir), /symlink/i);
+    assert.throws(() => checksums.verifyChecksums(secDir), /symlink/i);
+    fs.unlinkSync(path.join(secDir, 'SHA256SUMS.txt'));
+
+    // 4. Generate valid checksums, then replace release-manifest.json with dangling symlink -> verifyChecksums must reject
+    checksums.generateChecksums(secDir);
+    fs.unlinkSync(path.join(secDir, 'release-manifest.json'));
+    fs.symlinkSync(danglingTarget, path.join(secDir, 'release-manifest.json'));
+    assert.throws(() => checksums.verifyChecksums(secDir), /symlink/i);
+    fs.unlinkSync(path.join(secDir, 'release-manifest.json'));
+
+    // 5. Dangling symlinked release-manifest.json also rejected by generateChecksums
+    fs.symlinkSync(danglingTarget, path.join(secDir, 'release-manifest.json'));
+    assert.throws(() => checksums.generateChecksums(secDir), /symlink/i);
+    fs.unlinkSync(path.join(secDir, 'release-manifest.json'));
   } finally {
     rmrf(tmp);
   }

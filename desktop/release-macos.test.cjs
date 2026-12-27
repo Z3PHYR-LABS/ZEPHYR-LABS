@@ -302,7 +302,11 @@ async function main() {
     const resFile = smoke.verifyMacBinaryArch('/tmp/Electron Framework', 'arm64', {
       execFileSync(cmd, args) {
         fallbackCalls.push({ cmd, args });
-        if (cmd === 'lipo') throw new Error('lipo not found');
+        if (cmd === 'lipo') {
+          const e = new Error('spawnSync lipo ENOENT');
+          e.code = 'ENOENT';
+          throw e;
+        }
         return 'Mach-O 64-bit dynamically linked shared library arm64\n';
       }
     });
@@ -310,6 +314,45 @@ async function main() {
     assert.equal(fallbackCalls.length, 2);
     assert.equal(fallbackCalls[1].cmd, 'file');
     assert.deepEqual(fallbackCalls[1].args, ['-b', '/tmp/Electron Framework']);
+
+    // SEC-R3-002: Crafted script `#!/usr/bin/env Mach-O arm64` must be rejected by assertMacBinaryArchOutput
+    assert.throws(
+      () => smoke.assertMacBinaryArchOutput('a Mach-O arm64 script, ASCII text executable\n', 'arm64', 'crafted-script'),
+      /mach-o|unrecognized/i
+    );
+    assert.throws(
+      () => smoke.assertMacBinaryArchOutput('Mach-O arm64 script, ASCII text executable\n', 'arm64', 'crafted-script'),
+      /mach-o|unrecognized/i
+    );
+    // Valid Mach-O 64-bit and universal binary strings still pass
+    const valid64 = smoke.assertMacBinaryArchOutput('Mach-O 64-bit executable arm64\n', 'arm64', 'Zephyr Foundry');
+    assert.equal(valid64.expectedArch, 'arm64');
+    const validUni = smoke.assertMacBinaryArchOutput(
+      'Mach-O universal binary with 2 architectures: [x86_64:Mach-O 64-bit executable x86_64] [arm64:Mach-O 64-bit executable arm64]\n',
+      'arm64',
+      'Zephyr Foundry'
+    );
+    assert.equal(validUni.universal, true);
+
+    // SEC-R3-002: Non-ENOENT lipo failure (e.g. non-Mach-O file rejected by lipo) must NOT fall back to file -b
+    const nonEnoentCalls = [];
+    assert.throws(
+      () => smoke.verifyMacBinaryArch('/tmp/fake-script', 'arm64', {
+        execFileSync(cmd, args) {
+          nonEnoentCalls.push({ cmd, args });
+          if (cmd === 'lipo') {
+            const e = new Error('lipo exited with status 1');
+            e.status = 1;
+            e.stderr = "fatal error: lipo: can't figure out the architecture type of: /tmp/fake-script";
+            throw e;
+          }
+          return 'Mach-O 64-bit executable arm64\n';
+        }
+      }),
+      /lipo|mach-o|architecture/i
+    );
+    assert.equal(nonEnoentCalls.length, 1, 'verifyMacBinaryArch must NOT fall back to file -b on non-ENOENT lipo failure');
+    assert.equal(nonEnoentCalls[0].cmd, 'lipo');
 
     // verifyMacAppCodesign runs codesign --verify --deep --strict and fails closed on non-zero exit
     const csCalls = [];

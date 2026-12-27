@@ -632,7 +632,7 @@ function assertMacBinaryArchOutput(output, expectedArch, label = 'macOS binary')
     if (!/^Mach-O\b/i.test(body) && body.includes(':')) {
       body = body.replace(/^[^:\n]+:\s*/, '');
     }
-    if (!/\bMach-O\b/i.test(body)) {
+    if (!/^Mach-O\s+(?:64-bit\s+|universal\s+binary\b)/i.test(body)) {
       throw new Error(`Unrecognized non-Mach-O architecture output for ${label}: ${JSON.stringify(raw)}`);
     }
   }
@@ -670,6 +670,12 @@ function verifyMacBinaryArch(binaryPath, expectedArch, { execFileSync: execFn = 
       timeout: 15000
     });
   } catch (lipoErr) {
+    if (!lipoErr || lipoErr.code !== 'ENOENT') {
+      const stderr = lipoErr && lipoErr.stderr ? String(lipoErr.stderr).trim() : '';
+      throw new Error(
+        `lipo failed to inspect Mach-O architecture for ${label}: ${stderr || (lipoErr && lipoErr.message) || String(lipoErr)}`
+      );
+    }
     tool = 'file';
     try {
       output = execFn('file', ['-b', binaryPath], {

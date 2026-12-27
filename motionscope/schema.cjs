@@ -32,19 +32,22 @@ const ALLOWED_END_REASONS = Object.freeze(new Set([
   'error'
 ]));
 
-function safeClone(val) {
+function safeClone(val, depth = 0, maxDepth = 64) {
+  if (depth > maxDepth) {
+    throw new Error('Maximum clone depth exceeded');
+  }
   if (val === null || typeof val !== 'object') {
     return val;
   }
   if (Array.isArray(val)) {
-    return val.map(safeClone);
+    return val.map(item => safeClone(item, depth + 1, maxDepth));
   }
   const clean = {};
   for (const key of Object.getOwnPropertyNames(val)) {
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
       continue;
     }
-    clean[key] = safeClone(val[key]);
+    clean[key] = safeClone(val[key], depth + 1, maxDepth);
   }
   return clean;
 }

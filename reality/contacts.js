@@ -838,8 +838,22 @@
     }
   }
 
+  function applyAngularPositionalImpulse(body, dTau) {
+    if (!body || body.fixed) return;
+    const dTheta = Inertia.transformVector(body.invI_world, dTau);
+    const ang = Vec3.mag(dTheta);
+    if (ang > EPSILON) {
+      const dq = Quaternion.fromAxisAngle(Vec3.scale(dTheta, 1.0 / ang), ang);
+      body.q = Quaternion.normalize(Quaternion.multiply(dq, body.q));
+      body.invI_world = Inertia.transformTensor(body.invI_body, body.q);
+      const I_world = Inertia.transformTensor(body.I_body, body.q);
+      body.L = Inertia.transformVector(I_world, body.omega);
+    }
+  }
+
   function solveJointPositionsNGS(joints, posIterations) {
     if (!joints || joints.length === 0 || posIterations <= 0) return;
+    const MAX_ANG_CORR = 0.2;
     for (let iter = 0; iter < posIterations; iter++) {
       let maxErr = 0;
       for (const j of joints) {
@@ -872,6 +886,33 @@
               const dP = mult3x3Vec(invK, Vec3.scale(C, -1));
               applyPositionalImpulse(bB, dP, rB);
               applyPositionalImpulse(bA, Vec3.scale(dP, -1), rA);
+            }
+          }
+
+          if (j.type === 'revolute') {
+            const axisA = Quaternion.rotateVector(bA.q, j.localAxisA);
+            const axisB = Quaternion.rotateVector(bB.q, j.localAxisB || j.localAxisA);
+            const angCross = Vec3.cross(axisA, axisB);
+            const angCrossLen = Vec3.mag(angCross);
+            const angDot = Vec3.dot(axisA, axisB);
+            const angAngle = Math.atan2(angCrossLen, angDot);
+            if (angAngle > maxErr) maxErr = angAngle;
+            if (angAngle > 1e-7) {
+              const { t1: b1, t2: b2 } = computeTangentBasis(axisA);
+              const clampedAngle = Math.min(angAngle, MAX_ANG_CORR);
+              const angErrVec = angCrossLen > EPSILON
+                ? Vec3.scale(angCross, clampedAngle / angCrossLen)
+                : (angDot < 0 ? Vec3.scale(b1, clampedAngle) : [0, 0, 0]);
+              const e0 = Vec3.dot(angErrVec, b1);
+              const e1 = Vec3.dot(angErrVec, b2);
+              const { invK: angInvK } = computeAngularEffectiveMassMatrix2x2(bA, bB, b1, b2);
+              if (angInvK) {
+                const dL0 = -(angInvK[0][0] * e0 + angInvK[0][1] * e1);
+                const dL1 = -(angInvK[1][0] * e0 + angInvK[1][1] * e1);
+                const dTau = Vec3.add(Vec3.scale(b1, dL0), Vec3.scale(b2, dL1));
+                applyAngularPositionalImpulse(bB, dTau);
+                applyAngularPositionalImpulse(bA, Vec3.scale(dTau, -1));
+              }
             }
           }
         }
@@ -930,7 +971,8 @@
           _isSubstep: true,
           iterations: Math.max(baseIters, Math.min(80, Math.ceil(baseIters + 20 * logR))),
           positionIterations: Math.max(Number.isInteger(options.positionIterations) ? options.positionIterations : 0, Math.min(80, Math.ceil(20 * logR))),
-          jointBaumgarte: isFiniteNumber(options.jointBaumgarte) ? options.jointBaumgarte : 0.05
+          jointBaumgarte: isFiniteNumber(options.jointBaumgarte) ? options.jointBaumgarte : 0,
+          angularBaumgarte: isFiniteNumber(options.angularBaumgarte) ? options.angularBaumgarte : 0
         });
         const subDt = dt / substeps;
         for (let s = 0; s < substeps; s++) {
