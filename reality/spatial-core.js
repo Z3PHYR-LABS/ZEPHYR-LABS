@@ -134,8 +134,11 @@ const SpatialCore = (function spatialCore() {
       let id = baseId;
       if (usedIds.has(id)) {
         let suffix = 1;
-        while (usedIds.has(baseId + '-' + suffix)) suffix++;
-        id = baseId + '-' + suffix;
+        do {
+          const suffixStr = '-' + suffix;
+          id = baseId.slice(0, Math.max(1, 64 - suffixStr.length)) + suffixStr;
+          suffix++;
+        } while (usedIds.has(id));
       }
       usedIds.add(id);
 
