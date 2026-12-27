@@ -274,7 +274,7 @@ function readPortableZip(bytes) {
     pos += 46 + nameLen + extraLen + commentLen;
   }
 
-  if (pos !== cdOffset + cdSize) {
+  if (pos !== cdOffset + cdSize || cdOffset + cdSize !== eocdPos) {
     throw new Error('Invalid ZIP central directory: unconsumed trailing bytes');
   }
 

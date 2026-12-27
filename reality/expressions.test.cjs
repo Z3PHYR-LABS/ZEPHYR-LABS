@@ -620,4 +620,42 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
   console.log('PASS: Check 14 - SCI-R1-005 malformed scientific notation rejection');
 }
 
-console.log('ALL 14 REALITY EXPRESSIONS & SI AST FALSIFICATION TESTS PASSED.');
+// Check 15: SEC-R8-004 falsification — compiled expression must not read prototype-chain variables and must throw controlled Error (not TypeError) on null context
+{
+  const { parse, compile } = RealityExpressions;
+  const fnUnit1 = compile(parse('x + 1'), { x: { unit: '1' } });
+  assert.equal(fnUnit1({ x: 41 }), 42);
+
+  // Prototype-chain variable must be rejected as missing
+  assert.throws(
+    () => fnUnit1(Object.create({ x: 42 })),
+    err => err instanceof Error && !(err instanceof TypeError) && /missing|variable/i.test(err.message),
+    'compile() must reject inherited prototype-chain variable x'
+  );
+
+  // null / non-object context must throw controlled Error (NOT TypeError)
+  assert.throws(
+    () => fnUnit1(null),
+    err => err instanceof Error && !(err instanceof TypeError) && /context/i.test(err.message),
+    'compile() must throw controlled Error (not TypeError) on null context'
+  );
+
+  // Also verify non-unit-scale signature path (sigScale !== 1.0)
+  const fnCm = compile(parse('x + 1[m]'), { x: { unit: 'cm' } });
+  assert(Math.abs(fnCm({ x: 100 }) - 2) < 1e-12);
+  assert.throws(
+    () => fnCm(Object.create({ x: 100 })),
+    err => err instanceof Error && !(err instanceof TypeError) && /missing|variable/i.test(err.message),
+    'compile() (scaled) must reject inherited prototype-chain variable x'
+  );
+  assert.throws(
+    () => fnCm(null),
+    err => err instanceof Error && !(err instanceof TypeError) && /context/i.test(err.message),
+    'compile() (scaled) must throw controlled Error (not TypeError) on null context'
+  );
+
+  console.log('PASS: Check 15 - SEC-R8-004 compile() own-property lookup & null-context guard');
+}
+
+console.log('ALL 15 REALITY EXPRESSIONS & SI AST FALSIFICATION TESTS PASSED.');
+

@@ -1177,9 +1177,18 @@
       "prNumber": 66,
       "kind": "governance",
       "decisionRef": "HD-2026-12-26-02",
+      "headSha": "f1bdfc998d19c1091ccd5765bc7eaa9de353eea7",
+      "mergeCommit": "9154a4fc5febfc3a8ff14c52536c62e084a5dac8",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-26-02 Round 7 zero-deferral remediation: fix UX-R7-001 (offline SW trailing-slash directory index.html resolution), UX-R7-002 (Reality spatial.html dark color-scheme & :focus-visible outlines), UX-R7-003 (Foundry & Dimension dark color-scheme & input/select/textarea :focus-visible), UX-R7-004 (Dimension exported Launch HTML dark color-scheme & header nav a:focus-visible), SEC-R7-001 (Foundry extractZip CD/LFH metadata parity, encrypted bit, trailing EOCD bytes, and unconsumed CD bytes hardening), SCI-R7-01 (Reality workEnergyAudit drag & omitted-gravity isolation), SCI-R7-02 (Dimension ProceduralRendererAdapter uOpacity, alpha blending, depthMask, and opaque-first draw sorting), ARB-R7-001 (MotionScope CJS+ESM strict schemaVersion validation in migrate), and ARB-R7-002 (DimensionCore.migrate strict schema validation); reconcile PR #65 SHAs & Round 6 findings and register Round 7"
+    },
+    {
+      "prNumber": 67,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-26-02",
       "excludedFromProductMilestones": true,
       "mergeCommitResolution": "git_history_by_pr_number",
-      "scope": "HD-2026-12-26-02 Round 7 zero-deferral remediation: fix UX-R7-001 (offline SW trailing-slash directory index.html resolution), UX-R7-002 (Reality spatial.html dark color-scheme & :focus-visible outlines), UX-R7-003 (Foundry & Dimension dark color-scheme & input/select/textarea :focus-visible), UX-R7-004 (Dimension exported Launch HTML dark color-scheme & header nav a:focus-visible), SEC-R7-001 (Foundry extractZip CD/LFH metadata parity, encrypted bit, trailing EOCD bytes, and unconsumed CD bytes hardening), SCI-R7-01 (Reality workEnergyAudit drag & omitted-gravity isolation), SCI-R7-02 (Dimension ProceduralRendererAdapter uOpacity, alpha blending, depthMask, and opaque-first draw sorting), ARB-R7-001 (MotionScope CJS+ESM strict schemaVersion validation in migrate), and ARB-R7-002 (DimensionCore.migrate strict schema validation); reconcile PR #65 SHAs & Round 6 findings and register Round 7"
+      "scope": "HD-2026-12-26-02 Round 8 zero-deferral remediation: fix SEC-R8-001 (Foundry extractZip fail-closed without EOCD & multi-disk EOCD rejection), SEC-R8-002 (MotionScope CJS+ESM readPortableZip CD-to-EOCD gap byte rejection), SEC-R8-003 (desktop/after-pack.cjs listRelativeTree symlink rejection in packaged resources), SEC-R8-004 (RealityExpressions.compile own-property variable lookup & null-context guard), SEC-R8-005 (verifyChecksums release-manifest.json schemaVersion/algorithm/fileCount validation), SEC-R8-006 (FoundryCore.migrate strict schema version validation), SCI-R8-001 (Foundry EnclosureMesh buttonAperture strict inner lid cavity bounds preventing lip corner-pinch), UX-R8-01 (GitHub Pages staging motionscope/index.html for online/offline /motionscope/ route), and UX-R8-02 (WCAG AA ::placeholder contrast in Dimension/Foundry/Reality); reconcile PR #66 SHAs & Round 7 findings and register Round 8"
     }
   ],
   "rotation": {
@@ -1257,7 +1266,7 @@
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
       "releaseMilestonesCompleted": 6,
-      "governanceMergesExcluded": 30
+      "governanceMergesExcluded": 31
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",

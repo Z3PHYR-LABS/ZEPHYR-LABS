@@ -41,9 +41,12 @@ const FoundryCore = (function makeFoundry() {
 
   function migrate(p) {
     if (!p || typeof p !== 'object' || Array.isArray(p)) return defaults();
+    if (p.schema !== undefined && p.schema !== 0 && p.schema !== 1) {
+      throw new Error(`Unsupported Foundry project schema version: ${String(p.schema)}`);
+    }
     const cloned = safeClone(p);
     const base = defaults();
-    const schema = cloned.schema === undefined || cloned.schema === 0 ? 1 : cloned.schema;
+    const schema = 1;
     const migrated = {
       schema,
       board: typeof cloned.board === 'string' ? cloned.board : base.board,

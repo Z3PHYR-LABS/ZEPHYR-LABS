@@ -2111,3 +2111,89 @@ test('SEC-R7-001 falsification: extractZip rejects CD/LFH metadata mismatches, e
     );
   }
 });
+
+test('SEC-R8-001 falsification: extractZip fails closed without EOCD and rejects multi-disk EOCD records', () => {
+  const findEocdPos = (buf) => {
+    const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    for (let i = buf.length - 22; i >= 0; i--) {
+      if (view.getUint32(i, true) === 0x06054b50) return i;
+    }
+    return -1;
+  };
+  const findCdPos = (buf) => {
+    const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    for (let i = 0; i <= buf.length - 46; i++) {
+      if (view.getUint32(i, true) === 0x02014b50) return i;
+    }
+    return -1;
+  };
+
+  // (a) Corrupted EOCD + trailing polyglot bytes
+  {
+    const orig = FoundryFabrication.createZip([{ name: 'a.txt', data: 'hello' }]);
+    const eocdPos = findEocdPos(orig);
+    assert.ok(eocdPos > 0);
+    const padded = new Uint8Array(orig.length + 16);
+    padded.set(orig, 0);
+    padded.set(Buffer.from('POLYGLOT_PAYLOAD', 'utf8'), orig.length);
+    padded[eocdPos] = 0x00; // corrupt EOCD signature
+    assert.throws(
+      () => FoundryFabrication.extractZip(padded),
+      /missing End of Central Directory|EOCD/i,
+      'extractZip must reject ZIP with corrupted EOCD and trailing bytes'
+    );
+  }
+
+  // (b) UNIX/macOS symlink ZIP with corrupted EOCD
+  {
+    for (const creatorOs of [3, 19]) {
+      const symZip = new Uint8Array(FoundryFabrication.createZip([{ name: 'link.txt', data: '/etc/passwd' }]));
+      const cdPos = findCdPos(symZip);
+      const eocdPos = findEocdPos(symZip);
+      assert.ok(cdPos > 0 && eocdPos > cdPos);
+      const view = new DataView(symZip.buffer, symZip.byteOffset, symZip.byteLength);
+      view.setUint16(cdPos + 4, (creatorOs << 8) | 20, true);
+      view.setUint32(cdPos + 38, (0o120777 << 16) >>> 0, true);
+      symZip[eocdPos] = 0x00; // corrupt EOCD to try forcing LFH fallback
+      assert.throws(
+        () => FoundryFabrication.extractZip(symZip),
+        /missing End of Central Directory|EOCD/i,
+        `extractZip must reject OS=${creatorOs} symlink ZIP with corrupted EOCD`
+      );
+    }
+  }
+
+  // (c) LFH-only buffer lacking EOCD completely
+  {
+    const orig = FoundryFabrication.createZip([{ name: 'a.txt', data: 'hello' }]);
+    const cdPos = findCdPos(orig);
+    assert.ok(cdPos >= 22);
+    const lfhOnly = orig.slice(0, cdPos);
+    assert.throws(
+      () => FoundryFabrication.extractZip(lfhOnly),
+      /missing End of Central Directory|EOCD/i,
+      'extractZip must reject LFH-only buffer lacking EOCD'
+    );
+  }
+
+  // (d) Multi-disk EOCD records (diskNum != 0, cdDisk != 0, entriesOnDisk != totalEntries)
+  {
+    const cases = [
+      { label: 'diskNum=1', offset: 4, val: 1 },
+      { label: 'cdDisk=2', offset: 6, val: 2 },
+      { label: 'entriesOnDisk=99', offset: 8, val: 99 }
+    ];
+    for (const c of cases) {
+      const z = new Uint8Array(FoundryFabrication.createZip([{ name: 'a.txt', data: 'hello' }]));
+      const eocdPos = findEocdPos(z);
+      const view = new DataView(z.buffer, z.byteOffset, z.byteLength);
+      view.setUint16(eocdPos + c.offset, c.val, true);
+      assert.throws(
+        () => FoundryFabrication.extractZip(z),
+        /multi-disk|disk|entries/i,
+        `extractZip must reject multi-disk EOCD (${c.label})`
+      );
+    }
+  }
+});
+

@@ -452,6 +452,33 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert.equal(JSON.parse(await download('#save')).objects.length, 3);
     assert.equal(await page.locator('#shape').getAttribute('aria-label'), 'Primitive shape', 'Primitive shape select must expose aria-label="Primitive shape" (UX-R1-005)');
     await page.selectOption('#mode', 'scroll');
+    // UX-R8-02: verify #story-eyebrow ::placeholder meets >= 4.5:1 WCAG AA contrast against input background
+    const placeholderContrast = await page.evaluate(() => {
+      const el = document.querySelector('#story-eyebrow');
+      const parseRgb = (str) => {
+        const m = String(str || '').match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+      };
+      const lum = ([r, g, b]) => {
+        const c = [r, g, b].map(v => {
+          const s = v / 255;
+          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+      };
+      const bgStyle = getComputedStyle(el).backgroundColor;
+      const phStyle = getComputedStyle(el, '::placeholder').color;
+      const bg = parseRgb(bgStyle);
+      const ph = parseRgb(phStyle);
+      if (!bg || !ph) return { ratio: 0, bgStyle, phStyle };
+      const l1 = Math.max(lum(bg), lum(ph));
+      const l2 = Math.min(lum(bg), lum(ph));
+      return { ratio: (l1 + 0.05) / (l2 + 0.05), bgStyle, phStyle };
+    });
+    assert(
+      placeholderContrast.ratio >= 4.5,
+      `UX-R8-02: Dimension #story-eyebrow ::placeholder contrast must be >= 4.5:1 WCAG AA, got ${placeholderContrast.ratio.toFixed(2)}:1 (${placeholderContrast.phStyle} on ${placeholderContrast.bgStyle})`
+    );
     await page.locator('#story-eyebrow').fill('ACT 01 · "HERO" & CORE');
     await page.locator('#story-title-input').fill('Authored & Safe Stage');
     await page.locator('#story-body').fill("No-code 'scrollytelling' copy.");
