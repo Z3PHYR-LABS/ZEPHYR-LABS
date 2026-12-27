@@ -1932,5 +1932,182 @@ test('SEC-R6-001 falsification: extractZip rejects macOS/Darwin (OS=19) symlink 
   );
 });
 
+test('SEC-R7-001 falsification: extractZip rejects CD/LFH metadata mismatches, encrypted flag, trailing EOCD bytes, and unconsumed CD bytes while preserving valid stored & deflated 3MF round-trips', () => {
+  const zlib = require('node:zlib');
+  const findCdPos = (buf) => {
+    const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    for (let i = 0; i <= buf.length - 46; i++) {
+      if (v.getUint32(i, true) === 0x02014b50) return i;
+    }
+    return -1;
+  };
+  const findEocdPos = (buf) => {
+    const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    for (let i = buf.length - 22; i >= 0; i--) {
+      if (v.getUint32(i, true) === 0x06054b50) return i;
+    }
+    return -1;
+  };
 
+  // 1. CD vs LFH compression method mismatch
+  {
+    const z = new Uint8Array(FoundryFabrication.createZip([{ name: 'a.txt', data: 'hello world' }]));
+    const v = new DataView(z.buffer, z.byteOffset, z.byteLength);
+    v.setUint16(8, 8, true); // LFH method = deflate (8) while CD method = stored (0)
+    assert.throws(
+      () => FoundryFabrication.extractZip(z),
+      /method|mismatch/i,
+      'extractZip must reject CD vs LFH compression method mismatch'
+    );
+  }
 
+  // 2. Encrypted entry bit (0x0001) in CD or LFH
+  {
+    const zCd = new Uint8Array(FoundryFabrication.createZip([{ name: 'a.txt', data: 'secret' }]));
+    const vCd = new DataView(zCd.buffer, zCd.byteOffset, zCd.byteLength);
+    const cdPos = findCdPos(zCd);
+    vCd.setUint16(cdPos + 8, 0x0001, true);
+    assert.throws(
+      () => FoundryFabrication.extractZip(zCd),
+      /encrypt/i,
+      'extractZip must reject ZIP entry with encrypted flag in CD'
+    );
+
+    const zLfh = new Uint8Array(FoundryFabrication.createZip([{ name: 'a.txt', data: 'secret' }]));
+    const vLfh = new DataView(zLfh.buffer, zLfh.byteOffset, zLfh.byteLength);
+    vLfh.setUint16(6, 0x0001, true);
+    assert.throws(
+      () => FoundryFabrication.extractZip(zLfh),
+      /encrypt/i,
+      'extractZip must reject ZIP entry with encrypted flag in LFH'
+    );
+  }
+
+  // 3. LFH CRC-32 mismatch (when bit 3 data-descriptor flag 0x08 is unset)
+  {
+    const z = new Uint8Array(FoundryFabrication.createZip([{ name: 'a.txt', data: 'hello world' }]));
+    const v = new DataView(z.buffer, z.byteOffset, z.byteLength);
+    v.setUint32(14, (v.getUint32(14, true) ^ 0x12345678) >>> 0, true);
+    assert.throws(
+      () => FoundryFabrication.extractZip(z),
+      /crc|mismatch/i,
+      'extractZip must reject LFH vs CD CRC-32 mismatch when data-descriptor bit is unset'
+    );
+  }
+
+  // 4. LFH compSize / uncompSize mismatch (when bit 3 data-descriptor flag 0x08 is unset)
+  {
+    const zComp = new Uint8Array(FoundryFabrication.createZip([{ name: 'a.txt', data: 'hello world' }]));
+    const vComp = new DataView(zComp.buffer, zComp.byteOffset, zComp.byteLength);
+    vComp.setUint32(18, 999, true); // LFH compSize != CD compSize
+    assert.throws(
+      () => FoundryFabrication.extractZip(zComp),
+      /size|mismatch/i,
+      'extractZip must reject LFH vs CD compSize mismatch when data-descriptor bit is unset'
+    );
+
+    const zUncomp = new Uint8Array(FoundryFabrication.createZip([{ name: 'a.txt', data: 'hello world' }]));
+    const vUncomp = new DataView(zUncomp.buffer, zUncomp.byteOffset, zUncomp.byteLength);
+    vUncomp.setUint32(22, 999, true); // LFH uncompSize != CD uncompSize
+    assert.throws(
+      () => FoundryFabrication.extractZip(zUncomp),
+      /size|mismatch/i,
+      'extractZip must reject LFH vs CD uncompSize mismatch when data-descriptor bit is unset'
+    );
+  }
+
+  // 5. Trailing bytes after EOCD
+  {
+    const orig = FoundryFabrication.createZip([{ name: 'a.txt', data: 'hello' }]);
+    const padded = new Uint8Array(orig.length + 12);
+    padded.set(orig, 0);
+    padded.set(Buffer.from('TRAILINGDATA', 'utf8'), orig.length);
+    assert.throws(
+      () => FoundryFabrication.extractZip(padded),
+      /trailing|eocd/i,
+      'extractZip must reject trailing bytes after EOCD'
+    );
+  }
+
+  // 6. Unconsumed Central Directory bytes (cdSize larger than consumed entries)
+  {
+    const orig = FoundryFabrication.createZip([{ name: 'a.txt', data: 'hello' }]);
+    const eocdPos = findEocdPos(orig);
+    const cdPos = findCdPos(orig);
+    assert.ok(eocdPos > cdPos && cdPos > 0);
+    // Insert 4 extra garbage bytes between end of CD and EOCD, and inflate cdSize by 4
+    const mutated = new Uint8Array(orig.length + 4);
+    mutated.set(orig.subarray(0, eocdPos), 0);
+    mutated.set([0xde, 0xad, 0xbe, 0xef], eocdPos);
+    mutated.set(orig.subarray(eocdPos), eocdPos + 4);
+    const mv = new DataView(mutated.buffer, mutated.byteOffset, mutated.byteLength);
+    const oldCdSize = mv.getUint32(eocdPos + 4 + 12, true);
+    mv.setUint32(eocdPos + 4 + 12, oldCdSize + 4, true);
+    assert.throws(
+      () => FoundryFabrication.extractZip(mutated),
+      /central directory|unconsumed|size/i,
+      'extractZip must reject unconsumed Central Directory bytes'
+    );
+  }
+
+  // 7. Valid stored and deflated 3MF archives still round-trip cleanly
+  {
+    const tri = [[[0, 0, 0], [10, 0, 0], [0, 10, 0]], [[0, 0, 0], [0, 10, 0], [0, 0, 10]]];
+    const stored3mf = FoundryFabrication.export3MF(tri, { name: 'ValidStored' });
+    const storedFiles = FoundryFabrication.extractZip(stored3mf);
+    assert.ok(storedFiles.has('3D/3dmodel.model'), 'Stored 3MF must round-trip cleanly');
+
+    // Build a valid deflated ZIP archive with matching LFH and CD headers
+    const payload = Buffer.from('<model unit="millimeter"><resources/></model>', 'utf8');
+    const deflated = zlib.deflateRawSync(payload);
+    const nameBytes = Buffer.from('3D/3dmodel.model', 'utf8');
+    let crcVal = 0xffffffff;
+    for (let i = 0; i < payload.length; i++) {
+      crcVal ^= payload[i];
+      for (let b = 0; b < 8; b++) crcVal = (crcVal >>> 1) ^ (0xedb88320 & -(crcVal & 1));
+    }
+    crcVal = (crcVal ^ 0xffffffff) >>> 0;
+    const lfh = Buffer.alloc(30 + nameBytes.length);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(0, 6);
+    lfh.writeUInt16LE(8, 8);
+    lfh.writeUInt32LE(crcVal >>> 0, 14);
+    lfh.writeUInt32LE(deflated.length, 18);
+    lfh.writeUInt32LE(payload.length, 22);
+    lfh.writeUInt16LE(nameBytes.length, 26);
+    lfh.writeUInt16LE(0, 28);
+    nameBytes.copy(lfh, 30);
+
+    const cdOffset = lfh.length + deflated.length;
+    const cd = Buffer.alloc(46 + nameBytes.length);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(20, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(0, 8);
+    cd.writeUInt16LE(8, 10);
+    cd.writeUInt32LE(crcVal >>> 0, 16);
+    cd.writeUInt32LE(deflated.length, 20);
+    cd.writeUInt32LE(payload.length, 24);
+    cd.writeUInt16LE(nameBytes.length, 28);
+    cd.writeUInt16LE(0, 30);
+    cd.writeUInt16LE(0, 32);
+    cd.writeUInt32LE(0, 42);
+    nameBytes.copy(cd, 46);
+
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(cd.length, 12);
+    eocd.writeUInt32LE(cdOffset, 16);
+
+    const deflatedZip = new Uint8Array(Buffer.concat([lfh, deflated, cd, eocd]));
+    const deflatedFiles = FoundryFabrication.extractZip(deflatedZip);
+    assert.equal(
+      Buffer.from(deflatedFiles.get('3D/3dmodel.model')).toString('utf8'),
+      payload.toString('utf8'),
+      'Valid deflated ZIP archive must round-trip cleanly'
+    );
+  }
+});

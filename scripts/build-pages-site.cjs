@@ -668,24 +668,41 @@ self.addEventListener('fetch', event => {
         if (cached) {
           return cached;
         }
-        return fetch(request)
-          .then(response => {
-            if (response && response.status === 200 && response.type === 'basic') {
-              const copy = response.clone();
-              cache.put(request, copy).catch(() => {});
-            }
-            return response;
-          })
-          .catch(() => {
-            if (request.mode === 'navigate') {
-              return cache.match('./index.html');
-            }
-            return new Response('Offline resource unavailable', {
-              status: 503,
-              statusText: 'Service Unavailable',
-              headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+        const indexLookup =
+          request.mode === 'navigate' || url.pathname.endsWith('/')
+            ? cache.match(
+                new URL(
+                  url.pathname.endsWith('/')
+                    ? url.pathname + 'index.html'
+                    : url.pathname + '/index.html',
+                  url.origin
+                ),
+                { ignoreSearch: true }
+              )
+            : Promise.resolve(undefined);
+        return indexLookup.then(dirCached => {
+          if (dirCached) {
+            return dirCached;
+          }
+          return fetch(request)
+            .then(response => {
+              if (response && response.status === 200 && response.type === 'basic') {
+                const copy = response.clone();
+                cache.put(request, copy).catch(() => {});
+              }
+              return response;
+            })
+            .catch(() => {
+              if (request.mode === 'navigate') {
+                return cache.match('./index.html');
+              }
+              return new Response('Offline resource unavailable', {
+                status: 503,
+                statusText: 'Service Unavailable',
+                headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+              });
             });
-          });
+        });
       })
     )
   );

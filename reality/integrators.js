@@ -941,8 +941,9 @@ const RealityIntegrators = (function makeIntegrators() {
     const isConservative = !hasDamping && Math.abs(e0.total) > 1e-9;
     const relativeEnergyDrift = isConservative ? Math.abs(deltaE) / Math.abs(e0.total) : 0;
 
-    // Linear momentum conservation for isolated systems (zero gravity and all bodies free)
-    const isIsolated = (stateBefore.gravity === 0) && stateBefore.bodies.every(b => !b.fixed);
+    // Linear momentum conservation for isolated systems (zero gravity, all bodies free, and zero external fluid drag)
+    const g = stateBefore.gravity ?? 0;
+    const isIsolated = (g === 0) && stateBefore.bodies.every(b => !b.fixed && !(b.drag > 0));
     const deltaP = Math.hypot(
       e1.momentum[0] - e0.momentum[0],
       e1.momentum[1] - e0.momentum[1],

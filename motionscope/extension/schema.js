@@ -447,11 +447,10 @@ export function migrate(raw) {
     return defaults();
   }
 
-  if (typeof raw.schemaVersion === 'number' && raw.schemaVersion > SCHEMA_VERSION) {
-    throw new Error(`Unsupported MotionScope schema version: ${raw.schemaVersion}. Current supported version is ${SCHEMA_VERSION}.`);
-  }
-  if (typeof raw.schemaVersion === 'number' && raw.schemaVersion < 0) {
-    throw new Error(`Invalid negative schema version: ${raw.schemaVersion}.`);
+  if (raw.schemaVersion !== undefined && raw.schemaVersion !== null) {
+    if (raw.schemaVersion !== 0 && raw.schemaVersion !== 1) {
+      throw new Error(`Unsupported or invalid MotionScope schema version: ${String(raw.schemaVersion)}. Current supported version is ${SCHEMA_VERSION}.`);
+    }
   }
 
   const clean = safeClone(raw);

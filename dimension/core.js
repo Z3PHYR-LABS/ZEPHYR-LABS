@@ -156,8 +156,10 @@ const DimensionFactory=(function makeDimension(){
     if (!s || typeof s !== 'object' || Array.isArray(s)) return defaults();
     const cloned = safeClone(s);
     const base = defaults();
-    const schema = cloned.schema === undefined || cloned.schema === 0 ? 1 : cloned.schema;
-    if (schema > 1) throw Error("Unsupported schema version " + schema);
+    if (cloned.schema !== undefined && cloned.schema !== 0 && cloned.schema !== 1) {
+      throw Error("Unsupported schema version " + String(cloned.schema));
+    }
+    const schema = 1;
     const migrated = {
       schema,
       duration: typeof cloned.duration === 'number' && Number.isFinite(cloned.duration) ? cloned.duration : base.duration,

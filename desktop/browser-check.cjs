@@ -777,6 +777,85 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     }
     console.log('UX-R5-001 label.button:focus-within focus-visible check passed (Foundry, Dimension, Reality)');
 
+    // UX-R7-002: reality/spatial.html must set color-scheme: dark and high-contrast :focus-visible outlines on controls
+    await page.goto(base + '/reality/spatial.html');
+    const spatialScheme = await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+    assert(
+      spatialScheme.includes('dark'),
+      `UX-R7-002: reality/spatial.html :root must declare color-scheme: dark (got "${spatialScheme}")`
+    );
+    await page.keyboard.press('Tab');
+    const spatialFocus1 = await page.evaluate(() => {
+      const el = document.activeElement;
+      const cs = el ? getComputedStyle(el) : null;
+      return {
+        tag: el ? el.tagName : null,
+        id: el ? el.id : null,
+        matchesFocusVisible: el ? el.matches(':focus-visible') : false,
+        outlineStyle: cs ? cs.outlineStyle : 'none',
+        outlineWidth: cs ? parseFloat(cs.outlineWidth) || 0 : 0,
+        outlineColor: cs ? cs.outlineColor : ''
+      };
+    });
+    assert.equal(spatialFocus1.matchesFocusVisible, true, `UX-R7-002: Tabbed control in spatial.html must match :focus-visible (${JSON.stringify(spatialFocus1)})`);
+    assert.notEqual(spatialFocus1.outlineStyle, 'none', `UX-R7-002: spatial.html control must have non-none outlineStyle (${JSON.stringify(spatialFocus1)})`);
+    assert(spatialFocus1.outlineWidth >= 2, `UX-R7-002: spatial.html control must have outlineWidth >= 2px (${JSON.stringify(spatialFocus1)})`);
+    assert.equal(spatialFocus1.outlineColor, 'rgb(116, 235, 203)', `UX-R7-002: spatial.html control must use #74ebcb focus outline (${JSON.stringify(spatialFocus1)})`);
+
+    await page.keyboard.press('Tab');
+    const spatialFocus2 = await page.evaluate(() => {
+      const el = document.activeElement;
+      const cs = el ? getComputedStyle(el) : null;
+      return {
+        tag: el ? el.tagName : null,
+        id: el ? el.id : null,
+        matchesFocusVisible: el ? el.matches(':focus-visible') : false,
+        outlineStyle: cs ? cs.outlineStyle : 'none',
+        outlineWidth: cs ? parseFloat(cs.outlineWidth) || 0 : 0,
+        outlineColor: cs ? cs.outlineColor : ''
+      };
+    });
+    assert.equal(spatialFocus2.matchesFocusVisible, true, `UX-R7-002: Second tabbed control in spatial.html must match :focus-visible (${JSON.stringify(spatialFocus2)})`);
+    assert.equal(spatialFocus2.outlineColor, 'rgb(116, 235, 203)', `UX-R7-002: spatial.html button must use #74ebcb focus outline (${JSON.stringify(spatialFocus2)})`);
+    console.log('UX-R7-002 reality/spatial.html color-scheme & :focus-visible check passed');
+
+    // UX-R7-003: foundry/style.css and dimension/style.css must set color-scheme: dark and :focus-visible on select/input/textarea
+    for (const [appName, relPath, controlSelector, expectedColor] of [
+      ['Foundry', '/foundry/index.html', 'select', 'rgb(255, 197, 125)'],
+      ['Foundry input', '/foundry/index.html', 'input[type="number"], input[type="text"], input:not([type="file"]):not([type="hidden"])', 'rgb(255, 197, 125)'],
+      ['Dimension', '/dimension/index.html', 'select', 'rgb(197, 178, 255)'],
+      ['Dimension input', '/dimension/index.html', 'input[type="number"], input[type="text"], input[type="range"]', 'rgb(197, 178, 255)']
+    ]) {
+      await page.goto(base + relPath);
+      const scheme = await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+      assert(
+        scheme.includes('dark'),
+        `UX-R7-003: ${appName} :root must declare color-scheme: dark (got "${scheme}")`
+      );
+      await page.locator(controlSelector).first().focus();
+      // Trigger keyboard modality so :focus-visible is guaranteed active on all control types
+      await page.keyboard.press('Shift');
+      const info = await page.evaluate(sel => {
+        const el = document.querySelector(sel);
+        if (!el) return { found: false };
+        el.focus();
+        const cs = getComputedStyle(el);
+        return {
+          found: true,
+          tag: el.tagName,
+          matchesFocusVisible: el.matches(':focus-visible'),
+          outlineStyle: cs.outlineStyle,
+          outlineWidth: parseFloat(cs.outlineWidth) || 0,
+          outlineColor: cs.outlineColor
+        };
+      }, controlSelector);
+      assert.equal(info.found, true, `UX-R7-003: ${appName} control ${controlSelector} must exist`);
+      assert.notEqual(info.outlineStyle, 'none', `UX-R7-003: ${appName} ${controlSelector} must have visible outline (${JSON.stringify(info)})`);
+      assert(info.outlineWidth >= 2, `UX-R7-003: ${appName} ${controlSelector} must have outlineWidth >= 2px (${JSON.stringify(info)})`);
+      assert.equal(info.outlineColor, expectedColor, `UX-R7-003: ${appName} ${controlSelector} must use ${expectedColor} focus outline (${JSON.stringify(info)})`);
+    }
+    console.log('UX-R7-003 Foundry & Dimension color-scheme & input/select :focus-visible check passed');
+
     assertCleanPageDiagnostics(diagnostics);
     await page.close();
   } finally {
