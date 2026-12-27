@@ -25,12 +25,31 @@ const FoundryCore = (function makeFoundry() {
     ]
   });
 
-  const isPlainObj = v =>
-    v !== null &&
-    typeof v === 'object' &&
-    !Array.isArray(v) &&
-    (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+  const isPlainObj = v => {
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+    const proto = Object.getPrototypeOf(v);
+    return proto === null || proto === Object.prototype || Object.getPrototypeOf(proto) === null;
+  };
   const safeStr = v => { try { return String(v); } catch { return Object.prototype.toString.call(v); } };
+
+  function assertPlainJsonValues(val, path = 'root', depth = 0, maxDepth = 64) {
+    if (depth > maxDepth) {
+      throw Error("Invalid project file: maximum object nesting depth exceeded at '" + path + "'.");
+    }
+    if (val === null || val === undefined || typeof val !== 'object') return;
+    if (Array.isArray(val)) {
+      for (let i = 0; i < val.length; i++) {
+        assertPlainJsonValues(val[i], path + '[' + i + ']', depth + 1, maxDepth);
+      }
+      return;
+    }
+    if (!isPlainObj(val)) {
+      throw Error("Invalid project file: expected plain object at '" + path + "'.");
+    }
+    for (const key of Object.keys(val)) {
+      assertPlainJsonValues(val[key], path + '.' + key, depth + 1, maxDepth);
+    }
+  }
 
   function safeClone(obj, depth = 0, maxDepth = 64) {
     if (depth > maxDepth) {
@@ -47,7 +66,7 @@ const FoundryCore = (function makeFoundry() {
   }
 
   function migrate(p) {
-    if (!p || typeof p !== 'object' || Array.isArray(p)) return defaults();
+    if (!isPlainObj(p)) return defaults();
     if (p.schema !== undefined && p.schema !== 0 && p.schema !== 1) {
       throw new Error(`Unsupported Foundry project schema version: ${safeStr(p.schema)}`);
     }
@@ -81,7 +100,7 @@ const FoundryCore = (function makeFoundry() {
   }
 
   function parseImport(raw) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    if (!isPlainObj(raw)) {
       throw Error("Invalid project file: expected a JSON object.");
     }
     if (!Array.isArray(raw.parts)) {
@@ -107,6 +126,7 @@ const FoundryCore = (function makeFoundry() {
     if (raw.layoutSettings !== undefined && !isPlainObj(raw.layoutSettings)) {
       throw Error("Invalid project file: 'layoutSettings' must be a plain object.");
     }
+    assertPlainJsonValues(raw);
     const p = migrate(raw);
     const r = inspect(p);
     if (r.errors.length) {
@@ -163,9 +183,26 @@ const FoundryCore = (function makeFoundry() {
       }
     }
 
+    const dimsOkForLayout = dimRanges.every(([k, min, max]) => typeof p[k] === "number" && Number.isFinite(p[k]) && p[k] >= min && p[k] <= max);
+    if (dimsOkForLayout && (p.height - p.wall - 2) < 1) {
+      errors.push("Invalid enclosure interior height: height - wall - 2 must be at least 1 mm.");
+    }
+
     if (p.layoutSettings !== undefined) {
       if (!isPlainObj(p.layoutSettings)) {
         errors.push("Invalid layoutSettings: expected a plain object.");
+      } else {
+        const ls = p.layoutSettings;
+        for (const [k, min, max] of [["gap", 0, 10], ["boardHeight", 1.6, 40], ["boardLift", 0, 20]]) {
+          if (ls[k] !== undefined && (typeof ls[k] !== "number" || !Number.isFinite(ls[k]) || ls[k] < min || ls[k] > max)) {
+            errors.push("Invalid layoutSettings." + k + ": expected finite number between " + min + " and " + max + " mm.");
+          }
+        }
+        for (const bk of ["enableBoardKeepouts", "enableRfKeepout", "enableThermalKeepout"]) {
+          if (ls[bk] !== undefined && typeof ls[bk] !== "boolean") {
+            errors.push("Invalid layoutSettings." + bk + ": expected boolean.");
+          }
+        }
       }
     }
 
@@ -191,10 +228,26 @@ const FoundryCore = (function makeFoundry() {
       }
     } else {
       const m = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 0, fit: 0.35, ...(p.mechanical !== undefined && mechanicalPlainOk ? p.mechanical : {}) };
-      if (p.mechanical !== undefined && mechanicalPlainOk) {
-        if (p.mechanical.buttonApertures !== undefined && p.mechanical.buttonApertures !== null && !Array.isArray(p.mechanical.buttonApertures)) {
-          errors.push("Invalid mechanical.buttonApertures: expected array.");
+      const eps = 1e-4;
+      const extractApDia = ap => typeof ap === 'number' ? ap : (ap.diameter !== undefined ? ap.diameter : (ap.width !== undefined ? ap.width : 6));
+      const validateApFields = (ap, label) => {
+        if (!isPlainObj(ap)) return;
+        for (const fk of ['diameter', 'width']) {
+          if (ap[fk] !== undefined && (typeof ap[fk] !== 'number' || !Number.isFinite(ap[fk]) || !(ap[fk] > eps))) {
+            errors.push("Invalid " + label + "." + fk + ": expected finite positive number > 0.0001 mm.");
+          }
         }
+        if (ap.diameter !== undefined && ap.width !== undefined && typeof ap.diameter === 'number' && typeof ap.width === 'number' && Number.isFinite(ap.diameter) && Number.isFinite(ap.width) && Math.abs(ap.diameter - ap.width) > eps) {
+          errors.push("Invalid " + label + ": conflicting diameter (" + ap.diameter + ") and width (" + ap.width + ").");
+        }
+        for (const ck of ['x', 'y']) {
+          if (ap[ck] !== undefined && (typeof ap[ck] !== 'number' || !Number.isFinite(ap[ck]))) {
+            errors.push("Invalid " + label + "." + ck + ": expected finite number.");
+          }
+        }
+      };
+
+      if (p.mechanical !== undefined && mechanicalPlainOk) {
         if (typeof m.port !== 'boolean') errors.push("mechanical.port must be boolean.");
         for (const [k, min, max] of [
           ["portWidth", 4, 30],
@@ -207,66 +260,158 @@ const FoundryCore = (function makeFoundry() {
             errors.push("Invalid mechanical." + k + ": expected finite number between " + min + " and " + max + " mm.");
           }
         }
+        if (p.mechanical.buttonAperture !== undefined && p.mechanical.buttonAperture !== null) {
+          const ba = p.mechanical.buttonAperture;
+          if (!isPlainObj(ba) && !(typeof ba === 'number' && Number.isFinite(ba) && ba > eps)) {
+            errors.push("Invalid mechanical.buttonAperture: expected object or finite positive number.");
+          } else {
+            validateApFields(ba, "mechanical.buttonAperture");
+          }
+        }
+        if (p.mechanical.buttonApertures !== undefined && p.mechanical.buttonApertures !== null) {
+          if (!Array.isArray(p.mechanical.buttonApertures)) {
+            errors.push("Invalid mechanical.buttonApertures: expected array.");
+          } else {
+            if (p.mechanical.buttonApertures.length > 20) {
+              errors.push("Invalid mechanical.buttonApertures: exceeds maximum allowed limit of 20 entries.");
+            }
+            const seenIds = new Set();
+            const limit = Math.min(p.mechanical.buttonApertures.length, 20);
+            for (let i = 0; i < limit; i++) {
+              const ba = p.mechanical.buttonApertures[i];
+              if (!isPlainObj(ba) && !(typeof ba === 'number' && Number.isFinite(ba) && ba > eps)) {
+                errors.push("Invalid mechanical.buttonApertures entry at index " + i + ": expected object or finite positive number.");
+              } else {
+                validateApFields(ba, "mechanical.buttonApertures[" + i + "]");
+                if (isPlainObj(ba) && typeof ba.id === 'string' && ba.id.trim().length > 0) {
+                  const nid = ba.id.trim();
+                  if (seenIds.has(nid)) errors.push("Duplicate mechanical.buttonApertures id '" + safeStr(nid) + "'.");
+                  else seenIds.add(nid);
+                }
+              }
+            }
+          }
+        }
       }
-      const dimsOk = dimRanges.every(([k, min, max]) => typeof p[k] === "number" && Number.isFinite(p[k]) && p[k] >= min && p[k] <= max);
-      if (p.mechanical !== undefined && mechanicalPlainOk && m.port === true && dimsOk && errors.length === 0) {
+
+      const dimsOk = dimsOkForLayout;
+      if (m.port === true && dimsOk && errors.length === 0) {
         const t = p.wall, w = p.boardWidth + 2 * (p.clearance + t), h = p.height;
         const x = w / 2 + m.portOffset - m.portWidth / 2, z = m.portBottom;
         if (x < t + 1 || x + m.portWidth > w - t - 1 || z < t + 1 || z + m.portHeight > h - 1) {
           errors.push("Port opening must leave at least 1 mm of material beyond the floor, side walls and rim (check mechanical.portBottom, portHeight, portWidth, portOffset).");
         }
       }
-      // Unconditional fallback button aperture validation when EnclosureMesh is absent
-      const eps = 1e-4;
+
+      // Unconditional fallback aperture collection, cavity bounds & cross-aperture overlap verification when EnclosureMesh is absent
+      const t = dimsOk ? p.wall : 0;
+      const w = dimsOk ? (p.boardWidth + 2 * (p.clearance + t)) : 0;
+      const l = dimsOk ? (p.boardLength + 2 * (p.clearance + t)) : 0;
+      const collectedAps = [];
+      const secondaryAps = [];
       for (let i = 0; i < p.parts.length; i++) {
         const part = p.parts[i];
-        if (!part || typeof part !== 'object' || part.type !== 'button' || !isPlainObj(part.placement) || !part.placement.inside) continue;
+        if (!isPlainObj(part) || part.type !== 'button' || !isPlainObj(part.placement) || !part.placement.inside) continue;
         const pl = part.placement;
+        const pid = safeStr(part.id !== undefined ? part.id : i);
         for (const field of ['actuatorPath', 'aperture']) {
           const pv = pl[field];
           if (pv === undefined || pv === null || pv === false) continue;
           if (!isPlainObj(pv) && !(typeof pv === 'number' && Number.isFinite(pv) && pv > eps)) {
-            errors.push("Invalid part.placement." + field + " for button '" + safeStr(part.id || i) + "': expected object or finite positive number > 0.0001 mm.");
-          } else if (isPlainObj(pv)) {
-            for (const fk of ['diameter', 'width']) {
-              if (pv[fk] !== undefined && (typeof pv[fk] !== 'number' || !Number.isFinite(pv[fk]) || !(pv[fk] > eps))) {
-                errors.push("Invalid part.placement." + field + "." + fk + " for button '" + safeStr(part.id || i) + "': expected finite positive number > 0.0001 mm.");
-              }
-            }
-            if (pv.diameter !== undefined && pv.width !== undefined && typeof pv.diameter === 'number' && typeof pv.width === 'number' && Math.abs(pv.diameter - pv.width) > eps) {
-              errors.push("Invalid part.placement." + field + " for button '" + safeStr(part.id || i) + "': conflicting diameter and width.");
-            }
-            for (const ck of ['x', 'y']) {
-              if (pv[ck] !== undefined && (typeof pv[ck] !== 'number' || !Number.isFinite(pv[ck]))) {
-                errors.push("Invalid part.placement." + field + "." + ck + " for button '" + safeStr(part.id || i) + "': expected finite number.");
-              }
-            }
+            errors.push("Invalid part.placement." + field + " for button '" + pid + "': expected object or finite positive number > 0.0001 mm.");
+          } else {
+            validateApFields(pv, "part.placement." + field + " for button '" + pid + "'");
           }
-          if (dimsOk && typeof m.fit === 'number' && Number.isFinite(m.fit) && m.fit >= 0.15 && m.fit <= 1) {
-            const t = p.wall, w = p.boardWidth + 2 * (p.clearance + t), l = p.boardLength + 2 * (p.clearance + t);
-            const a = t + m.fit, b = w - a, c = l - a, lip = Math.min(1.5, t);
-            const minX = a + lip + eps, maxX = b - lip - eps, minY = a + lip + eps, maxY = c - lip - eps;
-            const dia = typeof pv === 'number' ? pv : (pv.diameter !== undefined ? pv.diameter : (pv.width !== undefined ? pv.width : 6));
-            const px = pl.x !== undefined ? (typeof pl.x === 'number' ? pl.x : NaN) : 0;
-            const pyRaw = pl.z !== undefined ? pl.z : (pl.y !== undefined ? pl.y : 0);
-            const py = typeof pyRaw === 'number' ? pyRaw : NaN;
-            const bx = isPlainObj(pv) && pv.x !== undefined ? pv.x : (w / 2 + px);
-            const by = isPlainObj(pv) && pv.y !== undefined ? pv.y : (l / 2 + py);
-            const rad = typeof dia === 'number' ? dia / 2 : NaN;
-            if (!Number.isFinite(rad) || !(dia > eps) || !Number.isFinite(bx) || !Number.isFinite(by) || (bx - rad) < minX || (bx + rad) > maxX || (by - rad) < minY || (by + rad) > maxY) {
-              errors.push("buttonAperture '" + safeStr(part.id || i) + "' must stay strictly inside inner lid cavity without intersecting the lid locating lip.");
+        }
+        const pathInfo = pl.actuatorPath || pl.aperture;
+        const pushPartAp = (pv, targetArr) => {
+          if (!pv || (!isPlainObj(pv) && !(typeof pv === 'number' && Number.isFinite(pv)))) return;
+          const dia = extractApDia(pv);
+          const px = pl.x !== undefined ? (typeof pl.x === 'number' ? pl.x : NaN) : 0;
+          const pyRaw = pl.z !== undefined ? pl.z : (pl.y !== undefined ? pl.y : 0);
+          const py = typeof pyRaw === 'number' ? pyRaw : NaN;
+          const bx = isPlainObj(pv) && pv.x !== undefined ? (typeof pv.x === 'number' ? pv.x : NaN) : (w / 2 + px);
+          const by = isPlainObj(pv) && pv.y !== undefined ? (typeof pv.y === 'number' ? pv.y : NaN) : (l / 2 + py);
+          const rad = typeof dia === 'number' ? dia / 2 : NaN;
+          targetArr.push({ id: pid, dia, x1: bx - rad, x2: bx + rad, y1: by - rad, y2: by + rad });
+        };
+        if (pathInfo) pushPartAp(pathInfo, collectedAps);
+        if (pl.actuatorPath && pl.aperture) pushPartAp(pl.aperture, secondaryAps);
+      }
+      if (p.mechanical !== undefined && mechanicalPlainOk) {
+        if (p.mechanical.buttonAperture !== undefined && p.mechanical.buttonAperture !== null) {
+          const ba = p.mechanical.buttonAperture;
+          if (isPlainObj(ba) || (typeof ba === 'number' && Number.isFinite(ba))) {
+            const dia = extractApDia(ba), rad = typeof dia === 'number' ? dia / 2 : NaN;
+            const bx = isPlainObj(ba) && ba.x !== undefined ? (typeof ba.x === 'number' ? ba.x : NaN) : (w / 2);
+            const by = isPlainObj(ba) && ba.y !== undefined ? (typeof ba.y === 'number' ? ba.y : NaN) : (l / 2);
+            collectedAps.push({ id: 'mech-button', dia, x1: bx - rad, x2: bx + rad, y1: by - rad, y2: by + rad });
+          }
+        }
+        if (Array.isArray(p.mechanical.buttonApertures)) {
+          const limit = Math.min(p.mechanical.buttonApertures.length, 20);
+          for (let i = 0; i < limit; i++) {
+            const ba = p.mechanical.buttonApertures[i];
+            if (!isPlainObj(ba) && !(typeof ba === 'number' && Number.isFinite(ba))) continue;
+            const dia = extractApDia(ba), rad = typeof dia === 'number' ? dia / 2 : NaN;
+            const bx = isPlainObj(ba) && ba.x !== undefined ? (typeof ba.x === 'number' ? ba.x : NaN) : (w / 2);
+            const by = isPlainObj(ba) && ba.y !== undefined ? (typeof ba.y === 'number' ? ba.y : NaN) : (l / 2);
+            collectedAps.push({ id: (isPlainObj(ba) && ba.id) ? safeStr(ba.id) : ('mech-button-' + (i + 1)), dia, x1: bx - rad, x2: bx + rad, y1: by - rad, y2: by + rad });
+          }
+        }
+      }
+      if (dimsOk && typeof m.fit === 'number' && Number.isFinite(m.fit) && m.fit >= 0.15 && m.fit <= 1) {
+        const a = t + m.fit, b = w - a, c = l - a, lip = Math.min(1.5, t);
+        const minX = a + lip + eps, maxX = b - lip - eps, minY = a + lip + eps, maxY = c - lip - eps;
+        for (const ap of [...collectedAps, ...secondaryAps]) {
+          if (typeof ap.dia !== 'number' || !Number.isFinite(ap.dia) || !(ap.dia > eps) || !Number.isFinite(ap.x1) || !Number.isFinite(ap.x2) || !Number.isFinite(ap.y1) || !Number.isFinite(ap.y2) || ap.x1 < minX || ap.x2 > maxX || ap.y1 < minY || ap.y2 > maxY) {
+            errors.push("buttonAperture '" + ap.id + "' must stay strictly inside inner lid cavity without intersecting the lid locating lip.");
+          }
+        }
+        for (let i = 0; i < collectedAps.length; i++) {
+          for (let j = i + 1; j < collectedAps.length; j++) {
+            const a1 = collectedAps[i], a2 = collectedAps[j];
+            if (a1.x1 <= a2.x2 + eps && a1.x2 >= a2.x1 - eps && a1.y1 <= a2.y2 + eps && a1.y2 >= a2.y1 - eps) {
+              errors.push("Non-manifold pinch or overlapping buttonApertures detected between '" + a1.id + "' and '" + a2.id + "': apertures must maintain positive separation (> 0.0001 mm).");
             }
           }
         }
       }
     }
 
+    const validateKeepoutsList = (kos, label) => {
+      if (!Array.isArray(kos)) {
+        errors.push(label + ": keepouts must be an array.");
+        return;
+      }
+      for (let i = 0; i < kos.length; i++) {
+        const ko = kos[i];
+        if (!isPlainObj(ko)) {
+          errors.push(label + ": keepouts[" + i + "] must be a plain object.");
+          continue;
+        }
+        if (ko.size !== undefined && (!Array.isArray(ko.size) || ko.size.length !== 3 || !ko.size.every(v => typeof v === 'number' && Number.isFinite(v) && v > 0))) {
+          errors.push(label + ": keepouts[" + i + "].size must be an array of 3 positive finite numbers.");
+        }
+        if (ko.offset !== undefined && (!Array.isArray(ko.offset) || ko.offset.length !== 3 || !ko.offset.every(v => typeof v === 'number' && Number.isFinite(v)))) {
+          errors.push(label + ": keepouts[" + i + "].offset must be an array of 3 finite numbers.");
+        }
+        if (ko.rotation !== undefined && (!Array.isArray(ko.rotation) || ko.rotation.length !== 3 || !ko.rotation.every(v => typeof v === 'number' && Number.isFinite(v)))) {
+          errors.push(label + ": keepouts[" + i + "].rotation must be an array of 3 finite numbers.");
+        }
+      }
+    };
+
     for (const x of p.parts) {
-      if (!x || typeof x !== 'object' || !Object.hasOwn(types, x.type) || typeof x.id !== "string" || !/^[a-z][a-z0-9_]{0,23}$/.test(x.id) || ids.has(x.id)) {
+      if (!isPlainObj(x) || !Object.hasOwn(types, x.type) || typeof x.id !== "string" || !/^[a-z][a-z0-9_]{0,23}$/.test(x.id) || ids.has(x.id)) {
         errors.push("Invalid or duplicate component ID in parts.");
         continue;
       }
       ids.add(x.id);
+
+      if (x.keepouts !== undefined) {
+        validateKeepoutsList(x.keepouts, x.id);
+      }
 
       if (x.placement !== undefined) {
         if (!isPlainObj(x.placement)) {
@@ -291,6 +436,15 @@ const FoundryCore = (function makeFoundry() {
           }
           if (pl.z !== undefined && pl.y !== undefined && typeof pl.y === "number" && Number.isFinite(pl.y) && pl.y < 0) {
             errors.push(x.id + ": placement.y vertical elevation must be >= 0 mm when placement.z is specified.");
+          }
+          if (pl.rotation !== undefined && (!Array.isArray(pl.rotation) || pl.rotation.length !== 3 || !pl.rotation.every(v => typeof v === "number" && Number.isFinite(v)))) {
+            errors.push(x.id + ": placement.rotation must be an array of 3 finite numbers.");
+          }
+          if (pl.yaw !== undefined && (typeof pl.yaw !== "number" || !Number.isFinite(pl.yaw))) {
+            errors.push(x.id + ": placement.yaw must be a finite number.");
+          }
+          if (pl.keepouts !== undefined) {
+            validateKeepoutsList(pl.keepouts, x.id + ".placement");
           }
         }
       }

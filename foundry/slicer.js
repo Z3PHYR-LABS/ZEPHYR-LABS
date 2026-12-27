@@ -144,7 +144,7 @@
 
         let bestIdx = -1;
         let bestMode = 0; // 1 = append to tail, 2 = prepend to head
-        let bestDist = 0.05;
+        let bestDist = 1e-3;
 
         for (let i = 0; i < remaining.length; i++) {
           const seg = remaining[i];
@@ -176,7 +176,7 @@
 
       if (contour.length >= 3) {
         const dClose = Math.hypot(contour[0][0] - contour[contour.length - 1][0], contour[0][1] - contour[contour.length - 1][1]);
-        const isClosed = dClose < 0.1;
+        const isClosed = dClose < 1e-3;
         contours.push({ points: contour, closed: isClosed });
       } else if (contour.length >= 2) {
         contours.push({ points: contour, closed: false });
@@ -263,11 +263,18 @@
         }
       }
 
-      // Sum signed areas of all contours so inner holes cancel outer perimeters
+      // Sum signed areas of all contours so inner holes cancel outer perimeters; require outward positive area
       const signedAreaSum = contours.reduce((sum, c) => sum + polygonArea(c.points), 0);
-      const layerArea = Math.abs(signedAreaSum);
-      if (contours.length > 0 && layerArea > 1e-6) {
-        nonEmptyLayers++;
+      let layerArea = 0;
+      if (contours.length > 0) {
+        if (signedAreaSum <= 1e-6) {
+          layerClosed = false;
+          allContoursClosed = false;
+          layerArea = 0;
+        } else {
+          layerArea = signedAreaSum;
+          nonEmptyLayers++;
+        }
       }
 
       totalSlicedVolume += layerArea * layerHeight;
@@ -544,11 +551,11 @@
     return !(hasNeg && hasPos);
   }
 
-  const isPlainObj = v =>
-    v !== null &&
-    typeof v === 'object' &&
-    !Array.isArray(v) &&
-    (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+  const isPlainObj = v => {
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+    const proto = Object.getPrototypeOf(v);
+    return proto === null || proto === Object.prototype || Object.getPrototypeOf(proto) === null;
+  };
 
   function isValidTri(tri) {
     if (!Array.isArray(tri) || tri.length < 3) return false;
@@ -572,17 +579,27 @@
     return true;
   }
 
-  function analyzeLidTopology(tris, w, l, wl, encH, declaredHoleArea) {
+  function analyzeManifoldMesh(tris) {
     if (!Array.isArray(tris) || tris.length === 0) return { ok: false, reason: 'empty_mesh' };
-    if (!Number.isFinite(w) || !(w > 0) || !Number.isFinite(l) || !(l > 0) || !Number.isFinite(wl) || !(wl > 0) || !Number.isFinite(encH) || !(encH > 0)) {
-      return { ok: false, reason: 'invalid_dims' };
-    }
     const vKey = p => `${p[0] === 0 ? 0 : p[0]},${p[1] === 0 ? 0 : p[1]},${p[2] === 0 ? 0 : p[2]}`;
+    const vertMap = new Map();
+    const vertTris = [];
     const edges = new Map();
     let volume = 0;
     let minX = Infinity, maxX = -Infinity;
     let minY = Infinity, maxY = -Infinity;
     let minZ = Infinity, maxZ = -Infinity;
+
+    const getVid = (p) => {
+      const k = vKey(p);
+      let id = vertMap.get(k);
+      if (id === undefined) {
+        id = vertTris.length;
+        vertMap.set(k, id);
+        vertTris.push([]);
+      }
+      return id;
+    };
 
     for (let i = 0; i < tris.length; i++) {
       if (!(i in tris) || !isValidTri(tris[i])) return { ok: false, reason: 'invalid_triangle' };
@@ -609,29 +626,177 @@
         if (p[2] > maxZ) maxZ = p[2];
       }
 
-      const ka = vKey(a);
-      const kb = vKey(b);
-      const kc = vKey(c);
-      if (ka === kb || kb === kc || kc === ka) return { ok: false, reason: 'degenerate_edge' };
-      for (const [u, v] of [[ka, kb], [kb, kc], [kc, ka]]) {
-        const edgeKey = u < v ? `${u}|${v}` : `${v}|${u}`;
+      const v0 = getVid(a);
+      const v1 = getVid(b);
+      const v2 = getVid(c);
+      if (v0 === v1 || v1 === v2 || v2 === v0) return { ok: false, reason: 'degenerate_edge' };
+      vertTris[v0].push(i);
+      vertTris[v1].push(i);
+      vertTris[v2].push(i);
+
+      for (const [u, v] of [[v0, v1], [v1, v2], [v2, v0]]) {
+        const lo = u < v ? u : v;
+        const hi = u < v ? v : u;
+        const edgeKey = `${lo}|${hi}`;
         const d = u < v ? 1 : -1;
         const rec = edges.get(edgeKey);
         if (rec) {
-          rec[0] += 1;
-          rec[1] += d;
+          rec.count += 1;
+          rec.dir += d;
+          rec.t1 = i;
         } else {
-          edges.set(edgeKey, [1, d]);
+          edges.set(edgeKey, { count: 1, dir: d, u: lo, v: hi, t0: i, t1: -1 });
         }
       }
     }
 
     if (edges.size === 0) return { ok: false, reason: 'empty_edges' };
     for (const rec of edges.values()) {
-      if (rec[0] !== 2 || rec[1] !== 0) return { ok: false, reason: 'non_manifold_or_open' };
+      if (rec.count !== 2 || rec.dir !== 0 || rec.t1 < 0) return { ok: false, reason: 'non_manifold_or_open' };
     }
     if (!Number.isFinite(volume) || !(volume > 0)) return { ok: false, reason: 'non_positive_volume' };
 
+    // Build 3-neighbor triangle adjacency & per-vertex fan adjacency in O(|E|) = O(|T|)
+    const triAdj = Array.from({ length: tris.length }, () => []);
+    const vertFanAdj = Array.from({ length: vertTris.length }, () => new Map());
+    const addFanLink = (vid, tA, tB) => {
+      let arr = vertFanAdj[vid].get(tA);
+      if (!arr) { arr = []; vertFanAdj[vid].set(tA, arr); }
+      arr.push(tB);
+    };
+    for (const rec of edges.values()) {
+      triAdj[rec.t0].push(rec.t1);
+      triAdj[rec.t1].push(rec.t0);
+      addFanLink(rec.u, rec.t0, rec.t1);
+      addFanLink(rec.u, rec.t1, rec.t0);
+      addFanLink(rec.v, rec.t0, rec.t1);
+      addFanLink(rec.v, rec.t1, rec.t0);
+    }
+
+    // Single edge-connected shell (BFS from triangle 0)
+    const visited = new Uint8Array(tris.length);
+    const queue = [0];
+    visited[0] = 1;
+    let qHead = 0;
+    while (qHead < queue.length) {
+      const cur = queue[qHead++];
+      const nbs = triAdj[cur];
+      for (let j = 0; j < nbs.length; j++) {
+        const nb = nbs[j];
+        if (!visited[nb]) {
+          visited[nb] = 1;
+          queue.push(nb);
+        }
+      }
+    }
+    if (queue.length !== tris.length) return { ok: false, reason: 'disconnected_shells' };
+
+    // Vertex-manifold check: every vertex star must form a single edge-connected fan (no pinch/hourglass vertices)
+    for (let vid = 0; vid < vertTris.length; vid++) {
+      const inc = vertTris[vid];
+      if (inc.length === 0) continue;
+      const fanMap = vertFanAdj[vid];
+      const seenFan = new Set([inc[0]]);
+      const fq = [inc[0]];
+      let fHead = 0;
+      while (fHead < fq.length) {
+        const cur = fq[fHead++];
+        const nbs = fanMap.get(cur);
+        if (!nbs) continue;
+        for (let j = 0; j < nbs.length; j++) {
+          const nb = nbs[j];
+          if (!seenFan.has(nb)) {
+            seenFan.add(nb);
+            fq.push(nb);
+          }
+        }
+      }
+      if (seenFan.size !== inc.length) return { ok: false, reason: 'pinch_vertex' };
+    }
+
+    return {
+      ok: true,
+      volume,
+      bounds: { minX, maxX, minY, maxY, minZ, maxZ },
+      triangles: tris.length
+    };
+  }
+
+  function computeSlabVolume(tris, zCap) {
+    if (!Array.isArray(tris) || !Number.isFinite(zCap) || !(zCap > 0)) return 0;
+    const areaXY = (a, b, c) => 0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+    const addBelow = (a, b, c) => ((a[2] + b[2] + c[2]) / 3) * areaXY(a, b, c);
+    const addAbove = (a, b, c) => zCap * areaXY(a, b, c);
+    const lerpZ = (p, q) => {
+      const t = (zCap - p[2]) / (q[2] - p[2]);
+      return [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), zCap];
+    };
+    let vol = 0;
+    for (let i = 0; i < tris.length; i++) {
+      const [v0, v1, v2] = tris[i];
+      const b0 = v0[2] <= zCap;
+      const b1 = v1[2] <= zCap;
+      const b2 = v2[2] <= zCap;
+      if (b0 && b1 && b2) {
+        vol += addBelow(v0, v1, v2);
+      } else if (!b0 && !b1 && !b2) {
+        vol += addAbove(v0, v1, v2);
+      } else {
+        const belowCount = (b0 ? 1 : 0) + (b1 ? 1 : 0) + (b2 ? 1 : 0);
+        const soloIsBelow = belowCount === 1;
+        let a, b, c;
+        if (b0 === soloIsBelow) { a = v0; b = v1; c = v2; }
+        else if (b1 === soloIsBelow) { a = v1; b = v2; c = v0; }
+        else { a = v2; b = v0; c = v1; }
+        const pAB = lerpZ(a, b);
+        const pAC = lerpZ(a, c);
+        if (soloIsBelow) {
+          vol += addBelow(a, pAB, pAC) + addAbove(pAB, b, c) + addAbove(pAB, c, pAC);
+        } else {
+          vol += addAbove(a, pAB, pAC) + addBelow(pAB, b, c) + addBelow(pAB, c, pAC);
+        }
+      }
+    }
+    return vol;
+  }
+
+  function computeRectUnionArea(rects, minX, maxX, minY, maxY) {
+    if (!Array.isArray(rects) || rects.length === 0) return 0;
+    const clipped = [];
+    for (const r of rects) {
+      const x1 = Math.max(minX, Math.min(maxX, r.x1));
+      const x2 = Math.max(minX, Math.min(maxX, r.x2));
+      const y1 = Math.max(minY, Math.min(maxY, r.y1));
+      const y2 = Math.max(minY, Math.min(maxY, r.y2));
+      if (x2 > x1 + 1e-9 && y2 > y1 + 1e-9) clipped.push({ x1, x2, y1, y2 });
+    }
+    if (clipped.length === 0) return 0;
+    const xs = [...new Set(clipped.flatMap(r => [r.x1, r.x2]))].sort((a, b) => a - b);
+    const ys = [...new Set(clipped.flatMap(r => [r.y1, r.y2]))].sort((a, b) => a - b);
+    let area = 0;
+    for (let i = 0; i < xs.length - 1; i++) {
+      const dx = xs[i + 1] - xs[i];
+      if (!(dx > 1e-9)) continue;
+      const mx = (xs[i] + xs[i + 1]) / 2;
+      for (let j = 0; j < ys.length - 1; j++) {
+        const dy = ys[j + 1] - ys[j];
+        if (!(dy > 1e-9)) continue;
+        const my = (ys[j] + ys[j + 1]) / 2;
+        if (clipped.some(r => mx > r.x1 && mx < r.x2 && my > r.y1 && my < r.y2)) {
+          area += dx * dy;
+        }
+      }
+    }
+    return area;
+  }
+
+  function analyzeLidTopology(tris, w, l, wl, encH, declaredHoleArea) {
+    if (!Number.isFinite(w) || !(w > 0) || !Number.isFinite(l) || !(l > 0) || !Number.isFinite(wl) || !(wl > 0) || !Number.isFinite(encH) || !(encH > 0)) {
+      return { ok: false, reason: 'invalid_dims' };
+    }
+    const m = analyzeManifoldMesh(tris);
+    if (!m.ok) return m;
+    const { minX, maxX, minY, maxY, minZ, maxZ } = m.bounds;
     const envelopeOk =
       Math.abs(minX) < 1e-2 &&
       Math.abs(maxX - w) < 1e-2 &&
@@ -639,14 +804,17 @@
       Math.abs(maxY - l) < 1e-2 &&
       Math.abs(minZ) < 1e-2 &&
       maxZ >= wl - 1e-2 &&
-      maxZ <= Math.max(wl + 6, encH) + 1e-2;
+      maxZ <= Math.min(wl + 6, Math.max(wl + 2, encH)) + 1e-2;
     if (!envelopeOk) return { ok: false, reason: 'envelope_mismatch' };
 
     const holeArea = Number.isFinite(declaredHoleArea) && declaredHoleArea > 0 ? declaredHoleArea : 0;
-    const minExpectedVol = Math.max(1e-3, Math.max(0.05 * w * l, w * l - holeArea) * wl) * 0.85;
-    if (!(volume >= minExpectedVol)) return { ok: false, reason: 'insufficient_plate_volume' };
+    const slabVol = computeSlabVolume(tris, wl);
+    const minSlabVol = Math.max(0, w * l - holeArea) * wl * 0.99 - 1e-2;
+    if (!Number.isFinite(slabVol) || !(slabVol > 1e-3) || !(slabVol >= minSlabVol)) {
+      return { ok: false, reason: 'insufficient_slab_volume', slabVol, minSlabVol };
+    }
 
-    return { ok: true, volume };
+    return { ok: true, volume: m.volume, slabVolume: slabVol };
   }
 
   function hasSolidFaceAt(tris, px, py, targetZ) {
@@ -680,7 +848,7 @@
       if (!isValidTri(tri)) continue;
       const [v0, v1, v2] = tri;
       const area2 = Math.abs((v1[0] - v0[0]) * (v2[1] - v0[1]) - (v1[1] - v0[1]) * (v2[0] - v0[0]));
-      if (area2 > 1e-9 && pointInTri2D(px, py, v0, v1, v2)) return true;
+      if (area2 > 1e-12 && pointInTri2D(px, py, v0, v1, v2)) return true;
     }
     return false;
   }
@@ -722,7 +890,7 @@
       if (!isValidTri(tri)) continue;
       const [v0, v1, v2] = tri;
       const area2 = Math.abs((v1[0] - v0[0]) * (v2[1] - v0[1]) - (v1[1] - v0[1]) * (v2[0] - v0[0]));
-      if (!(area2 > 1e-9)) continue;
+      if (!(area2 > 1e-12)) continue;
       if (
         pointInTri2D(cx, cy, v0, v1, v2) ||
         distPointToSegSq2D(cx, cy, v0[0], v0[1], v1[0], v1[1]) < rSq ||
@@ -738,10 +906,11 @@
    * friction-fit retention, and internal wiring channels.
    */
   function auditHumanFit(project, layoutReport, options = {}, meshes = null) {
+    const opts = (options && typeof options === 'object') ? options : {};
     const findings = [];
     const checks = {};
-    const assemblyState = options.assemblyState || 'closed';
-    const allowLidOffService = options.allowLidOffService === true;
+    const assemblyState = opts.assemblyState || 'closed';
+    const allowLidOffService = opts.allowLidOffService === true;
     const safeStr = v => { try { return String(v); } catch { return Object.prototype.toString.call(v); } };
     const readDim = (obj, key, fallback) => {
       if (!obj || typeof obj !== 'object' || !Object.prototype.hasOwnProperty.call(obj, key)) {
@@ -828,6 +997,18 @@
       );
     }
 
+    // Resolve friction fit value upfront for inner lid cavity bounds parity with EnclosureMesh
+    const rawFit = mech.fit !== undefined ? mech.fit : 0.35;
+    const fit = typeof rawFit === 'number' && Number.isFinite(rawFit) ? rawFit : NaN;
+    const effFit = Number.isFinite(fit) && fit >= 0.15 && fit <= 1 ? fit : 0.35;
+    const cavEps = 1e-4;
+    const cavA = dimsValid ? (wl + effFit) : NaN;
+    const cavLip = dimsValid ? Math.min(1.5, wl) : NaN;
+    const minCavX = dimsValid ? (cavA + cavLip + cavEps) : NaN;
+    const maxCavX = dimsValid ? (w - cavA - cavLip - cavEps) : NaN;
+    const minCavY = dimsValid ? (cavA + cavLip + cavEps) : NaN;
+    const maxCavY = dimsValid ? (l - cavA - cavLip - cavEps) : NaN;
+
     // 2. Tactile Button Finger Access Reach & External Actuation Path
     let buttonPass = true;
     let buttonStatus = 'verified';
@@ -896,21 +1077,48 @@
       return true;
     };
 
+    const MAX_BUTTON_APERTURES = 20;
+    const validMechRects = [];
     if (mech.buttonApertures !== undefined && mech.buttonApertures !== null) {
       if (!Array.isArray(mech.buttonApertures)) {
         failButton('invalid_aperture_entry');
         findings.push('Invalid mechanical.buttonApertures: expected array.');
       } else {
+        if (mech.buttonApertures.length > MAX_BUTTON_APERTURES) {
+          failButton('invalid_aperture_entry');
+          findings.push(`Invalid mechanical.buttonApertures: exceeds maximum allowed limit of ${MAX_BUTTON_APERTURES} entries (got ${mech.buttonApertures.length}).`);
+        }
         const seenMechApIds = new Set();
-        for (let i = 0; i < mech.buttonApertures.length; i++) {
+        const limit = Math.min(mech.buttonApertures.length, MAX_BUTTON_APERTURES);
+        for (let i = 0; i < limit; i++) {
           const entry = mech.buttonApertures[i];
-          validateAperture(entry, `mechanical.buttonApertures[${i}]`);
+          const okEntry = validateAperture(entry, `mechanical.buttonApertures[${i}]`);
           if (isPlainObj(entry) && typeof entry.id === 'string' && entry.id.trim().length > 0) {
-            if (seenMechApIds.has(entry.id)) {
+            const normId = entry.id.trim();
+            if (seenMechApIds.has(normId)) {
               failButton('invalid_aperture_entry');
-              findings.push(`Duplicate mechanical.buttonApertures id '${safeStr(entry.id)}'.`);
+              findings.push(`Duplicate mechanical.buttonApertures id '${safeStr(normId)}'.`);
             } else {
-              seenMechApIds.add(entry.id);
+              seenMechApIds.add(normId);
+            }
+          }
+          if (okEntry && dimsValid) {
+            const d = extractApDia(entry);
+            const cx = (isPlainObj(entry) && entry.x !== undefined) ? entry.x : (w / 2);
+            const cy = (isPlainObj(entry) && entry.y !== undefined) ? entry.y : (l / 2);
+            const rect = {
+              id: (isPlainObj(entry) && typeof entry.id === 'string' && entry.id.trim()) ? entry.id.trim() : `mech-button-${i + 1}`,
+              x1: cx - d / 2, x2: cx + d / 2, y1: cy - d / 2, y2: cy + d / 2,
+              source: 'mech'
+            };
+            if (rect.x1 < 0 || rect.x2 > w || rect.y1 < 0 || rect.y2 > l) {
+              failButton('aperture_out_of_envelope');
+              findings.push(`mechanical.buttonApertures[${i}] exceeds outer lid envelope [0..${w.toFixed(1)}, 0..${l.toFixed(1)}].`);
+            } else if (rect.x1 < minCavX || rect.x2 > maxCavX || rect.y1 < minCavY || rect.y2 > maxCavY) {
+              failButton('aperture_intersects_lip');
+              findings.push(`mechanical.buttonApertures[${i}] intersects lid locating lip cavity bounds.`);
+            } else {
+              validMechRects.push(rect);
             }
           }
         }
@@ -919,30 +1127,65 @@
     let singularMechApValid = false;
     if (mech.buttonAperture !== undefined && mech.buttonAperture !== null) {
       singularMechApValid = validateAperture(mech.buttonAperture, 'mechanical.buttonAperture');
+      if (singularMechApValid && dimsValid) {
+        const entry = mech.buttonAperture;
+        const d = extractApDia(entry);
+        const cx = (isPlainObj(entry) && entry.x !== undefined) ? entry.x : (w / 2);
+        const cy = (isPlainObj(entry) && entry.y !== undefined) ? entry.y : (l / 2);
+        const rect = { id: 'mech-button', x1: cx - d / 2, x2: cx + d / 2, y1: cy - d / 2, y2: cy + d / 2, source: 'mech' };
+        if (rect.x1 < 0 || rect.x2 > w || rect.y1 < 0 || rect.y2 > l) {
+          failButton('aperture_out_of_envelope');
+          findings.push(`mechanical.buttonAperture exceeds outer lid envelope [0..${w.toFixed(1)}, 0..${l.toFixed(1)}].`);
+        } else if (rect.x1 < minCavX || rect.x2 > maxCavX || rect.y1 < minCavY || rect.y2 > maxCavY) {
+          failButton('aperture_intersects_lip');
+          findings.push(`mechanical.buttonAperture intersects lid locating lip cavity bounds.`);
+        } else {
+          validMechRects.push(rect);
+        }
+      }
     }
 
-    // Compute total declared hole area across valid button & mechanical apertures for physical plate volume verification
-    let declaredHoleArea = 0;
-    const addHoleArea = (ap) => {
-      const d = extractApDia(ap);
-      if (typeof d === 'number' && Number.isFinite(d) && d > 1e-4) {
-        declaredHoleArea += d * d;
+    // Collect valid button aperture rectangles (matching EnclosureMesh.collectButtonApertures) for 2D union hole area & pairwise overlap verification
+    const allDistinctRects = [...validMechRects];
+    if (dimsValid) {
+      for (const btn of buttons) {
+        const pl = isPlainObj(btn.placement) ? btn.placement : {};
+        if (!pl.inside) continue;
+        const pathInfo = pl.actuatorPath || pl.aperture;
+        if (pathInfo && (isPlainObj(pathInfo) || (typeof pathInfo === 'number' && Number.isFinite(pathInfo) && pathInfo > 1e-4))) {
+          const d = extractApDia(pathInfo);
+          const btnPx = pl.x !== undefined ? (typeof pl.x === 'number' ? pl.x : NaN) : 0;
+          const btnPyRaw = pl.z !== undefined ? pl.z : (pl.y !== undefined ? pl.y : 0);
+          const btnPy = typeof btnPyRaw === 'number' ? btnPyRaw : NaN;
+          const cx = (isPlainObj(pathInfo) && pathInfo.x !== undefined) ? pathInfo.x : (w / 2 + btnPx);
+          const cy = (isPlainObj(pathInfo) && pathInfo.y !== undefined) ? pathInfo.y : (l / 2 + btnPy);
+          if (Number.isFinite(d) && d > 1e-4 && Number.isFinite(cx) && Number.isFinite(cy)) {
+            const x1 = cx - d / 2, x2 = cx + d / 2, y1 = cy - d / 2, y2 = cy + d / 2;
+            if (x1 >= minCavX && x2 <= maxCavX && y1 >= minCavY && y2 <= maxCavY) {
+              allDistinctRects.push({ id: safeStr(btn.id), x1, x2, y1, y2, source: 'btn' });
+            }
+          }
+        }
       }
-    };
-    for (const btn of buttons) {
-      const pl = isPlainObj(btn.placement) ? btn.placement : {};
-      if (pl.inside) {
-        const pi = pl.actuatorPath || pl.aperture;
-        if (pi !== undefined && pi !== null && pi !== false) addHoleArea(pi);
+      // Pairwise non-overlap check (> 1e-4 mm separation across distinct apertures)
+      for (let i = 0; i < allDistinctRects.length; i++) {
+        for (let j = i + 1; j < allDistinctRects.length; j++) {
+          const a1 = allDistinctRects[i], a2 = allDistinctRects[j];
+          if (a1.x1 <= a2.x2 + cavEps && a1.x2 >= a2.x1 - cavEps && a1.y1 <= a2.y2 + cavEps && a1.y2 >= a2.y1 - cavEps) {
+            failButton('invalid_aperture_entry');
+            findings.push(`Overlapping or pinching button apertures detected between '${a1.id}' and '${a2.id}' (minimum > 0.0001 mm separation required).`);
+          }
+        }
       }
-    }
-    if (singularMechApValid) addHoleArea(mech.buttonAperture);
-    if (Array.isArray(mech.buttonApertures)) {
-      for (const ba of mech.buttonApertures) addHoleArea(ba);
     }
 
-    const hasExplicitLidTris = Boolean(meshes && meshes.lid && Object.prototype.hasOwnProperty.call(meshes.lid, 'tris'));
-    const lidTris = hasExplicitLidTris ? meshes.lid.tris : options.meshes?.lid?.tris;
+    // Compute exact coordinate-compressed 2D rectangle union area clipped to inner lid cavity
+    const declaredHoleArea = dimsValid
+      ? computeRectUnionArea(allDistinctRects, minCavX, maxCavX, minCavY, maxCavY)
+      : 0;
+
+    const hasExplicitLid = Boolean(meshes && typeof meshes === 'object' && Object.prototype.hasOwnProperty.call(meshes, 'lid'));
+    const lidTris = hasExplicitLid ? meshes.lid?.tris : opts.meshes?.lid?.tris;
     let lidCheckCache = null;
     const getLidCheck = () => {
       if (lidCheckCache !== null) return lidCheckCache;
@@ -1024,7 +1267,7 @@
         }
         if (!placementApValid) continue;
 
-        // If button specifies BOTH actuatorPath AND aperture, validate envelope bounds & finger minimum on secondary aperture too
+        // If button specifies BOTH actuatorPath AND aperture, validate envelope, cavity, finger minimum & closed-mesh opening on secondary aperture too
         if (pl.actuatorPath && pl.aperture) {
           const secAp = pl.aperture;
           const secDia = extractApDia(secAp);
@@ -1040,10 +1283,35 @@
             failButton('aperture_out_of_envelope');
             findings.push(`Button '${btnId}' secondary placement.aperture [${sX1.toFixed(1)}..${sX2.toFixed(1)}, ${sY1.toFixed(1)}..${sY2.toFixed(1)}] exceeds outer lid envelope [0..${w.toFixed(1)}, 0..${l.toFixed(1)}].`);
             continue;
+          } else if (sX1 < minCavX || sX2 > maxCavX || sY1 < minCavY || sY2 > maxCavY) {
+            failButton('aperture_intersects_lip');
+            findings.push(`Button '${btnId}' secondary placement.aperture intersects lid locating lip cavity bounds.`);
+            continue;
           } else if (secDia < 4.0) {
             failButton('aperture_too_small');
             findings.push(`Button '${btnId}' secondary placement.aperture diameter (${secDia} mm) is below 4.0 mm finger access minimum.`);
             continue;
+          } else if (assemblyState === 'closed' && !allowLidOffService) {
+            if (!lidTris) {
+              failButton('mesh_unverified');
+              findings.push(`Tactile button '${btnId}' secondary placement.aperture lacks lid mesh for verification.`);
+              continue;
+            }
+            const { lidMeshValid, lidTopologyValid, lidHasSolidPerimeter } = getLidCheck();
+            const secClearRadius = Math.max(0.1, Math.min(secDia / 2 - 1e-3, (secDia / 2) * Math.cos(Math.PI / 16) - 1e-3));
+            const secBlocked =
+              !lidMeshValid ||
+              !lidTopologyValid ||
+              !lidHasSolidPerimeter ||
+              hasSolidFaceAt(lidTris, secBx, secBy, 0) ||
+              hasSolidFaceAt(lidTris, secBx, secBy, wl) ||
+              hasAnySolidFaceAtXY(lidTris, secBx, secBy) ||
+              hasSolidFaceInDiskXY(lidTris, secBx, secBy, secClearRadius);
+            if (secBlocked) {
+              failButton('mesh_lacks_aperture');
+              findings.push(`Button '${btnId}' secondary placement.aperture is not perforated through the manufactured lid mesh.`);
+              continue;
+            }
           }
         }
 
@@ -1052,7 +1320,8 @@
         // enclosed buttons cannot be actuated externally unless a modeled access aperture/plunger path exists
         // AND produces an actual through-opening in the manufactured lid mesh (not metadata alone).
         const pathInfo = pl.actuatorPath || pl.aperture;
-        const mechAp = (Array.isArray(mech.buttonApertures) && mech.buttonApertures.find(a => isPlainObj(a) && a.id === btn.id)) || (singularMechApValid ? mech.buttonAperture : null);
+        const btnNormId = (typeof btn.id === 'string' && btn.id.trim().length > 0) ? btn.id.trim() : null;
+        const mechAp = (btnNormId && Array.isArray(mech.buttonApertures) && mech.buttonApertures.find(a => isPlainObj(a) && typeof a.id === 'string' && a.id.trim() === btnNormId)) || (singularMechApValid ? mech.buttonAperture : null);
         const ap = pathInfo || mechAp;
         const apIsFromMech = !pathInfo && Boolean(mechAp);
         const hasAperture = Boolean(ap) && (typeof ap === 'number' || isPlainObj(ap));
@@ -1086,6 +1355,9 @@
           } else if (apX1 < 0 || apX2 > w || apY1 < 0 || apY2 > l) {
             failButton('aperture_out_of_envelope');
             findings.push(`Button '${btnId}' actuator aperture [${apX1.toFixed(1)}..${apX2.toFixed(1)}, ${apY1.toFixed(1)}..${apY2.toFixed(1)}] exceeds outer lid envelope [0..${w.toFixed(1)}, 0..${l.toFixed(1)}].`);
+          } else if (apX1 < minCavX || apX2 > maxCavX || apY1 < minCavY || apY2 > maxCavY) {
+            failButton('aperture_intersects_lip');
+            findings.push(`Button '${btnId}' actuator aperture [${apX1.toFixed(1)}..${apX2.toFixed(1)}, ${apY1.toFixed(1)}..${apY2.toFixed(1)}] intersects lid locating lip cavity bounds.`);
           } else if (bx <= 0 || bx >= w || by <= 0 || by >= l) {
             failButton('aperture_out_of_envelope');
             findings.push(`Button '${btnId}' projected lid center (${bx.toFixed(1)}, ${by.toFixed(1)}) lies outside outer lid envelope (0..${w.toFixed(1)}, 0..${l.toFixed(1)}).`);
@@ -1101,7 +1373,7 @@
             } else {
               const { lidMeshValid, lidTopologyValid, lidHasSolidPerimeter } = getLidCheck();
               const buttonInsideAperture = bx > apX1 && bx < apX2 && by > apY1 && by < apY2;
-              const clearDiskRadius = Math.max(0.1, (dia / 2) * 0.975 - 0.02);
+              const clearDiskRadius = Math.max(0.1, Math.min(dia / 2 - 1e-3, (dia / 2) * Math.cos(Math.PI / 16) - 1e-3));
               const solidAtButton =
                 !lidMeshValid ||
                 !lidTopologyValid ||
@@ -1134,6 +1406,7 @@
       aperture_too_small: 'Button actuator aperture diameter is below the 4.0 mm finger access minimum.',
       ceiling_collision: 'Button vertical height or elevation penetrates the upper lid / enclosure ceiling.',
       aperture_out_of_envelope: 'Button or declared actuator aperture lies outside the outer lid envelope.',
+      aperture_intersects_lip: 'Declared button actuator aperture intersects the lid locating lip cavity boundary.',
       invalid_aperture_entry: 'Invalid or non-finite button placement or actuator aperture parameters detected.',
       mesh_unverified: 'Enclosure lid mesh was not provided to verify the manufactured through-lid button aperture (external actuation unverified per AGENTS.md).',
       invalid_parts: 'Invalid project.parts payload: expected an array of components.'
@@ -1153,8 +1426,6 @@
     };
 
     // 3. Friction-Fit Lid Assembly Tolerance
-    const rawFit = mech.fit !== undefined ? mech.fit : 0.35;
-    const fit = typeof rawFit === 'number' && Number.isFinite(rawFit) ? rawFit : NaN;
     const fitPass = fit >= 0.20 && fit <= 0.50;
     checks.frictionFit = {
       pass: fitPass,
@@ -1199,7 +1470,11 @@
         : `Interference violations detected in 3D placement.`
     };
     if (!layoutPass) {
-      findings.push(...layoutFindingsList.map(f => safeStr(f && typeof f === 'object' && f.message !== undefined ? f.message : f)));
+      if (layoutFindingsList.length > 0) {
+        findings.push(...layoutFindingsList.map(f => safeStr(f && typeof f === 'object' && f.message !== undefined ? f.message : f)));
+      } else {
+        findings.push('Interference violations detected in 3D placement.');
+      }
     }
 
     const pass = findings.length === 0;
@@ -1214,8 +1489,12 @@
    * Executes complete end-to-end manufacturing, slicer, and human fit verification.
    */
   function auditAll(project, meshes, layoutReport, options = {}) {
-    const layerHeight = options.layerHeight || 0.20;
-    const material = options.material || 'PLA';
+    const opts = (options && typeof options === 'object') ? options : {};
+    if (!meshes || typeof meshes !== 'object' || !Array.isArray(meshes?.base?.tris) || !Array.isArray(meshes?.lid?.tris)) {
+      throw new Error('Invalid meshes: expected base.tris and lid.tris arrays.');
+    }
+    const layerHeight = opts.layerHeight || 0.20;
+    const material = opts.material || 'PLA';
 
     const baseSlice = sliceMesh(meshes.base.tris, { layerHeight });
     const lidSlice = sliceMesh(meshes.lid.tris, { layerHeight });
@@ -1227,11 +1506,15 @@
     const baseOverhang = auditOverhangs(meshes.base.tris);
     const lidOverhang = auditOverhangs(meshes.lid.tris);
     const overhangPass = baseOverhang.pass && lidOverhang.pass;
+    const baseManifold = analyzeManifoldMesh(meshes.base.tris);
+    const lidManifold = analyzeManifoldMesh(meshes.lid.tris);
+    const manifoldPass = baseManifold.ok && lidManifold.ok;
 
-    const humanFit = auditHumanFit(project, layoutReport, options, meshes);
+    const humanFit = auditHumanFit(project, layoutReport, opts, meshes);
 
     const slicerPass = baseSlice.allContoursClosed &&
                        lidSlice.allContoursClosed &&
+                       manifoldPass &&
                        wallAudit.pass &&
                        overhangPass;
 
@@ -1246,6 +1529,11 @@
         totalLayers: baseSlice.layerCount + lidSlice.layerCount,
         layerHeight,
         allContoursClosed: baseSlice.allContoursClosed && lidSlice.allContoursClosed,
+        manifoldAudit: {
+          pass: manifoldPass,
+          base: baseManifold,
+          lid: lidManifold
+        },
         wallAudit,
         overhangAudit: {
           pass: overhangPass,

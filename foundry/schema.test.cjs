@@ -430,7 +430,113 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   assert.ok(FoundryCore.inspect(pDualOob).errors.length > 0, 'FoundryCore.inspect must reject dual actuatorPath + out-of-cavity aperture');
 }
 
-console.log('Passed 20 schema falsification checks.');
+// 21. PR #73 R6 falsification (SEC-PR73-R5-002/003/007, ARB-PR73-R5-006/007, SCI-PR73-R5-003, UX-PR73-R5-001/003):
+// Cross-realm isPlainObj, nested non-plain rejection in parseImport before migrate, layoutSettings/rotation/keepouts validation, EnclosureMesh safeStr, and EnclosureMesh-absent fallback parity
+{
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const EnclosureMesh = require('./enclosure-mesh.js');
+  const base = FoundryCore.defaults();
+
+  // 1. Cross-realm plain object accepted; cross-realm Date rejected
+  const crossMech = vm.runInNewContext('({ port: true, fit: 0.35 })');
+  assert.doesNotThrow(() => FoundryCore.parseImport({ ...base, mechanical: crossMech }), 'Cross-realm plain object must be accepted');
+  const crossDate = vm.runInNewContext('new Date()');
+  assert.throws(() => FoundryCore.parseImport({ ...base, mechanical: crossDate }), /mechanical|plain/i, 'Cross-realm Date must be rejected');
+
+  // 2. SEC-PR73-R5-003 / ARB-PR73-R5-006: nested non-plain objects inside parts/placement/buttonAperture rejected by parseImport BEFORE migrate
+  const nestedBadPayloads = [
+    { ...base, parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, actuatorPath: new Date() } }] },
+    { ...base, mechanical: { port: true, buttonAperture: /regex/ } },
+    { ...base, mechanical: { port: true, buttonApertures: [new Map()] } },
+    { ...base, parts: [{ id: 'btn1', type: 'button', pin: 19, placement: new Set() }] }
+  ];
+  for (const payload of nestedBadPayloads) {
+    assert.throws(
+      () => FoundryCore.parseImport(payload),
+      /plain|object|invalid|Date|RegExp|Map|Set/i,
+      'SEC-PR73-R5-003: parseImport must reject nested non-plain JSON values before migrate()'
+    );
+  }
+
+  // 3. UX-PR73-R5-001: layoutSettings, placement.rotation/yaw/keepouts validation in FoundryCore.inspect()
+  const badLayoutCases = [
+    { layoutSettings: { gap: -1 } },
+    { layoutSettings: { gap: 15 } },
+    { layoutSettings: { boardHeight: 0.5 } },
+    { layoutSettings: { boardLift: 25 } },
+    { layoutSettings: { enableRfKeepout: 'yes' } }
+  ];
+  for (const ov of badLayoutCases) {
+    assert.ok(FoundryCore.inspect({ ...base, ...ov }).errors.length > 0, `UX-PR73-R5-001: invalid ${JSON.stringify(ov)} must fail inspect()`);
+  }
+  const badPartExtras = [
+    { id: 'btn1', type: 'button', pin: 19, placement: { inside: true, rotation: [0, 90] } },
+    { id: 'btn1', type: 'button', pin: 19, placement: { inside: true, rotation: [0, NaN, 0] } },
+    { id: 'btn1', type: 'button', pin: 19, placement: { inside: true, yaw: Infinity } },
+    { id: 'btn1', type: 'button', pin: 19, placement: { inside: true, keepouts: 'bad' } },
+    { id: 'btn1', type: 'button', pin: 19, placement: { inside: true, keepouts: [{ size: [-1, 5, 5], offset: [0, 0, 0] }] } },
+    { id: 'btn1', type: 'button', pin: 19, keepouts: [{ size: [5, 5, 5], offset: [0, NaN, 0] }] }
+  ];
+  for (const part of badPartExtras) {
+    assert.ok(FoundryCore.inspect({ ...base, parts: [part] }).errors.length > 0, `UX-PR73-R5-001: invalid part extra ${JSON.stringify(part)} must fail inspect()`);
+  }
+  // Valid keepouts & rotation must pass
+  const validWithKeepouts = {
+    ...base,
+    layoutSettings: { gap: 1, boardHeight: 9, boardLift: 3, enableRfKeepout: true },
+    parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, y: 2, z: 0, rotation: [0, 90, 0], keepouts: [{ size: [6, 6, 4], offset: [0, 0, 0] }] } }]
+  };
+  assert.strictEqual(FoundryCore.inspect(validWithKeepouts).errors.length, 0, 'Valid layoutSettings/rotation/keepouts must pass inspect()');
+
+  // 4. SEC-PR73-R5-002 / ARB-PR73-R5-007: EnclosureMesh safeStr with null-prototype part.id and Date placement
+  assert.doesNotThrow(() => {
+    const r = EnclosureMesh.validateMechanical({
+      ...base,
+      parts: [{ id: Object.create(null), type: 'button', pin: 19, placement: { inside: true, x: 'bad', actuatorPath: 6 } }]
+    });
+    assert.strictEqual(r.ok, false);
+  }, 'SEC-PR73-R5-002: EnclosureMesh.validateMechanical must not throw TypeError on null-prototype part.id');
+  assert.strictEqual(
+    EnclosureMesh.validateMechanical({ ...base, parts: [{ id: 'btn1', type: 'button', pin: 19, placement: new Date() }] }).ok,
+    false,
+    'ARB-PR73-R5-007: EnclosureMesh must reject Date part.placement'
+  );
+
+  // 5. SCI-PR73-R5-003 / SEC-PR73-R5-007 / UX-PR73-R5-003: FoundryCore fallback parity when EnclosureMesh is absent
+  const coreSrc = fs.readFileSync(path.join(__dirname, 'core.js'), 'utf8');
+  const sandbox = { module: { exports: {} }, exports: {}, globalThis: {} };
+  vm.runInNewContext(coreSrc, sandbox);
+  const StandaloneCore = sandbox.module.exports;
+
+  // Default port rim-clearance violation (height=12 with omitted mechanical -> default portBottom=4 + portHeight=8 = 12 > 12-1=11!)
+  const pThin = { ...StandaloneCore.defaults(), height: 12 };
+  delete pThin.mechanical;
+  assert.ok(StandaloneCore.inspect(pThin).errors.length > 0, 'UX-PR73-R5-003: fallback must reject default port rim-clearance violation at height=12 when mechanical omitted');
+
+  // Fallback >20 buttonApertures, duplicate trimmed IDs, conflicting diameter/width, and overlapping pinch
+  const pFallbackDup = {
+    ...StandaloneCore.defaults(),
+    mechanical: { port: true, buttonApertures: [{ id: 'a1', x: 16, y: 34, diameter: 6 }, { id: ' a1 ', x: 28, y: 34, diameter: 6 }] }
+  };
+  assert.ok(StandaloneCore.inspect(pFallbackDup).errors.length > 0, 'Fallback must reject trimmed duplicate buttonApertures IDs');
+
+  const pFallbackOverlap = {
+    ...StandaloneCore.defaults(),
+    mechanical: { port: true, buttonApertures: [{ id: 'a1', x: 22, y: 34, diameter: 6 }, { id: 'a2', x: 23, y: 34, diameter: 6 }] }
+  };
+  assert.ok(StandaloneCore.inspect(pFallbackOverlap).errors.length > 0, 'Fallback must reject overlapping buttonApertures');
+
+  const pFallbackConflict = {
+    ...StandaloneCore.defaults(),
+    mechanical: { port: true, buttonAperture: { diameter: 6, width: 8 } }
+  };
+  assert.ok(StandaloneCore.inspect(pFallbackConflict).errors.length > 0, 'Fallback must reject conflicting singular buttonAperture diameter/width');
+}
+
+console.log('Passed 21 schema falsification checks.');
+
 
 
 

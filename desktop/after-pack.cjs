@@ -129,12 +129,24 @@ function resolveDarwinExecutable(context) {
 }
 
 const MAX_ASAR_DEPTH = 64;
+const MAX_ASAR_HEADER_BYTES = 64 * 1024 * 1024;
 
 function safeFormatAsarValue(value) {
   try {
     return String(value);
   } catch {
     return Object.prototype.toString.call(value);
+  }
+}
+
+function readExactBytes(fd, buf, length, position, asarPath) {
+  let offset = 0;
+  while (offset < length) {
+    const n = fs.readSync(fd, buf, offset, length - offset, position + offset);
+    if (n <= 0) {
+      throw new Error(`Truncated ASAR header in ${asarPath}`);
+    }
+    offset += n;
   }
 }
 
@@ -154,31 +166,43 @@ function readAsarFileList(asarPath) {
   if (!stat.isFile()) {
     throw new Error(`Packaged ASAR archive must be a regular file: ${asarPath}`);
   }
-  const buf = fs.readFileSync(asarPath);
-  if (buf.length < 16) {
+  if (stat.size < 16) {
     throw new Error(`Truncated ASAR header in ${asarPath}`);
   }
-  // Standard Chromium Pickle ASAR header: [uint32(4), uint32(headerSize), uint32(headerSize-4), uint32(jsonLen), utf8 json...]
-  const pickleMagic = buf.readUInt32LE(0);
-  const headerPickleSize = buf.readUInt32LE(4);
-  const payloadPickleSize = buf.readUInt32LE(8);
-  const jsonLen = buf.readUInt32LE(12);
-  const paddedJsonLen = jsonLen + ((4 - (jsonLen % 4)) % 4);
-  const jsonStart = 16;
-  const jsonEnd = jsonStart + jsonLen;
-  if (
-    pickleMagic !== 4 ||
-    headerPickleSize < 8 ||
-    payloadPickleSize !== headerPickleSize - 4 ||
-    payloadPickleSize < 4 ||
-    jsonLen > payloadPickleSize - 4 ||
-    paddedJsonLen !== payloadPickleSize - 4 ||
-    8 + headerPickleSize > buf.length ||
-    jsonEnd > buf.length
-  ) {
-    throw new Error(`Invalid ASAR pickle header bounds in ${asarPath}`);
+  let jsonBuf;
+  const fd = fs.openSync(asarPath, 'r');
+  try {
+    const hdrBuf = Buffer.alloc(16);
+    readExactBytes(fd, hdrBuf, 16, 0, asarPath);
+    // Standard Chromium Pickle ASAR header: [uint32(4), uint32(headerSize), uint32(headerSize-4), uint32(jsonLen), utf8 json...]
+    const pickleMagic = hdrBuf.readUInt32LE(0);
+    const headerPickleSize = hdrBuf.readUInt32LE(4);
+    const payloadPickleSize = hdrBuf.readUInt32LE(8);
+    const jsonLen = hdrBuf.readUInt32LE(12);
+    const paddedJsonLen = jsonLen + ((4 - (jsonLen % 4)) % 4);
+    const jsonStart = 16;
+    const jsonEnd = jsonStart + jsonLen;
+    if (
+      pickleMagic !== 4 ||
+      headerPickleSize < 8 ||
+      payloadPickleSize !== headerPickleSize - 4 ||
+      payloadPickleSize < 4 ||
+      jsonLen > payloadPickleSize - 4 ||
+      paddedJsonLen !== payloadPickleSize - 4 ||
+      paddedJsonLen > MAX_ASAR_HEADER_BYTES ||
+      8 + headerPickleSize > stat.size ||
+      jsonEnd > stat.size
+    ) {
+      throw new Error(`Invalid ASAR pickle header bounds in ${asarPath}`);
+    }
+    jsonBuf = Buffer.alloc(jsonLen);
+    if (jsonLen > 0) {
+      readExactBytes(fd, jsonBuf, jsonLen, jsonStart, asarPath);
+    }
+  } finally {
+    fs.closeSync(fd);
   }
-  const tree = JSON.parse(buf.subarray(jsonStart, jsonEnd).toString('utf8'));
+  const tree = JSON.parse(jsonBuf.toString('utf8'));
   if (!tree || typeof tree !== 'object' || Array.isArray(tree)) {
     throw new Error(`Invalid ASAR header: missing files object in ${asarPath}`);
   }

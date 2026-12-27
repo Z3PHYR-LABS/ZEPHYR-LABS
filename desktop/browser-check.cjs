@@ -530,6 +530,14 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const foundryMobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert(foundryMobileOverflow <= 1, `UX-PR73-R4-003: Foundry mobile 390x844 must have zero horizontal overflow, got ${foundryMobileOverflow}px`);
     await page.setViewportSize({ width: 1440, height: 900 });
+    // UX-PR73-R5-002: #pack and #fit-export catch handlers must set #fit-result class to 'error'
+    await page.evaluate(() => {
+      const origPack = globalThis.FoundryLayout.pack;
+      globalThis.FoundryLayout.pack = () => { throw new Error('Simulated pack failure'); };
+      try { document.getElementById('pack').click(); } finally { globalThis.FoundryLayout.pack = origPack; }
+    });
+    assert.equal(await page.locator('#fit-result').getAttribute('class'), 'error', 'UX-PR73-R5-002: #pack error must set #fit-result class to error');
+    await page.locator('#reset').click();
     assertCleanPageDiagnostics(diagnostics);
     console.log('Foundry browser validation/export passed');
 
