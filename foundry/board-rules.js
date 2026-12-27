@@ -235,13 +235,17 @@
         }
         const moduleCurrent = typeof part.currentMa === 'number' && Number.isFinite(part.currentMa) && part.currentMa >= 0 ? part.currentMa : 5;
         totalPeripheralCurrentMa += moduleCurrent;
-      } else if (part.currentMa !== undefined && (typeof part.currentMa !== 'number' || !Number.isFinite(part.currentMa) || part.currentMa < 0)) {
-        errors.push({
-          code: 'INVALID_CURRENT_MA',
-          partId: part.id,
-          pin: pinNum,
-          message: `${part.id}: currentMa must be a finite non-negative number (got ${part.currentMa}).`
-        });
+      } else if (part.currentMa !== undefined) {
+        if (typeof part.currentMa !== 'number' || !Number.isFinite(part.currentMa) || part.currentMa < 0) {
+          errors.push({
+            code: 'INVALID_CURRENT_MA',
+            partId: part.id,
+            pin: pinNum,
+            message: `${part.id}: currentMa must be a finite non-negative number (got ${part.currentMa}).`
+          });
+        } else {
+          totalPeripheralCurrentMa += part.currentMa;
+        }
       }
 
       if (part.voltage !== undefined && (typeof part.voltage !== 'number' || !Number.isFinite(part.voltage) || part.voltage <= 0)) {

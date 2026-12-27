@@ -30,6 +30,7 @@
   const EPSILON = 1e-5;
   const MAX_ZIP_ENTRY_BYTES = 16 * 1024 * 1024;
   const MAX_ZIP_TOTAL_BYTES = 32 * 1024 * 1024;
+  const MAX_ZIP_ENTRIES = 1024;
   const MIN_CALIPER_SCALE = 0.8;
   const MAX_CALIPER_SCALE = 1.2;
 
@@ -286,6 +287,9 @@
 
     if (eocdOffset !== -1) {
       const totalEntries = view.getUint16(eocdOffset + 10, true);
+      if (totalEntries > MAX_ZIP_ENTRIES) {
+        throw new Error(`3MF ZIP archive exceeds maximum allowed entry count (${MAX_ZIP_ENTRIES})`);
+      }
       const cdOffset = view.getUint32(eocdOffset + 16, true);
       if (cdOffset > eocdOffset) {
         throw new Error(`Invalid 3MF ZIP central directory offset ${cdOffset} exceeds EOCD offset ${eocdOffset}`);
@@ -299,6 +303,7 @@
         if (view.getUint32(p, true) !== 0x02014b50) {
           throw new Error(`Invalid 3MF ZIP central directory entry signature at offset ${p}`);
         }
+        const versionMadeBy = view.getUint16(p + 4, true);
         const method = view.getUint16(p + 10, true);
         const expectedCrc = view.getUint32(p + 16, true);
         const compSize = view.getUint32(p + 20, true);
@@ -306,6 +311,7 @@
         const nameLen = view.getUint16(p + 28, true);
         const extraLen = view.getUint16(p + 30, true);
         const commentLen = view.getUint16(p + 32, true);
+        const externalAttr = view.getUint32(p + 38, true);
         const localHeaderOffset = view.getUint32(p + 42, true);
 
         if (p + 46 + nameLen + extraLen + commentLen > eocdOffset) {
@@ -318,16 +324,29 @@
         const nameBytes = buf.subarray(p + 46, p + 46 + nameLen);
         const name = decodeUTF8(nameBytes);
         validateZipEntryName(name);
+        if ((versionMadeBy >> 8) === 3 && ((externalAttr >>> 16) & 0o170000) === 0o120000) {
+          throw new Error(`Unsafe 3MF ZIP entry is a UNIX symlink: ${name}`);
+        }
+        if (files.has(name)) {
+          throw new Error(`Duplicate 3MF ZIP entry: ${name}`);
+        }
 
         // Read data from local header
-        if (localHeaderOffset + 30 > buf.length || view.getUint32(localHeaderOffset, true) !== 0x04034b50) {
+        if (localHeaderOffset + 30 > cdOffset || view.getUint32(localHeaderOffset, true) !== 0x04034b50) {
           throw new Error(`Invalid 3MF ZIP local header offset or signature for ${name}`);
         }
         const locNameLen = view.getUint16(localHeaderOffset + 26, true);
         const locExtraLen = view.getUint16(localHeaderOffset + 28, true);
+        if (localHeaderOffset + 30 + locNameLen > cdOffset) {
+          throw new Error(`Invalid 3MF ZIP local header bounds for ${name}`);
+        }
+        const locName = decodeUTF8(buf.subarray(localHeaderOffset + 30, localHeaderOffset + 30 + locNameLen));
+        if (locName !== name) {
+          throw new Error(`3MF ZIP filename mismatch between central directory and local header: ${name}`);
+        }
         const dataStart = localHeaderOffset + 30 + locNameLen + locExtraLen;
-        if (dataStart + compSize > buf.length) {
-          throw new Error(`Truncated 3MF ZIP entry data for ${name}`);
+        if (dataStart + compSize > cdOffset) {
+          throw new Error(`Truncated 3MF ZIP entry data extending past central directory for ${name}`);
         }
         const rawData = buf.subarray(dataStart, dataStart + compSize);
         const remainingBudget = MAX_ZIP_TOTAL_BYTES - totalExtractedBytes;
@@ -374,7 +393,11 @@
         throw new Error('Invalid 3MF ZIP archive: missing ZIP header signature');
       }
 
+      let entryCount = 0;
       while (p + 30 <= buf.length && view.getUint32(p, true) === 0x04034b50) {
+        if (++entryCount > MAX_ZIP_ENTRIES) {
+          throw new Error(`3MF ZIP archive exceeds maximum allowed entry count (${MAX_ZIP_ENTRIES})`);
+        }
         const flags = view.getUint16(p + 6, true);
         const method = view.getUint16(p + 8, true);
         const expectedCrc = view.getUint32(p + 14, true);
@@ -385,6 +408,9 @@
         const nameBytes = buf.subarray(p + 30, p + 30 + nameLen);
         const name = decodeUTF8(nameBytes);
         validateZipEntryName(name);
+        if (files.has(name)) {
+          throw new Error(`Duplicate 3MF ZIP entry: ${name}`);
+        }
         const dataStart = p + 30 + nameLen + extraLen;
         if (uncompSize > MAX_ZIP_ENTRY_BYTES || compSize > MAX_ZIP_ENTRY_BYTES || dataStart + compSize > buf.length) {
           throw new Error(`3MF ZIP entry ${name} exceeds size or buffer bounds`);
@@ -1852,7 +1878,7 @@ ${mcuPads.join('\n')}
     let pos = 0;
     const MAX_SEXPR_DEPTH = 64;
     function readList(depth = 0) {
-      if (depth > MAX_SEXPR_DEPTH) {
+      if (depth >= MAX_SEXPR_DEPTH) {
         throw new Error('Maximum S-expression nesting depth exceeded');
       }
       const list = [];

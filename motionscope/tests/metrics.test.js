@@ -464,3 +464,63 @@ test('Falsification (SEC-R4-003): parseNDJSON rejects null and primitive JSON li
   }
 });
 
+test('Falsification (SCI-R5-003): VRR adaptive intervals (8.333..16.5ms) are not counted as droppedFrames in summarize() or exportFramesCSV(), while 40ms stalls are caught (ESM + CJS)', async () => {
+  const { createRequire } = await import('node:module');
+  const req = createRequire(import.meta.url);
+  const cjsMetrics = req('../metrics.cjs');
+
+  // 60-frame 120Hz VRR stream stepping between 8.333ms and 16.5ms
+  let t = 0;
+  const vrrFrames = [];
+  for (let i = 0; i < 60; i++) {
+    const dt = i < 35
+      ? Number((8.333 + (9.6 - 8.333) * (i / 34)).toFixed(3))
+      : (i === 59 ? 16.5 : Number((12.6 + (14.8 - 12.6) * ((i - 35) / 23)).toFixed(3)));
+    t += dt;
+    vrrFrames.push({ time: Number(t.toFixed(3)), dt });
+  }
+  const vrrReport = {
+    schemaVersion: 1,
+    durationMs: Math.round(t),
+    page: 'https://example.com/vrr',
+    recordedAt: '2026-12-27T00:00:00.000Z',
+    viewport: { width: 1440, height: 900, dpr: 2 },
+    frames: vrrFrames,
+    events: [],
+    animations: [],
+    support: {}
+  };
+
+  // VRR stream with one genuine 40ms stall
+  const vrrWithStallFrames = vrrFrames.map(f => ({ ...f }));
+  t += 40;
+  vrrWithStallFrames.push({ time: Number(t.toFixed(3)), dt: 40 });
+  const vrrStallReport = {
+    ...vrrReport,
+    durationMs: Math.round(t),
+    frames: vrrWithStallFrames
+  };
+
+  for (const [label, mod] of [['ESM', { summarize, exportFramesCSV }], ['CJS', cjsMetrics]]) {
+    const s = mod.summarize(vrrReport, 25);
+    assert.equal(s.isLikelyVRR, true, `${label}: adaptive 8.333..16.5ms stream must be detected as VRR`);
+    assert.equal(s.droppedFrames, 0, `${label}: VRR adaptive intervals <= 16.7ms must report droppedFrames === 0 (got ${s.droppedFrames})`);
+
+    const csv = mod.exportFramesCSV(vrrReport, 25);
+    const dataRows = csv.trim().split(/\r?\n/).slice(1).map(line => line.split(','));
+    const droppedCsvRows = dataRows.filter(cols => cols[5] === 'true');
+    assert.equal(droppedCsvRows.length, 0, `${label}: VRR adaptive intervals <= 16.7ms must have zero is_dropped=true CSV rows (got ${droppedCsvRows.length})`);
+
+    const sStall = mod.summarize(vrrStallReport, 25);
+    assert.equal(sStall.isLikelyVRR, true, `${label}: VRR stream with single 40ms stall must still be detected as VRR`);
+    assert.ok(sStall.droppedFrames >= 1, `${label}: genuine 40ms stall in VRR stream must be counted as dropped (got ${sStall.droppedFrames})`);
+
+    const csvStall = mod.exportFramesCSV(vrrStallReport, 25);
+    const stallRows = csvStall.trim().split(/\r?\n/).slice(1).map(line => line.split(','));
+    const stallRow = stallRows.find(cols => Number(cols[2]) === 40);
+    assert.ok(stallRow, `${label}: 40ms stall row must exist in CSV`);
+    assert.equal(stallRow[5], 'true', `${label}: 40ms stall row must be marked is_dropped=true in CSV`);
+  }
+});
+
+

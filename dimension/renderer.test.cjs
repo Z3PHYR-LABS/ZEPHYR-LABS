@@ -334,6 +334,48 @@ test('ProceduralRendererAdapter: memory leak test over 25 controlled render cycl
   assert.equal(gl._getBufferCount(), 0);
 });
 
+test('SCI-R5-002 falsification: ProceduralRendererAdapter includes newly uploaded imported mesh bytes in vramEstimateBytes on Frame 1', () => {
+  const { canvas } = createMockWebGLCanvas(400, 300);
+  const adapter = new ProceduralRendererAdapter(canvas);
+
+  const baseScene = DimensionCore.defaults();
+  adapter.render(baseScene, 0);
+  const baseVram = adapter.getStats().vramEstimateBytes;
+
+  const vertices = new Float32Array(24); // 4 vertices * 6 floats (pos+normal) = 96 bytes
+  const indices = new Uint16Array([0, 1, 2, 0, 2, 3]); // 6 indices * 2 bytes = 12 bytes
+  const expectedImportedBytes = vertices.byteLength + indices.byteLength;
+
+  const importedScene = DimensionCore.defaults();
+  importedScene.objects.push({
+    id: 'imported_mesh_r5',
+    shape: 'imported',
+    mesh: { vertices, indices },
+    color: '#ffffff',
+    scale: [1, 1, 1],
+    from: [0, 0, 0, 0, 0, 0],
+    to: [0, 0, 0, 0, 0, 0],
+    keys: []
+  });
+
+  // Frame 1 with newly added imported mesh must immediately report full VRAM
+  adapter.render(importedScene, 0);
+  const frame1Vram = adapter.getStats().vramEstimateBytes;
+
+  // Frame 2 for parity comparison
+  adapter.render(importedScene, 0);
+  const frame2Vram = adapter.getStats().vramEstimateBytes;
+
+  assert.equal(
+    frame1Vram,
+    baseVram + expectedImportedBytes,
+    `Frame 1 vramEstimateBytes (${frame1Vram}) must immediately include imported mesh bytes (${baseVram} + ${expectedImportedBytes})`
+  );
+  assert.equal(frame1Vram, frame2Vram, 'Frame 1 and Frame 2 vramEstimateBytes must match');
+
+  adapter.dispose();
+});
+
 // -------------------------------------------------------------
 // 4. ThreeRendererAdapter Scene Graph, Mapping & Parity
 // -------------------------------------------------------------

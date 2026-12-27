@@ -1831,3 +1831,88 @@ test('ARB-R4-003 falsification: build3MFFromTris and exportSTL reject non-finite
   }
 });
 
+test('SEC-R5-001 falsification: extractZip rejects UNIX symlinks, duplicate entries, CD/LFH filename mismatch, data past cdOffset, and >1024 entries', () => {
+  // 1. UNIX symlink entry in Central Directory
+  const validZip = FoundryFabrication.createZip([{ name: 'link.txt', data: '/etc/passwd' }]);
+  const symlinkZip = new Uint8Array(validZip);
+  const symView = new DataView(symlinkZip.buffer, symlinkZip.byteOffset, symlinkZip.byteLength);
+  // Locate CD header (0x02014b50)
+  let cdPos = -1;
+  for (let i = 0; i <= symlinkZip.length - 46; i++) {
+    if (symView.getUint32(i, true) === 0x02014b50) { cdPos = i; break; }
+  }
+  assert(cdPos > 0, 'CD header must exist in createZip output');
+  symView.setUint16(cdPos + 4, (3 << 8) | 20, true); // versionMadeBy: UNIX (3)
+  symView.setUint32(cdPos + 38, (0o120777 << 16) >>> 0, true); // externalAttr: S_IFLNK
+  assert.throws(
+    () => FoundryFabrication.extractZip(symlinkZip),
+    /symlink/i,
+    'extractZip must reject UNIX symlink entries'
+  );
+
+  // 2. Duplicate entry shadowing (EOCD path)
+  const dupZip = FoundryFabrication.createZip([
+    { name: 'dup.txt', data: 'first' },
+    { name: 'dup.txt', data: 'second' }
+  ]);
+  assert.throws(
+    () => FoundryFabrication.extractZip(dupZip),
+    /duplicate/i,
+    'extractZip must reject duplicate ZIP entry names'
+  );
+
+  // 3. CD vs LFH filename mismatch
+  const mismatchZip = new Uint8Array(FoundryFabrication.createZip([{ name: 'good.txt', data: 'hello' }]));
+  // Mutate LFH filename at offset 30 ('good.txt' -> 'evil.txt')
+  const evilName = Buffer.from('evil.txt', 'utf8');
+  mismatchZip.set(evilName, 30);
+  assert.throws(
+    () => FoundryFabrication.extractZip(mismatchZip),
+    /mismatch|filename/i,
+    'extractZip must reject CD vs LFH filename mismatch'
+  );
+
+  // 4. Local entry data extending past cdOffset
+  const overlapZip = new Uint8Array(FoundryFabrication.createZip([{ name: 'a.txt', data: 'hello' }]));
+  const ovView = new DataView(overlapZip.buffer, overlapZip.byteOffset, overlapZip.byteLength);
+  let ovCdPos = -1;
+  for (let i = 0; i <= overlapZip.length - 46; i++) {
+    if (ovView.getUint32(i, true) === 0x02014b50) { ovCdPos = i; break; }
+  }
+  // Increase compSize in CD by 10 so dataStart + compSize > cdOffset
+  ovView.setUint32(ovCdPos + 20, 15, true);
+  assert.throws(
+    () => FoundryFabrication.extractZip(overlapZip),
+    /truncat|overlap|central directory|bounds/i,
+    'extractZip must reject local entry data extending past cdOffset'
+  );
+
+  // 5. Entry count exceeding MAX_ZIP_ENTRIES (1024)
+  const tooMany = [];
+  for (let i = 0; i < 1025; i++) {
+    tooMany.push({ name: `f${i}.txt`, data: '' });
+  }
+  const manyZip = FoundryFabrication.createZip(tooMany);
+  assert.throws(
+    () => FoundryFabrication.extractZip(manyZip),
+    /entries|count|limit|1024/i,
+    'extractZip must reject archives exceeding 1024 entries'
+  );
+});
+
+test('SEC-R5-003 falsification: parseSExpr accepts depth 64 and rejects depth 65 with Maximum S-expression nesting depth exceeded', () => {
+  const depth64 = '(kicad_pcb ' + '('.repeat(63) + ')'.repeat(63) + ')';
+  assert.doesNotThrow(
+    () => FoundryFabrication.checkKiCadKeepoutDrc(depth64),
+    'Depth 64 S-expression must be accepted by parseSExpr'
+  );
+
+  const depth65 = '(kicad_pcb ' + '('.repeat(64) + ')'.repeat(64) + ')';
+  assert.throws(
+    () => FoundryFabrication.checkKiCadKeepoutDrc(depth65),
+    /Maximum S-expression nesting depth exceeded/,
+    'Depth 65 S-expression must throw Maximum S-expression nesting depth exceeded'
+  );
+});
+
+

@@ -434,10 +434,6 @@
 
       let drawCalls = 0;
       let totalTriangles = 0;
-      let totalVram = 0;
-
-      for (const b of Object.values(this.buffers)) totalVram += b.bytes;
-      for (const b of this.imported.values()) totalVram += b.bytes;
 
       for (const o of scene.objects) {
         const b = this._getBuffer(o);
@@ -465,6 +461,10 @@
         drawCalls++;
         totalTriangles += Math.floor(b.count / 3);
       }
+
+      let totalVram = 0;
+      for (const b of Object.values(this.buffers)) totalVram += b.bytes;
+      for (const b of this.imported.values()) totalVram += b.bytes;
 
       this._stats = {
         backend: 'procedural',

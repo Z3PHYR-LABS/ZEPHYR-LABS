@@ -452,10 +452,15 @@ function exportFramesCSV(report, options = {}) {
     ['frame_index', 'timestamp_ms', 'interval_dt_ms', 'target_cadence_hz', 'is_slow', 'is_dropped', 'correlated_longtask']
   ];
 
+  const dropBaseMs = cad.nominalIntervalMs
+    ? (cad.isLikelyVRR ? Math.max(cad.nominalIntervalMs, 16.7) : cad.nominalIntervalMs)
+    : null;
+  const dropThresholdMs = dropBaseMs ? dropBaseMs * 1.5 : null;
+
   for (let i = 0; i < frames.length; i++) {
     const f = frames[i];
     const isSlow = f.dt > threshold;
-    const isDropped = cad.nominalIntervalMs ? f.dt > cad.nominalIntervalMs * 1.5 : false;
+    const isDropped = dropThresholdMs !== null ? f.dt > dropThresholdMs : false;
     const hasCorrelated = correlatedIndices.has(i);
 
     rows.push([
@@ -655,9 +660,11 @@ function summarize(r, threshold = 25, options = {}) {
 
   let droppedFrames = 0;
   if (cad.nominalIntervalMs) {
+    const dropBaseMs = cad.isLikelyVRR ? Math.max(cad.nominalIntervalMs, 16.7) : cad.nominalIntervalMs;
+    const dropThresholdMs = dropBaseMs * 1.5;
     for (let i = 0; i < d.length; i++) {
-      if (d[i] > cad.nominalIntervalMs * 1.5) {
-        droppedFrames += Math.max(0, Math.round(d[i] / cad.nominalIntervalMs) - 1);
+      if (d[i] > dropThresholdMs) {
+        droppedFrames += Math.max(0, Math.round(d[i] / dropBaseMs) - 1);
       }
     }
   }
