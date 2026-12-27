@@ -307,6 +307,45 @@
           "summary": "Independently verified all 9 Round 8 findings (0 P0, 1 P1, 6 P2, 2 P3) against main 9154a4fc5febfc3a8ff14c52536c62e084a5dac8 and directed zero-deferral remediation in PR #67."
         }
       ]
+    },
+    {
+      "round": 9,
+      "auditedSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
+      "recordedAt": "2026-12-27T04:48:00Z",
+      "clean": false,
+      "deduplicatedFindingsCount": 5,
+      "auditorReportIds": {
+        "scientific": "AUD-SCI-R9-53ff182a",
+        "security": "AUD-SEC-R9-53ff182a",
+        "product": "AUD-UX-R9-53ff182a",
+        "arbiter": "ARB-R9-53ff182a"
+      },
+      "auditors": [
+        {
+          "role": "scientific",
+          "agentId": "zephyr-scientific-auditor",
+          "reportId": "AUD-SCI-R9-53ff182a",
+          "summary": "Audited Foundry EnclosureMesh buttonAperture diameter validation and Reality RealityExpressions evaluate() vs compile() object-context scale/unit precedence; reported 2 findings (SCI-R9-01 P2, SCI-R9-02 P3)."
+        },
+        {
+          "role": "security",
+          "agentId": "zephyr-security-auditor",
+          "reportId": "AUD-SEC-R9-53ff182a",
+          "summary": "Audited desktop after-pack.cjs verifyNoWaivedPackagesInResources() and readAsarFileList() symlink containment on resourcesDir and resources/app.asar; reported 1 P3 finding (SEC-R9-001)."
+        },
+        {
+          "role": "product",
+          "agentId": "zephyr-product-auditor",
+          "reportId": "AUD-UX-R9-53ff182a",
+          "summary": "Audited Dimension button#export.primary hover WCAG AA contrast and MotionScope extension popup.html ARIA landmarks; reported 2 findings (UX-R9-001 P2, UX-R9-002 P3)."
+        },
+        {
+          "role": "arbiter",
+          "agentId": "zephyr-final-arbiter",
+          "reportId": "ARB-R9-53ff182a",
+          "summary": "Independently verified all 5 Round 9 findings (0 P0, 0 P1, 2 P2, 3 P3) against main 53ff182a6a3b612e8309c9ff237f3829048de716 and directed zero-deferral remediation in PR #68."
+        }
+      ]
     }
   ],
   "findings": [
@@ -2189,8 +2228,16 @@
       "affectedCommitSha": "9154a4fc5febfc3a8ff14c52536c62e084a5dac8",
       "codeLocation": "foundry/fabrication.js:425",
       "title": "extractZip() falls back to EOCD-less sequential LFH loop bypassing CD security checks and accepts multi-disk EOCD records",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 67
+      "status": "verified_closed",
+      "remediationPr": 67,
+      "reviewedHeadSha": "ea5c6a404b63222efa3b149c273ae793c62f3a43",
+      "mergeCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
+      "auditorReportIds": [
+        "AUD-SCI-PR67-ea5c6a40",
+        "AUD-SEC-PR67-ea5c6a40",
+        "AUD-UX-PR67-ea5c6a40",
+        "ARB-PR67-ea5c6a40"
+      ]
     },
     {
       "id": "SEC-R8-002",
@@ -2200,8 +2247,16 @@
       "affectedCommitSha": "9154a4fc5febfc3a8ff14c52536c62e084a5dac8",
       "codeLocation": "motionscope/portable-zip.cjs:277, motionscope/extension/portable-zip.js:281",
       "title": "CJS and ESM readPortableZip() accept arbitrary unparsed bytes between Central Directory end (cdOffset + cdSize) and EOCD (eocdPos)",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 67
+      "status": "verified_closed",
+      "remediationPr": 67,
+      "reviewedHeadSha": "ea5c6a404b63222efa3b149c273ae793c62f3a43",
+      "mergeCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
+      "auditorReportIds": [
+        "AUD-SCI-PR67-ea5c6a40",
+        "AUD-SEC-PR67-ea5c6a40",
+        "AUD-UX-PR67-ea5c6a40",
+        "ARB-PR67-ea5c6a40"
+      ]
     },
     {
       "id": "SEC-R8-003",
@@ -2211,8 +2266,16 @@
       "affectedCommitSha": "9154a4fc5febfc3a8ff14c52536c62e084a5dac8",
       "codeLocation": "desktop/after-pack.cjs:161",
       "title": "listRelativeTree() silently skips symlinked directories inside resources/app.asar.unpacked and resources/app, bypassing HD-07 waived-package containment",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 67
+      "status": "verified_closed",
+      "remediationPr": 67,
+      "reviewedHeadSha": "ea5c6a404b63222efa3b149c273ae793c62f3a43",
+      "mergeCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
+      "auditorReportIds": [
+        "AUD-SCI-PR67-ea5c6a40",
+        "AUD-SEC-PR67-ea5c6a40",
+        "AUD-UX-PR67-ea5c6a40",
+        "ARB-PR67-ea5c6a40"
+      ]
     },
     {
       "id": "SEC-R8-004",
@@ -2222,8 +2285,16 @@
       "affectedCommitSha": "9154a4fc5febfc3a8ff14c52536c62e084a5dac8",
       "codeLocation": "reality/expressions.js:1153",
       "title": "RealityExpressions.compile() resolves context variables via prototype-chain lookup and throws unhandled TypeError on null context",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 67
+      "status": "verified_closed",
+      "remediationPr": 67,
+      "reviewedHeadSha": "ea5c6a404b63222efa3b149c273ae793c62f3a43",
+      "mergeCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
+      "auditorReportIds": [
+        "AUD-SCI-PR67-ea5c6a40",
+        "AUD-SEC-PR67-ea5c6a40",
+        "AUD-UX-PR67-ea5c6a40",
+        "ARB-PR67-ea5c6a40"
+      ]
     },
     {
       "id": "SEC-R8-005",
@@ -2233,8 +2304,16 @@
       "affectedCommitSha": "9154a4fc5febfc3a8ff14c52536c62e084a5dac8",
       "codeLocation": "scripts/generate-release-checksums.cjs:252",
       "title": "verifyChecksums() does not validate release-manifest.json top-level integrity fields (schemaVersion, algorithm, fileCount)",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 67
+      "status": "verified_closed",
+      "remediationPr": 67,
+      "reviewedHeadSha": "ea5c6a404b63222efa3b149c273ae793c62f3a43",
+      "mergeCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
+      "auditorReportIds": [
+        "AUD-SCI-PR67-ea5c6a40",
+        "AUD-SEC-PR67-ea5c6a40",
+        "AUD-UX-PR67-ea5c6a40",
+        "ARB-PR67-ea5c6a40"
+      ]
     },
     {
       "id": "SEC-R8-006",
@@ -2244,8 +2323,16 @@
       "affectedCommitSha": "9154a4fc5febfc3a8ff14c52536c62e084a5dac8",
       "codeLocation": "foundry/core.js:46",
       "title": "FoundryCore.migrate() passes through invalid schema values (-1, 2, '1', NaN, null, {}) instead of failing closed",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 67
+      "status": "verified_closed",
+      "remediationPr": 67,
+      "reviewedHeadSha": "ea5c6a404b63222efa3b149c273ae793c62f3a43",
+      "mergeCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
+      "auditorReportIds": [
+        "AUD-SCI-PR67-ea5c6a40",
+        "AUD-SEC-PR67-ea5c6a40",
+        "AUD-UX-PR67-ea5c6a40",
+        "ARB-PR67-ea5c6a40"
+      ]
     },
     {
       "id": "SCI-R8-001",
@@ -2255,8 +2342,16 @@
       "affectedCommitSha": "9154a4fc5febfc3a8ff14c52536c62e084a5dac8",
       "codeLocation": "foundry/enclosure-mesh.js:32,53-64",
       "title": "Single buttonAperture corner-aligned with lid locating-lip inner corner passes validateMechanical() and emits non-manifold lid mesh",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 67
+      "status": "verified_closed",
+      "remediationPr": 67,
+      "reviewedHeadSha": "ea5c6a404b63222efa3b149c273ae793c62f3a43",
+      "mergeCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
+      "auditorReportIds": [
+        "AUD-SCI-PR67-ea5c6a40",
+        "AUD-SEC-PR67-ea5c6a40",
+        "AUD-UX-PR67-ea5c6a40",
+        "ARB-PR67-ea5c6a40"
+      ]
     },
     {
       "id": "UX-R8-01",
@@ -2266,8 +2361,16 @@
       "affectedCommitSha": "9154a4fc5febfc3a8ff14c52536c62e084a5dac8",
       "codeLocation": "scripts/build-pages-site.cjs:736",
       "title": "Trailing-slash /motionscope/ route returns 404 online and falls back to Portal HTML with 503 asset errors offline because motionscope/index.html is not staged",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 67
+      "status": "verified_closed",
+      "remediationPr": 67,
+      "reviewedHeadSha": "ea5c6a404b63222efa3b149c273ae793c62f3a43",
+      "mergeCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
+      "auditorReportIds": [
+        "AUD-SCI-PR67-ea5c6a40",
+        "AUD-SEC-PR67-ea5c6a40",
+        "AUD-UX-PR67-ea5c6a40",
+        "ARB-PR67-ea5c6a40"
+      ]
     },
     {
       "id": "UX-R8-02",
@@ -2277,8 +2380,71 @@
       "affectedCommitSha": "9154a4fc5febfc3a8ff14c52536c62e084a5dac8",
       "codeLocation": "dimension/style.css:1",
       "title": "Dimension #story-eyebrow ::placeholder renders browser-default rgb(117, 117, 117) on #252133 (3.39:1 < 4.5:1 WCAG AA)",
+      "status": "verified_closed",
+      "remediationPr": 67,
+      "reviewedHeadSha": "ea5c6a404b63222efa3b149c273ae793c62f3a43",
+      "mergeCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
+      "auditorReportIds": [
+        "AUD-SCI-PR67-ea5c6a40",
+        "AUD-SEC-PR67-ea5c6a40",
+        "AUD-UX-PR67-ea5c6a40",
+        "ARB-PR67-ea5c6a40"
+      ]
+    },
+    {
+      "id": "SEC-R9-001",
+      "severity": "P3",
+      "product": "desktop",
+      "discoveringAuditor": "zephyr-security-auditor",
+      "affectedCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
+      "codeLocation": "desktop/after-pack.cjs:131,205",
+      "title": "verifyNoWaivedPackagesInResources() and readAsarFileList() follow symlinked resources/app.asar and symlinked resourcesDir without fs.lstatSync rejection",
       "status": "fixed_pending_reaudit",
-      "remediationPr": 67
+      "remediationPr": 68
+    },
+    {
+      "id": "UX-R9-001",
+      "severity": "P2",
+      "product": "dimension",
+      "discoveringAuditor": "zephyr-product-auditor",
+      "affectedCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
+      "codeLocation": "dimension/style.css:1",
+      "title": "Hovering button#export.primary in Dimension drops contrast to 1.80:1 because button:hover:not(:disabled) sets background:#4d3b68 over #20132d text",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 68
+    },
+    {
+      "id": "UX-R9-002",
+      "severity": "P3",
+      "product": "motionscope",
+      "discoveringAuditor": "zephyr-product-auditor",
+      "affectedCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
+      "codeLocation": "motionscope/extension/popup.html:1",
+      "title": "motionscope/extension/popup.html lacks a <main> ARIA landmark wrapping primary interactive controls",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 68
+    },
+    {
+      "id": "SCI-R9-01",
+      "severity": "P2",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
+      "codeLocation": "foundry/enclosure-mesh.js:32",
+      "title": "validateMechanical() accepts non-positive (-6, 0) and sub-epsilon (5e-5) buttonAperture diameters, silently building an unperforated lid",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 68
+    },
+    {
+      "id": "SCI-R9-02",
+      "severity": "P3",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "53ff182a6a3b612e8309c9ff237f3829048de716",
+      "codeLocation": "reality/expressions.js:982,1130-1143",
+      "title": "RealityExpressions.compile() gives entry.unit precedence over entry.scale, diverging from evaluate() and normalizeSignature() when both are supplied",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 68
     }
   ],
   "unattendedScheduledExecutions": []

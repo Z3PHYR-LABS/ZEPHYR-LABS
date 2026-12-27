@@ -657,5 +657,18 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
   console.log('PASS: Check 15 - SEC-R8-004 compile() own-property lookup & null-context guard');
 }
 
-console.log('ALL 15 REALITY EXPRESSIONS & SI AST FALSIFICATION TESTS PASSED.');
+// Check 16: SCI-R9-02 falsification — evaluate() and compile() must agree when object context variable supplies both unit and scale
+{
+  const { parse, evaluate, compile } = RealityExpressions;
+  const ast = parse('x + 1[m]');
+  const ctx = { x: { value: 5, unit: 'mm', scale: 0.01 } };
+  const evalRes = evaluate(ast, ctx);
+  const compRes = compile(ast, { x: 'm' })(ctx);
+  assert.strictEqual(evalRes, 1.05, `evaluate() must give scale precedence over unit (expected 1.05, got ${evalRes})`);
+  assert.strictEqual(compRes, evalRes, `compile() must match evaluate() when both unit and scale are supplied (eval=${evalRes}, compile=${compRes})`);
+
+  console.log('PASS: Check 16 - SCI-R9-02 evaluate() vs compile() scale/unit precedence parity');
+}
+
+console.log('ALL 16 REALITY EXPRESSIONS & SI AST FALSIFICATION TESTS PASSED.');
 

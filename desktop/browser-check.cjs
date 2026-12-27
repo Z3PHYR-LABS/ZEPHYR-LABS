@@ -554,6 +554,34 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert.notEqual(await page.locator('#status').textContent(), 'Imported.', 'UX-R4-003: Dimension must not report Imported. on invalid JSON');
     assert.equal(await page.locator('#objects .object').count(), objCountBeforeBadImport, 'UX-R4-003: Dimension invalid JSON import must preserve active scene objects');
     await page.screenshot({ path: path.join(root, 'screenshots/dimension-materials.png') });
+    // UX-R9-001: hovering button#export.primary in Dimension must preserve WCAG AA contrast >= 4.5:1
+    await page.locator('button#export.primary').hover();
+    const primaryHoverContrast = await page.evaluate(() => {
+      const btn = document.querySelector('button#export.primary');
+      if (!btn) return { found: false };
+      const cs = getComputedStyle(btn);
+      const parseRgb = s => {
+        const m = String(s).match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/i);
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+      };
+      const relLum = ([r, g, b]) => {
+        const toLin = c => {
+          const v = c / 255;
+          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+      };
+      const fg = parseRgb(cs.color);
+      const bg = parseRgb(cs.backgroundColor);
+      const l1 = relLum(fg), l2 = relLum(bg);
+      const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      return { found: true, fgStr: cs.color, bgStr: cs.backgroundColor, ratio };
+    });
+    assert.equal(primaryHoverContrast.found, true, 'UX-R9-001: button#export.primary must exist in dimension/index.html');
+    assert.ok(
+      primaryHoverContrast.ratio >= 4.5,
+      `UX-R9-001: hovered button#export.primary contrast must be >= 4.5:1, got ${primaryHoverContrast.ratio.toFixed(2)}:1 (${primaryHoverContrast.fgStr} on ${primaryHoverContrast.bgStr})`
+    );
     console.log('Dimension WebGL/editor/GLB/material/export passed');
 
     // UX-R2-001: Cross-product Undo/Redo & crash-recovery localStorage autosave E2E tests
@@ -762,6 +790,26 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         });
         await msPage.waitForFunction(() => document.querySelector('#notice').textContent.includes('Import failed'));
         assert.equal(await msPage.locator('#metrics').textContent(), beforeMetrics, 'UX-R4-004: MotionScope invalid #baseline JSON must preserve active report');
+
+        // UX-R9-002: motionscope/extension/popup.html must have a <main> ARIA landmark containing primary controls
+        await msPage.goto(`http://127.0.0.1:${msPort}/popup.html`, { waitUntil: 'domcontentloaded' });
+        const popupLandmark = await msPage.evaluate(() => {
+          const mains = document.querySelectorAll('main, [role="main"]');
+          const main = mains[0] || null;
+          return {
+            mainCount: mains.length,
+            hasControlsInsideMain: Boolean(
+              main &&
+              main.querySelector('#status') &&
+              main.querySelector('#start') &&
+              main.querySelector('#stop') &&
+              main.querySelector('#report') &&
+              main.querySelector('.hint')
+            )
+          };
+        });
+        assert.ok(popupLandmark.mainCount >= 1, `UX-R9-002: popup.html must include a <main> landmark (got ${popupLandmark.mainCount})`);
+        assert.equal(popupLandmark.hasControlsInsideMain, true, 'UX-R9-002: popup.html <main> landmark must contain #status, #start, #stop, #report, and .hint');
       } finally {
         await msPage.close();
       }

@@ -345,5 +345,25 @@ endsolid tetrahedron`;
   );
 }
 
-console.log('Passed 18 Foundry raw STL topology falsification checks.');
+// Test 19: SCI-R9-01 falsification — non-positive and sub-epsilon buttonAperture diameters must be rejected
+{
+  const FoundryCore = require('./core.js');
+  for (const badDia of [-6, 0, 5e-5]) {
+    const pBad = {
+      ...FoundryCore.defaults(),
+      mechanical: {
+        buttonApertures: [{ id: `bad-dia-${badDia}`, x: 25, y: 30, diameter: badDia }]
+      }
+    };
+    const check = EnclosureMesh.validateMechanical(pBad);
+    assert.strictEqual(check.ok, false, `validateMechanical must reject buttonAperture diameter=${badDia}`);
+    assert.throws(
+      () => EnclosureMesh.build(pBad),
+      /diameter|positive|aperture/i,
+      `EnclosureMesh.build must reject buttonAperture diameter=${badDia}`
+    );
+  }
+}
+
+console.log('Passed 19 Foundry raw STL topology falsification checks.');
 
