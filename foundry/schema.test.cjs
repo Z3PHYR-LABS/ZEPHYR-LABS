@@ -214,5 +214,26 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   );
 }
 
-console.log('Passed 13 schema falsification checks.');
+// 14. ARB-R6-001 falsification: parseImport/inspect must validate caliperScale bounds [0.8, 1.2] and finiteness
+{
+  const badScales = [
+    { x: 999, y: -5, z: 1 },
+    { x: NaN, y: 1, z: 1 },
+    { x: 1, y: Infinity, z: 1 },
+    { x: 0.79, y: 1, z: 1 },
+    { x: 1, y: 1, z: 1.21 },
+    { x: '1.0', y: 1, z: 1 }
+  ];
+  for (const caliperScale of badScales) {
+    assert.throws(
+      () => FoundryCore.parseImport({ ...FoundryCore.defaults(), caliperScale }),
+      /caliperScale/i,
+      `FoundryCore.parseImport must reject invalid caliperScale: ${JSON.stringify(caliperScale)}`
+    );
+  }
+  const okProj = FoundryCore.parseImport({ ...FoundryCore.defaults(), caliperScale: { x: 1.01, y: 0.99, z: 1.0 } });
+  assert.deepEqual(okProj.caliperScale, { x: 1.01, y: 0.99, z: 1.0 });
+}
+
+console.log('Passed 14 schema falsification checks.');
 

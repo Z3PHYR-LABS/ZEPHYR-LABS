@@ -34,7 +34,7 @@ const mutations = [
   },
   {
     name: 'Disable cumulative peripheral power budget warning',
-    find: 'totalPeripheralCurrentMa > LIMITS.MAX_TOTAL_PERIPHERAL_MA',
+    find: 'roundedTotalMa > LIMITS.MAX_TOTAL_PERIPHERAL_MA',
     replace: 'false'
   },
   {

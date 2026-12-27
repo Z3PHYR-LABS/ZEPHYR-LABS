@@ -376,6 +376,55 @@ test('SCI-R5-002 falsification: ProceduralRendererAdapter includes newly uploade
   adapter.dispose();
 });
 
+test('SCI-0604 falsification: vertex shaders in renderer.js and core.js preserve sign for negative uScale and match Matrix4.computeNormalMatrix', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { Matrix4 } = require('./gltf.js');
+  for (const rel of ['renderer.js', 'core.js']) {
+    const src = fs.readFileSync(path.join(__dirname, rel), 'utf8');
+    assert.equal(
+      src.includes('max(uScale,vec3(.001))'),
+      false,
+      `dimension/${rel} must not use sign-destroying max(uScale,vec3(.001)) for normal transform`
+    );
+    assert.ok(
+      src.includes('abs(uScale)'),
+      `dimension/${rel} must use sign-preserving abs(uScale) clamping for normal transform`
+    );
+  }
+
+  // Numerical parity verification at uScale = [-2, 3, 0.5], aNormal = [0.70710678, 0.70710678, 0]
+  const uScale = [-2, 3, 0.5];
+  const aNormal = [0.70710678, 0.70710678, 0];
+  const safeScale = uScale.map(s => (s >= 0 ? 1 : -1) * Math.max(Math.abs(s), 0.001));
+  const shaderRaw = aNormal.map((n, i) => n / safeScale[i]);
+  const shaderLen = Math.hypot(...shaderRaw);
+  const shaderUnit = shaderRaw.map(v => v / shaderLen);
+
+  // Reference from Matrix4.computeNormalMatrix(S) where M = diag(-2, 3, 0.5, 1)
+  const scaleMat = new Float32Array([
+    uScale[0], 0, 0, 0,
+    0, uScale[1], 0, 0,
+    0, 0, uScale[2], 0,
+    0, 0, 0, 1
+  ]);
+  const nMat = Matrix4.computeNormalMatrix(scaleMat);
+  const refRaw = [
+    nMat[0] * aNormal[0] + nMat[3] * aNormal[1] + nMat[6] * aNormal[2],
+    nMat[1] * aNormal[0] + nMat[4] * aNormal[1] + nMat[7] * aNormal[2],
+    nMat[2] * aNormal[0] + nMat[5] * aNormal[1] + nMat[8] * aNormal[2]
+  ];
+  const refLen = Math.hypot(...refRaw);
+  const refUnit = refRaw.map(v => v / refLen);
+
+  for (let i = 0; i < 3; i++) {
+    assert.ok(
+      Math.abs(shaderUnit[i] - refUnit[i]) < 1e-5,
+      `Normal component ${i} mismatch: shader=${shaderUnit[i]} vs Matrix4.computeNormalMatrix=${refUnit[i]}`
+    );
+  }
+});
+
 // -------------------------------------------------------------
 // 4. ThreeRendererAdapter Scene Graph, Mapping & Parity
 // -------------------------------------------------------------

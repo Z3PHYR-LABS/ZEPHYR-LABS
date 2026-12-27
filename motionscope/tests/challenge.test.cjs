@@ -341,6 +341,24 @@ test('SEC-R5-002 falsification: readPortableZip rejects UNIX symlink entries in 
   assert.throws(() => esmMod.readPortableZip(symlinkZip), /symlink/i, 'ESM readPortableZip must reject UNIX symlink entry');
 });
 
+test('SEC-R6-002 falsification: readPortableZip rejects macOS/Darwin (OS=19) symlink entries in both CJS and ESM', async () => {
+  const { optimizedReport } = makeBeforeAfterReports();
+  const { bytes } = buildPortableReportZip(optimizedReport);
+  const macSymZip = new Uint8Array(bytes);
+  const view = new DataView(macSymZip.buffer, macSymZip.byteOffset, macSymZip.byteLength);
+  let cdPos = -1;
+  for (let i = 0; i <= macSymZip.length - 46; i++) {
+    if (view.getUint32(i, true) === 0x02014b50) { cdPos = i; break; }
+  }
+  assert(cdPos > 0, 'Central directory header must exist');
+  view.setUint16(cdPos + 4, (19 << 8) | 20, true); // versionMadeBy: OS X / Darwin (19)
+  view.setUint32(cdPos + 38, (0o120777 << 16) >>> 0, true); // externalAttr: POSIX S_IFLNK
+
+  assert.throws(() => readPortableZip(macSymZip), /symlink/i, 'CJS readPortableZip must reject macOS/Darwin symlink entry');
+  const esmMod = await import('../extension/portable-zip.js');
+  assert.throws(() => esmMod.readPortableZip(macSymZip), /symlink/i, 'ESM readPortableZip must reject macOS/Darwin symlink entry');
+});
+
 test('AUD-PR31-03 falsification: schema allowlists Synthetic baseline label and A/B demo ZIP exports cleanly', () => {
   const { jankyReport, optimizedReport } = makeBeforeAfterReports();
   const syntheticBaseline = {

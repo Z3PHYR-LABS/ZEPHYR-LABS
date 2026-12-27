@@ -288,4 +288,33 @@ endsolid tetrahedron`;
   assert.strictEqual(parsed.degenerateFaces, 0, 'Lid STL must have zero degenerate faces');
 }
 
-console.log('Passed 16 Foundry raw STL topology falsification checks.');
+// Test 17: SCI-0602 falsification — diagonal corner-touching buttonApertures must be rejected cleanly (not emit non-manifold pinch geometry)
+{
+  const FoundryCore = require('./core.js');
+  const pPinch = FoundryCore.defaults();
+  pPinch.mechanical = {
+    buttonApertures: [
+      { id: 'b1', x: 20, y: 20, diameter: 6 },
+      { id: 'b2', x: 26, y: 26, diameter: 6 }
+    ]
+  };
+  assert.throws(
+    () => EnclosureMesh.build(pPinch),
+    /non-manifold|pinch|overlap|touch|separation|aperture/i,
+    'EnclosureMesh.build must reject diagonal corner-touching buttonApertures cleanly'
+  );
+
+  // Separated buttonApertures must still build watertight lid STL
+  const pSep = FoundryCore.defaults();
+  pSep.mechanical = {
+    buttonApertures: [
+      { id: 'b1', x: 18, y: 20, diameter: 6 },
+      { id: 'b2', x: 26, y: 28, diameter: 6 }
+    ]
+  };
+  const mSep = EnclosureMesh.build(pSep);
+  const parsedSep = EnclosureMesh.parseSTL(EnclosureMesh.stl(mSep.lid.tris, 'lid'));
+  assert.strictEqual(parsedSep.watertight, true, 'Separated buttonApertures must produce watertight lid STL');
+}
+
+console.log('Passed 17 Foundry raw STL topology falsification checks.');

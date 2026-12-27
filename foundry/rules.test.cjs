@@ -392,7 +392,39 @@ console.log('--- Foundry Board Rules & Electrical Falsification Tests ---');
     );
   }
   console.log('PASS: Falsification 15: SCI-R5-001 non-LED/non-I2C currentMa accounting verified across all 3 modules');
-  console.log('All 15/15 Foundry board rules tests passed successfully.');
+
+  // Falsification 16 (SCI-0603): IEEE-754 drift (199.3 + 0.3 + 0.4 = 200.00000000000003) must not false-positive at exact 200.0 mA
+  for (const [modName, mod] of [['ESM', esmRules], ['Browser', browserRules], ['CJS', BoardRules]]) {
+    const pExact200 = FoundryCore.defaults();
+    pExact200.parts = [
+      { id: 'p1', type: 'button', pin: 18, currentMa: 199.3 },
+      { id: 'p2', type: 'button', pin: 19, currentMa: 0.3 },
+      { id: 'p3', type: 'button', pin: 23, currentMa: 0.4 }
+    ];
+    const rExact200 = mod.checkRules(pExact200);
+    const overExact = rExact200.warnings.filter(w => w.code === 'CUMULATIVE_PERIPHERAL_OVERCURRENT');
+    assert.equal(
+      overExact.length,
+      0,
+      `${modName}: exact 200.0 mA (199.3+0.3+0.4) must emit 0 CUMULATIVE_PERIPHERAL_OVERCURRENT warnings, got ${overExact.length}`
+    );
+
+    const pOver200 = FoundryCore.defaults();
+    pOver200.parts = [
+      { id: 'p1', type: 'button', pin: 18, currentMa: 199.3 },
+      { id: 'p2', type: 'button', pin: 19, currentMa: 0.3 },
+      { id: 'p3', type: 'button', pin: 23, currentMa: 0.5 }
+    ];
+    const rOver200 = mod.checkRules(pOver200);
+    const overWarn = rOver200.warnings.filter(w => w.code === 'CUMULATIVE_PERIPHERAL_OVERCURRENT');
+    assert.equal(
+      overWarn.length,
+      1,
+      `${modName}: 200.1 mA (199.3+0.3+0.5) must emit 1 CUMULATIVE_PERIPHERAL_OVERCURRENT warning, got ${overWarn.length}`
+    );
+  }
+  console.log('PASS: Falsification 16: SCI-0603 IEEE-754 200.0 mA boundary verified across all 3 modules');
+  console.log('All 16/16 Foundry board rules tests passed successfully.');
 })().catch(err => {
   console.error(err);
   process.exit(1);

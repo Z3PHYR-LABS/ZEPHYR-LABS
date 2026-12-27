@@ -130,9 +130,12 @@ const SpatialCore = (function spatialCore() {
       const b = rawBodies[idx];
       if (!b || typeof b !== 'object') continue;
 
-      let id = typeof b.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(b.id) ? b.id : 'body-' + idx;
+      const baseId = typeof b.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(b.id) ? b.id : 'body-' + idx;
+      let id = baseId;
       if (usedIds.has(id)) {
-        id = 'body-' + idx + '-' + Math.random().toString(36).slice(2, 6);
+        let suffix = 1;
+        while (usedIds.has(baseId + '-' + suffix)) suffix++;
+        id = baseId + '-' + suffix;
       }
       usedIds.add(id);
 

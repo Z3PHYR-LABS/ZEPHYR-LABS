@@ -85,6 +85,9 @@ const FoundryCore = (function makeFoundry() {
         throw Error("Invalid project file: missing or non-numeric enclosure dimension '" + k + "'.");
       }
     }
+    if (raw.caliperScale !== undefined && (typeof raw.caliperScale !== 'object' || raw.caliperScale === null || Array.isArray(raw.caliperScale))) {
+      throw Error("Invalid project file: 'caliperScale' must be an object with finite x, y, z factors within [0.8, 1.2].");
+    }
     const p = migrate(raw);
     const r = inspect(p);
     if (r.errors.length) {
@@ -125,6 +128,19 @@ const FoundryCore = (function makeFoundry() {
       const v = p[k];
       if (typeof v !== "number" || !Number.isFinite(v) || v < min || v > max) {
         errors.push("Invalid " + k + ": expected finite number between " + min + " and " + max + " mm.");
+      }
+    }
+
+    if (p.caliperScale !== undefined) {
+      if (!p.caliperScale || typeof p.caliperScale !== 'object' || Array.isArray(p.caliperScale)) {
+        errors.push("Invalid caliperScale: expected an object with finite x, y, z factors within [0.8, 1.2].");
+      } else {
+        for (const axis of ['x', 'y', 'z']) {
+          const sv = p.caliperScale[axis];
+          if (sv !== undefined && (typeof sv !== 'number' || !Number.isFinite(sv) || sv < 0.8 || sv > 1.2)) {
+            errors.push("Invalid caliperScale." + axis + ": expected finite number between 0.8 and 1.2.");
+          }
+        }
       }
     }
 

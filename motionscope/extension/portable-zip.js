@@ -221,8 +221,9 @@ export function readPortableZip(bytes) {
     const extraLen = view.getUint16(pos + 30, true);
     const commentLen = view.getUint16(pos + 32, true);
     const externalAttr = view.getUint32(pos + 38, true);
-    if ((versionMadeBy >> 8) === 3 && ((externalAttr >>> 16) & 0o170000) === 0o120000) {
-      throw new Error('Unsafe ZIP entry: UNIX symlinks are not allowed');
+    const creatorOs = versionMadeBy >> 8;
+    if ((creatorOs === 3 || creatorOs === 19) && ((externalAttr >>> 16) & 0o170000) === 0o120000) {
+      throw new Error('Unsafe ZIP entry: UNIX/macOS symlinks are not allowed');
     }
     const localOffset = view.getUint32(pos + 42, true);
 

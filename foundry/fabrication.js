@@ -324,8 +324,9 @@
         const nameBytes = buf.subarray(p + 46, p + 46 + nameLen);
         const name = decodeUTF8(nameBytes);
         validateZipEntryName(name);
-        if ((versionMadeBy >> 8) === 3 && ((externalAttr >>> 16) & 0o170000) === 0o120000) {
-          throw new Error(`Unsafe 3MF ZIP entry is a UNIX symlink: ${name}`);
+        const creatorOs = versionMadeBy >> 8;
+        if ((creatorOs === 3 || creatorOs === 19) && ((externalAttr >>> 16) & 0o170000) === 0o120000) {
+          throw new Error(`Unsafe 3MF ZIP entry is a UNIX/macOS symlink: ${name}`);
         }
         if (files.has(name)) {
           throw new Error(`Duplicate 3MF ZIP entry: ${name}`);

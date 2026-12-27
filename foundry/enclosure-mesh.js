@@ -1,7 +1,35 @@
 const EnclosureMesh=(function makeEnclosure(){
  const settings=p=>({port:true,portWidth:12,portHeight:8,portBottom:4,portOffset:0,fit:.35,...(p&&typeof p.mechanical==="object"?p.mechanical:{})});
  const finite=(x,a,b)=>typeof x==="number"&&Number.isFinite(x)&&x>=a&&x<=b;
- function validateMechanical(p){const errors=[];if(!p||typeof p!=="object")return {ok:false,errors:["Invalid enclosure dimensions"]};const m=settings(p);if(typeof m.port!=="boolean")errors.push("mechanical.port must be boolean.");for(const [k,a,b] of [["portWidth",4,30],["portHeight",3,20],["portBottom",0,60],["portOffset",-40,40],["fit",.15,1]]){if(!finite(m[k],a,b))errors.push("Invalid mechanical."+k+": expected finite number between "+a+" and "+b+" mm.");}const dimsOk=[["boardWidth",15,100],["boardLength",20,150],["clearance",3,30],["wall",1.2,5],["height",12,70]].every(([k,a,b])=>finite(p[k],a,b));if(m.port&&dimsOk&&errors.length===0){const t=p.wall,w=p.boardWidth+2*(p.clearance+t),h=p.height,x=w/2+m.portOffset-m.portWidth/2,z=m.portBottom;if(x<t+1||x+m.portWidth>w-t-1||z<t+1||z+m.portHeight>h-1)errors.push("Port opening must leave at least 1 mm of material beyond the floor, side walls and rim (check mechanical.portBottom, portHeight, portWidth, portOffset).");}return {ok:errors.length===0,errors,m};}
+ function collectButtonApertures(p,w,l){
+ const buttonApertures=[];
+ if(Array.isArray(p?.parts)){
+   for(const part of p.parts){
+     if(part.type==='button'&&part.placement&&part.placement.inside){
+       const pl=part.placement,pathInfo=pl.actuatorPath||pl.aperture;
+       if(pathInfo){
+         const dia=typeof pathInfo.diameter==='number'?pathInfo.diameter:(typeof pathInfo.width==='number'?pathInfo.width:(typeof pathInfo==='number'?pathInfo:6));
+         const rad=dia/2,bx=w/2+(pl.x||0),by=l/2+(pl.z!==undefined?pl.z:(pl.y||0));
+         buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:part.id,bx,by});
+       }
+     }
+   }
+ }
+ if(p?.mechanical?.buttonAperture){
+   const ba=p.mechanical.buttonAperture,dia=typeof ba.diameter==='number'?ba.diameter:(typeof ba.width==='number'?ba.width:(typeof ba==='number'?ba:6)),rad=dia/2;
+   const bx=ba.x!==undefined?ba.x:w/2,by=ba.y!==undefined?ba.y:l/2;
+   buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:'mech-button',bx,by});
+ }
+ if(Array.isArray(p?.mechanical?.buttonApertures)){
+   for(let i=0;i<p.mechanical.buttonApertures.length;i++){
+     const ba=p.mechanical.buttonApertures[i];
+     const dia=typeof ba.diameter==='number'?ba.diameter:(typeof ba.width==='number'?ba.width:(typeof ba==='number'?ba:6)),rad=dia/2;
+     const bx=ba.x!==undefined?ba.x:w/2,by=ba.y!==undefined?ba.y:l/2;
+     buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:ba.id||('mech-button-'+(i+1)),bx,by});
+   }
+ }
+ return buttonApertures;}
+ function validateMechanical(p){const errors=[];if(!p||typeof p!=="object")return {ok:false,errors:["Invalid enclosure dimensions"]};const m=settings(p);if(typeof m.port!=="boolean")errors.push("mechanical.port must be boolean.");for(const [k,a,b] of [["portWidth",4,30],["portHeight",3,20],["portBottom",0,60],["portOffset",-40,40],["fit",.15,1]]){if(!finite(m[k],a,b))errors.push("Invalid mechanical."+k+": expected finite number between "+a+" and "+b+" mm.");}const dimsOk=[["boardWidth",15,100],["boardLength",20,150],["clearance",3,30],["wall",1.2,5],["height",12,70]].every(([k,a,b])=>finite(p[k],a,b));if(m.port&&dimsOk&&errors.length===0){const t=p.wall,w=p.boardWidth+2*(p.clearance+t),h=p.height,x=w/2+m.portOffset-m.portWidth/2,z=m.portBottom;if(x<t+1||x+m.portWidth>w-t-1||z<t+1||z+m.portHeight>h-1)errors.push("Port opening must leave at least 1 mm of material beyond the floor, side walls and rim (check mechanical.portBottom, portHeight, portWidth, portOffset).");}if(dimsOk){const t=p.wall,w=p.boardWidth+2*(p.clearance+t),l=p.boardLength+2*(p.clearance+t),aps=collectButtonApertures(p,w,l),eps=1e-4;for(let i=0;i<aps.length;i++){for(let j=i+1;j<aps.length;j++){const a1=aps[i],a2=aps[j];if(a1.x1<=a2.x2+eps&&a1.x2>=a2.x1-eps&&a1.y1<=a2.y2+eps&&a1.y2>=a2.y1-eps){errors.push("Non-manifold pinch or overlapping buttonApertures detected between '"+a1.id+"' and '"+a2.id+"': apertures must maintain positive separation (> 0.0001 mm).");}}}}return {ok:errors.length===0,errors,m};}
  function dimensions(p){if(!p||![["boardWidth",15,100],["boardLength",20,150],["clearance",3,30],["wall",1.2,5],["height",12,70]].every(([k,a,b])=>finite(p[k],a,b)))throw Error("Invalid enclosure dimensions");
  const mechCheck=validateMechanical(p);if(!mechCheck.ok)throw Error(mechCheck.errors.join(" "));
  const m=mechCheck.m,t=p.wall,w=p.boardWidth+2*(p.clearance+t),l=p.boardLength+2*(p.clearance+t),h=p.height;
@@ -23,31 +51,7 @@ const EnclosureMesh=(function makeEnclosure(){
  if(Z<t)return true;const wall=X<t||X>w-t||Y<t||Y>l-t;
  const hole=m.port&&Y>l-t&&X>x&&X<x+m.portWidth&&Z>z&&Z<z+m.portHeight;return wall&&!hole;});
  const a=t+m.fit,b=w-a,c=l-a;
- const buttonApertures=[];
- if(Array.isArray(p?.parts)){
-   for(const part of p.parts){
-     if(part.type==='button'&&part.placement&&part.placement.inside){
-       const pl=part.placement,pathInfo=pl.actuatorPath||pl.aperture;
-       if(pathInfo){
-         const dia=typeof pathInfo.diameter==='number'?pathInfo.diameter:(typeof pathInfo.width==='number'?pathInfo.width:(typeof pathInfo==='number'?pathInfo:6));
-         const rad=dia/2,bx=w/2+(pl.x||0),by=l/2+(pl.z!==undefined?pl.z:(pl.y||0));
-         buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:part.id,bx,by});
-       }
-     }
-   }
- }
- if(p?.mechanical?.buttonAperture){
-   const ba=p.mechanical.buttonAperture,dia=typeof ba.diameter==='number'?ba.diameter:(typeof ba.width==='number'?ba.width:(typeof ba==='number'?ba:6)),rad=dia/2;
-   const bx=ba.x!==undefined?ba.x:w/2,by=ba.y!==undefined?ba.y:l/2;
-   buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:'mech-button',bx,by});
- }
- if(Array.isArray(p?.mechanical?.buttonApertures)){
-   for(const ba of p.mechanical.buttonApertures){
-     const dia=typeof ba.diameter==='number'?ba.diameter:(typeof ba.width==='number'?ba.width:(typeof ba==='number'?ba:6)),rad=dia/2;
-     const bx=ba.x!==undefined?ba.x:w/2,by=ba.y!==undefined?ba.y:l/2;
-     buttonApertures.push({x1:bx-rad,x2:bx+rad,y1:by-rad,y2:by+rad,dia,id:ba.id||'mech-button',bx,by});
-   }
- }
+ const buttonApertures=collectButtonApertures(p,w,l);
  const clampX=v=>Math.max(0,Math.min(w,v)),clampY=v=>Math.max(0,Math.min(l,v));
  const lidXs=range(0,a,a+lip,b-lip,b,w,...buttonApertures.flatMap(ap=>[clampX(ap.x1),clampX(ap.x2)]));
  const lidYs=range(0,a,a+lip,c-lip,c,l,...buttonApertures.flatMap(ap=>[clampY(ap.y1),clampY(ap.y2)]));

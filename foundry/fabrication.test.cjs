@@ -1915,4 +1915,22 @@ test('SEC-R5-003 falsification: parseSExpr accepts depth 64 and rejects depth 65
   );
 });
 
+test('SEC-R6-001 falsification: extractZip rejects macOS/Darwin (OS=19) symlink ZIP entries', () => {
+  const macSymZip = new Uint8Array(FoundryFabrication.createZip([{ name: 'maclink.txt', data: '/etc/passwd' }]));
+  const view = new DataView(macSymZip.buffer, macSymZip.byteOffset, macSymZip.byteLength);
+  let cdPos = -1;
+  for (let i = 0; i <= macSymZip.length - 46; i++) {
+    if (view.getUint32(i, true) === 0x02014b50) { cdPos = i; break; }
+  }
+  assert.ok(cdPos > 0, 'Central directory header must exist');
+  view.setUint16(cdPos + 4, (19 << 8) | 20, true); // versionMadeBy: OS X / Darwin (19)
+  view.setUint32(cdPos + 38, (0o120777 << 16) >>> 0, true); // externalAttr: POSIX S_IFLNK
+  assert.throws(
+    () => FoundryFabrication.extractZip(macSymZip),
+    /symlink/i,
+    'extractZip must reject macOS/Darwin (OS=19) symlink entries'
+  );
+});
+
+
 

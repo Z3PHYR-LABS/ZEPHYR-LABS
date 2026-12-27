@@ -21,7 +21,15 @@ function range(...args) {
     if (Array.isArray(a)) flat.push(...a);
     else flat.push(a);
   }
-  return [...new Set(flat)].filter(isFiniteNumber).sort((a, b) => a - b);
+  const sorted = flat.filter(isFiniteNumber).sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const v = sorted[i];
+    if (!out.length || v - out[out.length - 1] > EPSILON) {
+      out.push(v);
+    }
+  }
+  return out;
 }
 
 class Vector3 {
