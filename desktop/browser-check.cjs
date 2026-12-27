@@ -613,15 +613,36 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const activeAfterDimEdit = await page.evaluate(() => ({ id: document.activeElement?.id, tag: document.activeElement?.tagName }));
     assert.equal(activeAfterDimEdit.id, 'dim-boardLength', `UX-PR73-R9-001: focus must stay on #dim-boardLength, got ${JSON.stringify(activeAfterDimEdit)}`);
     assert.equal(activeAfterDimEdit.tag, 'INPUT');
-    // UX-PR73-R11-001: no-op numeric edit ('330.0' on 330) preserves #redo stack
+    // UX-PR73-R11-001 & UX-PR73-R12-001: no-op numeric edits across ALL panels preserve #redo, #csg-status, and #status.error
     await page.locator('#reset').click();
     await page.locator('#part-led1-resistance').fill('470');
     await page.locator('#part-led1-resistance').dispatchEvent('change');
     await page.locator('#undo').click();
     assert.equal(await page.locator('#redo').isDisabled(), false, 'UX-PR73-R11-001: #redo enabled after undo');
-    await page.locator('#part-led1-resistance').fill('330.0');
-    await page.locator('#part-led1-resistance').press('Tab');
-    assert.equal(await page.locator('#redo').isDisabled(), false, 'UX-PR73-R11-001: no-op numeric edit 330.0 must preserve #redo stack');
+    await page.locator('#csg-check').click();
+    const csgBeforeNoop = await page.locator('#csg-status').textContent();
+    assert.match(csgBeforeNoop, /verified/i);
+    await page.locator('#import').setInputFiles({
+      name: 'bad-noop.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('{bad', 'utf8')
+    });
+    assert.equal(await page.locator('#status').getAttribute('class'), 'error');
+    for (const [sel, val] of [['#part-led1-resistance', '330.0'], ['#mech-portWidth', '12.0'], ['#cal-x', '1.0'], ['#fit-gap', '1.0']]) {
+      await page.locator(sel).fill(val);
+      await page.locator(sel).press('Tab');
+      assert.equal(await page.locator('#redo').isDisabled(), false, `UX-PR73-R12-001: no-op ${sel}=${val} must preserve #redo`);
+      assert.equal(await page.locator('#csg-status').textContent(), csgBeforeNoop, `UX-PR73-R12-001: no-op ${sel}=${val} must preserve #csg-status`);
+      assert.equal(await page.locator('#status').getAttribute('class'), 'error', `UX-PR73-R12-001: no-op ${sel}=${val} must preserve #status.error`);
+    }
+    await page.locator('#sensor-node').click();
+    await page.locator('#dim-boardWidth').fill('35');
+    await page.locator('#dim-boardWidth').dispatchEvent('change');
+    await page.locator('#undo').click();
+    assert.equal(await page.locator('#redo').isDisabled(), false);
+    await page.locator('#fit-bme280_sensor-w').fill('12.0');
+    await page.locator('#fit-bme280_sensor-w').press('Tab');
+    assert.equal(await page.locator('#redo').isDisabled(), false, 'UX-PR73-R12-001: sensor-node no-op #fit-bme280_sensor-w=12.0 must preserve #redo');
     // UX-PR73-R9-003: invalid import sets #status.error, then editing #dim-boardWidth clears #status text & class
     await page.locator('#import').setInputFiles({
       name: 'bad-dim-edit.json',
@@ -693,6 +714,8 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     await page.click('#key-delete');
     assert.equal(JSON.parse(await download('#save')).objects[0].keys.length, 0);
     await page.click('#key-add');
+    const keyDotRect = await page.locator('.key-dot').first().boundingBox();
+    assert.ok(keyDotRect && keyDotRect.width >= 24 && keyDotRect.height >= 24, `UX-PR73-R12-002: Dimension .key-dot target must be >= 24x24, got ${JSON.stringify(keyDotRect)}`);
     await page.click('#add');
     assert.equal(JSON.parse(await download('#save')).objects.length, 3);
     assert.equal(await page.locator('#shape').getAttribute('aria-label'), 'Primitive shape', 'Primitive shape select must expose aria-label="Primitive shape" (UX-R1-005)');

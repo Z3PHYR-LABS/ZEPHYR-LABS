@@ -3030,7 +3030,7 @@ test('SCI-PR73-R4-001 / ARB-PR73-R4-002 / ARB-PR73-R4-003 / ARB-PR73-R4-004 / SE
   const meshesCenterAp = EnclosureMesh.build(pCenterAp);
   const repOffsetMismatch = Slicer.auditHumanFit(pCenterAp, null, { assemblyState: 'closed' }, meshesCenterAp);
   assert.strictEqual(repOffsetMismatch.pass, false, 'SCI-PR73-R4-001: center-default mechanical.buttonAperture must fail for offset button at (10, -4)');
-  assert.strictEqual(repOffsetMismatch.checks.fingerReach.status, 'mesh_lacks_aperture');
+  assert.strictEqual(repOffsetMismatch.checks.fingerReach.status, 'aperture_misaligned');
 
   // 2. ARB-PR73-R4-002: physical connectorShroud envelope bounds (floor/side-wall/rim < 1 mm margin)
   for (const [label, mechOverride] of [
@@ -3985,18 +3985,21 @@ test('PR #73 R12 falsification: EnclosureMesh.audit shifted volume, Slicer.slice
   assert.strictEqual(slicedXY.allContoursClosed, true);
   assert.strictEqual(slicedXY.totalSlicedVolume, 100, `R12 Item 4: 10x10x1@(1e9,1e9,0) sliced volume must be 100, got ${slicedXY.totalSlicedVolume}`);
 
-  const farZBox = makeBox(0, 0, 1e14, 10, 10, 1);
+  const farZBox = makeBox(0, 0, 1e12, 10, 10, 1);
   const slicedZ = Slicer.sliceMesh(farZBox, { layerHeight: 0.02 });
   assert.strictEqual(slicedZ.allContoursClosed, true);
-  assert.strictEqual(slicedZ.layerCount, 50, `R12 Item 4: z=[1e14,1e14+1] lh=0.02 must yield 50 layers, got ${slicedZ.layerCount}`);
-  assert.strictEqual(slicedZ.totalSlicedVolume, 100, `R12 Item 4: z=[1e14,1e14+1] sliced volume must be 100, got ${slicedZ.totalSlicedVolume}`);
+  assert.strictEqual(slicedZ.layerCount, 50, `R12 Item 4: z=[1e12,1e12+1] lh=0.02 must yield 50 layers, got ${slicedZ.layerCount}`);
+  assert.strictEqual(new Set(slicedZ.layers.map(ly => ly.z)).size, 50, 'R13 Item 4: z=[1e12,1e12+1] lh=0.02 must yield 50 distinct layer Zs');
+  assert.strictEqual(slicedZ.totalSlicedVolume, 100, `R12 Item 4: z=[1e12,1e12+1] sliced volume must be 100, got ${slicedZ.totalSlicedVolume}`);
 
-  // Below float64 ULP at z=1e17: zMin + layerHeight === zMin -> must throw instead of infinite loop!
-  assert.throws(
-    () => Slicer.sliceMesh(makeBox(0, 0, 1e17, 10, 10, 1e3), { layerHeight: 0.02 }),
-    /precision|ULP|exceeds|limit/i,
-    'R12 Item 4: sliceMesh must throw when layerHeight <= ULP at Z offset'
-  );
+  // Below float64 ULP precision threshold at large Z offsets -> must throw /precision/i!
+  for (const [zOff, dz, lh] of [[2e14, 1, 0.02], [1e15, 1, 0.08], [1e16, 10, 1.5], [1e17, 1e3, 0.02]]) {
+    assert.throws(
+      () => Slicer.sliceMesh(makeBox(0, 0, zOff, 10, 10, dz), { layerHeight: lh }),
+      /precision|ULP|exceeds|limit/i,
+      `R13 Item 4: sliceMesh(z=${zOff}, dz=${dz}, lh=${lh}) must throw when layerHeight <= 4*zUlp`
+    );
+  }
 
   // 3. Item 4: Slicer.estimatePrint(1.8e307) throws on overflow instead of returning Infinity
   assert.throws(
@@ -4016,7 +4019,7 @@ test('PR #73 R12 falsification: EnclosureMesh.audit shifted volume, Slicer.slice
     assert.strictEqual(EnclosureMesh.auditTopology(thinTet).watertight, true, `R12 Item 4: convex thin tet s=${s} apexZ=${apexZ} must pass`);
   }
 
-  // Rotated shared===1 coplanar overlapping bowtie closed into watertight volume at off=1e9 -> MUST reject as self-intersection
+  // Rotated shared===1 coplanar overlapping mesh (ONLY pair [0,3] is coplanar and shares ONLY vertex A) at off=1e9 -> MUST reject as self-intersection
   const rotPt = (p, rx, ry, rz) => {
     const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
     let [x, y, z] = p;
@@ -4027,24 +4030,11 @@ test('PR #73 R12 falsification: EnclosureMesh.audit shifted volume, Slicer.slice
   };
   const off = 1e9;
   const shiftRot = (p) => { const r = rotPt(p, 0.5, 0.7, 0.3); return [r[0] + off, r[1] + off, r[2] + off]; };
-  // Two coplanar triangles sharing ONLY vertex A=(0,0,0) on z=0: T0=(A,C,B) [area=50] and T1=(A,E,D) overlapping T0's interior!
-  const A = [0, 0, 0], B = [10, 0, 0], C = [0, 10, 0], D = [6, 2, 0], E = [2, 6, 0], P = [3, 3, 5];
-  // Build watertight positive-volume tetrahedron (A,C,B,P) + overlapping coplanar shared-vertex tetrahedron? Wait: 2 shells would fail shell check;
-  // Build a single watertight 6-face mesh where T0 and T1 share ONLY vertex A on z=0 and overlap coplanarly!
-  // Base loop around z=0: A->C->B->D->E->A? Better: T0=(A,C,B), T1=(A,D,E) [normal +Z], close edges (C,B),(B,A),(A,C) and (D,E),(E,A),(A,D):
-  // Connect shared vertex A with non-coplanar bridge face (B,A,D) lifted? Simpler: pyramid on pentagon (A,B,C,D,E) with overlapping chord:
-  // Vertices on z=0: A=(0,0,0), B=(10,0,0), C=(10,10,0), D=(2,8,0), E=(6,2,0) (edge C-D and B-E cross -> shared===1 triangles (A,C,B) and (A,E,D) overlap coplanarly!).
-  // Close boundary cycle A-B-C-D-E-A with apex P=(4,4,8):
-  //   Bottom: T0=(A,C,B) [edges A->C, C->B, B->A], T1=(A,D,C) [edges A->D, D->C, C->A], T2=(A,E,D) [edges A->E, E->D, D->A]
-  //   Check edges: A-C cancels! A-D cancels! Remaining open boundary loop: B->A, A->E, E->D, D->C, C->B!
-  //   Notice T0=(A,C,B) and T2=(A,E,D) share ONLY vertex A (shared === 1!), lie strictly in z=0, AND E=(6,2,0) lies strictly inside T0=(A,C,B)!!
-  //   Wait: check orientation of T0=(A,C,B) [normal -Z], T1=(A,D,C) [normal -Z], T2=(A,E,D) [normal +Z, folded back over T0/T1!]:
-  //   Check signed volume: area(T0)=50 (+), area(T1)=30 (+), area(T2)=-14 (-) -> net signed area = +66 > 0 -> positive volume!
-  //   Side faces closing loop (A->B, B->C, C->D, D->E, E->A) to apex P=(4,4,8):
-  //     F3=(A,B,P), F4=(B,C,P), F5=(C,D,P), F6=(D,E,P), F7=(E,A,P) -> every edge count=2, dir=0, single shell, vertex-manifold!
+  const A = [0, 0, 0], B = [10, 0, 0], C = [0, 10, 0], D = [6, 2, 0], E = [2, 6, 0];
+  const P1 = [-2, 12, 8], P2 = [12, -2, 8], Q = [4, 4, 16];
   const sh1Mesh = [
-    [A, C, B], [A, D, C], [A, E, D],
-    [A, B, P], [B, C, P], [C, D, P], [D, E, P], [E, A, P]
+    [A, C, B], [A, P1, C], [A, D, P1], [A, E, D], [A, P2, E], [A, B, P2],
+    [B, C, Q], [P2, B, Q], [E, P2, Q], [D, E, Q], [P1, D, Q], [C, P1, Q]
   ].map(tri => tri.map(shiftRot));
   assert.throws(
     () => EnclosureMesh.auditTopology(sh1Mesh),
@@ -4078,6 +4068,107 @@ test('PR #73 R12 falsification: EnclosureMesh.audit shifted volume, Slicer.slice
   assert.match(repBorrowed.checks.fingerReach.message, /mechanical/i, 'R12 Item 5: inside button borrowing mechanical.buttonAperture on solid lid must cite mechanical aperture');
   assert.doesNotMatch(repBorrowed.checks.fingerReach.message, /declared on button/i);
 });
+
+test('PR #73 R13 falsification: audit() finite volume/area, shifted 4x4 rotated boxes at 1e9 pass, shifted rotated shared===2 fold-over at 1e8/1e9/1e10 rejected, estimatePrint underflow/overflow guard, overlapping mech apertures & misaligned perforated lid attribution', () => {
+  const Slicer = require('./slicer.js');
+  const baseMech = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+  const rotPt = (p, rx, ry, rz) => {
+    const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
+    let [x, y, z] = p;
+    [y, z] = [y * cx - z * sx, y * sx + z * cx];
+    [x, z] = [x * cy + z * sy, -x * sy + z * cy];
+    [x, y] = [x * cz - y * sz, x * sz + y * cz];
+    return [x, y, z];
+  };
+
+  // 1. Item 4: EnclosureMesh.audit(tris) requires finite area & volume for watertight
+  const hugeBox = [
+    [[0, 0, 0], [0, 1e120, 0], [1e120, 1e120, 0]], [[0, 0, 0], [1e120, 1e120, 0], [1e120, 0, 0]],
+    [[0, 0, 1e120], [1e120, 0, 1e120], [1e120, 1e120, 1e120]], [[0, 0, 1e120], [1e120, 1e120, 1e120], [0, 1e120, 1e120]],
+    [[0, 0, 0], [1e120, 0, 0], [1e120, 0, 1e120]], [[0, 0, 0], [1e120, 0, 1e120], [0, 0, 1e120]],
+    [[0, 1e120, 0], [0, 1e120, 1e120], [1e120, 1e120, 1e120]], [[0, 1e120, 0], [1e120, 1e120, 1e120], [1e120, 1e120, 0]],
+    [[0, 0, 0], [0, 0, 1e120], [0, 1e120, 1e120]], [[0, 0, 0], [0, 1e120, 1e120], [0, 1e120, 0]],
+    [[1e120, 0, 0], [1e120, 1e120, 0], [1e120, 1e120, 1e120]], [[1e120, 0, 0], [1e120, 1e120, 1e120], [1e120, 0, 1e120]]
+  ];
+  assert.strictEqual(EnclosureMesh.audit(hugeBox).watertight, false, 'R13 Item 4: EnclosureMesh.audit must return watertight:false when volume overflows to Infinity');
+
+  // 2. Item 4: Valid rotated 4x4-subdivided boxes (s=1 and s=10) at off=1e9 MUST PASS EnclosureMesh.auditTopology
+  const makeSubdivBox = (s, n, off) => {
+    const tris = [];
+    const pt = (u, v, w) => {
+      const r = rotPt([u, v, w], 0.4, 0.7, 0.2);
+      return [r[0] + off, r[1] + off, r[2] + off];
+    };
+    const gridFace = (fn) => {
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < n; j++) {
+          const u0 = (i / n) * s, u1 = ((i + 1) / n) * s, v0 = (j / n) * s, v1 = ((j + 1) / n) * s;
+          const a = fn(u0, v0), b = fn(u1, v0), c = fn(u1, v1), d = fn(u0, v1);
+          tris.push([a, b, c], [a, c, d]);
+        }
+      }
+    };
+    gridFace((u, v) => pt(u, v, s));
+    gridFace((u, v) => pt(v, u, 0));
+    gridFace((u, v) => pt(u, 0, v));
+    gridFace((u, v) => pt(v, s, u));
+    gridFace((u, v) => pt(s, u, v));
+    gridFace((u, v) => pt(0, v, u));
+    return tris;
+  };
+  for (const s of [1, 10]) {
+    const subBox = makeSubdivBox(s, 4, 1e9);
+    assert.strictEqual(EnclosureMesh.auditTopology(subBox).watertight, true, `R13 Item 4: valid rotated 4x4 box s=${s} at off=1e9 must pass auditTopology`);
+  }
+
+  // 3. Item 4: Rotated shifted shared===2 fold-over at off=1e8, 1e9, 1e10 MUST be rejected as self-intersection
+  const makeFoldAtOff = (off) => {
+    const tr = (p) => { const r = rotPt(p, 0.6, 0.5, 0.4); return [r[0] + off, r[1] + off, r[2] + off]; };
+    const A = [0, 0, 0], B = [10, 0, 0], C = [0, 10, 0], D = [3, 3, 0], P = [2, 2, 10];
+    return [
+      [A, C, B], [A, B, D], [A, D, P], [D, B, P], [B, C, P], [C, A, P]
+    ].map(tri => tri.map(tr));
+  };
+  for (const off of [1e8, 1e9, 1e10]) {
+    assert.throws(
+      () => EnclosureMesh.auditTopology(makeFoldAtOff(off)),
+      /Self-intersecting mesh/i,
+      `R13 Item 4: rotated shifted shared===2 fold-over at off=${off} must be caught`
+    );
+  }
+
+  // 4. Item 4: Slicer.estimatePrint throws when filamentDiameter underflows filamentAreaMm2 -> 0 / filamentLengthMeters -> Infinity
+  assert.throws(
+    () => Slicer.estimatePrint(1e300, { filamentDiameter: 1e-200 }),
+    /overflow|underflow|finite/i,
+    'R13 Item 4: estimatePrint must throw when filamentDiameter underflows filamentAreaMm2'
+  );
+
+  // 5. Item 5: Overlapping two mechanical apertures cites mechanical aperture
+  const pMechOverlap = {
+    ...FoundryCore.defaults(),
+    parts: [],
+    mechanical: { ...baseMech, buttonApertures: [{ id: 'm1', x: 20, y: 30, diameter: 6 }, { id: 'm2', x: 22, y: 30, diameter: 6 }] }
+  };
+  const repMechOverlap = Slicer.auditHumanFit(pMechOverlap, null, { assemblyState: 'open' });
+  assert.strictEqual(repMechOverlap.pass, false);
+  assert.match(repMechOverlap.checks.fingerReach.message, /mechanical/i, 'R13 Item 5: overlapping mechanical.buttonApertures must cite mechanical aperture');
+
+  // Inside button borrowing an off-center perforated mechanical.buttonAperture (real hole in lid mesh, button misaligned) -> aperture_misaligned!
+  const pMisaligned = {
+    ...FoundryCore.defaults(),
+    wall: 2, height: 24,
+    mechanical: { ...baseMech, buttonAperture: { x: 18, y: 20, diameter: 6 } },
+    parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 8, z: 12 } }]
+  };
+  const gMisaligned = EnclosureMesh.build(pMisaligned);
+  const repMisaligned = Slicer.auditHumanFit(pMisaligned, null, { assemblyState: 'closed' }, gMisaligned);
+  assert.strictEqual(repMisaligned.pass, false);
+  assert.strictEqual(repMisaligned.checks.fingerReach.status, 'aperture_misaligned', 'R13 Item 5: misaligned button on genuinely perforated lid must report aperture_misaligned');
+  assert.match(repMisaligned.checks.fingerReach.message, /misaligned/i);
+  assert.doesNotMatch(repMisaligned.checks.fingerReach.message, /remains solid/i);
+});
+
 
 
 

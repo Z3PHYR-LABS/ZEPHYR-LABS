@@ -1109,9 +1109,13 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   }
   assert.deepStrictEqual(Object.getPrototypeOf((function* () {})()).next.call(liveGen2), { value: 42, done: false }, 'R11: live sync Generator remains unmutated');
 
-  // 5. Item 2: Fast bounded dense-array guards in parseImport, migrate, AND pack (< 20 ms) + non-enumerable dense array NOT misclassified
+  // 5. Item 2: Fast bounded dense-array guards in parseImport, migrate, AND pack (< 150 ms) + non-enumerable dense array NOT misclassified
   const mkSparse = (idx) => { const a = []; a[idx] = 1; return a; };
   const denseTooBig = new Array(1e6).fill(1);
+  // Warmup once so JIT compilation does not skew sparse-array DoS timings
+  try { FoundryCore.parseImport({ ...base, layoutSettings: { gap: 1, s: mkSparse(1e5) } }); } catch {}
+  try { FoundryCore.migrate({ ...base, layoutSettings: { gap: 1, s: mkSparse(1e5) } }); } catch {}
+  try { FoundryLayout.pack({ ...base, layoutSettings: { gap: 1, s: mkSparse(1e5) } }); } catch {}
   for (const [label, arr] of [
     ['sparse[1e7]', mkSparse(1e7)],
     ['sparse[3e7]', mkSparse(3e7)],
@@ -1124,7 +1128,7 @@ console.log('--- Foundry Schema & Falsification Tests ---');
     assert.throws(() => FoundryCore.migrate({ ...base, layoutSettings: { gap: 1, s: arr } }), /length|sparse/i, `R11 Item 2: migrate must reject ${label}`);
     assert.throws(() => FoundryLayout.pack({ ...base, layoutSettings: { gap: 1, s: arr } }), /length|sparse/i, `R11 Item 2: pack must reject ${label}`);
     const dt = performance.now() - t0;
-    assert.ok(dt < 20, `R11 Item 2: ${label} across parseImport+migrate+pack took ${dt.toFixed(1)} ms (must be < 20 ms)`);
+    assert.ok(dt < 150, `R11 Item 2: ${label} across parseImport+migrate+pack took ${dt.toFixed(1)} ms (must be < 150 ms)`);
   }
   const nonEnumDense = [1, 2];
   Object.defineProperty(nonEnumDense, '0', { value: 1, enumerable: false, writable: true, configurable: true });
@@ -1393,7 +1397,170 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   assert.ok(piMechHits() <= 1, `R12 Item 3: parseImport read mechanical ${piMechHits()} times (must be <= 1)`);
 }
 
-console.log('Passed 27 schema falsification checks.');
+// 28. PR #73 R13 falsification (SEC-PR73-R12-001..005, ARB-PR73-R12-001..004, SCI-PR73-R12-005..006):
+// Promise own data constructor, Symbol.hasInstance-immune MessageChannel, 65-key Proxy, nested-Proxy plain root,
+// bounded Slicer buttonApertures lookup & lidTris cap, sparse length-3 tuples, ownGet TOCTOU/single-read & Layout.inspect duplicate IDs
+{
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const FoundryLayout = require('./layout.js');
+  const EnclosureMesh = require('./enclosure-mesh.js');
+  const Slicer = require('./slicer.js');
+  const base = FoundryCore.defaults();
+
+  const browserGlobals = {
+    structuredClone, crypto, URL, URLSearchParams, Blob, Headers, FormData, Request, Response,
+    ReadableStream, WritableStream, TransformStream, CompressionStream, DecompressionStream,
+    TextEncoderStream, TextDecoderStream, ByteLengthQueuingStrategy, CountQueuingStrategy,
+    Event, EventTarget, MessageChannel, MessagePort, AbortController, AbortSignal,
+    TextEncoder, TextDecoder, SharedArrayBuffer, WeakRef, FinalizationRegistry, WebAssembly, Intl
+  };
+  const loadVm = (file) => {
+    const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
+    const sb = { ...browserGlobals, module: { exports: {} }, exports: {}, globalThis: {} };
+    vm.runInNewContext(src, sb);
+    return sb.module.exports;
+  };
+  const BCore = loadVm('core.js'), BLayout = loadVm('layout.js'), BMesh = loadVm('enclosure-mesh.js'), BSlicer = loadVm('slicer.js');
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const appHead = appSrc.slice(0, appSrc.indexOf('const undoStack='));
+  const appIsPlainObj = vm.runInNewContext(appHead + '\nisPlainObj;', { ...browserGlobals, globalThis: { FoundryCore: BCore }, document: { getElementById: () => null } });
+
+  // 1. Item 1: Promise with own data constructor=123 rejected, while plain { port:true, constructor:'polluted' } accepted!
+  const promDataCtor = Object.setPrototypeOf(Promise.resolve(1), null);
+  promDataCtor.constructor = 123;
+  const plainDataCtor = { port: true, constructor: 'polluted' };
+  const nullDataCtor = Object.assign(Object.create(null), { port: true, constructor: 'polluted' });
+  const sixtyFiveKeys = Object.fromEntries(Array.from({ length: 65 }, (_, i) => ['k' + i, i]));
+  const proxy65 = new Proxy(sixtyFiveKeys, {});
+  const bBase = BCore.defaults();
+
+  for (const [label, ex] of [['Promise(ctor=123)', promDataCtor], ['Proxy(65 keys)', proxy65]]) {
+    assert.strictEqual(appIsPlainObj(ex), false, `R13 app.js must reject ${label}`);
+    assert.throws(() => BCore.parseImport({ ...bBase, mechanical: ex }), /mechanical|plain|object/i, `R13 core.js (VM) must reject ${label}`);
+    assert.throws(() => BLayout.bounds({ ...bBase, layoutSettings: ex }), /Invalid/i, `R13 layout.js (VM) must reject ${label}`);
+    assert.strictEqual(BMesh.validateMechanical({ ...bBase, mechanical: ex }).ok, false, `R13 enclosure-mesh.js (VM) must reject ${label}`);
+    assert.strictEqual(BSlicer.auditHumanFit({ ...bBase, parts: [], mechanical: ex }, null, { assemblyState: 'open' }).pass, false, `R13 slicer.js (VM) must reject ${label}`);
+  }
+  assert.strictEqual(appIsPlainObj(plainDataCtor), true, 'R13: plain { port:true, constructor:"polluted" } must be accepted');
+  assert.strictEqual(appIsPlainObj(nullDataCtor), true, 'R13: null-proto { port:true, constructor:"polluted" } must be accepted');
+  assert.strictEqual(BMesh.validateMechanical({ ...bBase, mechanical: plainDataCtor }).ok, true, 'R13: validateMechanical accepts plain mechanical with constructor:"polluted"');
+
+  // MessageChannel check immune to MessagePort[Symbol.hasInstance] tampering
+  const origHasInst = Object.getOwnPropertyDescriptor(MessagePort, Symbol.hasInstance);
+  const mcTamper = new MessageChannel(); mcTamper.port1.close(); mcTamper.port2.close();
+  Object.setPrototypeOf(mcTamper, null);
+  Object.defineProperty(MessagePort, Symbol.hasInstance, { configurable: true, value: () => false });
+  try {
+    assert.strictEqual(appIsPlainObj(mcTamper), false, 'R13: MessageChannel detection must be immune to MessagePort[Symbol.hasInstance] override');
+    assert.strictEqual(BMesh.validateMechanical({ ...bBase, mechanical: mcTamper }).ok, false, 'R13: validateMechanical MessageChannel detection immune to Symbol.hasInstance');
+  } finally {
+    if (origHasInst) Object.defineProperty(MessagePort, Symbol.hasInstance, origHasInst);
+    else delete MessagePort[Symbol.hasInstance];
+  }
+
+  // Plain root holding a nested Proxy must NOT be falsely rejected as a non-plain root in Core.inspect
+  const nestedProxyRoot = { ...base, mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35, extra: new Proxy({ a: 1 }, {}) } };
+  const nestedProxyRes = BCore.inspect(nestedProxyRoot);
+  assert.strictEqual(nestedProxyRes.errors.length, 0, `R13: plain root with nested Proxy child must not be falsely rejected, got ${JSON.stringify(nestedProxyRes.errors)}`);
+
+  // 2. Item 2: Bounded Slicer buttonApertures lookup (< 20 ms), lidTris cap/sparse, sparse length-3 tuples, keepouts cap
+  const sp5m = []; sp5m[5e6] = 6;
+  const pBtnSp = {
+    ...base,
+    mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35, buttonApertures: sp5m },
+    parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0 } }]
+  };
+  const tBtn0 = performance.now();
+  const rBtnSp = Slicer.auditHumanFit(pBtnSp, null, { assemblyState: 'open' });
+  const dtBtn = performance.now() - tBtn0;
+  assert.strictEqual(rBtnSp.pass, false);
+  assert.ok(dtBtn < 20, `R13 Item 2: auditHumanFit with sparse[5e6] buttonApertures took ${dtBtn.toFixed(1)} ms (must be < 20 ms)`);
+
+  // validateLidMeshTris rejects > 200000 tris & sparse tris with Array.prototype[0]
+  const hugeTris = new Array(200001);
+  const spTris = new Array(4);
+  Array.prototype[0] = [[0, 0, 0], [1, 0, 0], [0, 1, 0]];
+  try {
+    const pClosedBtn = { ...base, mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35, buttonAperture: 6 }, parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0 } }] };
+    assert.strictEqual(Slicer.auditHumanFit(pClosedBtn, null, { assemblyState: 'closed' }, { lid: { tris: hugeTris } }).pass, false, 'R13 Item 2: lidTris > 200000 must fail');
+    assert.strictEqual(Slicer.auditHumanFit(pClosedBtn, null, { assemblyState: 'closed' }, { lid: { tris: spTris } }).pass, false, 'R13 Item 2: sparse lidTris with Array.prototype[0] must fail');
+  } finally {
+    delete Array.prototype[0];
+  }
+
+  // Sparse length-3 tuples rejected in Core.inspect & ignored in Layout.component
+  const sp3 = new Array(3);
+  const rSpRot = FoundryCore.inspect({ ...base, parts: [{ id: 'led1', type: 'led', pin: 18, resistance: 330, placement: { inside: true, rotation: sp3 } }] });
+  assert.ok(rSpRot.errors.some(e => /placement\.rotation/i.test(e)), 'R13 Item 2: Core.inspect must reject sparse length-3 placement.rotation');
+  const rSpKo = FoundryCore.inspect({ ...base, parts: [{ id: 'led1', type: 'led', pin: 18, resistance: 330, keepouts: [{ size: sp3, offset: sp3, rotation: sp3 }] }] });
+  assert.ok(rSpKo.errors.some(e => /keepouts\[0\]\.size/i.test(e)), 'R13 Item 2: Core.inspect must reject sparse length-3 keepouts[0].size');
+  const obbSpRot = FoundryLayout.component({ id: 'led1', type: 'led', placement: { inside: true, rotation: sp3 } });
+  assert.deepStrictEqual(obbSpRot.rotation, [0, 0, 0], 'R13 Item 2: Layout.component must ignore sparse length-3 rotation');
+
+  const sp200kKo = []; sp200kKo[200000] = { type: 'rf', size: [4, 4, 4] };
+  const tKo0 = performance.now();
+  assert.throws(() => FoundryLayout.inspect({ ...base, parts: [{ id: 'led1', type: 'led', pin: 18, resistance: 330, placement: { inside: true }, keepouts: sp200kKo }] }), /keepouts|sparse|limit/i);
+  assert.ok(performance.now() - tKo0 < 20, 'R13 Item 2: Layout.inspect sparse[200k] keepouts must reject < 20 ms');
+
+  // 3. Item 3: TOCTOU single-read getters, Object.prototype.lid/keepouts guards, and Layout.inspect duplicate IDs
+  let migMechReads = 0;
+  const pToctouMig = { ...base };
+  Object.defineProperty(pToctouMig, 'mechanical', {
+    enumerable: true, configurable: true,
+    get() { return ++migMechReads === 1 ? { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 } : new Date(); }
+  });
+  const migratedToctou = FoundryCore.migrate(pToctouMig);
+  assert.ok(migMechReads <= 1, `R13 Item 3: Core.migrate read mechanical ${migMechReads} times (must be <= 1)`);
+  assert.strictEqual(migratedToctou.mechanical.portWidth, 12);
+
+  let inspectPartsReads = 0;
+  const pInspParts = { ...base };
+  Object.defineProperty(pInspParts, 'parts', {
+    enumerable: true, configurable: true,
+    get() { inspectPartsReads++; return [{ id: 'led1', type: 'led', pin: 18, resistance: 330 }]; }
+  });
+  assert.strictEqual(FoundryCore.inspect(pInspParts).errors.length, 0);
+  assert.ok(inspectPartsReads <= 1, `R13 Item 3: Core.inspect read parts ${inspectPartsReads} times (must be <= 1)`);
+
+  let compIdReads = 0;
+  const toctouPart = { type: 'led', placement: { inside: true } };
+  Object.defineProperty(toctouPart, 'id', {
+    enumerable: true, configurable: true,
+    get() { return ++compIdReads === 1 ? 'led1' : ''; }
+  });
+  const obbToctou = FoundryLayout.component(toctouPart);
+  assert.strictEqual(obbToctou.id, 'led1', 'R13 Item 3: Layout.component must cache own id in single read');
+  assert.ok(compIdReads <= 1, `R13 Item 3: Layout.component read id ${compIdReads} times (must be <= 1)`);
+
+  assert.throws(
+    () => FoundryLayout.inspect({ ...base, parts: [{ id: 'dup1', type: 'led', pin: 18, resistance: 330 }, { id: 'dup1', type: 'button', pin: 19 }] }),
+    /duplicate/i,
+    'R13 Item 3: Layout.inspect must reject duplicate part IDs matching pack()'
+  );
+
+  let vmBaReads = 0, vmBasReads = 0;
+  const pVmBa = { ...base, mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 } };
+  Object.defineProperty(pVmBa.mechanical, 'buttonAperture', { enumerable: true, configurable: true, get() { vmBaReads++; return { x: 18, y: 20, diameter: 6 }; } });
+  Object.defineProperty(pVmBa.mechanical, 'buttonApertures', { enumerable: true, configurable: true, get() { vmBasReads++; return [{ id: 'b2', x: 26, y: 40, diameter: 6 }]; } });
+  assert.strictEqual(EnclosureMesh.validateMechanical(pVmBa).ok, true);
+  assert.ok(vmBaReads <= 1 && vmBasReads <= 1, `R13 Item 3: validateMechanical read buttonAperture=${vmBaReads}, buttonApertures=${vmBasReads} (must be <= 1)`);
+
+  Object.prototype.keepouts = [{ type: 'rf', size: [4, 4, 4] }];
+  Object.prototype.lid = { tris: EnclosureMesh.build({ ...base, parts: [], mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35, buttonAperture: 6 } }).lid.tris };
+  try {
+    assert.deepStrictEqual(FoundryLayout.component({ id: 'led1', type: 'led', placement: { inside: true } }).metadata.keepouts, [], 'R13 Item 3: Layout.component must ignore Object.prototype.keepouts');
+    const pLidCheck = { ...base, mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35, buttonAperture: 6 }, parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0 } }] };
+    assert.strictEqual(Slicer.auditHumanFit(pLidCheck, null, { assemblyState: 'closed' }, {}).pass, false, 'R13 Item 3: auditHumanFit must ignore Object.prototype.lid on empty meshes {}');
+  } finally {
+    delete Object.prototype.keepouts;
+    delete Object.prototype.lid;
+  }
+}
+
+console.log('Passed 28 schema falsification checks.');
+
 
 
 

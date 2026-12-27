@@ -614,7 +614,7 @@ test('Falsification: offset aperture preserves identical access path covering bu
   const farMeshes = EnclosureMesh.build(projFar);
   const farRes = Slicer.auditAll(projFar, farMeshes, layout, { assemblyState: 'closed' });
   assert.equal(farRes.pass, false, 'Far-offset aperture not covering button must fail auditAll');
-  assert.equal(farRes.humanFit.checks.fingerReach.status, 'mesh_lacks_aperture');
+  assert.equal(farRes.humanFit.checks.fingerReach.status, 'aperture_misaligned');
   assert.equal(Slicer.auditHumanFit.hasSolidFaceAt(farMeshes.lid.tris, 32, 30, 0), true, 'Button at (32, 30) must remain solid/covered when aperture is at 37mm');
 });
 

@@ -132,11 +132,27 @@ const FoundryCore = (function makeFoundry() {
   _addM(_jsBuiltinMethods, Symbol.prototype, 'valueOf', []);
 
   const _noop = () => {};
+  const ownGet = (o, k) => (o != null && _reflectApply(_hasOwn, o, [k]) ? o[k] : undefined);
+  let _nonPromisePlainMsg = null;
+  let _nonPromiseNullMsg = null;
+  if (_promiseThen !== null) {
+    try { _reflectApply(_promiseThen, {}, [_noop, _noop]); } catch (e) { _nonPromisePlainMsg = e && e.message; }
+    try { _reflectApply(_promiseThen, Object.create(null), [_noop, _noop]); } catch (e) { _nonPromiseNullMsg = e && e.message; }
+  }
+  const _MessagePortProto = _MessagePort ? _MessagePort.prototype : null;
+  const _mpBrandGetter = _MessagePortProto ? ((_getOwnDesc(_MessagePortProto, 'onmessage') || {}).get || null) : null;
+  const _isMessagePortVal = (x) => {
+    if (x === null || typeof x !== 'object') return false;
+    if (_reflectApply(_objToStr, x, []) === '[object MessagePort]') return true;
+    if (_MessagePortProto && _getProto(x) === _MessagePortProto) return true;
+    if (_mpBrandGetter) { try { _reflectApply(_mpBrandGetter, x, []); return true; } catch {} }
+    return false;
+  };
   const _isMessageChannelLike = (v) => {
     if (!_MessagePort || !_reflectApply(_hasOwn, v, ['port1']) || !_reflectApply(_hasOwn, v, ['port2'])) return false;
     const d1 = _getOwnDesc(v, 'port1');
     const d2 = _getOwnDesc(v, 'port2');
-    return Boolean(d1 && 'value' in d1 && d2 && 'value' in d2 && d1.value instanceof _MessagePort && d2.value instanceof _MessagePort);
+    return Boolean(d1 && 'value' in d1 && d2 && 'value' in d2 && _isMessagePortVal(d1.value) && _isMessagePortVal(d2.value));
   };
 
   const _hasCapturedSlot = (v) => {
@@ -166,7 +182,10 @@ const FoundryCore = (function makeFoundry() {
           if (p && typeof p.catch === 'function') p.catch(_noop);
           return true;
         } catch (e) {
-          if (!(e instanceof _TypeError)) return true;
+          if (
+            !(e instanceof _TypeError) ||
+            (cDesc && 'value' in cDesc && _nonPromisePlainMsg !== null && e && e.message !== _nonPromisePlainMsg && e.message !== _nonPromiseNullMsg)
+          ) return true;
         }
       }
     }
@@ -193,7 +212,7 @@ const FoundryCore = (function makeFoundry() {
   const _isBoundedCloneable = (root) => {
     const stack = [root];
     const seen = new Set();
-    let budget = 64;
+    let budget = 256;
     while (stack.length > 0) {
       const cur = stack.pop();
       if (seen.has(cur)) continue;
@@ -205,9 +224,9 @@ const FoundryCore = (function makeFoundry() {
       }
       if (_isArray(cur)) {
         const len = cur.length;
-        if (len > 64) return false;
+        if (len > 256) return false;
         const names = _getOwnNames(cur);
-        if (names.length < len + 1 || names.length > 65) return false;
+        if (names.length < len + 1 || names.length > 257) return false;
         for (let i = 0; i < len; i++) {
           const d = _getOwnDesc(cur, i);
           if (!d || !('value' in d)) return false;
@@ -224,7 +243,7 @@ const FoundryCore = (function makeFoundry() {
         continue;
       }
       const ownNames = _getOwnNames(cur);
-      if (ownNames.length > 64) return false;
+      if (ownNames.length > 256) return false;
       for (let i = 0; i < ownNames.length; i++) {
         const d = _getOwnDesc(cur, ownNames[i]);
         if (!d || !('value' in d)) return false;
@@ -243,7 +262,8 @@ const FoundryCore = (function makeFoundry() {
   };
 
   // Note: In pure browser JS without node:util.types, ECMAScript provides no non-invasive predicate
-  // to distinguish an arbitrary Proxy wrapping non-cloneable function properties from a plain object.
+  // to distinguish an arbitrary Proxy or iterator with non-cloneable functions/getters/>256 keys
+  // from a plain object, and a port-deleted null-prototype Node MessageChannel has no internal slots.
   const isPlainObj = v => {
     if (v === null || typeof v !== 'object') return false;
     try {
@@ -281,9 +301,19 @@ const FoundryCore = (function makeFoundry() {
         try { _reflectApply(_webIdlGetters[i], v, []); return false; } catch {}
       }
       if (_clonedPlainProto !== null && _isBoundedCloneable(v)) {
-        const cloned = _sc(v);
-        if (_getProto(cloned) !== _clonedPlainProto) return false;
-        return true;
+        try {
+          const cloned = _sc(v);
+          return _getProto(cloned) === _clonedPlainProto;
+        } catch {
+          const ownNames = _getOwnNames(v);
+          let childThrew = false;
+          for (let i = 0; i < ownNames.length; i++) {
+            const d = _getOwnDesc(v, ownNames[i]);
+            if (!d || !('value' in d)) continue;
+            try { _sc(d.value); } catch { childThrew = true; break; }
+          }
+          if (!childThrew) return false;
+        }
       }
       if (_hasCapturedSlot(v)) return false;
       return true;
@@ -467,10 +497,16 @@ const FoundryCore = (function makeFoundry() {
 
   function migrate(p) {
     if (!isPlainObj(p)) return defaults();
-    if (p.schema !== undefined && p.schema !== 0 && p.schema !== 1) {
-      throw new Error(`Unsupported Foundry project schema version: ${safeStr(p.schema)}`);
+    const rawSnap = {};
+    for (const key of Object.keys(p)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+      rawSnap[key] = p[key];
     }
-    const cloned = safeClone(p);
+    const schemaVal = ownGet(rawSnap, 'schema');
+    if (schemaVal !== undefined && schemaVal !== 0 && schemaVal !== 1) {
+      throw new Error(`Unsupported Foundry project schema version: ${safeStr(schemaVal)}`);
+    }
+    const cloned = safeClone(rawSnap);
     const base = defaults();
     const schema = 1;
     const migrated = {
@@ -481,16 +517,16 @@ const FoundryCore = (function makeFoundry() {
       clearance: typeof cloned.clearance === 'number' ? cloned.clearance : base.clearance,
       wall: typeof cloned.wall === 'number' ? cloned.wall : base.wall,
       height: typeof cloned.height === 'number' ? cloned.height : base.height,
-      parts: Array.isArray(cloned.parts) ? cloned.parts.map(item => safeClone(item)) : base.parts
+      parts: _isArray(cloned.parts) ? cloned.parts.map(item => safeClone(item)) : base.parts
     };
-    if (isPlainObj(p.mechanical)) {
-      migrated.mechanical = safeClone(p.mechanical);
+    if (isPlainObj(rawSnap.mechanical)) {
+      migrated.mechanical = cloned.mechanical;
     }
-    if (isPlainObj(p.layoutSettings)) {
-      migrated.layoutSettings = safeClone(p.layoutSettings);
+    if (isPlainObj(rawSnap.layoutSettings)) {
+      migrated.layoutSettings = cloned.layoutSettings;
     }
-    if (isPlainObj(p.caliperScale)) {
-      migrated.caliperScale = safeClone(p.caliperScale);
+    if (isPlainObj(rawSnap.caliperScale)) {
+      migrated.caliperScale = cloned.caliperScale;
     }
     return migrated;
   }
@@ -610,17 +646,20 @@ const FoundryCore = (function makeFoundry() {
       } else {
         const ls = lsVal;
         for (const [k, min, max] of [["gap", 0, 10], ["boardHeight", 1.6, 40], ["boardLift", 0, 20]]) {
-          if (ls[k] !== undefined && (typeof ls[k] !== "number" || !Number.isFinite(ls[k]) || ls[k] < min || ls[k] > max)) {
+          const lv = ownGet(ls, k);
+          if (lv !== undefined && (typeof lv !== "number" || !Number.isFinite(lv) || lv < min || lv > max)) {
             errors.push("Invalid layoutSettings." + k + ": expected finite number between " + min + " and " + max + " mm.");
           }
         }
         for (const lk of ["lipDepth", "lipWidth"]) {
-          if (ls[lk] !== undefined && (typeof ls[lk] !== "number" || !Number.isFinite(ls[lk]) || ls[lk] < 1e-6 || ls[lk] > 20)) {
+          const lv = ownGet(ls, lk);
+          if (lv !== undefined && (typeof lv !== "number" || !Number.isFinite(lv) || lv < 1e-6 || lv > 20)) {
             errors.push("Invalid layoutSettings." + lk + ": expected finite number in [1e-6, 20] mm.");
           }
         }
         for (const bk of ["enableBoardKeepouts", "enableRfKeepout", "enableThermalKeepout"]) {
-          if (ls[bk] !== undefined && typeof ls[bk] !== "boolean") {
+          const bv = ownGet(ls, bk);
+          if (bv !== undefined && typeof bv !== "boolean") {
             errors.push("Invalid layoutSettings." + bk + ": expected boolean.");
           }
         }
@@ -818,6 +857,16 @@ const FoundryCore = (function makeFoundry() {
       }
     }
 
+    const isFiniteVec3 = (arr, posOnly = false) => {
+      if (!_isArray(arr) || arr.length !== 3) return false;
+      for (let k = 0; k < 3; k++) {
+        if (!_reflectApply(_hasOwn, arr, [k])) return false;
+        const v = arr[k];
+        if (typeof v !== 'number' || !Number.isFinite(v) || (posOnly && !(v > 0))) return false;
+      }
+      return true;
+    };
+
     const validateKeepoutsList = (kos, label) => {
       if (!_isArray(kos)) {
         errors.push(label + ": keepouts must be an array.");
@@ -838,108 +887,135 @@ const FoundryCore = (function makeFoundry() {
           errors.push(label + ": keepouts[" + i + "] must be a plain object.");
           continue;
         }
-        if (ko.size !== undefined && (!_isArray(ko.size) || ko.size.length !== 3 || !ko.size.every(v => typeof v === 'number' && Number.isFinite(v) && v > 0))) {
+        const koSize = ownGet(ko, 'size');
+        if (koSize !== undefined && !isFiniteVec3(koSize, true)) {
           errors.push(label + ": keepouts[" + i + "].size must be an array of 3 positive finite numbers.");
         }
-        if (ko.offset !== undefined && (!_isArray(ko.offset) || ko.offset.length !== 3 || !ko.offset.every(v => typeof v === 'number' && Number.isFinite(v)))) {
+        const koOffset = ownGet(ko, 'offset');
+        if (koOffset !== undefined && !isFiniteVec3(koOffset, false)) {
           errors.push(label + ": keepouts[" + i + "].offset must be an array of 3 finite numbers.");
         }
-        if (ko.rotation !== undefined && (!_isArray(ko.rotation) || ko.rotation.length !== 3 || !ko.rotation.every(v => typeof v === 'number' && Number.isFinite(v)))) {
+        const koRot = ownGet(ko, 'rotation');
+        if (koRot !== undefined && !isFiniteVec3(koRot, false)) {
           errors.push(label + ": keepouts[" + i + "].rotation must be an array of 3 finite numbers.");
         }
       }
     };
 
+    const partsSnap = [];
     for (let pi = 0; pi < partsVal.length; pi++) {
       const x = _reflectApply(_hasOwn, partsVal, [pi]) ? partsVal[pi] : undefined;
-      if (!isPlainObj(x) || !Object.hasOwn(types, x.type) || typeof x.id !== "string" || !/^[a-z][a-z0-9_]{0,23}$/.test(x.id) || ids.has(x.id)) {
+      const xType = isPlainObj(x) ? ownGet(x, 'type') : undefined;
+      const xId = isPlainObj(x) ? ownGet(x, 'id') : undefined;
+      if (!isPlainObj(x) || !Object.hasOwn(types, xType) || typeof xId !== "string" || !/^[a-z][a-z0-9_]{0,23}$/.test(xId) || ids.has(xId)) {
         errors.push("Invalid or duplicate component ID in parts.");
         continue;
       }
-      ids.add(x.id);
+      ids.add(xId);
 
-      const xKeepouts = _reflectApply(_hasOwn, x, ['keepouts']) ? x.keepouts : undefined;
+      const xPin = ownGet(x, 'pin');
+      const xRes = ownGet(x, 'resistance');
+      const xAddr = ownGet(x, 'address');
+      const xExtPull = ownGet(x, 'externalPull');
+      const xPl = ownGet(x, 'placement');
+      const xKeepouts = ownGet(x, 'keepouts');
+      const pSnap = { id: xId, type: xType };
+      if (xPin !== undefined) pSnap.pin = xPin;
+      if (xRes !== undefined) pSnap.resistance = xRes;
+      if (xAddr !== undefined) pSnap.address = xAddr;
+      if (xExtPull !== undefined) pSnap.externalPull = xExtPull;
+      partsSnap.push(pSnap);
+
       if (xKeepouts !== undefined) {
-        validateKeepoutsList(xKeepouts, x.id);
+        validateKeepoutsList(xKeepouts, xId);
       }
 
-      if (x.placement !== undefined) {
-        if (!isPlainObj(x.placement)) {
-          errors.push(x.id + ": placement must be a plain object.");
+      if (xPl !== undefined) {
+        if (!isPlainObj(xPl)) {
+          errors.push(xId + ": placement must be a plain object.");
         } else {
-          const pl = x.placement;
-          if (pl.inside !== undefined && typeof pl.inside !== "boolean") {
-            errors.push(x.id + ": placement.inside must be a boolean.");
+          const pl = xPl;
+          const plInside = ownGet(pl, 'inside');
+          const plTurn = ownGet(pl, 'turn');
+          if (plInside !== undefined && typeof plInside !== "boolean") {
+            errors.push(xId + ": placement.inside must be a boolean.");
           }
-          if (pl.turn !== undefined && typeof pl.turn !== "boolean") {
-            errors.push(x.id + ": placement.turn must be a boolean.");
+          if (plTurn !== undefined && typeof plTurn !== "boolean") {
+            errors.push(xId + ": placement.turn must be a boolean.");
           }
           for (const dk of ["w", "l", "h"]) {
-            if (pl[dk] !== undefined && (typeof pl[dk] !== "number" || !Number.isFinite(pl[dk]) || pl[dk] < 0.5 || pl[dk] > 150)) {
-              errors.push(x.id + ": invalid placement." + dk + " (expected finite number in [0.5, 150] mm).");
+            const dv = ownGet(pl, dk);
+            if (dv !== undefined && (typeof dv !== "number" || !Number.isFinite(dv) || dv < 0.5 || dv > 150)) {
+              errors.push(xId + ": invalid placement." + dk + " (expected finite number in [0.5, 150] mm).");
             }
           }
+          const plCoords = {};
           for (const ck of ["x", "y", "z"]) {
-            if (pl[ck] !== undefined && (typeof pl[ck] !== "number" || !Number.isFinite(pl[ck]) || pl[ck] < -250 || pl[ck] > 250)) {
-              errors.push(x.id + ": invalid placement." + ck + " (expected finite number in [-250, 250] mm).");
+            const cv = ownGet(pl, ck);
+            plCoords[ck] = cv;
+            if (cv !== undefined && (typeof cv !== "number" || !Number.isFinite(cv) || cv < -250 || cv > 250)) {
+              errors.push(xId + ": invalid placement." + ck + " (expected finite number in [-250, 250] mm).");
             }
           }
-          if (pl.z !== undefined && pl.y !== undefined && typeof pl.y === "number" && Number.isFinite(pl.y) && pl.y < 0) {
-            errors.push(x.id + ": placement.y vertical elevation must be >= 0 mm when placement.z is specified.");
+          if (plCoords.z !== undefined && plCoords.y !== undefined && typeof plCoords.y === "number" && Number.isFinite(plCoords.y) && plCoords.y < 0) {
+            errors.push(xId + ": placement.y vertical elevation must be >= 0 mm when placement.z is specified.");
           }
-          if (pl.rotation !== undefined && (!Array.isArray(pl.rotation) || pl.rotation.length !== 3 || !pl.rotation.every(v => typeof v === "number" && Number.isFinite(v)))) {
-            errors.push(x.id + ": placement.rotation must be an array of 3 finite numbers.");
+          const plRot = ownGet(pl, 'rotation');
+          if (plRot !== undefined && !isFiniteVec3(plRot, false)) {
+            errors.push(xId + ": placement.rotation must be an array of 3 finite numbers.");
           }
-          if (pl.yaw !== undefined && (typeof pl.yaw !== "number" || !Number.isFinite(pl.yaw))) {
-            errors.push(x.id + ": placement.yaw must be a finite number.");
+          const plYaw = ownGet(pl, 'yaw');
+          if (plYaw !== undefined && (typeof plYaw !== "number" || !Number.isFinite(plYaw))) {
+            errors.push(xId + ": placement.yaw must be a finite number.");
           }
-          if (pl.keepouts !== undefined) {
-            validateKeepoutsList(pl.keepouts, x.id + ".placement");
+          const plKeepouts = ownGet(pl, 'keepouts');
+          if (plKeepouts !== undefined) {
+            validateKeepoutsList(plKeepouts, xId + ".placement");
           }
         }
       }
 
-      if (x.externalPull !== undefined && typeof x.externalPull !== "boolean") {
-        errors.push(x.id + ": externalPull must be a boolean when specified.");
+      if (xExtPull !== undefined && typeof xExtPull !== "boolean") {
+        errors.push(xId + ": externalPull must be a boolean when specified.");
       }
 
-      if (types[x.type].pins) {
-        if (inputOnlyPins.includes(x.pin)) {
-          if (types[x.type].output) {
-            errors.push(x.id + ": GPIO " + x.pin + " is an input-only pin on ESP32 and cannot drive an output.");
-          } else if (x.type === "button" && x.externalPull !== true) {
-            errors.push(x.id + ": GPIO " + x.pin + " lacks internal pull-up resistors on ESP32 and cannot be used for buttons requiring INPUT_PULLUP without externalPull: true.");
+      if (types[xType].pins) {
+        if (inputOnlyPins.includes(xPin)) {
+          if (types[xType].output) {
+            errors.push(xId + ": GPIO " + xPin + " is an input-only pin on ESP32 and cannot drive an output.");
+          } else if (xType === "button" && xExtPull !== true) {
+            errors.push(xId + ": GPIO " + xPin + " lacks internal pull-up resistors on ESP32 and cannot be used for buttons requiring INPUT_PULLUP without externalPull: true.");
           }
-        } else if (!pins.includes(x.pin)) {
-          errors.push(x.id + ": GPIO not in supported output/input pool.");
+        } else if (!pins.includes(xPin)) {
+          errors.push(xId + ": GPIO not in supported output/input pool.");
         }
-        if (used.has(x.pin)) {
-          errors.push(x.id + ": GPIO " + x.pin + " is already assigned.");
+        if (used.has(xPin)) {
+          errors.push(xId + ": GPIO " + xPin + " is already assigned.");
         }
-        used.add(x.pin);
+        used.add(xPin);
 
-        if (strapPins.includes(x.pin)) {
-          warnings.push(x.id + ": GPIO " + x.pin + " is an ESP32 strapping pin; check state at boot time.");
+        if (strapPins.includes(xPin)) {
+          warnings.push(xId + ": GPIO " + xPin + " is an ESP32 strapping pin; check state at boot time.");
         }
       }
 
-      if (x.type === "led" && (!Number.isInteger(x.resistance) || x.resistance < 220 || x.resistance > 10000)) {
-        errors.push(x.id + ": choose a 220–10000 Ω series resistor.");
+      if (xType === "led" && (!Number.isInteger(xRes) || xRes < 220 || xRes > 10000)) {
+        errors.push(xId + ": choose a 220–10000 Ω series resistor.");
       }
-      if (x.type === "i2c") {
-        if (!Number.isInteger(x.address) || x.address < 8 || x.address > 119) {
-          errors.push(x.id + ": use a valid 7-bit I²C address (8–119).");
-        } else if (addresses.has(x.address)) {
-          errors.push(x.id + ": duplicate I²C address.");
+      if (xType === "i2c") {
+        if (!Number.isInteger(xAddr) || xAddr < 8 || xAddr > 119) {
+          errors.push(xId + ": use a valid 7-bit I²C address (8–119).");
+        } else if (addresses.has(xAddr)) {
+          errors.push(xId + ": duplicate I²C address.");
         }
-        addresses.add(x.address);
+        addresses.add(xAddr);
       }
     }
 
-    if (p.parts.some(x => x?.type === "i2c")) {
+    if (partsSnap.some(x => x.type === "i2c")) {
       warnings.push("Only verified 3.3 V-compatible I²C modules; check pull-up voltage, total bus load and power budget. Address is a label, not automatic detection.");
     }
-    if (p.parts.some(x => x?.type === "led")) {
+    if (partsSnap.some(x => x.type === "led")) {
       warnings.push("LED polarity: GPIO → series resistor → anode; cathode → GND. Check actual LED forward voltage and board GPIO limits.");
     }
     warnings.push("Generic classic ESP32 DevKit only. Verify your exact board pinout, dimensions and USB clearance before wiring or printing. No electrical or thermal simulation.");
@@ -957,7 +1033,16 @@ const FoundryCore = (function makeFoundry() {
 
     let erc = null;
     if (BoardRulesModule && typeof BoardRulesModule.checkRules === "function") {
-      erc = BoardRulesModule.checkRules(p);
+      erc = BoardRulesModule.checkRules({
+        schema: schemaVal,
+        board: boardVal,
+        boardWidth: dimVals.boardWidth,
+        boardLength: dimVals.boardLength,
+        clearance: dimVals.clearance,
+        wall: dimVals.wall,
+        height: dimVals.height,
+        parts: partsSnap
+      });
       for (const err of erc.errors) {
         if (!errors.includes(err.message)) {
           errors.push(err.message);
