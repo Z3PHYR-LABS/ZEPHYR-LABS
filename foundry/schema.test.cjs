@@ -275,7 +275,51 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   assert.equal(FoundryCore.inspect(validObj).errors.length, 0, 'ARB-R12-003: inspect() must accept plain-object mechanical');
 }
 
-console.log('Passed 16 schema falsification checks.');
+// 17. SCI-R13-02 / ARB-R13-003 falsification: parseImport() and inspect() must reject non-array mechanical.buttonApertures
+{
+  const base = FoundryCore.defaults();
+  for (const badAps of [{ x: 22, y: 34, diameter: 6 }, 'bad', 123, true]) {
+    assert.throws(
+      () => FoundryCore.parseImport({ ...base, mechanical: { port: true, buttonApertures: badAps } }),
+      /buttonApertures/i,
+      `SCI-R13-02: parseImport() must reject non-array mechanical.buttonApertures=${JSON.stringify(badAps)}`
+    );
+    const res = FoundryCore.inspect({ ...base, mechanical: { port: true, buttonApertures: badAps } });
+    assert.ok(
+      res.errors.some(e => /buttonApertures/i.test(e)),
+      `SCI-R13-02: inspect() must report error for non-array mechanical.buttonApertures=${JSON.stringify(badAps)}`
+    );
+  }
+}
+
+// 18. ARB-R13-004 falsification: parseImport(), inspect(), and migrate() enforce plain-object layoutSettings
+{
+  const base = FoundryCore.defaults();
+  for (const badLS of ['bad', 123, true, [], null]) {
+    assert.throws(
+      () => FoundryCore.parseImport({ ...base, layoutSettings: badLS }),
+      /layoutSettings/i,
+      `ARB-R13-004: parseImport() must reject layoutSettings=${JSON.stringify(badLS)}`
+    );
+    const res = FoundryCore.inspect({ ...base, layoutSettings: badLS });
+    assert.ok(
+      res.errors.some(e => /layoutSettings/i.test(e)),
+      `ARB-R13-004: inspect() must report error for layoutSettings=${JSON.stringify(badLS)}`
+    );
+    const mig = FoundryCore.migrate({ ...base, layoutSettings: badLS });
+    assert.equal(
+      mig.layoutSettings,
+      undefined,
+      `ARB-R13-004: migrate() must drop non-plain-object layoutSettings=${JSON.stringify(badLS)}`
+    );
+  }
+  const validLS = { ...base, layoutSettings: { autoArrange: true } };
+  assert.doesNotThrow(() => FoundryCore.parseImport(validLS), 'ARB-R13-004: parseImport() must accept plain-object layoutSettings');
+  assert.equal(FoundryCore.inspect(validLS).errors.length, 0, 'ARB-R13-004: inspect() must accept plain-object layoutSettings');
+  assert.deepEqual(FoundryCore.migrate(validLS).layoutSettings, { autoArrange: true });
+}
+
+console.log('Passed 18 schema falsification checks.');
 
 
 

@@ -270,7 +270,14 @@
           throw new Error(`Unrecognized unit identifier: "${unitName}"`);
         }
         const def = BASE_UNITS[unitName];
+        const termScale = Math.pow(def.scale, exponent);
+        if (!Number.isFinite(termScale) || termScale <= 0) {
+          throw new Error(`Unit scale overflow or underflow in term "${term}" of unit "${str}".`);
+        }
         totalScale *= Math.pow(def.scale, exponent);
+        if (!Number.isFinite(totalScale) || totalScale <= 0) {
+          throw new Error(`Unit scale overflow or underflow in unit "${str}".`);
+        }
         totalDims = dimAdd(totalDims, dimScale(def.dimensions, exponent));
       }
       return { scale: totalScale, dimensions: totalDims };
@@ -284,8 +291,13 @@
       throw new Error(`Unit scale zero in denominator: "${str}"`);
     }
 
+    const finalScale = num.scale / den.scale;
+    if (!Number.isFinite(finalScale) || finalScale <= 0) {
+      throw new Error(`Unit scale overflow or underflow in compound unit "${str}".`);
+    }
+
     return {
-      scale: num.scale / den.scale,
+      scale: finalScale,
       dimensions: dimSub(num.dimensions, den.dimensions)
     };
   }
@@ -704,6 +716,9 @@
         const u = parseCompoundUnit(val);
         res[key] = { dimensions: u.dimensions, scale: u.scale };
       } else if (val && typeof val === 'object') {
+        if (val.unit !== undefined && val.unit !== null && typeof val.unit !== 'string') {
+          throw new Error(`Invalid unit for signature variable "${key}": Unit must be a string.`);
+        }
         const parsed = typeof val.unit === 'string' ? parseCompoundUnit(val.unit) : null;
         if (val.dimensions !== undefined) {
           if (!Array.isArray(val.dimensions) || val.dimensions.length !== DIM_COUNT || !val.dimensions.every(Number.isFinite)) {
@@ -1002,6 +1017,9 @@
               throw new Error(`Invalid scale factor for context variable "${name}": expected finite positive number, got ${String(entry.scale)}.`);
             }
           }
+          if (entry.unit !== undefined && entry.unit !== null && typeof entry.unit !== 'string') {
+            throw new Error(`Invalid unit for context variable "${name}": Unit must be a string.`);
+          }
           // Validate unit string even when explicit scale is provided (parity with compile())
           const parsedUnit = typeof entry.unit === 'string' ? parseCompoundUnit(entry.unit) : null;
           if (entry.dimensions !== undefined) {
@@ -1168,6 +1186,9 @@
                 if (typeof entry.scale !== 'number' || !Number.isFinite(entry.scale) || entry.scale <= 0) {
                   throw new Error(`Invalid scale factor for context variable "${name}": expected finite positive number, got ${String(entry.scale)}.`);
                 }
+              }
+              if (entry.unit !== undefined && entry.unit !== null && typeof entry.unit !== 'string') {
+                throw new Error(`Invalid unit for context variable "${name}": Unit must be a string.`);
               }
               if (typeof entry.unit === 'string') {
                 const u = parseCompoundUnit(entry.unit);

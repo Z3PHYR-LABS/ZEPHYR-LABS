@@ -60,10 +60,10 @@ const FoundryCore = (function makeFoundry() {
     if (cloned.mechanical && typeof cloned.mechanical === 'object' && !Array.isArray(cloned.mechanical)) {
       migrated.mechanical = safeClone(cloned.mechanical);
     }
-    if (cloned.layoutSettings && typeof cloned.layoutSettings === 'object') {
+    if (cloned.layoutSettings && typeof cloned.layoutSettings === 'object' && !Array.isArray(cloned.layoutSettings)) {
       migrated.layoutSettings = safeClone(cloned.layoutSettings);
     }
-    if (cloned.caliperScale && typeof cloned.caliperScale === 'object') {
+    if (cloned.caliperScale && typeof cloned.caliperScale === 'object' && !Array.isArray(cloned.caliperScale)) {
       migrated.caliperScale = safeClone(cloned.caliperScale);
     }
     return migrated;
@@ -93,6 +93,12 @@ const FoundryCore = (function makeFoundry() {
     }
     if (raw.mechanical !== undefined && (typeof raw.mechanical !== 'object' || raw.mechanical === null || Array.isArray(raw.mechanical))) {
       throw Error("Invalid project file: 'mechanical' must be a plain object.");
+    }
+    if (raw.mechanical && raw.mechanical.buttonApertures !== undefined && raw.mechanical.buttonApertures !== null && !Array.isArray(raw.mechanical.buttonApertures)) {
+      throw Error("Invalid project file: 'mechanical.buttonApertures' must be an array.");
+    }
+    if (raw.layoutSettings !== undefined && (typeof raw.layoutSettings !== 'object' || raw.layoutSettings === null || Array.isArray(raw.layoutSettings))) {
+      throw Error("Invalid project file: 'layoutSettings' must be a plain object.");
     }
     const p = migrate(raw);
     const r = inspect(p);
@@ -150,6 +156,12 @@ const FoundryCore = (function makeFoundry() {
       }
     }
 
+    if (p.layoutSettings !== undefined) {
+      if (!p.layoutSettings || typeof p.layoutSettings !== 'object' || Array.isArray(p.layoutSettings)) {
+        errors.push("Invalid layoutSettings: expected a plain object.");
+      }
+    }
+
     if (p.mechanical !== undefined) {
       if (!p.mechanical || typeof p.mechanical !== 'object' || Array.isArray(p.mechanical)) {
         errors.push("Invalid mechanical: expected a plain object.");
@@ -167,6 +179,9 @@ const FoundryCore = (function makeFoundry() {
             if (!errors.includes(errMsg)) errors.push(errMsg);
           }
         } else {
+          if (p.mechanical.buttonApertures !== undefined && p.mechanical.buttonApertures !== null && !Array.isArray(p.mechanical.buttonApertures)) {
+            errors.push("Invalid mechanical.buttonApertures: expected array.");
+          }
           const m = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 0, fit: 0.35, ...p.mechanical };
           if (typeof m.port !== 'boolean') errors.push("mechanical.port must be boolean.");
         for (const [k, min, max] of [

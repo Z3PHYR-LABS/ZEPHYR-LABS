@@ -463,6 +463,45 @@
           "summary": "Independently audited SpatialCore.migrate() and DimensionCore.migrate() duplicate ID suffix collision stealing later unique IDs (ARB-R12-001 P2, ARB-R12-002 P3) and FoundryCore.parseImport()/inspect()/migrate() non-plain-object mechanical validation (ARB-R12-003 P3), verified all 7 Round 12 findings (0 P0, 1 P1, 4 P2, 2 P3) against main 3b40308bf39d54faa61fdf6e1d1099858bb0c732, and directed zero-deferral remediation in PR #71."
         }
       ]
+    },
+    {
+      "round": 13,
+      "auditedSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "recordedAt": "2026-12-27T08:00:00Z",
+      "clean": false,
+      "deduplicatedFindingsCount": 9,
+      "auditorReportIds": {
+        "scientific": "AUD-SCI-R13-a6123308",
+        "security": "AUD-SEC-R13-a6123308",
+        "product": "AUD-UX-R13-a6123308",
+        "arbiter": "ARB-R13-a6123308"
+      },
+      "auditors": [
+        {
+          "role": "scientific",
+          "agentId": "zephyr-scientific-auditor",
+          "reportId": "AUD-SCI-R13-a6123308",
+          "summary": "Audited Foundry Slicer auditHumanFit() malformed/NaN aperture handling and numeric buttonApertures parity, EnclosureMesh validateMechanical() non-plain-object mechanical/non-array buttonApertures/non-numeric diameter coercion, RealityExpressions non-string unit validation, and RealityIntegrators computeEnergy()/workEnergyAudit() NaN gravity parity; reported 4 findings (SCI-R13-01 P1 corroborated with ARB-R13-005, SCI-R13-02 P2 corroborated with ARB-R13-003, SCI-R13-03 P2, SCI-R13-04 P3)."
+        },
+        {
+          "role": "security",
+          "agentId": "zephyr-security-auditor",
+          "reportId": "AUD-SEC-R13-a6123308",
+          "summary": "Audited macOS DMG smoke Electron Framework realpath bundle containment and RealityExpressions parseCompoundUnit() scale overflow/underflow/NaN guards; reported 2 P2 findings (SEC-R13-001, SEC-R13-002)."
+        },
+        {
+          "role": "product",
+          "agentId": "zephyr-product-auditor",
+          "reportId": "AUD-UX-R13-a6123308",
+          "summary": "Audited UX, accessibility, responsive layout, and contrast hygiene across all 4 apps on a6123308c17cf315a2d744c2569cc560d34de45b; reported 0 product/UX findings."
+        },
+        {
+          "role": "arbiter",
+          "agentId": "zephyr-final-arbiter",
+          "reportId": "ARB-R13-a6123308",
+          "summary": "Independently audited SpatialCore.migrate() and DimensionCore.migrate() Pass 1 fallback-ID reservation stealing later explicit IDs (ARB-R13-001 P2, ARB-R13-002 P2), FoundryCore layoutSettings plain-object validation (ARB-R13-004 P3), and corroborated SCI-R13-02 (ARB-R13-003) and SCI-R13-01 (ARB-R13-005); synthesized all 9 deduplicated Round 13 findings (0 P0, 1 P1, 6 P2, 2 P3) against main a6123308c17cf315a2d744c2569cc560d34de45b and directed zero-deferral remediation in PR #72."
+        }
+      ]
     }
   ],
   "findings": [
@@ -2896,8 +2935,16 @@
       "affectedCommitSha": "3b40308bf39d54faa61fdf6e1d1099858bb0c732",
       "codeLocation": "reality/expressions.js:706-721",
       "title": "normalizeSignature() allows conflicting val.unit and val.dimensions, silently pairing mismatched dimensions with the unit's scale factor",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 71
+      "status": "verified_closed",
+      "remediationPr": 71,
+      "reviewedHeadSha": "90b3877caf0048334f98edc478ac6970a86c2396",
+      "mergeCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "auditorReportIds": [
+        "AUD-SCI-PR71-90b3877c",
+        "AUD-SEC-PR71-90b3877c",
+        "AUD-UX-PR71-90b3877c",
+        "ARB-PR71-90b3877c"
+      ]
     },
     {
       "id": "SCI-R12-002",
@@ -2907,8 +2954,16 @@
       "affectedCommitSha": "3b40308bf39d54faa61fdf6e1d1099858bb0c732",
       "codeLocation": "reality/expressions.js:1161-1174",
       "title": "compile() -> resolveObjectValue() skips entry.dimensions validation when entry.unit is also present",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 71
+      "status": "verified_closed",
+      "remediationPr": 71,
+      "reviewedHeadSha": "90b3877caf0048334f98edc478ac6970a86c2396",
+      "mergeCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "auditorReportIds": [
+        "AUD-SCI-PR71-90b3877c",
+        "AUD-SEC-PR71-90b3877c",
+        "AUD-UX-PR71-90b3877c",
+        "ARB-PR71-90b3877c"
+      ]
     },
     {
       "id": "SCI-R12-003",
@@ -2918,8 +2973,16 @@
       "affectedCommitSha": "3b40308bf39d54faa61fdf6e1d1099858bb0c732",
       "codeLocation": "foundry/enclosure-mesh.js:9-16,37",
       "title": "validateMechanical() and collectButtonApertures() accept malformed singular mechanical.buttonAperture and truthy non-object/non-number part.placement.aperture/actuatorPath",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 71
+      "status": "verified_closed",
+      "remediationPr": 71,
+      "reviewedHeadSha": "90b3877caf0048334f98edc478ac6970a86c2396",
+      "mergeCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "auditorReportIds": [
+        "AUD-SCI-PR71-90b3877c",
+        "AUD-SEC-PR71-90b3877c",
+        "AUD-UX-PR71-90b3877c",
+        "ARB-PR71-90b3877c"
+      ]
     },
     {
       "id": "SCI-R12-004",
@@ -2929,8 +2992,16 @@
       "affectedCommitSha": "3b40308bf39d54faa61fdf6e1d1099858bb0c732",
       "codeLocation": "foundry/slicer.js:610",
       "title": "FoundrySlicer.auditHumanFit() crashes with TypeError when mechanical.buttonApertures contains null/non-object entries",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 71
+      "status": "verified_closed",
+      "remediationPr": 71,
+      "reviewedHeadSha": "90b3877caf0048334f98edc478ac6970a86c2396",
+      "mergeCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "auditorReportIds": [
+        "AUD-SCI-PR71-90b3877c",
+        "AUD-SEC-PR71-90b3877c",
+        "AUD-UX-PR71-90b3877c",
+        "ARB-PR71-90b3877c"
+      ]
     },
     {
       "id": "ARB-R12-001",
@@ -2940,8 +3011,16 @@
       "affectedCommitSha": "3b40308bf39d54faa61fdf6e1d1099858bb0c732",
       "codeLocation": "reality/spatial-core.js:127-155",
       "title": "SpatialCore.migrate() forward-only duplicate body ID deduplication lets duplicate ID steal later unique ID (e.g. bob-1), miswiring springs",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 71
+      "status": "verified_closed",
+      "remediationPr": 71,
+      "reviewedHeadSha": "90b3877caf0048334f98edc478ac6970a86c2396",
+      "mergeCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "auditorReportIds": [
+        "AUD-SCI-PR71-90b3877c",
+        "AUD-SEC-PR71-90b3877c",
+        "AUD-UX-PR71-90b3877c",
+        "ARB-PR71-90b3877c"
+      ]
     },
     {
       "id": "ARB-R12-002",
@@ -2951,8 +3030,16 @@
       "affectedCommitSha": "3b40308bf39d54faa61fdf6e1d1099858bb0c732",
       "codeLocation": "dimension/core.js:173-190",
       "title": "DimensionCore.migrate() forward-only duplicate object ID deduplication lets duplicate ID steal later unique ID (e.g. orb-1)",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 71
+      "status": "verified_closed",
+      "remediationPr": 71,
+      "reviewedHeadSha": "90b3877caf0048334f98edc478ac6970a86c2396",
+      "mergeCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "auditorReportIds": [
+        "AUD-SCI-PR71-90b3877c",
+        "AUD-SEC-PR71-90b3877c",
+        "AUD-UX-PR71-90b3877c",
+        "ARB-PR71-90b3877c"
+      ]
     },
     {
       "id": "ARB-R12-003",
@@ -2962,8 +3049,121 @@
       "affectedCommitSha": "3b40308bf39d54faa61fdf6e1d1099858bb0c732",
       "codeLocation": "foundry/core.js:60,91,138",
       "title": "FoundryCore.parseImport(), migrate(), and inspect() accept array or primitive mechanical values without rejecting",
+      "status": "verified_closed",
+      "remediationPr": 71,
+      "reviewedHeadSha": "90b3877caf0048334f98edc478ac6970a86c2396",
+      "mergeCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "auditorReportIds": [
+        "AUD-SCI-PR71-90b3877c",
+        "AUD-SEC-PR71-90b3877c",
+        "AUD-UX-PR71-90b3877c",
+        "ARB-PR71-90b3877c"
+      ]
+    },
+    {
+      "id": "SEC-R13-001",
+      "severity": "P2",
+      "product": "desktop",
+      "discoveringAuditor": "zephyr-security-auditor",
+      "affectedCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "codeLocation": "desktop/packaged-smoke.cjs:754-762",
+      "title": "runMacDmgSmoke() resolves frameworkExplicit via fs.realpathSync without verifying containment inside the .app bundle before invoking verifyMacBinaryArch",
       "status": "fixed_pending_reaudit",
-      "remediationPr": 71
+      "remediationPr": 72
+    },
+    {
+      "id": "SEC-R13-002",
+      "severity": "P2",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-security-auditor",
+      "affectedCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "codeLocation": "reality/expressions.js:273-290",
+      "title": "parseCompoundUnit() allows unit scale overflow (Infinity), underflow (0), and NaN (e.g. km^10000, mm^10000, km^10000/km^10000)",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 72
+    },
+    {
+      "id": "SCI-R13-01",
+      "severity": "P1",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "corroboratedIds": [
+        "ARB-R13-005"
+      ],
+      "affectedCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "codeLocation": "foundry/slicer.js:594-669",
+      "title": "FoundrySlicer.auditHumanFit() accepts malformed/NaN singular buttonAperture and placement apertures as valid and rejects finite positive numeric buttonApertures entries",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 72
+    },
+    {
+      "id": "SCI-R13-02",
+      "severity": "P2",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "corroboratedIds": [
+        "ARB-R13-003"
+      ],
+      "affectedCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "codeLocation": "foundry/enclosure-mesh.js:13,23,32,38; foundry/core.js",
+      "title": "EnclosureMesh.validateMechanical() accepts non-plain-object mechanical, ignores non-array buttonApertures, and coerces non-numeric diameter/width to 6 mm; FoundryCore accepts non-array buttonApertures",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 72
+    },
+    {
+      "id": "SCI-R13-03",
+      "severity": "P2",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "codeLocation": "reality/expressions.js:707,1006,1172",
+      "title": "normalizeSignature(), evaluate(), and compile() silently ignore defined non-string unit fields",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 72
+    },
+    {
+      "id": "SCI-R13-04",
+      "severity": "P3",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "codeLocation": "reality/integrators.js:898,945",
+      "title": "computeEnergy() and workEnergyAudit() evaluate NaN ?? 0 as NaN, diverging from computeAccelerations() finite gravity guard",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 72
+    },
+    {
+      "id": "ARB-R13-001",
+      "severity": "P2",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "codeLocation": "reality/spatial-core.js:131",
+      "title": "SpatialCore.migrate() Pass 1 reserves fallback 'body-0' for invalid-ID body, stealing later explicit 'body-0' and misbinding springs",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 72
+    },
+    {
+      "id": "ARB-R13-002",
+      "severity": "P2",
+      "product": "dimension",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "codeLocation": "dimension/core.js:174",
+      "title": "DimensionFactory.migrate() Pass 1 reserves fallback 'obj_1' for invalid-ID object, stealing later explicit 'obj_1'",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 72
+    },
+    {
+      "id": "ARB-R13-004",
+      "severity": "P3",
+      "product": "foundry",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "affectedCommitSha": "a6123308c17cf315a2d744c2569cc560d34de45b",
+      "codeLocation": "foundry/core.js:63",
+      "title": "FoundryCore.migrate(), parseImport(), and inspect() do not enforce plain-object validation on layoutSettings",
+      "status": "fixed_pending_reaudit",
+      "remediationPr": 72
     }
   ],
   "unattendedScheduledExecutions": []

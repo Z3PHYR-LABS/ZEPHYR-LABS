@@ -128,20 +128,23 @@ const SpatialCore = (function spatialCore() {
     const reservedIds = new Set();
     const bodyLimit = Math.min(rawBodies.length, 32);
 
+    const validIdRe = /^[a-zA-Z0-9_-]{1,64}$/;
     for (let idx = 0; idx < bodyLimit; idx++) {
       const b = rawBodies[idx];
       if (!b || typeof b !== 'object') continue;
-      const baseId = typeof b.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(b.id) ? b.id : 'body-' + idx;
-      reservedIds.add(baseId);
+      if (typeof b.id === 'string' && validIdRe.test(b.id)) {
+        reservedIds.add(b.id);
+      }
     }
 
     for (let idx = 0; idx < bodyLimit; idx++) {
       const b = rawBodies[idx];
       if (!b || typeof b !== 'object') continue;
 
-      const baseId = typeof b.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(b.id) ? b.id : 'body-' + idx;
+      const hasExplicitValidId = typeof b.id === 'string' && validIdRe.test(b.id);
+      const baseId = hasExplicitValidId ? b.id : 'body-' + idx;
       let id = baseId;
-      if (usedIds.has(id)) {
+      if (usedIds.has(id) || (!hasExplicitValidId && reservedIds.has(id))) {
         let suffix = 1;
         do {
           const suffixStr = '-' + suffix;

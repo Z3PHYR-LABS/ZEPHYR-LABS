@@ -171,18 +171,21 @@ const DimensionFactory=(function makeDimension(){
         distance: typeof cloned.camera.distance === 'number' && Number.isFinite(cloned.camera.distance) ? cloned.camera.distance : base.camera.distance
       } : base.camera,
       objects: Array.isArray(cloned.objects) ? (() => {
+        const validIdRe = /^[a-z0-9_-]{1,32}$/i;
         const reservedIds = new Set();
-        cloned.objects.forEach((o, idx) => {
+        cloned.objects.forEach((o) => {
           if (!o || typeof o !== 'object') return;
-          const rawId = typeof o.id === 'string' && /^[a-z0-9_-]{1,32}$/i.test(o.id) ? o.id : ('obj_' + (idx + 1));
-          reservedIds.add(rawId);
+          if (typeof o.id === 'string' && validIdRe.test(o.id)) {
+            reservedIds.add(o.id);
+          }
         });
         const seenIds = new Set();
         return cloned.objects.map((o, idx) => {
           if (!o || typeof o !== 'object') return null;
-          const rawId = typeof o.id === 'string' && /^[a-z0-9_-]{1,32}$/i.test(o.id) ? o.id : ('obj_' + (idx + 1));
+          const hasExplicitValidId = typeof o.id === 'string' && validIdRe.test(o.id);
+          const rawId = hasExplicitValidId ? o.id : ('obj_' + (idx + 1));
           let id = rawId;
-          if (seenIds.has(id)) {
+          if (seenIds.has(id) || (!hasExplicitValidId && reservedIds.has(id))) {
             let suffix = 1;
             let candidate;
             do {

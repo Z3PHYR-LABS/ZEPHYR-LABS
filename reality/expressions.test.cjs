@@ -820,6 +820,49 @@ console.log('--- Reality SI Expressions & Bounded AST Falsification Suite ---');
   console.log('PASS: Check 22 - SCI-R12-002 compile() & evaluate() validate entry.dimensions alongside entry.unit');
 }
 
-console.log('ALL 22 REALITY EXPRESSIONS & SI AST FALSIFICATION TESTS PASSED.');
+// Check 23: SEC-R13-002 falsification — parseCompoundUnit() rejects unit scale overflow, underflow, and NaN
+{
+  const { parse, compile, parseCompoundUnit } = RealityExpressions;
+  for (const badUnit of ['km^10000', 'mm^10000', 'km^10000/km^10000']) {
+    assert.throws(
+      () => parseCompoundUnit(badUnit),
+      /overflow|underflow|finite|scale/i,
+      `SEC-R13-002: parseCompoundUnit('${badUnit}') must throw on scale overflow/underflow/NaN`
+    );
+  }
+  assert.throws(
+    () => compile(parse('x'), { x: 'mm^10000' }),
+    /overflow|underflow|finite|scale/i,
+    "SEC-R13-002: compile(parse('x'), { x: 'mm^10000' }) must throw on unit scale underflow"
+  );
+  console.log('PASS: Check 23 - SEC-R13-002 parseCompoundUnit() rejects scale overflow/underflow/NaN');
+}
+
+// Check 24: SCI-R13-03 falsification — typeCheck(), evaluate(), and compile() reject defined non-string unit fields
+{
+  const { parse, typeCheck, evaluate, compile } = RealityExpressions;
+  const ast = parse('x');
+  for (const badUnit of [123, {}, [], true]) {
+    assert.throws(
+      () => typeCheck(ast, { x: { unit: badUnit } }),
+      /unit.*string/i,
+      `SCI-R13-03: typeCheck() must reject non-string unit=${JSON.stringify(badUnit)}`
+    );
+    assert.throws(
+      () => evaluate(ast, { x: { value: 5, unit: badUnit } }),
+      /unit.*string/i,
+      `SCI-R13-03: evaluate() must reject non-string unit=${JSON.stringify(badUnit)}`
+    );
+    const fn = compile(ast, { x: 'm' });
+    assert.throws(
+      () => fn({ x: { value: 5, unit: badUnit } }),
+      /unit.*string/i,
+      `SCI-R13-03: compile() must reject non-string unit=${JSON.stringify(badUnit)}`
+    );
+  }
+  console.log('PASS: Check 24 - SCI-R13-03 typeCheck(), evaluate(), and compile() reject non-string unit fields');
+}
+
+console.log('ALL 24 REALITY EXPRESSIONS & SI AST FALSIFICATION TESTS PASSED.');
 
 
