@@ -506,7 +506,43 @@ endsolid tetrahedron`;
   }
 }
 
-console.log('Passed 24 Foundry raw STL topology falsification checks.');
+// Test 25: PR73 Advisory B falsification — validateMechanical & build reject NaN/Infinity/non-numeric secondary fields inside placement.actuatorPath/aperture
+{
+  const FoundryCore = require('./core.js');
+  const validProject = FoundryCore.defaults();
+
+  const badApertureObjects = [
+    { diameter: 6, width: 'bad' },
+    { diameter: 6, width: NaN },
+    { diameter: 6, x: NaN },
+    { diameter: 6, y: Infinity },
+    { diameter: 6, x: '22' },
+    { width: 6, y: 'bad' }
+  ];
+
+  for (const field of ['actuatorPath', 'aperture']) {
+    for (const badObj of badApertureObjects) {
+      const pBad = {
+        ...validProject,
+        parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, [field]: badObj } }]
+      };
+      const check = EnclosureMesh.validateMechanical(pBad);
+      assert.strictEqual(
+        check.ok,
+        false,
+        `Advisory B: validateMechanical must reject part.placement.${field}=${JSON.stringify(badObj)}`
+      );
+      assert.throws(
+        () => EnclosureMesh.build(pBad),
+        /Invalid|finite|aperture|actuatorPath/i,
+        `Advisory B: build() must throw for part.placement.${field}=${JSON.stringify(badObj)}`
+      );
+    }
+  }
+}
+
+console.log('Passed 25 Foundry raw STL topology falsification checks.');
+
 
 
 

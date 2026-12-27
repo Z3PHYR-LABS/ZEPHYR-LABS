@@ -359,6 +359,8 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert((await download('#ino')).includes('Wire.begin(21, 22)'));
     assert((await download('#scad')).includes('enclosure_base'));
     assert((await page.locator('#mesh-check').textContent()).includes('Closed mesh edge checks passed'));
+    assert((await page.locator('#slicer-check').textContent()).includes('Slicer & fit audit passed'), 'UX-PR73-001: Fresh-loaded Foundry #slicer-check must pass without requiring port toggle');
+    assert.equal(await page.locator('#slicer-check').getAttribute('class'), 'ok', 'UX-PR73-001: Fresh-loaded Foundry #slicer-check must have class ok (not warning)');
     for (const id of ['#stl-base', '#stl-lid']) {
       const bytes = await downloadBytes(id);
       assert.equal(bytes.length, 84 + 50 * bytes.readUInt32LE(80));

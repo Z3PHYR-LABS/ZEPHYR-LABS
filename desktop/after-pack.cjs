@@ -157,6 +157,15 @@ function readAsarFileList(asarPath) {
     throw new Error(`Invalid ASAR pickle header bounds in ${asarPath}`);
   }
   const tree = JSON.parse(buf.subarray(jsonStart, jsonEnd).toString('utf8'));
+  if (!tree || typeof tree !== 'object' || Array.isArray(tree)) {
+    throw new Error(`Invalid ASAR header: missing files object in ${asarPath}`);
+  }
+  if (Object.prototype.hasOwnProperty.call(tree, 'link') && tree.link !== undefined && tree.link !== null) {
+    throw new Error(`ASAR internal symlink entry not permitted: <root> -> ${String(tree.link)}`);
+  }
+  if (!tree.files || typeof tree.files !== 'object' || Array.isArray(tree.files)) {
+    throw new Error(`Invalid ASAR header: missing files object in ${asarPath}`);
+  }
   const entries = [];
   function walk(node, prefix) {
     if (!node || typeof node !== 'object') return;
@@ -170,7 +179,12 @@ function readAsarFileList(asarPath) {
         throw new Error(`ASAR internal symlink entry not permitted: ${rel} -> ${String(child.link)}`);
       }
       entries.push(rel);
-      if (child && child.files) walk(child, rel);
+      if (child && typeof child === 'object' && Object.prototype.hasOwnProperty.call(child, 'files')) {
+        if (!child.files || typeof child.files !== 'object' || Array.isArray(child.files)) {
+          throw new Error(`Invalid ASAR header: missing files object at ${rel} in ${asarPath}`);
+        }
+        walk(child, rel);
+      }
     }
   }
   walk(tree, '');

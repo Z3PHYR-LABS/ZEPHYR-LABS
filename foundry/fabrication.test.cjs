@@ -2453,5 +2453,115 @@ test('SCI-R14-04 falsification: auditHumanFit rejects explicit NaN button placem
   }
 });
 
+test('SCI-PR73-01 falsification: auditHumanFit rejects out-of-lid or misaligned inside button even when hasSolidFaceAt(bx, by) is false outside lid', () => {
+  const Slicer = require('./slicer.js');
+
+  // Solid unperforated lid (zero apertures)
+  const solidBase = FoundryCore.defaults();
+  solidBase.parts = [];
+  solidBase.mechanical = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+  const solidMeshes = EnclosureMesh.build(solidBase);
+
+  // Project with valid center buttonAperture (22, 34) but button projected at bx = 22 + 25 = 47 > w = 44
+  const projOut = FoundryCore.defaults();
+  projOut.mechanical = {
+    port: true,
+    portWidth: 12,
+    portHeight: 8,
+    portBottom: 4,
+    fit: 0.35,
+    buttonAperture: { x: 22, y: 34, diameter: 6 }
+  };
+  projOut.parts = [
+    { id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 25, z: 0 } }
+  ];
+
+  // Case 1: 100% solid unperforated lid must NOT be certified as aperture_verified
+  const repSolid = Slicer.auditHumanFit(projOut, null, { assemblyState: 'closed' }, solidMeshes);
+  assert.strictEqual(repSolid.pass, false, 'SCI-PR73-01: solid unperforated lid with out-of-lid button must fail auditHumanFit');
+  assert.strictEqual(repSolid.checks.fingerReach.pass, false, 'SCI-PR73-01: fingerReach.pass must be false for out-of-lid button on solid lid');
+  assert.notStrictEqual(repSolid.checks.fingerReach.status, 'aperture_verified');
+
+  // Case 2: Perforated lid built via EnclosureMesh.build(projOut) with aperture at (22, 34) while button is at bx=47 > w=44
+  const perforatedMeshes = EnclosureMesh.build(projOut);
+  const repPerf = Slicer.auditHumanFit(projOut, null, { assemblyState: 'closed' }, perforatedMeshes);
+  assert.strictEqual(repPerf.pass, false, 'SCI-PR73-01: out-of-lid button misaligned from aperture must fail auditHumanFit');
+  assert.strictEqual(repPerf.checks.fingerReach.pass, false, 'SCI-PR73-01: fingerReach.pass must be false for misaligned out-of-lid button');
+  assert.notStrictEqual(repPerf.checks.fingerReach.status, 'aperture_verified');
+
+  // Case 3: Empty lid mesh (lidTris = []) must NOT falsely certify aperture_verified
+  const projCenter = FoundryCore.defaults();
+  projCenter.mechanical = {
+    port: true,
+    portWidth: 12,
+    portHeight: 8,
+    portBottom: 4,
+    fit: 0.35,
+    buttonAperture: { x: 22, y: 34, diameter: 6 }
+  };
+  projCenter.parts = [
+    { id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0 } }
+  ];
+  const repEmpty = Slicer.auditHumanFit(projCenter, null, { assemblyState: 'closed' }, { lid: { tris: [] } });
+  assert.strictEqual(repEmpty.pass, false, 'SCI-PR73-01: empty lid mesh must fail auditHumanFit');
+  assert.strictEqual(repEmpty.checks.fingerReach.pass, false);
+});
+
+test('SCI-PR73-02 falsification: auditHumanFit rejects negative 3D elevation pl.y < 0 and does not treat 2D horizontal pl.y as vertical clearance', () => {
+  const Slicer = require('./slicer.js');
+
+  const cases = [
+    {
+      label: '3D negative elevation y=-100, h=100',
+      placement: { inside: true, x: 0, z: 0, y: -100, h: 100, actuatorPath: 6 }
+    },
+    {
+      label: '2D legacy horizontal offset y=-10 (z omitted), h=25',
+      placement: { inside: true, x: 0, y: -10, h: 25, actuatorPath: 6 }
+    }
+  ];
+
+  for (const c of cases) {
+    const proj = FoundryCore.defaults();
+    proj.height = 24;
+    proj.wall = 2; // interior headroom = 24 - 2 - 2 = 20 mm
+    proj.mechanical = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+    proj.parts = [{ id: 'btn1', type: 'button', pin: 19, placement: c.placement }];
+    const meshes = EnclosureMesh.build(proj);
+    const rep = Slicer.auditHumanFit(proj, null, { assemblyState: 'closed' }, meshes);
+    assert.strictEqual(rep.pass, false, `SCI-PR73-02 (${c.label}): must fail auditHumanFit`);
+    assert.strictEqual(rep.checks.fingerReach.pass, false, `SCI-PR73-02 (${c.label}): fingerReach.pass must be false`);
+    assert.strictEqual(
+      rep.checks.fingerReach.status,
+      'ceiling_collision',
+      `SCI-PR73-02 (${c.label}): expected ceiling_collision, got '${rep.checks.fingerReach.status}'`
+    );
+  }
+});
+
+test('PR73 Advisory A falsification: auditHumanFit rejects non-finite and non-numeric fit and clearance values', () => {
+  const Slicer = require('./slicer.js');
+
+  for (const badFit of ['bad', NaN, Infinity, -Infinity, null]) {
+    const p = FoundryCore.defaults();
+    p.parts = [];
+    p.mechanical = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: badFit };
+    const rep = Slicer.auditHumanFit(p, null, { assemblyState: 'closed' });
+    assert.strictEqual(rep.checks.frictionFit.pass, false, `Advisory A: fit=${String(badFit)} must fail frictionFit`);
+    assert.strictEqual(rep.pass, false, `Advisory A: fit=${String(badFit)} must fail auditHumanFit`);
+  }
+
+  for (const badClearance of [Infinity, NaN, 'bad', null]) {
+    const p = FoundryCore.defaults();
+    p.parts = [];
+    p.clearance = badClearance;
+    p.mechanical = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+    const rep = Slicer.auditHumanFit(p, null, { assemblyState: 'closed' });
+    assert.strictEqual(rep.checks.wireRouting.pass, false, `Advisory A: clearance=${String(badClearance)} must fail wireRouting`);
+    assert.strictEqual(rep.pass, false, `Advisory A: clearance=${String(badClearance)} must fail auditHumanFit`);
+  }
+});
+
+
 
 

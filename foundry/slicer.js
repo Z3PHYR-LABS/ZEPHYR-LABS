@@ -650,8 +650,15 @@
     for (const btn of buttons) {
       const pl = isPlainObj(btn.placement) ? btn.placement : {};
       if (pl.inside) {
-        // Enclosure height must permit finger reach or button actuator clearance
-        const btnBaseH = pl.y === undefined ? 0 : (typeof pl.y === 'number' && Number.isFinite(pl.y) ? pl.y : NaN);
+        // Enclosure height must permit finger reach or button actuator clearance.
+        // In 3D placement ({ x, y, z }, pl.z !== undefined), pl.y is vertical elevation (>= 0).
+        // In legacy 2D placement ({ x, y }, pl.z === undefined), pl.y is the horizontal lid-plane offset so base elevation is 0.
+        const has3DElevation = pl.z !== undefined;
+        const btnBaseH = !has3DElevation
+          ? 0
+          : (pl.y === undefined
+              ? 0
+              : (typeof pl.y === 'number' && Number.isFinite(pl.y) && pl.y >= 0 ? pl.y : NaN));
         const btnH = pl.h === undefined ? 6 : (typeof pl.h === 'number' && Number.isFinite(pl.h) && pl.h >= 0 ? pl.h : NaN);
         const encHeight = typeof project?.height === 'number' ? project.height : NaN;
         const encWall = typeof project?.wall === 'number' ? project.wall : NaN;
@@ -661,7 +668,9 @@
           findings.push(
             Number.isFinite(freeHeadroom)
               ? `Button ${btn.id} penetrates upper ceiling / lid (headroom ${freeHeadroom.toFixed(1)} mm < 0 mm).`
-              : `Button ${btn.id} has non-finite height/elevation parameters (cannot verify ceiling clearance).`
+              : (has3DElevation && typeof pl.y === 'number' && Number.isFinite(pl.y) && pl.y < 0
+                  ? `Button ${btn.id} has negative vertical elevation (y=${pl.y} mm < 0 mm; penetrates enclosure floor).`
+                  : `Button ${btn.id} has non-finite height/elevation parameters (cannot verify ceiling clearance).`)
           );
           continue;
         }
@@ -716,20 +725,29 @@
           } else if (typeof ap.width === 'number') {
             dia = ap.width;
           }
-          const w = (typeof project?.boardWidth === 'number' ? project.boardWidth : 28) + 2 * ((typeof project?.clearance === 'number' ? project.clearance : 6) + (typeof project?.wall === 'number' ? project.wall : 2));
-          const l = (typeof project?.boardLength === 'number' ? project.boardLength : 52) + 2 * ((typeof project?.clearance === 'number' ? project.clearance : 6) + (typeof project?.wall === 'number' ? project.wall : 2));
-          const apBx = (isPlainObj(ap) && ap.x !== undefined) ? ap.x : (w / 2 + btnPx);
-          const apBy = (isPlainObj(ap) && ap.y !== undefined) ? ap.y : (l / 2 + btnPy);
+          const bw = project?.boardWidth !== undefined ? (typeof project.boardWidth === 'number' && Number.isFinite(project.boardWidth) ? project.boardWidth : NaN) : 28;
+          const bl = project?.boardLength !== undefined ? (typeof project.boardLength === 'number' && Number.isFinite(project.boardLength) ? project.boardLength : NaN) : 52;
+          const cl = project?.clearance !== undefined ? (typeof project.clearance === 'number' && Number.isFinite(project.clearance) ? project.clearance : NaN) : 6;
+          const wl = project?.wall !== undefined ? (typeof project.wall === 'number' && Number.isFinite(project.wall) ? project.wall : NaN) : 2;
+          const w = bw + 2 * (cl + wl);
+          const l = bl + 2 * (cl + wl);
+          const bx = w / 2 + btnPx;
+          const by = l / 2 + btnPy;
+          const apBx = (isPlainObj(ap) && ap.x !== undefined) ? ap.x : bx;
+          const apBy = (isPlainObj(ap) && ap.y !== undefined) ? ap.y : by;
           const apX1 = apBx - dia / 2;
           const apX2 = apBx + dia / 2;
           const apY1 = apBy - dia / 2;
           const apY2 = apBy + dia / 2;
-          if (!Number.isFinite(apX1) || !Number.isFinite(apX2) || !Number.isFinite(apY1) || !Number.isFinite(apY2) || !Number.isFinite(dia)) {
+          if (!Number.isFinite(apX1) || !Number.isFinite(apX2) || !Number.isFinite(apY1) || !Number.isFinite(apY2) || !Number.isFinite(dia) || !Number.isFinite(bx) || !Number.isFinite(by)) {
             failButton('invalid_aperture_entry');
             findings.push(`Button '${btn.id}' actuator aperture has non-finite coordinates or diameter.`);
           } else if (apX1 < 0 || apX2 > w || apY1 < 0 || apY2 > l) {
             failButton('aperture_out_of_envelope');
             findings.push(`Button '${btn.id}' actuator aperture [${apX1.toFixed(1)}..${apX2.toFixed(1)}, ${apY1.toFixed(1)}..${apY2.toFixed(1)}] exceeds outer lid envelope [0..${w.toFixed(1)}, 0..${l.toFixed(1)}].`);
+          } else if (bx <= 0 || bx >= w || by <= 0 || by >= l) {
+            failButton('aperture_out_of_envelope');
+            findings.push(`Button '${btn.id}' projected lid center (${bx.toFixed(1)}, ${by.toFixed(1)}) lies outside outer lid envelope (0..${w.toFixed(1)}, 0..${l.toFixed(1)}).`);
           } else if (dia < 4.0) {
             failButton('aperture_too_small');
             findings.push(`Button '${btn.id}' actuator aperture diameter (${dia} mm) is below 4.0 mm finger access minimum.`);
@@ -741,9 +759,19 @@
               failButton('mesh_unverified');
               findings.push(`Tactile button '${btn.id}' declares actuator metadata, but enclosure lid mesh was not provided to verify manufactured physical opening (external actuation unverified per AGENTS.md).`);
             } else {
-              const bx = w / 2 + btnPx;
-              const by = l / 2 + btnPy;
-              const solidAtButton = hasSolidFaceAt(lidTris, bx, by, 0);
+              const buttonInsideAperture = bx > apX1 && bx < apX2 && by > apY1 && by < apY2;
+              const wallProbe = Math.min(0.5, (wl > 0 ? wl : 2) / 4);
+              const lidHasSolidPerimeter =
+                Array.isArray(lidTris) &&
+                lidTris.length > 0 &&
+                [[wallProbe, wallProbe], [w - wallProbe, wallProbe], [wallProbe, l - wallProbe], [w - wallProbe, l - wallProbe]].every(
+                  ([px, py]) => hasSolidFaceAt(lidTris, px, py, 0)
+                );
+              const solidAtButton =
+                !buttonInsideAperture ||
+                !lidHasSolidPerimeter ||
+                hasSolidFaceAt(lidTris, bx, by, 0) ||
+                hasSolidFaceAt(lidTris, apBx, apBy, 0);
               if (solidAtButton) {
                 failButton('mesh_lacks_aperture');
                 findings.push(`Actuator metadata declared on button '${btn.id}', but manufactured lid mesh contains no through-aperture aligned with button (exported lid mesh remains solid; external actuation unverified per AGENTS.md).`);
@@ -776,21 +804,25 @@
     };
 
     // 3. Friction-Fit Lid Assembly Tolerance
-    const fit = typeof mech.fit === 'number' ? mech.fit : 0.35;
+    const rawFit = mech.fit !== undefined ? mech.fit : 0.35;
+    const fit = typeof rawFit === 'number' && Number.isFinite(rawFit) ? rawFit : NaN;
     const fitPass = fit >= 0.20 && fit <= 0.50;
     checks.frictionFit = {
       pass: fitPass,
       fitToleranceMm: fit,
       message: fitPass
         ? `Lid locating lip tolerance (${fit.toFixed(2)} mm) provides secure tool-less friction retention for hand assembly.`
-        : `Lid fit tolerance (${fit.toFixed(2)} mm) outside recommended 0.20-0.50 mm range.`
+        : (Number.isFinite(fit)
+            ? `Lid fit tolerance (${fit.toFixed(2)} mm) outside recommended 0.20-0.50 mm range.`
+            : `Lid fit tolerance (${String(rawFit)}) is invalid or non-finite.`)
     };
     if (!fitPass) {
-      findings.push(`Lid fit tolerance ${fit} mm outside 0.20-0.50 mm range.`);
+      findings.push(`Lid fit tolerance ${Number.isFinite(fit) ? fit : String(rawFit)} mm outside 0.20-0.50 mm range.`);
     }
 
     // 4. Internal Wire Routing Margin
-    const clearance = typeof project?.clearance === 'number' ? project.clearance : 6;
+    const rawClearance = project?.clearance !== undefined ? project.clearance : 6;
+    const clearance = typeof rawClearance === 'number' && Number.isFinite(rawClearance) ? rawClearance : NaN;
     // Standard 28-30 AWG silicone hookup wire has 1.2 mm outer diameter with 3.0 mm bend radius
     const wireRoutingPass = clearance >= 4.0;
     checks.wireRouting = {
@@ -798,10 +830,12 @@
       clearanceMm: clearance,
       message: wireRoutingPass
         ? `Enclosure clearance (${clearance.toFixed(1)} mm) provides safe routing corridor for 28-30 AWG jumper wires around board headers.`
-        : `Enclosure clearance (${clearance.toFixed(1)} mm) is too narrow for comfortable hand wire routing (< 4.0 mm).`
+        : (Number.isFinite(clearance)
+            ? `Enclosure clearance (${clearance.toFixed(1)} mm) is too narrow for comfortable hand wire routing (< 4.0 mm).`
+            : `Enclosure clearance (${String(rawClearance)}) is invalid or non-finite.`)
     };
     if (!wireRoutingPass) {
-      findings.push(`Clearance ${clearance} mm is below 4.0 mm wire routing minimum.`);
+      findings.push(`Clearance ${Number.isFinite(clearance) ? clearance : String(rawClearance)} mm is below 4.0 mm wire routing minimum.`);
     }
 
     // 5. OBB Layout & Interference

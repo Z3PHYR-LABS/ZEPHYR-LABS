@@ -672,9 +672,49 @@ test('SEC-R14-001 falsification: readAsarFileList and verifyNoWaivedPackagesInRe
   }
 });
 
+test('PR73 Advisory C falsification: readAsarFileList and verifyNoWaivedPackagesInResources fail closed when root ASAR header lacks a plain-object files map', () => {
+  const afterPack = require('./after-pack.cjs');
+  const tmp = makeTempDir('zephyr-adv-c-asar-');
+  try {
+    const buildAsar = (treeObj) => {
+      const jsonBuf = Buffer.from(JSON.stringify(treeObj), 'utf8');
+      const paddedLen = (jsonBuf.length + 3) & ~3;
+      const header = Buffer.alloc(16 + paddedLen + 1);
+      header.writeUInt32LE(4, 0);
+      header.writeUInt32LE(paddedLen + 8, 4);
+      header.writeUInt32LE(paddedLen + 4, 8);
+      header.writeUInt32LE(jsonBuf.length, 12);
+      jsonBuf.copy(header, 16);
+      return header;
+    };
+
+    const badRoots = [{}, null, [], { files: null }, { files: [] }, { files: 'not-an-object' }];
+    for (let i = 0; i < badRoots.length; i++) {
+      const resDir = path.join(tmp, `res-${i}`);
+      fs.mkdirSync(resDir, { recursive: true });
+      const asarPath = path.join(resDir, 'app.asar');
+      fs.writeFileSync(asarPath, buildAsar(badRoots[i]));
+
+      assert.throws(
+        () => afterPack.readAsarFileList(asarPath),
+        /Invalid ASAR header: missing files object/i,
+        `Advisory C: readAsarFileList must fail closed for root=${JSON.stringify(badRoots[i])}`
+      );
+      assert.throws(
+        () => afterPack.verifyNoWaivedPackagesInResources(resDir),
+        /Invalid ASAR header: missing files object/i,
+        `Advisory C: verifyNoWaivedPackagesInResources must fail closed for root=${JSON.stringify(badRoots[i])}`
+      );
+    }
+  } finally {
+    rmrf(tmp);
+  }
+});
+
 console.log(`\nRelease Windows x64 tests finished: ${passed} passed, ${failed} failed.`);
 if (failed > 0) {
   console.error('Failed tests:', failures.join(', '));
   process.exitCode = 1;
 }
+
 
