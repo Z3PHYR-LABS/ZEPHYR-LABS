@@ -1333,7 +1333,6 @@
     const satSepTol = Math.max(1e-8, 16 * Number.EPSILON * cScale);
 
     if (sharedCount === 2) {
-      // Exact reference-plane coplanar fold-over check: project opposite vertex onto better-conditioned triangle plane
       const opp1 = 3 - s1a - s1b, opp2 = 3 - s2a - s2b;
       const u = t1[s1a], v = t1[s1b], w1 = t1[opp1], w2 = t2[opp2];
       const ex = v[0] - u[0], ey = v[1] - u[1], ez = v[2] - u[2];
@@ -1346,20 +1345,74 @@
       const c1Len = Math.hypot(c1x, c1y, c1z), c2Len = Math.hypot(c2x, c2y, c2z);
       if (!(c1Len > 0 && c2Len > 0) || !Number.isFinite(c1Len) || !Number.isFinite(c2Len)) return false;
       const eHx = ex / eLen, eHy = ey / eLen, eHz = ez / eLen;
-      const use1 = c1Len >= c2Len;
-      const nRx = use1 ? c1x / c1Len : c2x / c2Len;
-      const nRy = use1 ? c1y / c1Len : c2y / c2Len;
-      const nRz = use1 ? c1z / c1Len : c2z / c2Len;
-      const aRx = use1 ? a1x : a2x, aRy = use1 ? a1y : a2y, aRz = use1 ? a1z : a2z;
-      const aOx = use1 ? a2x : a1x, aOy = use1 ? a2y : a1y, aOz = use1 ? a2z : a1z;
-      const distOpp = Math.abs(nRx * aOx + nRy * aOy + nRz * aOz);
-      const oppScale = Math.hypot(aOx, aOy, aOz);
-      const hRatio = Math.min(c1Len, c2Len) / Math.max(c1Len, c2Len);
-      const parFactor = (Math.abs(aOx * eHx + aOy * eHy + aOz * eHz) + Math.abs(aRx * eHx + aRy * eHy + aRz * eHz) * hRatio) / eLen;
-      if (distOpp > Math.max(1e-9, 1e-14 * oppScale, 4 * (1 + parFactor) * Number.EPSILON * cScale)) return false;
-      const bRx = nRy * eHz - nRz * eHy, bRy = nRz * eHx - nRx * eHz, bRz = nRx * eHy - nRy * eHx;
-      const sRef = bRx * aRx + bRy * aRy + bRz * aRz;
-      const sOpp = bRx * aOx + bRy * aOy + bRz * aOz;
+      const n1x = c1x / c1Len, n1y = c1y / c1Len, n1z = c1z / c1Len;
+      const n2x = c2x / c2Len, n2y = c2y / c2Len, n2z = c2z / c2Len;
+      const b1x = n1y * eHz - n1z * eHy, b1y = n1z * eHx - n1x * eHz, b1z = n1x * eHy - n1y * eHx;
+      const b2x = n2y * eHz - n2z * eHy, b2y = n2z * eHx - n2x * eHz, b2z = n2x * eHy - n2y * eHx;
+      const sr1 = b1x * a1x + b1y * a1y + b1z * a1z;
+      const sr2 = b2x * a2x + b2y * a2y + b2z * a2z;
+      const beta1 = Math.abs(sr1) > 0 ? (a2x * b1x + a2y * b1y + a2z * b1z) / sr1 : Infinity;
+      const alpha1 = Number.isFinite(beta1) ? ((a2x - beta1 * a1x) * eHx + (a2y - beta1 * a1y) * eHy + (a2z - beta1 * a1z) * eHz) / eLen : Infinity;
+      const bs1 = Number.isFinite(alpha1) ? (1 + Math.abs(1 - alpha1 - beta1) + Math.abs(alpha1) + Math.abs(beta1)) : Infinity;
+      const beta2 = Math.abs(sr2) > 0 ? (a1x * b2x + a1y * b2y + a1z * b2z) / sr2 : Infinity;
+      const alpha2 = Number.isFinite(beta2) ? ((a1x - beta2 * a2x) * eHx + (a1y - beta2 * a2y) * eHy + (a1z - beta2 * a2z) * eHz) / eLen : Infinity;
+      const bs2 = Number.isFinite(alpha2) ? (1 + Math.abs(1 - alpha2 - beta2) + Math.abs(alpha2) + Math.abs(beta2)) : Infinity;
+      const use1 = bs1 <= bs2;
+      const refBarySum = use1 ? bs1 : bs2;
+      const cRLen = use1 ? c1Len : c2Len;
+      const wR = use1 ? w1 : w2, wO = use1 ? w2 : w1;
+      const _f64Buf = new ArrayBuffer(8);
+      const _f64Dv = new DataView(_f64Buf);
+      const decompF64 = (val) => {
+        if (val === 0) return null;
+        _f64Dv.setFloat64(0, val, false);
+        const bits = _f64Dv.getBigUint64(0, false);
+        const neg = (bits >> 63n) === 1n;
+        const expRaw = Number((bits >> 52n) & 0x7ffn);
+        const frac = bits & ((1n << 52n) - 1n);
+        let m, e;
+        if (expRaw === 0) { m = frac; e = -1074; }
+        else { m = (1n << 52n) | frac; e = expRaw - 1075; }
+        return { m: neg ? -m : m, e };
+      };
+      const exactDetAbs = () => {
+        const pts = [u, v, wR, wO];
+        const ds = [];
+        let eMin = Infinity, eMax = -Infinity;
+        for (let pi = 0; pi < 4; pi++) {
+          for (let k = 0; k < 3; k++) {
+            const d = decompF64(pts[pi][k]);
+            ds.push(d);
+            if (d) { if (d.e < eMin) eMin = d.e; if (d.e > eMax) eMax = d.e; }
+          }
+        }
+        if (eMin === Infinity) return 0;
+        if (eMax - eMin > 1024) return Math.abs((use1 ? n1x : n2x) * (use1 ? a2x : a1x) + (use1 ? n1y : n2y) * (use1 ? a2y : a1y) + (use1 ? n1z : n2z) * (use1 ? a2z : a1z)) * cRLen;
+        const I = (idx) => ds[idx] ? (ds[idx].m << BigInt(ds[idx].e - eMin)) : 0n;
+        const ax = I(3) - I(0), ay = I(4) - I(1), az = I(5) - I(2);
+        const bx = I(6) - I(0), by = I(7) - I(1), bz = I(8) - I(2);
+        const cx = I(9) - I(0), cy = I(10) - I(1), cz = I(11) - I(2);
+        let det = ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
+        if (det === 0n) return 0;
+        if (det < 0n) det = -det;
+        const hex = det.toString(16);
+        const topNib = parseInt(hex[0], 16);
+        const topBits = topNib >= 8 ? 4 : (topNib >= 4 ? 3 : (topNib >= 2 ? 2 : 1));
+        const bitLen = (hex.length - 1) * 4 + topBits;
+        const shift = Math.max(0, bitLen - 53);
+        const mant = Number(det >> BigInt(shift));
+        const exp2 = 3 * eMin + shift;
+        if (exp2 > 1023) return Infinity;
+        if (exp2 < -1074) return 0;
+        return mant * Math.pow(2, exp2);
+      };
+      const distOpp = exactDetAbs() / cRLen;
+      const distTol = Number.isFinite(refBarySum)
+        ? Math.max(1e-12, 1.5 * Math.sqrt(3) * 0.5 * cScale * Number.EPSILON * refBarySum)
+        : Infinity;
+      if (distOpp > distTol) return false;
+      const sRef = use1 ? sr1 : sr2;
+      const sOpp = use1 ? (b1x * a2x + b1y * a2y + b1z * a2z) : (b2x * a1x + b2y * a1y + b2z * a1z);
       const hOpp = (use1 ? c2Len : c1Len) / eLen;
       return (sRef > 0 ? sOpp : -sOpp) > Math.max(1e-12, 1e-6 * hOpp);
     }
@@ -2754,10 +2807,8 @@
                       if (extractedFindings.length < 500) extractedFindings.push('Corrupt layout interference finding entry.');
                       continue;
                     }
-                    if (txt.length > 0) {
-                      totalFindingsCount++;
-                      if (extractedFindings.length < 500) extractedFindings.push(txt);
-                    }
+                    totalFindingsCount++;
+                    if (txt.length > 0 && extractedFindings.length < 500) extractedFindings.push(txt);
                   } catch {
                     layoutCorrupt = true;
                     totalFindingsCount++;
@@ -2807,10 +2858,8 @@
                       if (extractedFindings.length < 500) extractedFindings.push('Corrupt layout interference finding entry.');
                       continue;
                     }
-                    if (txt.length > 0) {
-                      totalFindingsCount++;
-                      if (extractedFindings.length < 500) extractedFindings.push(txt);
-                    }
+                    totalFindingsCount++;
+                    if (txt.length > 0 && extractedFindings.length < 500) extractedFindings.push(txt);
                   } catch {
                     totalFindingsCount++;
                     if (extractedFindings.length < 500) extractedFindings.push('Corrupt layout interference finding entry.');

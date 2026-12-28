@@ -161,10 +161,12 @@ const DimensionFactory=(function makeDimension(){
   let normals=p.attributes.NORMAL===undefined?Array(pos.length).fill(0):access(p.attributes.NORMAL,"VEC3",60000);if(normals.length!==pos.length||!normals.every(Number.isFinite))throw Error("Invalid normals.");
   if(p.attributes.NORMAL===undefined){for(let i=0;i<indices.length;i+=3){const [a,b,c]=indices.slice(i,i+3).map(x=>x*3),u=[0,1,2].map(k=>positions[b+k]-positions[a+k]),v=[0,1,2].map(k=>positions[c+k]-positions[a+k]),n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];for(const j of [a,b,c])for(let k=0;k<3;k++)normals[j+k]+=n[k]}}
   const vertices=[];for(let i=0;i<pos.length;i+=3){const n=normals.slice(i,i+3),l=Math.hypot(...n);vertices.push(...positions.slice(i,i+3),...(l>1e-12?n.map(x=>x/l):[0,1,0]))}
-  const rawBc=pm.baseColorFactor;if(rawBc!==undefined&&!isDenseArray(rawBc,null,4))throw Error("Invalid material baseColorFactor.");
+  const rawBc=pm.baseColorFactor;if(rawBc!==undefined&&!isDenseArray(rawBc,x=>x!==null,4))throw Error("Invalid material baseColorFactor.");
+  if(pm.metallicFactor===null)throw Error("Invalid material metallicFactor: null.");
+  if(pm.roughnessFactor===null)throw Error("Invalid material roughnessFactor: null.");
   const clamp01=(v,fb=1)=>typeof v==="number"&&Number.isFinite(v)?Math.max(0,Math.min(1,v)):fb;
   const bc=rawBc!==undefined?[clamp01(rawBc[0],1),clamp01(rawBc[1],1),clamp01(rawBc[2],1),clamp01(rawBc[3],1)]:[1,1,1,1];
-  const rawEf=mat.emissiveFactor;if(rawEf!==undefined&&!isDenseArray(rawEf,null,3))throw Error("Invalid material emissiveFactor.");
+  const rawEf=mat.emissiveFactor;if(rawEf!==undefined&&!isDenseArray(rawEf,x=>x!==null,3))throw Error("Invalid material emissiveFactor.");
   let emission=rawEf!==undefined?Math.min(3,Math.max(0,Math.hypot(clamp01(rawEf[0],0),clamp01(rawEf[1],0),clamp01(rawEf[2],0)))):0;
   if((mat.alphaMode&&mat.alphaMode!=="OPAQUE")||bc[3]<1)addWarn("Translucent/masked glTF alphaMode or baseColorFactor alpha < 1 is rendered opaque by the studio shader.");
   if(mat.extensions?.KHR_materials_unlit)emission=1.0;
@@ -267,10 +269,30 @@ const DimensionFactory=(function makeDimension(){
     if (typeof cloned.name === 'string') migrated.name = cloned.name;
     if (typeof cloned.description === 'string') migrated.description = cloned.description;
     if (Array.isArray(cloned.specs)) {
+      const stripRe = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/gu;
+      const cleanSpec = (s, maxU) => {
+        const cleaned = s.replace(stripRe, '');
+        let out = '';
+        for (let i = 0; i < cleaned.length; i++) {
+          const c = cleaned.charCodeAt(i);
+          if (c >= 0xd800 && c <= 0xdbff) {
+            const nx = cleaned.charCodeAt(i + 1);
+            if (nx >= 0xdc00 && nx <= 0xdfff) { out += cleaned[i] + cleaned[i + 1]; i++; }
+          } else if (c >= 0xdc00 && c <= 0xdfff) continue;
+          else out += cleaned[i];
+        }
+        const tr = out.trim();
+        if (tr.length <= maxU) return tr;
+        const hi = tr.charCodeAt(maxU - 1);
+        const lo = tr.charCodeAt(maxU);
+        return (hi >= 0xd800 && hi <= 0xdbff && lo >= 0xdc00 && lo <= 0xdfff) ? tr.slice(0, maxU - 1) : tr.slice(0, maxU);
+      };
+      const hasOwn = Object.prototype.hasOwnProperty;
       migrated.specs = cloned.specs
-        .filter(item => item && typeof item === 'object' && !Array.isArray(item) && typeof item.label === 'string' && typeof item.value === 'string')
-        .slice(0, 24)
-        .map(item => ({ label: item.label.slice(0, 80), value: item.value.slice(0, 160) }));
+        .filter(item => item && typeof item === 'object' && !Array.isArray(item) && hasOwn.call(item, 'label') && hasOwn.call(item, 'value') && typeof item.label === 'string' && typeof item.value === 'string')
+        .map(item => ({ label: cleanSpec(item.label, 80), value: cleanSpec(item.value, 160) }))
+        .filter(item => item.label.length > 0 && item.value.length > 0)
+        .slice(0, 24);
     }
     return migrated;
   }

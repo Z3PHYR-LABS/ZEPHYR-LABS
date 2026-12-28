@@ -393,3 +393,35 @@ console.log("Passed",(function r24Checks(){
   assert.throws(()=>ctx.DimensionCore.assets.parseGLB(mkGLB({...baseDoc,accessors:[{bufferView:0,componentType:5126,count:3,type:"VEC3",byteOffset:null},{bufferView:1,componentType:5123,count:3,type:"SCALAR"}]})),/Accessor exceeds/i);
   return 6;
 })(),"R24 fallback GLB, migrate specs, and loadProductLaunch checks");
+
+console.log("Passed",(function r25Checks(){
+  const assert=require("node:assert/strict");
+  const fs=require("node:fs");
+  const path=require("node:path");
+  const vm=require("node:vm");
+  const coreSrc=fs.readFileSync(path.join(__dirname,"core.js"),"utf8");
+  const ctxObj={console,Math,Number,String,Boolean,Array,Object,JSON,DataView,Uint8Array,Int16Array,ArrayBuffer,Error,TypeError,Set,Map,RegExp,Infinity,NaN,TextDecoder:undefined,Buffer:undefined,atob:undefined,require:undefined,DimensionGLTF:undefined};
+  ctxObj.globalThis=ctxObj;
+  const ctx=vm.createContext(ctxObj);
+  vm.runInContext(coreSrc,ctx);
+  const protoSpec=Object.create({label:"Inh",value:"V"});
+  const mig=ctx.DimensionCore.migrate({...ctx.DimensionCore.defaults(),specs:[protoSpec,{label:" \u{E0001}\uD800K ",value:"A".repeat(79)+"\u{1F600}"}]});
+  assert.deepEqual(JSON.parse(JSON.stringify(mig.specs)),[{label:"K",value:"A".repeat(79)+"\u{1F600}"}]);
+  const mkGLB=(mat)=>{
+    const baseBin=Buffer.alloc(44);
+    [0,0,0,1,0,0,0,1,0].forEach((v,i)=>baseBin.writeFloatLE(v,i*4));
+    [0,1,2].forEach((v,i)=>baseBin.writeUInt16LE(v,36+i*2));
+    const doc={asset:{version:"2.0"},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],meshes:[{primitives:[{attributes:{POSITION:0},indices:1,material:0}]}],materials:[mat],buffers:[{byteLength:44}],bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:6}],accessors:[{bufferView:0,componentType:5126,count:3,type:"VEC3"},{bufferView:1,componentType:5123,count:3,type:"SCALAR"}]};
+    const jb=Buffer.from(JSON.stringify(doc),"utf8"),jp=Math.ceil(jb.length/4)*4;
+    const out=Buffer.alloc(12+8+jp+8+baseBin.length);
+    out.writeUInt32LE(0x46546c67,0);out.writeUInt32LE(2,4);out.writeUInt32LE(out.length,8);
+    out.writeUInt32LE(jp,12);out.writeUInt32LE(0x4e4f534a,16);out.fill(32,20,20+jp);jb.copy(out,20);
+    out.writeUInt32LE(baseBin.length,20+jp);out.writeUInt32LE(0x004e4942,24+jp);baseBin.copy(out,28+jp);
+    return out.buffer.slice(out.byteOffset,out.byteOffset+out.byteLength);
+  };
+  assert.throws(()=>ctx.DimensionCore.assets.parseGLB(mkGLB({pbrMetallicRoughness:{metallicFactor:null}})),/metallicFactor/i);
+  assert.throws(()=>ctx.DimensionCore.assets.parseGLB(mkGLB({pbrMetallicRoughness:{roughnessFactor:null}})),/roughnessFactor/i);
+  assert.throws(()=>ctx.DimensionCore.assets.parseGLB(mkGLB({pbrMetallicRoughness:{baseColorFactor:[1,null,1,1]}})),/baseColorFactor/i);
+  assert.throws(()=>ctx.DimensionCore.assets.parseGLB(mkGLB({emissiveFactor:[0,null,0]})),/emissiveFactor/i);
+  return 5;
+})(),"R25 core null material factors and migrate specs checks");

@@ -672,8 +672,14 @@
         return true;
       };
       const rawBc = pbr.baseColorFactor;
-      if (rawBc !== undefined && !isDenseVec(rawBc, null, 4)) {
-        throw new Error('Invalid glTF material baseColorFactor: expected dense 4-element array.');
+      if (rawBc !== undefined && !isDenseVec(rawBc, x => x !== null, 4)) {
+        throw new Error('Invalid glTF material baseColorFactor: expected dense 4-element non-null array.');
+      }
+      if (pbr.metallicFactor === null) {
+        throw new Error('Invalid glTF material metallicFactor: null.');
+      }
+      if (pbr.roughnessFactor === null) {
+        throw new Error('Invalid glTF material roughnessFactor: null.');
       }
       const clamp01 = (v, fb = 1) => isFiniteNumber(v) ? Math.max(0, Math.min(1, v)) : fb;
       const safeBcf = rawBc !== undefined
@@ -683,8 +689,8 @@
       const roughness = isFiniteNumber(pbr.roughnessFactor) ? Math.max(0.08, Math.min(1, pbr.roughnessFactor)) : 1.0;
 
       const rawEf = mat.emissiveFactor;
-      if (rawEf !== undefined && !isDenseVec(rawEf, null, 3)) {
-        throw new Error('Invalid glTF material emissiveFactor: expected dense 3-element array.');
+      if (rawEf !== undefined && !isDenseVec(rawEf, x => x !== null, 3)) {
+        throw new Error('Invalid glTF material emissiveFactor: expected dense 3-element non-null array.');
       }
       const ef0 = rawEf !== undefined ? clamp01(rawEf[0], 0) : 0;
       const ef1 = rawEf !== undefined ? clamp01(rawEf[1], 0) : 0;

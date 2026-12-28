@@ -640,7 +640,7 @@ function createDimensionStory() {
     const opts = (options && typeof options === 'object') ? options : {};
     const existingIds = new Set(next.chapters.map(c => c.id));
     let n = next.chapters.length + 1;
-    let id = typeof opts.id === 'string' && /^[a-z0-9_-]{1,32}$/i.test(opts.id) && !existingIds.has(opts.id)
+    let id = typeof opts.id === 'string' && /^[a-z0-9_-]{1,32}$/i.test(opts.id) && opts.id !== '__proto__' && opts.id !== 'constructor' && opts.id !== 'prototype' && !existingIds.has(opts.id)
       ? opts.id
       : `stage-${n}`;
     while (existingIds.has(id)) {

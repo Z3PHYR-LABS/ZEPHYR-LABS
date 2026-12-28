@@ -1270,5 +1270,24 @@ for (const badVal of [NaN, Infinity, -Infinity]) {
   assert.throws(() => parseGLB(createGLB(mk({ accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', byteOffset: null }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }] }), baseBin)), /byteOffset/i);
 }
 
-console.log('Passed all 40 Dimension glTF 2.0 falsification checks cleanly.');
+// Check 41 (PR #73 R25): explicit null material factors fail closed
+{
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const mk = (mat) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    materials: [mat],
+    buffers: [{ byteLength: baseBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }]
+  });
+  assert.throws(() => parseGLB(createGLB(mk({ pbrMetallicRoughness: { metallicFactor: null } }), baseBin)), /metallicFactor/i);
+  assert.throws(() => parseGLB(createGLB(mk({ pbrMetallicRoughness: { roughnessFactor: null } }), baseBin)), /roughnessFactor/i);
+  assert.throws(() => parseGLB(createGLB(mk({ pbrMetallicRoughness: { baseColorFactor: [1, null, 1, 1] } }), baseBin)), /baseColorFactor/i);
+  assert.throws(() => parseGLB(createGLB(mk({ emissiveFactor: [0, null, 0] }), baseBin)), /emissiveFactor/i);
+}
+
+console.log('Passed all 41 Dimension glTF 2.0 falsification checks cleanly.');
 

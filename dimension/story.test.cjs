@@ -1545,6 +1545,14 @@ test('PR #73 R24 falsification: addChapter null/Symbol options.id safe, removeCh
   assert.ok(!DimensionStory.buildStoryOverlay(badTag).includes('\u{E0001}'));
 });
 
+test('PR #73 R25 falsification: addChapter rejects reserved prototype IDs (__proto__, constructor, prototype)', () => {
+  const st = DimensionStory.defaultStory();
+  for (const reserved of ['__proto__', 'constructor', 'prototype']) {
+    const res = DimensionStory.addChapter(st, { id: reserved });
+    assert.ok(/^stage-\d+$/.test(res.story.chapters[res.index].id), `Expected safe fallback for ${reserved}`);
+  }
+});
+
 
 
 

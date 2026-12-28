@@ -48,9 +48,38 @@ function createDimensionExport() {
    */
   const BIDI_CTRL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/gu;
 
+  function stripUnsafeChars(str) {
+    const cleaned = String(str || '').replace(BIDI_CTRL_RE, '');
+    let out = '';
+    for (let i = 0; i < cleaned.length; i++) {
+      const c = cleaned.charCodeAt(i);
+      if (c >= 0xd800 && c <= 0xdbff) {
+        const nx = cleaned.charCodeAt(i + 1);
+        if (nx >= 0xdc00 && nx <= 0xdfff) { out += cleaned[i] + cleaned[i + 1]; i++; }
+      } else if (c >= 0xdc00 && c <= 0xdfff) {
+        continue;
+      } else {
+        out += cleaned[i];
+      }
+    }
+    return out;
+  }
+
+  function clipUtf16Safe(str, maxUnits) {
+    const s = String(str || '');
+    if (s.length <= maxUnits) return s;
+    if (maxUnits <= 0) return '';
+    const hi = s.charCodeAt(maxUnits - 1);
+    const lo = s.charCodeAt(maxUnits);
+    return (hi >= 0xd800 && hi <= 0xdbff && lo >= 0xdc00 && lo <= 0xdfff) ? s.slice(0, maxUnits - 1) : s.slice(0, maxUnits);
+  }
+
+  function cleanTextOpt(raw, maxUnits) {
+    return clipUtf16Safe(stripUnsafeChars(String(raw)).trim(), maxUnits);
+  }
+
   function escapeHTML(str) {
-    return String(str || '')
-      .replace(BIDI_CTRL_RE, '')
+    return stripUnsafeChars(String(str || ''))
       .replace(/[\u2028\u2029]/g, ' ')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
@@ -173,10 +202,11 @@ function createDimensionExport() {
   }
 
   function buildScriptCSP(scriptCode, styleCode) {
+    if (styleCode === undefined) {
+      throw new Error('buildScriptCSP requires explicit styleCode.');
+    }
     const normalized = String(scriptCode).replace(/\r\n?/g, '\n');
-    const styleDirective = styleCode !== undefined
-      ? `style-src 'sha256-${sha256Base64(String(styleCode).replace(/\r\n?/g, '\n'))}';`
-      : `style-src 'unsafe-inline';`;
+    const styleDirective = `style-src 'sha256-${sha256Base64(String(styleCode).replace(/\r\n?/g, '\n'))}';`;
     return `default-src 'none'; ${styleDirective} script-src 'sha256-${sha256Base64(normalized)}'; img-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';`;
   }
 
@@ -274,16 +304,18 @@ function createDimensionExport() {
     if (!isSafeHexColor(validated.background)) {
       throw new Error(`Invalid or unsafe background color: ${String(validated.background)}`);
     }
-    if (typeof scene.name === 'string') validated.name = scene.name.replace(BIDI_CTRL_RE, '').slice(0, 160);
-    if (typeof scene.description === 'string') validated.description = scene.description.replace(BIDI_CTRL_RE, '').slice(0, 400);
+    if (typeof scene.name === 'string') validated.name = cleanTextOpt(scene.name, 160);
+    if (typeof scene.description === 'string') validated.description = cleanTextOpt(scene.description, 400);
     if (Array.isArray(scene.specs)) {
+      const hasOwn = Object.prototype.hasOwnProperty;
       validated.specs = scene.specs
-        .filter(item => item && typeof item === 'object' && typeof item.label === 'string' && typeof item.value === 'string')
-        .slice(0, 24)
+        .filter(item => item && typeof item === 'object' && !Array.isArray(item) && hasOwn.call(item, 'label') && hasOwn.call(item, 'value') && typeof item.label === 'string' && typeof item.value === 'string')
         .map(item => ({
-          label: item.label.replace(BIDI_CTRL_RE, '').slice(0, 80),
-          value: item.value.replace(BIDI_CTRL_RE, '').slice(0, 160)
-        }));
+          label: cleanTextOpt(item.label, 80),
+          value: cleanTextOpt(item.value, 160)
+        }))
+        .filter(item => item.label.length > 0 && item.value.length > 0)
+        .slice(0, 24);
     }
 
     // Verify no XSS in object identifiers or properties
@@ -348,10 +380,10 @@ function createDimensionExport() {
    */
   function exportHTML(scene, options = {}) {
     const s = validateExportScene(scene);
-    const title = escapeHTML(String(options.title || 'Dimension 3D Experience').slice(0, 160));
-    const canvasLabel = escapeHTML(String(options.canvasLabel || 'Interactive 3D animated scene').slice(0, 160));
+    const title = escapeHTML(cleanTextOpt(options.title || 'Dimension 3D Experience', 160) || 'Dimension 3D Experience');
+    const canvasLabel = escapeHTML(cleanTextOpt(options.canvasLabel || 'Interactive 3D animated scene', 160) || 'Interactive 3D animated scene');
     const footnoteText = escapeHTML(
-      String(options.footnote || (s.mode === 'scroll' ? 'Scroll to explore story chapters' : 'Made with Zephyr Dimension')).slice(0, 200)
+      cleanTextOpt(options.footnote || (s.mode === 'scroll' ? 'Scroll to explore story chapters' : 'Made with Zephyr Dimension'), 200) || (s.mode === 'scroll' ? 'Scroll to explore story chapters' : 'Made with Zephyr Dimension')
     );
 
     const engines = getEngineSources();
@@ -389,7 +421,9 @@ function createDimensionExport() {
       `  let animId = null;`,
       `  function getSectionState(fallbackMax) {`,
       `    const y = (typeof window !== 'undefined' && typeof window.scrollY === 'number' && Number.isFinite(window.scrollY)) ? window.scrollY : 0;`,
-      `    const maxAbs = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);`,
+      `    const ih = (typeof window !== 'undefined' && typeof window.innerHeight === 'number' && Number.isFinite(window.innerHeight) && window.innerHeight > 0) ? window.innerHeight : 720;`,
+      `    const sh = (typeof document !== 'undefined' && document.documentElement && typeof document.documentElement.scrollHeight === 'number' && Number.isFinite(document.documentElement.scrollHeight)) ? document.documentElement.scrollHeight : ih;`,
+      `    const maxAbs = Math.max(0, sh - ih);`,
       `    const lin = maxAbs > 0 ? Math.max(0, Math.min(1, y / maxAbs)) : Math.max(0, Math.min(1, y / Math.max(1, fallbackMax)));`,
       `    const chs = s.story && Array.isArray(s.story.chapters) ? s.story.chapters : null;`,
       `    const secs = document.querySelectorAll('.story-chapter-section');`,
@@ -806,10 +840,10 @@ function createDimensionExport() {
    */
   function exportESMHTML(scene, options = {}) {
     const s = validateExportScene(scene);
-    const title = escapeHTML(String(options.title || 'Dimension ESM Experience').slice(0, 160));
-    const canvasLabel = escapeHTML(String(options.canvasLabel || 'Interactive 3D animated scene').slice(0, 160));
+    const title = escapeHTML(cleanTextOpt(options.title || 'Dimension ESM Experience', 160) || 'Dimension ESM Experience');
+    const canvasLabel = escapeHTML(cleanTextOpt(options.canvasLabel || 'Interactive 3D animated scene', 160) || 'Interactive 3D animated scene');
     const footnoteText = escapeHTML(
-      String(options.footnote || (s.mode === 'scroll' ? 'Scroll to explore story chapters' : 'Made with Zephyr Dimension (ESM)')).slice(0, 200)
+      cleanTextOpt(options.footnote || (s.mode === 'scroll' ? 'Scroll to explore story chapters' : 'Made with Zephyr Dimension (ESM)'), 200) || (s.mode === 'scroll' ? 'Scroll to explore story chapters' : 'Made with Zephyr Dimension (ESM)')
     );
 
     let storyOverlayHTML = '';
@@ -909,14 +943,29 @@ function createDimensionExport() {
       while (b > a && isAsciiWs(str.charCodeAt(b - 1))) b--;
       return (a === 0 && b === str.length) ? str : str.slice(a, b);
     };
+    const decodeBlankEntities = (raw) => {
+      const BLANK_CP = new Set([9, 10, 12, 13, 32, 160, 0x180e, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2028, 0x2029, 0x202f, 0x205f, 0x2060, 0x3000, 0xfeff]);
+      const NAMED_BLANK = new Set(['nbsp', 'ensp', 'emsp', 'thinsp', 'zwnj', 'zwj', 'lrm', 'rlm', 'tab', 'newline']);
+      return String(raw || '').replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (m, ent) => {
+        if (ent[0] === '#') {
+          const cp = (ent[1] === 'x' || ent[1] === 'X') ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
+          return BLANK_CP.has(cp) ? ' ' : m;
+        }
+        return NAMED_BLANK.has(toAsciiLower(ent)) ? ' ' : m;
+      });
+    };
 
-    const RAWTEXT_TAGS = new Set(['script', 'style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript']);
+    const RAWTEXT_TAGS = new Set(['style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript']);
     const scanHtml = (src) => {
       const tags = new Map();
       const styles = [];
+      const resourceUrls = [];
       let titleText = null;
       let hasDoctype = false;
+      let sawPreDoctypeContent = false;
       let templateDepth = 0;
+      let svgDepth = 0;
+      let mathDepth = 0;
       const len = src.length;
       let i = 0;
       const pushTag = (name, attrs) => {
@@ -924,11 +973,24 @@ function createDimensionExport() {
         let list = tags.get(name);
         if (!list) { list = []; tags.set(name, list); }
         list.push(attrs);
+        for (const rk of ['src', 'href', 'action', 'poster', 'data']) {
+          if (typeof attrs[rk] === 'string') resourceUrls.push(trimAsciiWs(attrs[rk]));
+        }
+        if (typeof attrs.srcset === 'string') {
+          for (const entry of attrs.srcset.split(',')) {
+            const u = trimAsciiWs(entry).split(/\s+/)[0];
+            if (u) resourceUrls.push(u);
+          }
+        }
       };
-      const isNameBound = (ch) => Number.isNaN(ch) || ch <= 32 || ch === 62 || ch === 47;
+      const isNameBound = (ch) => Number.isNaN(ch) || isAsciiWs(ch) || ch === 62 || ch === 47;
       while (i < len) {
         const lt = src.indexOf('<', i);
-        if (lt < 0) break;
+        if (lt < 0) {
+          if (!sawPreDoctypeContent && trimAsciiWs(src.slice(i)).length > 0) sawPreDoctypeContent = true;
+          break;
+        }
+        if (!sawPreDoctypeContent && lt > i && trimAsciiWs(src.slice(i, lt)).length > 0) sawPreDoctypeContent = true;
         if (src.startsWith('<!--', lt)) {
           if (src.charCodeAt(lt + 4) === 62) { i = lt + 5; continue; }
           if (src.charCodeAt(lt + 4) === 45 && src.charCodeAt(lt + 5) === 62) { i = lt + 6; continue; }
@@ -946,7 +1008,7 @@ function createDimensionExport() {
         }
         const nc = src.charCodeAt(lt + 1);
         if (nc === 33) {
-          if (templateDepth === 0 && tags.size === 0 && matchAsciiAt(src, lt + 2, 'doctype')) {
+          if (!sawPreDoctypeContent && templateDepth === 0 && tags.size === 0 && matchAsciiAt(src, lt + 2, 'doctype')) {
             let p = lt + 9;
             if (p < len && isAsciiWs(src.charCodeAt(p))) {
               while (p < len && isAsciiWs(src.charCodeAt(p))) p++;
@@ -957,6 +1019,7 @@ function createDimensionExport() {
               }
             }
           }
+          sawPreDoctypeContent = true;
           const gt = src.indexOf('>', lt + 2);
           i = gt >= 0 ? gt + 1 : len;
           continue;
@@ -972,6 +1035,8 @@ function createDimensionExport() {
             while (p < len && !isNameBound(src.charCodeAt(p))) p++;
             const endName = toAsciiLower(src.slice(lt + 2, p));
             if (endName === 'template' && templateDepth > 0) templateDepth--;
+            else if (endName === 'svg' && svgDepth > 0) svgDepth--;
+            else if (endName === 'math' && mathDepth > 0) mathDepth--;
             const gt = src.indexOf('>', p);
             i = gt >= 0 ? gt + 1 : len;
           } else {
@@ -981,9 +1046,11 @@ function createDimensionExport() {
           continue;
         }
         if (!isAsciiAlpha(nc)) {
+          sawPreDoctypeContent = true;
           i = lt + 1;
           continue;
         }
+        sawPreDoctypeContent = true;
         let p = lt + 1;
         while (p < len && !isNameBound(src.charCodeAt(p))) p++;
         const tagName = toAsciiLower(src.slice(lt + 1, p));
@@ -1002,8 +1069,14 @@ function createDimensionExport() {
             break;
           }
           const ks = p;
-          while (p < len && !isAsciiWs(src.charCodeAt(p)) && src.charCodeAt(p) !== 61 && src.charCodeAt(p) !== 62 && src.charCodeAt(p) !== 47) p++;
-          const attrName = toAsciiLower(src.slice(ks, p));
+          let isUpper = false;
+          while (p < len && !isAsciiWs(src.charCodeAt(p)) && src.charCodeAt(p) !== 61 && src.charCodeAt(p) !== 62 && src.charCodeAt(p) !== 47) {
+            const ac = src.charCodeAt(p);
+            if (ac >= 65 && ac <= 90) isUpper = true;
+            p++;
+          }
+          const rawAttr = src.slice(ks, p);
+          const attrName = isUpper ? toAsciiLower(rawAttr) : rawAttr;
           while (p < len && isAsciiWs(src.charCodeAt(p))) p++;
           let val = '';
           if (p < len && src.charCodeAt(p) === 61) {
@@ -1024,14 +1097,57 @@ function createDimensionExport() {
           if (attrName && !Object.prototype.hasOwnProperty.call(attrs, attrName)) attrs[attrName] = val;
         }
         if (tagName === 'template') {
-          if (!selfClosing) templateDepth++;
+          templateDepth++;
           i = p;
           continue;
         }
+        if (tagName === 'svg' && !selfClosing) svgDepth++;
+        else if (tagName === 'math' && !selfClosing) mathDepth++;
         pushTag(tagName, attrs);
         if (tagName === 'plaintext') {
           i = len;
           break;
+        }
+        if (tagName === 'script') {
+          // HTML5 §13.2.5.6, 17-29: O(N) script data / escaped / double-escaped scanner
+          let state = 0; // 0=data, 1=escaped, 2=double-escaped
+          let sPos = p;
+          let closedAt = -1;
+          while (sPos < len) {
+            const ch = src.charCodeAt(sPos);
+            if (state === 0) {
+              if (ch === 60) {
+                if (src.startsWith('<!--', sPos)) { state = 1; sPos += 4; continue; }
+                if (matchAsciiAt(src, sPos, '</script') && isNameBound(src.charCodeAt(sPos + 8))) {
+                  const gt = src.indexOf('>', sPos + 8);
+                  closedAt = gt >= 0 ? gt + 1 : len;
+                  break;
+                }
+              }
+              sPos++;
+            } else if (state === 1) {
+              if (src.startsWith('-->', sPos)) { state = 0; sPos += 3; continue; }
+              if (src.charCodeAt(sPos) === 60) {
+                if (matchAsciiAt(src, sPos, '</script') && isNameBound(src.charCodeAt(sPos + 8))) {
+                  const gt = src.indexOf('>', sPos + 8);
+                  closedAt = gt >= 0 ? gt + 1 : len;
+                  break;
+                }
+                if (matchAsciiAt(src, sPos, '<script') && isNameBound(src.charCodeAt(sPos + 7))) {
+                  state = 2; sPos += 7; continue;
+                }
+              }
+              sPos++;
+            } else {
+              if (src.startsWith('-->', sPos)) { state = 0; sPos += 3; continue; }
+              if (matchAsciiAt(src, sPos, '</script') && isNameBound(src.charCodeAt(sPos + 8))) {
+                state = 1; sPos += 8; continue;
+              }
+              sPos++;
+            }
+          }
+          i = closedAt >= 0 ? closedAt : len;
+          continue;
         }
         if (RAWTEXT_TAGS.has(tagName)) {
           let sFrom = p;
@@ -1051,14 +1167,14 @@ function createDimensionExport() {
           if (templateDepth === 0) {
             const rawInner = closeIdx >= 0 ? src.slice(p, closeIdx) : src.slice(p, len);
             if (tagName === 'style') styles.push(rawInner);
-            else if (tagName === 'title' && titleText === null) titleText = rawInner;
+            else if (tagName === 'title' && titleText === null && svgDepth === 0 && mathDepth === 0) titleText = rawInner;
           }
           i = closeIdx >= 0 ? closeEnd : len;
         } else {
           i = p;
         }
       }
-      return { tags, styles, titleText, hasDoctype };
+      return { tags, styles, titleText, hasDoctype, resourceUrls };
     };
 
     const parsedDoc = scanHtml(htmlString);
@@ -1079,13 +1195,14 @@ function createDimensionExport() {
     if (!metaTags.some(a => toAsciiLower(a.name || '') === 'viewport')) {
       findings.push({ rule: 'viewport-meta', message: 'Missing viewport meta tag' });
     }
-    const titleMatch = parsedDoc.titleText !== null ? [parsedDoc.titleText, parsedDoc.titleText] : null;
+    const decodedTitle = parsedDoc.titleText !== null ? decodeBlankEntities(parsedDoc.titleText) : null;
+    const titleMatch = decodedTitle !== null ? [decodedTitle, decodedTitle] : null;
     if (!titleMatch || !titleMatch[1].trim()) {
       findings.push({ rule: 'document-title', message: 'Missing or empty <title>' });
     }
 
-    // 3. Skip link
-    const hasSkipLink = getTags('a').some(a => a.href === '#main' && /\bskip-link\b/i.test(a.class || ''));
+    // 3. Skip link (exact whitespace-delimited class token)
+    const hasSkipLink = getTags('a').some(a => a.href === '#main' && typeof a.class === 'string' && a.class.split(/\s+/).some(tok => toAsciiLower(tok) === 'skip-link'));
     if (!hasSkipLink) {
       findings.push({ rule: 'bypass-skip-link', message: 'Missing keyboard skip-link to #main' });
     }
@@ -1107,19 +1224,28 @@ function createDimensionExport() {
       findings.push({ rule: 'heading-order-h1', message: 'Document must contain at least one <h1>' });
     }
 
-    // 7. CSP presence
-    if (!metaTags.some(a => toAsciiLower(a['http-equiv'] || '') === 'content-security-policy')) {
-      findings.push({ rule: 'security-csp', message: 'Missing Content-Security-Policy meta tag' });
+    // 7. CSP presence & policy strength
+    const hasStrongCSP = metaTags.some(a => {
+      if (toAsciiLower(a['http-equiv'] || '') !== 'content-security-policy') return false;
+      const c = typeof a.content === 'string' ? toAsciiLower(a.content) : '';
+      return c.includes('default-src') && !c.includes("'unsafe-inline'") && !c.includes("'unsafe-eval'") && !/default-src\s+\*/.test(c);
+    });
+    if (!hasStrongCSP) {
+      findings.push({ rule: 'security-csp', message: 'Missing strict Content-Security-Policy meta tag' });
     }
 
-    // 8. Zero external network requests
-    if (/https?:\/\//i.test(htmlString)) {
-      findings.push({ rule: 'offline-zero-external', message: 'Document contains prohibited external http(s) URLs' });
+    // 8. Zero external network requests (http/https + protocol-relative // in resource attrs)
+    const hasProtoRelAttr = parsedDoc.resourceUrls.some(u => u.startsWith('//'));
+    if (/https?:\/\//i.test(htmlString) || hasProtoRelAttr) {
+      findings.push({ rule: 'offline-zero-external', message: 'Document contains prohibited external http(s) or protocol-relative URLs' });
     }
 
-    // 9. Bounded, spec-accurate CSS parser, specificity cascade, Tarjan SCC IACVT var(), and inherited contrast audit
+    // 9. Bounded fail-closed CSS parser, full specificity cascade, order-independent Tarjan SCC DAG var(), and full-tree contrast audit
     const cssAll = parsedDoc.styles.join('\n');
-    if (cssAll.length > 0) {
+    const MAX_CSS_BYTES = 512 * 1024;
+    if (cssAll.length > MAX_CSS_BYTES) {
+      findings.push({ rule: 'color-contrast', message: 'CSS stylesheet size exceeded audit budget.' });
+    } else if (cssAll.length > 0) {
       const advanceQuote = (src, idx, quote) => {
         const ch = src.charCodeAt(idx);
         if (ch === 92) {
@@ -1143,7 +1269,7 @@ function createDimensionExport() {
           }
           if (ch === 34 || ch === 39) { quote = ch; i++; continue; }
           if (ch === 47 && src.charCodeAt(i + 1) === 42) {
-            out += src.slice(segStart, i);
+            out += src.slice(segStart, i) + ' ';
             const ce = src.indexOf('*/', i + 2);
             i = ce >= 0 ? ce + 2 : src.length;
             segStart = i;
@@ -1153,6 +1279,31 @@ function createDimensionExport() {
         }
         return out + src.slice(segStart);
       };
+      const cleanCss = stripCssComments(cssAll);
+
+      // Fail closed on CSS escape sequences outside string literals and protocol-relative CSS URLs
+      let cssEscFailed = false;
+      let cssMalformedFailed = false;
+      const flagCssMalformed = (msg) => {
+        if (!cssMalformedFailed) {
+          cssMalformedFailed = true;
+          findings.push({ rule: 'color-contrast', message: msg });
+        }
+      };
+      for (let k = 0, q = 0; k < cleanCss.length;) {
+        const ch = cleanCss.charCodeAt(k);
+        if (q) { const nxt = advanceQuote(cleanCss, k, q); k = nxt.i; q = nxt.quote; continue; }
+        if (ch === 34 || ch === 39) { q = ch; k++; continue; }
+        if (ch === 92 && !cssEscFailed) {
+          cssEscFailed = true;
+          findings.push({ rule: 'color-contrast', message: 'Unsupported CSS escape sequence outside string literal.' });
+        }
+        k++;
+      }
+      if (/url\(\s*['"]?\s*\/\//i.test(cleanCss) || /@import\s+(?:url\(\s*)?['"]?\s*\/\//i.test(cleanCss)) {
+        findings.push({ rule: 'offline-zero-external', message: 'Document CSS contains prohibited protocol-relative URL.' });
+      }
+
       const stripTrailingImportant = (raw) => {
         const s0 = trimAsciiWs(raw);
         let e = s0.length;
@@ -1193,9 +1344,13 @@ function createDimensionExport() {
           if (ch === 34 || ch === 39) quote = ch;
           else if (ch === 40) paren++;
           else if (ch === 41 && paren > 0) paren--;
-          else if (ch === 123) brace++;
-          else if (ch === 125 && brace > 0) brace--;
-          else if (ch === 59 && paren === 0 && brace === 0) {
+          else if (ch === 123) {
+            brace++;
+            flagCssMalformed('Unsupported nested CSS rule inside style block.');
+          } else if (ch === 125 && brace > 0) {
+            brace--;
+            if (brace === 0) start = i + 1;
+          } else if (ch === 59 && paren === 0 && brace === 0) {
             commit(bodyStr.slice(start, i), start);
             start = i + 1;
           }
@@ -1242,10 +1397,19 @@ function createDimensionExport() {
 
       const MAX_RULE_DEPTH = 16;
       const MAX_COND_GROUPS = 64;
+      const MAX_TOTAL_RULES = 2000;
+      const MAX_TOTAL_EVALS = 50000;
+      let totalStoredRules = 0;
+      let totalEvals = 0;
       const baseRules = [];
       const condGroups = [];
       let cssComplexityFailed = false;
-      const cleanCss = stripCssComments(cssAll);
+      const flagComplexity = (msg) => {
+        if (!cssComplexityFailed) {
+          cssComplexityFailed = true;
+          findings.push({ rule: 'color-contrast', message: msg });
+        }
+      };
       const condStack = [];
       let ci = 0, cHeaderStart = 0, cQuote = 0, cParen = 0, cBracket = 0;
       const cLen = cleanCss.length;
@@ -1258,70 +1422,106 @@ function createDimensionExport() {
         }
         if (ch === 34 || ch === 39) { cQuote = ch; ci++; continue; }
         if (ch === 40) { cParen++; ci++; continue; }
-        if (ch === 41 && cParen > 0) { cParen--; ci++; continue; }
+        if (ch === 41) {
+          if (cParen > 0) cParen--;
+          else flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+          ci++; continue;
+        }
         if (ch === 91) { cBracket++; ci++; continue; }
-        if (ch === 93 && cBracket > 0) { cBracket--; ci++; continue; }
-        if (cParen === 0 && cBracket === 0) {
-          if (ch === 59) { cHeaderStart = ci + 1; ci++; continue; }
-          if (ch === 125) {
-            if (condStack.length > 0) condStack.pop();
-            cHeaderStart = ci + 1; ci++; continue;
+        if (ch === 93) {
+          if (cBracket > 0) cBracket--;
+          else flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+          ci++; continue;
+        }
+        if (cParen > 0 || cBracket > 0) {
+          if (ch === 123 || ch === 125 || ch === 59) {
+            flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+            break;
           }
-          if (ch === 123) {
-            const header = trimAsciiWs(cleanCss.slice(cHeaderStart, ci));
-            if (header && header.charCodeAt(0) === 64) {
-              if (isContainerAtRule(header)) {
-                if (condStack.length >= MAX_RULE_DEPTH || condGroups.length >= MAX_COND_GROUPS) {
-                  if (!cssComplexityFailed) {
-                    cssComplexityFailed = true;
-                    findings.push({ rule: 'color-contrast', message: 'CSS nesting or conditional group complexity exceeded audit budget.' });
-                  }
-                  break;
-                }
-                const parentId = condStack.length > 0 ? condStack[condStack.length - 1] : -1;
-                const nextId = condGroups.length;
-                condGroups.push({ id: nextId, parentId, header, rules: [] });
-                condStack.push(nextId);
-                cHeaderStart = ci + 1;
-                ci++;
-                continue;
+          ci++; continue;
+        }
+        if (ch === 59) { cHeaderStart = ci + 1; ci++; continue; }
+        if (ch === 125) {
+          if (condStack.length > 0) condStack.pop();
+          else flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+          cHeaderStart = ci + 1; ci++; continue;
+        }
+        if (ch === 123) {
+          const header = trimAsciiWs(cleanCss.slice(cHeaderStart, ci));
+          if (header && header.charCodeAt(0) === 64) {
+            if (isContainerAtRule(header)) {
+              if (condStack.length >= MAX_RULE_DEPTH || condGroups.length >= MAX_COND_GROUPS) {
+                flagComplexity('CSS nesting or conditional group complexity exceeded audit budget.');
+                break;
               }
+              const parentId = condStack.length > 0 ? condStack[condStack.length - 1] : -1;
+              const nextId = condGroups.length;
+              condGroups.push({ id: nextId, parentId, header, rules: [] });
+              condStack.push(nextId);
+              cHeaderStart = ci + 1;
+              ci++;
+              continue;
             }
-            let bDepth = 1, bj = ci + 1, bq = 0;
-            while (bj < cLen && bDepth > 0) {
-              const bch = cleanCss.charCodeAt(bj);
-              if (bq) { const nxt = advanceQuote(cleanCss, bj, bq); bj = nxt.i; bq = nxt.quote; continue; }
-              if (bch === 34 || bch === 39) bq = bch;
-              else if (bch === 123) bDepth++;
-              else if (bch === 125) bDepth--;
-              bj++;
-            }
-            const inner = cleanCss.slice(ci + 1, bDepth === 0 ? bj - 1 : bj);
-            if (header && header.charCodeAt(0) !== 64) {
-              const order = cHeaderStart;
-              const decls = parseDecls(inner, order);
+          }
+          let bDepth = 1, bj = ci + 1, bq = 0;
+          while (bj < cLen && bDepth > 0) {
+            const bch = cleanCss.charCodeAt(bj);
+            if (bq) { const nxt = advanceQuote(cleanCss, bj, bq); bj = nxt.i; bq = nxt.quote; continue; }
+            if (bch === 34 || bch === 39) bq = bch;
+            else if (bch === 123) bDepth++;
+            else if (bch === 125) bDepth--;
+            bj++;
+          }
+          if (bDepth !== 0) flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+          const inner = cleanCss.slice(ci + 1, bDepth === 0 ? bj - 1 : bj);
+          if (header && header.charCodeAt(0) !== 64) {
+            const order = cHeaderStart;
+            const decls = parseDecls(inner, order);
+            const touches = Object.keys(decls).some(k => k === 'color' || k === 'bg' || k.startsWith('--'));
+            if (touches) {
               const dest = condStack.length > 0 ? condGroups[condStack[condStack.length - 1]].rules : baseRules;
               for (const rawSel of splitTopLevel(header, 44)) {
                 const sel = trimAsciiWs(rawSel);
-                if (sel) dest.push({ selector: sel, decls, order });
+                if (!sel) continue;
+                if (++totalStoredRules > MAX_TOTAL_RULES) {
+                  flagComplexity('CSS rule count exceeded audit budget.');
+                  ci = cLen;
+                  break;
+                }
+                dest.push({ selector: sel, decls, order });
               }
+              if (cssComplexityFailed) break;
             }
-            cHeaderStart = bj;
-            ci = bj;
-            continue;
           }
+          cHeaderStart = bj;
+          ci = bj;
+          continue;
         }
         ci++;
       }
+      if (!cssComplexityFailed && (cParen !== 0 || cBracket !== 0 || condStack.length !== 0 || cQuote !== 0)) {
+        flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+      }
 
-      // Virtual element descriptors matching actual exported DOM tags and attributes
-      const mkEl = (tag, id, classes, attrs, parent) => ({
-        tag, id: id || '', classes: new Set(classes || []), attrs: attrs || Object.create(null), parent: parent || null
-      });
+      // Virtual DOM tree matching exported elements, mirrored attrs, and sibling order
+      const mkEl = (tag, id, classes, attrs, parent) => {
+        const effAttrs = Object.assign(Object.create(null), attrs || {});
+        if (id) effAttrs.id = id;
+        if (classes && classes.length > 0) effAttrs.class = classes.join(' ');
+        const el = {
+          tag, id: id || '', classes: new Set(classes || []), attrs: effAttrs,
+          parent: parent || null, children: [], prevSibling: null, nextSibling: null
+        };
+        if (parent) {
+          const prev = parent.children.length > 0 ? parent.children[parent.children.length - 1] : null;
+          if (prev) { prev.nextSibling = el; el.prevSibling = prev; }
+          parent.children.push(el);
+        }
+        return el;
+      };
       const elHtml = mkEl('html', '', [], {}, null);
       const elBody = mkEl('body', '', [], {}, elHtml);
       const elSkipLink = mkEl('a', '', ['skip-link'], { href: '#main' }, elBody);
-      const elFootnote = mkEl('p', '', ['footnote'], { role: 'note' }, elBody);
       const elHeader = mkEl('header', '', ['site-header'], { role: 'banner' }, elBody);
       const elBrand = mkEl('div', '', ['brand'], {}, elHeader);
       const elHdrBadge = mkEl('span', '', ['badge'], {}, elBrand);
@@ -1337,6 +1537,7 @@ function createDimensionExport() {
       const elCardBadge = mkEl('span', '', ['story-badge'], {}, elCard);
       const elCardH2 = mkEl('h2', '', [], {}, elCard);
       const elCardP = mkEl('p', '', [], {}, elCard);
+      const elFootnote = mkEl('p', '', ['footnote'], { role: 'note' }, elBody);
       const elStageNav = mkEl('div', '', ['stage-nav'], { role: 'toolbar' }, elBody);
       const elStageBtn = mkEl('button', '', ['stage-btn'], { type: 'button' }, elStageNav);
       const elStageBtnAct = mkEl('button', '', ['stage-btn', 'active'], { type: 'button', 'aria-current': 'step' }, elStageNav);
@@ -1352,13 +1553,14 @@ function createDimensionExport() {
 
       const MAX_SEL_DEPTH = 8;
       let selComplexityFailed = false;
-      const flagSelComplexity = () => {
+      const flagSelComplexity = (msg) => {
         if (!selComplexityFailed) {
           selComplexityFailed = true;
-          findings.push({ rule: 'color-contrast', message: 'CSS selector complexity exceeded audit budget.' });
+          findings.push({ rule: 'color-contrast', message: msg || 'CSS selector complexity exceeded audit budget.' });
         }
       };
       const isIdentChar = (ch) => (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch === 45 || ch === 95;
+      const isCssIdentChar = (ch) => isIdentChar(ch) || ch >= 0x80;
       const addSpec = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
       const maxSpec = (a, b) => {
         if (a[0] !== b[0]) return a[0] > b[0] ? a : b;
@@ -1419,30 +1621,40 @@ function createDimensionExport() {
         }
         return toks;
       };
+      const IGNORED_PSEUDOS = new Set(['hover', 'focus', 'focus-visible', 'active']);
       const matchCompound = (comp, el, depth, budget) => {
-        if (!comp || depth > MAX_SEL_DEPTH || ++budget.steps > budget.maxSteps) return { ok: false, spec: [0, 0, 0], fail: depth > MAX_SEL_DEPTH || budget.steps > budget.maxSteps };
+        if (!comp || depth > MAX_SEL_DEPTH || ++budget.steps > budget.maxSteps) return { ok: false, spec: [0, 0, 0], fail: true, invalid: false };
         let spec = [0, 0, 0];
+        let matched = true;
+        let sawSimpleNonType = false;
         let p = 0;
         const len = comp.length;
         while (p < len) {
-          if (++budget.steps > budget.maxSteps) return { ok: false, spec, fail: true };
+          if (++budget.steps > budget.maxSteps) return { ok: false, spec, fail: true, invalid: false };
           const ch = comp.charCodeAt(p);
-          if (ch === 42) { p++; continue; }
+          if (ch === 42) {
+            if (sawSimpleNonType) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
+            p++;
+            continue;
+          }
           if (ch === 46) {
+            sawSimpleNonType = true;
             const s = ++p;
             while (p < len && isIdentChar(comp.charCodeAt(p))) p++;
             const cls = toAsciiLower(comp.slice(s, p));
-            if (!cls) return { ok: false, spec, fail: false };
+            if (!cls) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
             spec = addSpec(spec, [0, 1, 0]);
-            if (!el.classes.has(cls)) return { ok: false, spec, fail: false };
+            if (matched && (!el || !el.classes.has(cls))) matched = false;
           } else if (ch === 35) {
+            sawSimpleNonType = true;
             const s = ++p;
             while (p < len && isIdentChar(comp.charCodeAt(p))) p++;
             const idv = toAsciiLower(comp.slice(s, p));
-            if (!idv) return { ok: false, spec, fail: false };
+            if (!idv) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
             spec = addSpec(spec, [1, 0, 0]);
-            if (toAsciiLower(el.id) !== idv) return { ok: false, spec, fail: false };
+            if (matched && (!el || toAsciiLower(el.id) !== idv)) matched = false;
           } else if (ch === 91) {
+            sawSimpleNonType = true;
             let end = -1, q = 0, k = p + 1;
             while (k < len) {
               const kc = comp.charCodeAt(k);
@@ -1451,29 +1663,35 @@ function createDimensionExport() {
               else if (kc === 93) { end = k; break; }
               k++;
             }
-            if (end < 0) return { ok: false, spec, fail: false };
+            if (end < 0) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
             const inner = trimAsciiWs(comp.slice(p + 1, end));
             p = end + 1;
+            if (!inner) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
             spec = addSpec(spec, [0, 1, 0]);
             let ai = 0;
             while (ai < inner.length && !isAsciiWs(inner.charCodeAt(ai)) && !'=~|^$*'.includes(inner[ai])) ai++;
             const attrName = toAsciiLower(inner.slice(0, ai));
+            if (!attrName) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
             while (ai < inner.length && isAsciiWs(inner.charCodeAt(ai))) ai++;
             if (ai >= inner.length) {
-              if (!Object.prototype.hasOwnProperty.call(el.attrs, attrName)) return { ok: false, spec, fail: false };
+              if (matched && (!el || !Object.prototype.hasOwnProperty.call(el.attrs, attrName))) matched = false;
             } else {
               let op = '';
               if (inner[ai] === '=') { op = '='; ai++; }
               else if ('~|^$*'.includes(inner[ai]) && inner[ai + 1] === '=') { op = inner.slice(ai, ai + 2); ai += 2; }
-              else return { ok: false, spec, fail: false };
+              else return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
               while (ai < inner.length && isAsciiWs(inner.charCodeAt(ai))) ai++;
               let val = '';
               if (ai < inner.length && (inner[ai] === '"' || inner[ai] === "'")) {
                 const qc = inner.charCodeAt(ai++);
                 const vs = ai;
-                while (ai < inner.length && inner.charCodeAt(ai) !== qc) ai++;
+                while (ai < inner.length && inner.charCodeAt(ai) !== qc) {
+                  if (inner.charCodeAt(ai) === 92 && ai + 1 < inner.length) ai += 2;
+                  else ai++;
+                }
+                if (ai >= inner.length) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
                 val = inner.slice(vs, ai);
-                if (ai < inner.length) ai++;
+                ai++;
               } else {
                 const vs = ai;
                 while (ai < inner.length && !isAsciiWs(inner.charCodeAt(ai))) ai++;
@@ -1482,19 +1700,26 @@ function createDimensionExport() {
               while (ai < inner.length && isAsciiWs(inner.charCodeAt(ai))) ai++;
               let ciFlag = false;
               if (ai < inner.length) {
-                const fc = asciiLowerCode(inner.charCodeAt(ai));
-                if (fc === 105) ciFlag = true;
+                const flag = trimAsciiWs(inner.slice(ai));
+                if (flag === 'i' || flag === 'I') ciFlag = true;
+                else if (flag === 's' || flag === 'S') ciFlag = false;
+                else return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
               }
-              if (!matchAttrOp(el.attrs[attrName], op, val, ciFlag)) return { ok: false, spec, fail: false };
+              if (matched && (!el || !matchAttrOp(el.attrs[attrName], op, val, ciFlag))) matched = false;
             }
           } else if (ch === 58) {
-            if (matchAsciiAt(comp, p, ':root') && !isIdentChar(comp.charCodeAt(p + 5))) {
-              p += 5;
-              spec = addSpec(spec, [0, 1, 0]);
-              if (el !== elHtml) return { ok: false, spec, fail: false };
-            } else {
-              const fn = matchAsciiAt(comp, p, ':not(') ? 'not' : (matchAsciiAt(comp, p, ':is(') ? 'is' : (matchAsciiAt(comp, p, ':where(') ? 'where' : null));
-              if (!fn) return { ok: false, spec, fail: false };
+            sawSimpleNonType = true;
+            if (comp.charCodeAt(p + 1) === 58) {
+              // Ignore pseudo-elements
+              let ps = p + 2;
+              while (ps < len && isIdentChar(comp.charCodeAt(ps))) ps++;
+              p = ps;
+              spec = addSpec(spec, [0, 0, 1]);
+              matched = false;
+              continue;
+            }
+            const fn = matchAsciiAt(comp, p, ':not(') ? 'not' : (matchAsciiAt(comp, p, ':is(') ? 'is' : (matchAsciiAt(comp, p, ':where(') ? 'where' : null));
+            if (fn) {
               const openLen = fn.length + 2;
               let d = 1, k = p + openLen, q = 0;
               while (k < len && d > 0) {
@@ -1505,62 +1730,102 @@ function createDimensionExport() {
                 else if (kc === 41) d--;
                 k++;
               }
-              const argStr = trimAsciiWs(comp.slice(p + openLen, d === 0 ? k - 1 : k));
+              if (d !== 0) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
+              const argStr = trimAsciiWs(comp.slice(p + openLen, k - 1));
               p = k;
               const args = splitTopLevel(argStr, 44).map(trimAsciiWs).filter(Boolean);
-              if (depth + 1 > MAX_SEL_DEPTH) return { ok: false, spec, fail: true };
+              if (args.length === 0) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
+              if (depth + 1 > MAX_SEL_DEPTH) return { ok: false, spec, fail: true, invalid: false };
               let anyMatch = false;
               let bestSpec = [0, 0, 0];
               for (const arg of args) {
                 const mr = evalSelector(arg, el, depth + 1, budget);
-                if (mr.fail) return { ok: false, spec, fail: true };
+                if (mr.fail) return { ok: false, spec, fail: true, invalid: false };
+                if (mr.invalid) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
                 if (fn !== 'where') bestSpec = maxSpec(bestSpec, mr.spec);
                 if (mr.ok) anyMatch = true;
               }
               if (fn !== 'where') spec = addSpec(spec, bestSpec);
-              if (fn === 'not' ? anyMatch : !anyMatch) return { ok: false, spec, fail: false };
+              if (matched && (fn === 'not' ? anyMatch : !anyMatch)) matched = false;
+            } else {
+              const ps = ++p;
+              while (p < len && isIdentChar(comp.charCodeAt(p))) p++;
+              const pName = toAsciiLower(comp.slice(ps, p));
+              if (!pName) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
+              if (pName === 'root') {
+                spec = addSpec(spec, [0, 1, 0]);
+                if (matched && el !== elHtml) matched = false;
+              } else if (pName === 'first-child') {
+                spec = addSpec(spec, [0, 1, 0]);
+                if (matched && (!el || el.prevSibling !== null)) matched = false;
+              } else if (pName === 'last-child') {
+                spec = addSpec(spec, [0, 1, 0]);
+                if (matched && (!el || el.nextSibling !== null)) matched = false;
+              } else if (IGNORED_PSEUDOS.has(pName)) {
+                spec = addSpec(spec, [0, 1, 0]);
+                matched = false;
+              } else {
+                return { ok: false, spec, fail: true, invalid: false };
+              }
             }
           } else if (isIdentChar(ch)) {
+            if (sawSimpleNonType) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
             const s = p;
             while (p < len && isIdentChar(comp.charCodeAt(p))) p++;
             const tg = toAsciiLower(comp.slice(s, p));
             spec = addSpec(spec, [0, 0, 1]);
-            if (el.tag !== tg) return { ok: false, spec, fail: false };
+            if (matched && (!el || el.tag !== tg)) matched = false;
           } else {
-            return { ok: false, spec, fail: false };
+            return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
           }
         }
-        return { ok: true, spec, fail: false };
+        return { ok: matched, spec, fail: false, invalid: false };
       };
       const evalSelector = (sel, el, depth, budget) => {
-        if (sel.length > 4096 || depth > MAX_SEL_DEPTH) return { ok: false, spec: [0, 0, 0], fail: true };
+        if (sel.length > 4096 || depth > MAX_SEL_DEPTH) return { ok: false, spec: [0, 0, 0], fail: true, invalid: false };
         const toks = tokenizeSelector(sel, budget);
-        if (!toks) return { ok: false, spec: [0, 0, 0], fail: true };
-        if (!toks.length || toks[toks.length - 1].comb) return { ok: false, spec: [0, 0, 0], fail: false };
+        if (!toks) return { ok: false, spec: [0, 0, 0], fail: true, invalid: false };
+        if (!toks.length || toks[0].comb || toks[toks.length - 1].comb) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
+        // Precompute full selector specificity across all compounds
+        let totalSpec = [0, 0, 0];
+        for (let ti = 0; ti < toks.length; ti += 2) {
+          if (toks[ti].comb) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
+          const sr = matchCompound(toks[ti].comp, null, depth, budget);
+          if (sr.fail || sr.invalid) return sr;
+          totalSpec = addSpec(totalSpec, sr.spec);
+        }
+        if (!el) return { ok: false, spec: totalSpec, fail: false, invalid: false };
         const rec = (ti, node) => {
-          if (++budget.steps > budget.maxSteps) return { ok: false, spec: [0, 0, 0], fail: true };
-          if (!node) return { ok: false, spec: [0, 0, 0], fail: false };
+          if (++budget.steps > budget.maxSteps) return { ok: false, spec: totalSpec, fail: true, invalid: false };
+          if (!node) return { ok: false, spec: totalSpec, fail: false, invalid: false };
           const cur = matchCompound(toks[ti].comp, node, depth, budget);
-          if (cur.fail || !cur.ok) return cur;
-          if (ti === 0) return cur;
+          if (cur.fail || cur.invalid || !cur.ok) return cur;
+          if (ti === 0) return { ok: true, spec: totalSpec, fail: false, invalid: false };
           const comb = toks[ti - 1].comb;
-          if (comb === '>') {
-            const par = rec(ti - 2, node.parent);
-            return par.ok ? { ok: true, spec: addSpec(cur.spec, par.spec), fail: false } : par;
+          if (comb === '>') return rec(ti - 2, node.parent);
+          if (comb === '+') return rec(ti - 2, node.prevSibling);
+          if (comb === '~') {
+            let sib = node.prevSibling;
+            while (sib) {
+              const sr = rec(ti - 2, sib);
+              if (sr.fail || sr.invalid || sr.ok) return sr;
+              sib = sib.prevSibling;
+            }
+            return { ok: false, spec: totalSpec, fail: false, invalid: false };
           }
           if (comb === ' ') {
             let anc = node.parent;
             while (anc) {
               const pr = rec(ti - 2, anc);
-              if (pr.fail) return pr;
-              if (pr.ok) return { ok: true, spec: addSpec(cur.spec, pr.spec), fail: false };
+              if (pr.fail || pr.invalid || pr.ok) return pr;
               anc = anc.parent;
             }
-            return { ok: false, spec: [0, 0, 0], fail: false };
+            return { ok: false, spec: totalSpec, fail: false, invalid: false };
           }
-          return { ok: false, spec: [0, 0, 0], fail: false };
+          return { ok: false, spec: totalSpec, fail: false, invalid: true };
         };
-        return rec(toks.length - 1, el);
+        const out = rec(toks.length - 1, el);
+        return out.ok ? { ok: true, spec: totalSpec, fail: false, invalid: false } : out;
       };
 
       const mergeProp = (target, key, decl, spec) => {
@@ -1578,13 +1843,14 @@ function createDimensionExport() {
       const computeElStyle = (rules, el) => {
         const st = Object.create(null);
         for (const r of rules) {
-          const touches = Object.keys(r.decls).some(k => k === 'color' || k === 'bg' || k.startsWith('--'));
-          if (!touches) continue;
-          const mr = evalSelector(r.selector, el, 0, { steps: 0, maxSteps: 512 });
-          if (mr.fail) { flagSelComplexity(); continue; }
-          if (mr.ok) {
-            for (const [k, d] of Object.entries(r.decls)) mergeProp(st, k, d, mr.spec);
+          if (++totalEvals > MAX_TOTAL_EVALS) {
+            flagComplexity('CSS rule evaluation budget exceeded.');
+            break;
           }
+          const mr = evalSelector(r.selector, el, 0, { steps: 0, maxSteps: 512 });
+          if (mr.fail) { flagSelComplexity('Unsupported or overly complex CSS selector on color/background rule.'); continue; }
+          if (mr.invalid || !mr.ok) continue;
+          for (const [k, d] of Object.entries(r.decls)) mergeProp(st, k, d, mr.spec);
         }
         return st;
       };
@@ -1616,11 +1882,11 @@ function createDimensionExport() {
           const ch = raw.charCodeAt(i);
           if (q) { const nxt = advanceQuote(raw, i, q); i = nxt.i; q = nxt.quote; continue; }
           if (ch === 34 || ch === 39) { q = ch; i++; continue; }
-          if (matchAsciiAt(raw, i, 'var(')) {
+          if (matchAsciiAt(raw, i, 'var(') && (i === 0 || !isCssIdentChar(raw.charCodeAt(i - 1)))) {
             let p = i + 4;
             while (p < raw.length && isAsciiWs(raw.charCodeAt(p))) p++;
             const ns = p;
-            while (p < raw.length && isIdentChar(raw.charCodeAt(p))) p++;
+            while (p < raw.length && isCssIdentChar(raw.charCodeAt(p))) p++;
             const nm = raw.slice(ns, p);
             if (nm.startsWith('--')) outSet.add(nm);
             i = p;
@@ -1705,6 +1971,7 @@ function createDimensionExport() {
       };
 
       const auditRuleSet = (rules, ctxLabel) => {
+        if (cssComplexityFailed) return;
         const styleCache = new Map();
         const varScopeCache = new Map();
         const resolverCache = new Map();
@@ -1730,9 +1997,8 @@ function createDimensionExport() {
           if (fn) return fn;
           const varsMap = getEffectiveVars(el);
           const cyclic = new Set();
-          let tooManyVars = varsMap.size > 512;
+          const tooManyVars = varsMap.size > 512;
           if (!tooManyVars && varsMap.size > 0) {
-            // Iterative Tarjan SCC over effectiveVars dependency graph (CSS Custom Properties Level 1 §3 IACVT)
             let nextIdx = 0;
             const indices = new Map(), lowlink = new Map(), onStack = new Set(), tarjanStack = [];
             for (const startKey of varsMap.keys()) {
@@ -1754,11 +2020,8 @@ function createDimensionExport() {
                   const dep = top.deps[top.di++];
                   if (!varsMap.has(dep)) continue;
                   if (dep === top.node) cyclic.add(top.node);
-                  if (!indices.has(dep)) {
-                    dfs.push({ node: dep, deps: null, di: 0 });
-                  } else if (onStack.has(dep)) {
-                    lowlink.set(top.node, Math.min(lowlink.get(top.node), indices.get(dep)));
-                  }
+                  if (!indices.has(dep)) dfs.push({ node: dep, deps: null, di: 0 });
+                  else if (onStack.has(dep)) lowlink.set(top.node, Math.min(lowlink.get(top.node), indices.get(dep)));
                 } else {
                   if (lowlink.get(top.node) === indices.get(top.node)) {
                     const scc = [];
@@ -1779,133 +2042,107 @@ function createDimensionExport() {
               }
             }
           }
+          // Order-independent DAG memoization: { val, hopsUsed }
           const varMemo = new Map();
-          const evalVar = (name, hops) => {
-            if (tooManyVars || hops > 16 || cyclic.has(name) || !varsMap.has(name)) return null;
+          const resolveExpr = (raw, hopsUsedSoFar) => {
+            let cur = raw;
+            let inlineSteps = 0;
+            while (cur && inlineSteps <= 32) {
+              const trimmed = trimAsciiWs(cur);
+              const vc = parseVarCall(trimmed);
+              if (!vc) return { val: trimmed, hopsUsed: inlineSteps };
+              const res = evalVar(vc.name);
+              if (res.val !== null && (hopsUsedSoFar + inlineSteps + res.hopsUsed) <= 16) {
+                return { val: res.val, hopsUsed: inlineSteps + 1 + res.hopsUsed };
+              }
+              if (vc.fallback === null) return { val: null, hopsUsed: 0 };
+              cur = vc.fallback;
+              inlineSteps++;
+            }
+            return { val: null, hopsUsed: 0 };
+          };
+          const evalVar = (name) => {
+            if (tooManyVars || cyclic.has(name) || !varsMap.has(name)) return { val: null, hopsUsed: 0 };
             if (varMemo.has(name)) return varMemo.get(name);
             const raw = varsMap.get(name);
-            if (!raw) { varMemo.set(name, null); return null; }
-            const res = resolveVal(raw, hops + 1);
+            if (!raw) { const miss = { val: null, hopsUsed: 0 }; varMemo.set(name, miss); return miss; }
+            const res = resolveExpr(raw, 0);
             varMemo.set(name, res);
             return res;
           };
-          const resolveVal = (raw, hops) => {
-            if (!raw) return null;
-            const val = trimAsciiWs(raw);
-            const vc = parseVarCall(val);
-            if (!vc) return val;
-            if (hops > 16) return null;
-            const resolved = evalVar(vc.name, hops);
-            if (resolved !== null) return resolved;
-            return vc.fallback !== null ? resolveVal(vc.fallback, hops + 1) : null;
-          };
           fn = (raw) => {
             if (tooManyVars) return null;
-            const val = resolveVal(raw, 0);
-            return val ? parseLiteralColor(val) : null;
+            const out = resolveExpr(raw, 0);
+            return out.val ? parseLiteralColor(out.val) : null;
           };
           resolverCache.set(el, fn);
           return fn;
         };
 
-        const resolveBgRgb = (el, parentRgb, label) => {
+        // Top-down full-tree background & inherited-color contrast walk
+        const walkNode = (el, parentBgRgb, parentBgValid, inhColor, bgChangedSinceColor) => {
+          if (cssComplexityFailed) return;
           const st = styleOf(el);
-          if (!st.bg) return { rgb: parentRgb, valid: true, hasOwnBg: false };
-          const parsed = getResolver(el)(st.bg.value);
-          if (!parsed) {
-            findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable background color "${st.bg.value}" on ${label}` });
-            return { rgb: null, valid: false, hasOwnBg: true };
-          }
-          return { rgb: compositeOver(parsed, parentRgb), valid: true, hasOwnBg: true };
-        };
-        const resolveInheritedColor = (el) => {
-          let cur = el;
-          while (cur) {
-            const st = styleOf(cur);
-            if (st.color) {
-              const parsed = getResolver(cur)(st.color.value);
-              return { parsed, owner: cur, raw: st.color.value, explicit: true };
+          let bgRgb = parentBgRgb;
+          let bgValid = parentBgValid;
+          let hasOwnBg = false;
+          if (st.bg) {
+            hasOwnBg = true;
+            if (parentBgValid) {
+              const parsedBg = getResolver(el)(st.bg.value);
+              if (!parsedBg) {
+                findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable background color "${st.bg.value}" on ${el.classes.size ? '.' + Array.from(el.classes)[0] : el.tag}` });
+                bgRgb = null;
+                bgValid = false;
+              } else {
+                bgRgb = compositeOver(parsedBg, parentBgRgb);
+                bgValid = true;
+              }
+            } else {
+              bgRgb = null;
+              bgValid = false;
             }
-            cur = cur.parent;
           }
-          return { parsed: [0, 0, 0, 1], owner: elBody, raw: '#000000', explicit: false };
-        };
-        const checkEl = (el, bgRgb, label, minRatio, bgChangedFromParent) => {
-          if (!bgRgb) return;
-          const st = styleOf(el);
-          const inh = resolveInheritedColor(el);
-          const shouldCheck = Boolean(st.color) || (inh.explicit && bgChangedFromParent) || (el === elBody && !inh.explicit && bgChangedFromParent);
-          if (!shouldCheck) return;
-          if (!inh.parsed) {
-            if (st.color) {
-              findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable foreground color "${inh.raw}" on ${label}` });
+
+          let curColor = inhColor;
+          let curBgChanged = bgChangedSinceColor || hasOwnBg;
+          const hasOwnColor = Boolean(st.color);
+          if (hasOwnColor) {
+            const parsedFg = getResolver(el)(st.color.value);
+            if (!parsedFg && bgValid) {
+              findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable foreground color "${st.color.value}" on ${el.classes.size ? '.' + Array.from(el.classes)[0] : el.tag}` });
             }
-            return;
+            curColor = { parsed: parsedFg, raw: st.color.value, explicit: true, valid: Boolean(parsedFg) };
+            curBgChanged = false;
           }
-          const fgRgb = compositeOver(inh.parsed, bgRgb);
-          const ratio = contrastRatio(toHex(bgRgb), toHex(fgRgb));
-          if (ratio !== null && ratio < minRatio) {
-            findings.push({
-              rule: 'color-contrast',
-              message: `${ctxLabel}${label} text ${toHex(fgRgb)} on ${toHex(bgRgb)} has contrast ${ratio.toFixed(2)}:1 (requires >= ${minRatio}:1)`
-            });
+
+          if (bgValid && bgRgb && el !== elHtml) {
+            const shouldCheck = hasOwnColor || (curBgChanged && (curColor.explicit || el === elBody));
+            if (shouldCheck && curColor.valid && curColor.parsed) {
+              const minRatio = (el.tag === 'h1' || el.tag === 'h2') ? 3.0 : 4.5;
+              const fgRgb = compositeOver(curColor.parsed, bgRgb);
+              const ratio = contrastRatio(toHex(bgRgb), toHex(fgRgb));
+              if (ratio !== null && ratio < minRatio) {
+                const label = el.tag === 'body' ? 'Body' : (el.classes.size ? '.' + Array.from(el.classes)[0] : el.tag);
+                findings.push({
+                  rule: 'color-contrast',
+                  message: `${ctxLabel}${label} text ${toHex(fgRgb)} on ${toHex(bgRgb)} has contrast ${ratio.toFixed(2)}:1 (requires >= ${minRatio}:1)`
+                });
+              }
+            }
+          }
+
+          for (const child of el.children) {
+            walkNode(child, bgRgb, bgValid, curColor, curBgChanged);
           }
         };
 
-        const htmlBg = resolveBgRgb(elHtml, [255, 255, 255], 'html');
-        const htmlRgb = htmlBg.valid ? htmlBg.rgb : null;
-        const bodyBgRes = htmlRgb ? resolveBgRgb(elBody, htmlRgb, 'body') : { rgb: null, valid: false, hasOwnBg: false };
-        const bodyRgb = bodyBgRes.valid ? bodyBgRes.rgb : null;
-        if (bodyRgb) checkEl(elBody, bodyRgb, 'Body', 4.5, htmlBg.hasOwnBg || bodyBgRes.hasOwnBg);
-        const baseRgb = bodyRgb || [16, 16, 29];
-        const skipBg = resolveBgRgb(elSkipLink, baseRgb, '.skip-link');
-        if (skipBg.valid) checkEl(elSkipLink, skipBg.rgb, '.skip-link', 4.5, skipBg.hasOwnBg);
-        const footBg = resolveBgRgb(elFootnote, baseRgb, 'p.footnote');
-        if (footBg.valid) checkEl(elFootnote, footBg.rgb, 'p.footnote', 4.5, footBg.hasOwnBg);
-        const heroBg = resolveBgRgb(elHero, baseRgb, '.hero-banner');
-        if (heroBg.valid) {
-          checkEl(elHeroH1, heroBg.rgb, 'hero h1', 3.0, heroBg.hasOwnBg);
-          checkEl(elHeroP, heroBg.rgb, 'hero p', 4.5, heroBg.hasOwnBg);
-        }
-        const cardBg = resolveBgRgb(elCard, baseRgb, '.story-card');
-        if (cardBg.valid) {
-          checkEl(elCard, cardBg.rgb, '.story-card', 4.5, cardBg.hasOwnBg);
-          checkEl(elCardH2, cardBg.rgb, 'story-card h2', 3.0, false);
-          checkEl(elCardP, cardBg.rgb, 'story-card p', 4.5, false);
-          checkEl(elCardBadge, cardBg.rgb, 'story-badge', 4.5, false);
-        }
-        const hdrBg = resolveBgRgb(elHeader, baseRgb, 'header.site-header');
-        if (hdrBg.valid) {
-          checkEl(elBrand, hdrBg.rgb, 'header .brand', 4.5, hdrBg.hasOwnBg);
-          const badgeBg = resolveBgRgb(elHdrBadge, hdrBg.rgb, 'header .badge');
-          if (badgeBg.valid) checkEl(elHdrBadge, badgeBg.rgb, 'header .badge', 4.5, badgeBg.hasOwnBg);
-          checkEl(elNavA, hdrBg.rgb, 'header nav a', 4.5, hdrBg.hasOwnBg);
-        }
-        const navBg = resolveBgRgb(elStageNav, baseRgb, '.stage-nav');
-        if (navBg.valid) {
-          checkEl(elStageBtn, navBg.rgb, '.stage-btn', 4.5, navBg.hasOwnBg);
-          const actBg = resolveBgRgb(elStageBtnAct, navBg.rgb, '.stage-btn.active');
-          if (actBg.valid) checkEl(elStageBtnAct, actBg.rgb, '.stage-btn.active', 4.5, actBg.hasOwnBg);
-        }
-        const specsBg = resolveBgRgb(elSpecs, baseRgb, '.specs-section');
-        if (specsBg.valid) {
-          checkEl(elSpecsH2, specsBg.rgb, '.specs-section h2', 3.0, specsBg.hasOwnBg);
-          const specCardBg = resolveBgRgb(elSpecCard, specsBg.rgb, '.spec-card');
-          if (specCardBg.valid) {
-            checkEl(elSpecLabel, specCardBg.rgb, '.spec-card .label', 4.5, specCardBg.hasOwnBg);
-            checkEl(elSpecVal, specCardBg.rgb, '.spec-card .val', 4.5, specCardBg.hasOwnBg);
-          }
-        }
-        const ftrBg = resolveBgRgb(elFooter, baseRgb, 'footer');
-        if (ftrBg.valid) {
-          checkEl(elFooter, ftrBg.rgb, 'footer', 4.5, ftrBg.hasOwnBg);
-          const ftrPBg = resolveBgRgb(elFooterP, ftrBg.rgb, 'footer p');
-          if (ftrPBg.valid) checkEl(elFooterP, ftrPBg.rgb, 'footer p', 4.5, ftrPBg.hasOwnBg);
-        }
+        walkNode(elHtml, [255, 255, 255], true, { parsed: [0, 0, 0, 1], raw: '#000000', explicit: false, valid: true }, false);
       };
 
       auditRuleSet(baseRules, '');
       for (const grp of condGroups) {
+        if (cssComplexityFailed) break;
         const chainIds = new Set();
         let cur = grp;
         while (cur) { chainIds.add(cur.id); cur = cur.parentId >= 0 ? condGroups[cur.parentId] : null; }
@@ -1932,11 +2169,18 @@ function createDimensionExport() {
    */
   function exportLaunchSite(scene, options = {}) {
     const s = validateExportScene(scene);
+    options = {
+      ...options,
+      title: options.title ? cleanTextOpt(options.title, 160) : '',
+      subtitle: options.subtitle ? cleanTextOpt(options.subtitle, 400) : '',
+      canvasLabel: options.canvasLabel ? cleanTextOpt(options.canvasLabel, 160) : '',
+      footnote: options.footnote ? cleanTextOpt(options.footnote, 200) : ''
+    };
     const title = escapeHTML(String(options.title || s.name || 'Zephyr Dimension · 3D Showcase').slice(0, 160));
-    const subtitle = escapeHTML(String(options.subtitle || s.description || 'Interactive offline 3D scene exported with strict CSP and zero external dependencies.').slice(0, 400));
-    const canvasLabel = escapeHTML(String(options.canvasLabel || 'Interactive 3D product view').slice(0, 160));
+    const subtitle = escapeHTML(cleanTextOpt(options.subtitle || s.description || 'Interactive offline 3D scene exported with strict CSP and zero external dependencies.', 400));
+    const canvasLabel = escapeHTML(cleanTextOpt(options.canvasLabel || 'Interactive 3D product view', 160));
     const footnoteText = escapeHTML(
-      String(options.footnote || '100% Offline 3D Showcase · Zero Cloud Required').slice(0, 200)
+      cleanTextOpt(options.footnote || '100% Offline 3D Showcase · Zero Cloud Required', 200)
     );
 
     const engines = getEngineSources();
@@ -1975,12 +2219,13 @@ function createDimensionExport() {
     const rawSpecs = Array.isArray(options.specs)
       ? options.specs
       : (Array.isArray(s.specs) ? s.specs : null);
+    const hasOwn = Object.prototype.hasOwnProperty;
     const filteredSpecs = rawSpecs
       ? rawSpecs
-          .filter(item => item && typeof item === 'object' && typeof item.label === 'string' && typeof item.value === 'string')
+          .filter(item => item && typeof item === 'object' && !Array.isArray(item) && hasOwn.call(item, 'label') && hasOwn.call(item, 'value') && typeof item.label === 'string' && typeof item.value === 'string')
           .map(item => ({
-            label: item.label.replace(BIDI_CTRL_RE, '').trim().slice(0, 80),
-            value: item.value.replace(BIDI_CTRL_RE, '').trim().slice(0, 160)
+            label: cleanTextOpt(item.label, 80),
+            value: cleanTextOpt(item.value, 160)
           }))
           .filter(item => item.label.length > 0 && item.value.length > 0)
           .slice(0, 24)
@@ -2014,26 +2259,32 @@ function createDimensionExport() {
       `const mainEl = document.getElementById('main') || document.querySelector('main');`,
       `const rmMq = (typeof matchMedia === 'function') ? matchMedia('(prefers-reduced-motion: reduce)') : null;`,
       `const isReduced = () => Boolean(rmMq ? rmMq.matches : (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches));`,
+      `function getScrollY() { return (typeof window !== 'undefined' && typeof window.scrollY === 'number' && Number.isFinite(window.scrollY)) ? window.scrollY : 0; }`,
+      `function getInnerH() { return (typeof window !== 'undefined' && typeof window.innerHeight === 'number' && Number.isFinite(window.innerHeight) && window.innerHeight > 0) ? window.innerHeight : 720; }`,
       `function syncLayoutVars() {`,
       `  const hdr = document.querySelector('header.site-header');`,
       `  const hero = document.querySelector('.hero-banner');`,
       `  const hdrH = hdr ? Math.ceil(hdr.getBoundingClientRect().height) : 60;`,
-      `  const gap = window.innerHeight <= 620 ? 6 : 12;`,
+      `  const ih = getInnerH();`,
+      `  const gap = ih <= 620 ? 6 : 12;`,
       `  const heroClear = hero ? Math.ceil(hero.offsetTop + hero.offsetHeight + gap) : 160;`,
       `  const nav = document.querySelector('.stage-nav');`,
-      `  const navClear = nav && nav.getBoundingClientRect().height > 0 ? Math.ceil(window.innerHeight - nav.getBoundingClientRect().top + 12) : 96;`,
+      `  const navClear = nav && nav.getBoundingClientRect().height > 0 ? Math.ceil(ih - nav.getBoundingClientRect().top + 12) : 96;`,
       `  document.documentElement.style.setProperty('--header-h', hdrH + 'px');`,
       `  document.documentElement.style.setProperty('--hero-clear', heroClear + 'px');`,
       `  document.documentElement.style.setProperty('--nav-clear', navClear + 'px');`,
       `}`,
       `function getScrollMetrics() {`,
-      `  if (!mainEl) return { start: 0, max: Math.max(1, document.documentElement.scrollHeight - window.innerHeight) };`,
+      `  const ih = getInnerH();`,
+      `  if (!mainEl) return { start: 0, max: Math.max(1, document.documentElement.scrollHeight - ih) };`,
       `  const rect = mainEl.getBoundingClientRect();`,
-      `  return { start: window.scrollY + rect.top, max: Math.max(1, mainEl.offsetHeight - window.innerHeight) };`,
+      `  const maxH = Math.max(1, (typeof window !== 'undefined' && typeof window.innerHeight === 'number' && Number.isFinite(window.innerHeight)) ? mainEl.offsetHeight - window.innerHeight : mainEl.offsetHeight - ih);`,
+      `  return { start: getScrollY() + rect.top, max: maxH };`,
       `}`,
       `function getScrollProgress() {`,
       `  const m = getScrollMetrics();`,
-      `  const lin = Math.max(0, Math.min(1, (window.scrollY - m.start) / m.max));`,
+      `  const y = getScrollY();`,
+      `  const lin = Math.max(0, Math.min(1, (y - m.start) / m.max));`,
       `  const chs = s.story && Array.isArray(s.story.chapters) ? s.story.chapters : null;`,
       `  const secs = document.querySelectorAll('.story-chapter-section');`,
       `  if (!chs || chs.length < 2 || secs.length !== chs.length || typeof secs[0].getBoundingClientRect !== 'function') return lin;`,
@@ -2045,10 +2296,9 @@ function createDimensionExport() {
       `  const stops = new Array(secs.length);`,
       `  stops[0] = Math.max(0, m.start - hdrH);`,
       `  for (let k = 1; k < secs.length; k++) {`,
-      `    const rawTop = window.scrollY + secs[k].getBoundingClientRect().top - hdrH;`,
+      `    const rawTop = y + secs[k].getBoundingClientRect().top - hdrH;`,
       `    stops[k] = Math.max(stops[k - 1], Math.min(maxAbs, rawTop));`,
       `  }`,
-      `  const y = window.scrollY;`,
       `  if (y <= stops[0]) return chs[0].progress;`,
       `  if (y >= stops[stops.length - 1]) return chs[chs.length - 1].progress;`,
       `  for (let k = 0; k < stops.length - 1; k++) {`,
@@ -2060,6 +2310,16 @@ function createDimensionExport() {
       `  }`,
       `  return chs[chs.length - 1].progress;`,
       `}`,
+      `function computeStageTargetTop(idx) {`,
+      `  const ch = s.story && s.story.chapters ? s.story.chapters[idx] : null;`,
+      `  if (!ch) return 0;`,
+      `  const sections = document.querySelectorAll('.story-chapter-section');`,
+      `  const m = getScrollMetrics();`,
+      `  const hdr = document.querySelector('header.site-header');`,
+      `  const hdrH = hdr ? Math.ceil(hdr.getBoundingClientRect().height) : 60;`,
+      `  const rawTop = sections[idx] ? (getScrollY() + sections[idx].getBoundingClientRect().top - hdrH) : (m.start + ch.progress * m.max);`,
+      `  return idx === 0 ? 0 : Math.max(m.start, Math.min(m.start + m.max, rawTop));`,
+      `}`,
       `let player = null;`,
       `try {`,
       `  const draw = C.renderer(c);`,
@@ -2070,12 +2330,16 @@ function createDimensionExport() {
       `  let lastProgress = 0;`,
       `  let pendingJumpIdx = -1, pendingJumpTarget = 0, pendingJumpUntil = 0;`,
       `  function cancelPendingJump() { pendingJumpIdx = -1; }`,
+      `  function onKeydownCancelJump(e) {`,
+      `    const k = e && e.key;`,
+      `    if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'PageUp' || k === 'PageDown' || k === 'Home' || k === 'End' || k === ' ' || k === 'Spacebar') pendingJumpIdx = -1;`,
+      `  }`,
       `  function syncStageNavVisibility() {`,
       `    const navEl = document.querySelector('.stage-nav');`,
       `    const specsEl = document.getElementById('specs');`,
       `    if (!navEl || !specsEl || typeof specsEl.getBoundingClientRect !== 'function') return;`,
       `    const navRect = navEl.getBoundingClientRect();`,
-      `    const hideLine = navRect.height > 0 ? navRect.bottom + 2 : window.innerHeight - 8;`,
+      `    const hideLine = navRect.height > 0 ? navRect.bottom + 2 : getInnerH() - 8;`,
       `    const hide = specsEl.getBoundingClientRect().top <= hideLine;`,
       `    if (hide && document.activeElement && navEl.contains(document.activeElement) && typeof document.activeElement.blur === 'function') {`,
       `      document.activeElement.blur();`,
@@ -2158,7 +2422,7 @@ function createDimensionExport() {
       `      let t = getScrollProgress();`,
       `      let activeIdx;`,
       `      if (pendingJumpIdx >= 0) {`,
-      `        if (Math.abs(window.scrollY - pendingJumpTarget) <= 4 || performance.now() > pendingJumpUntil) {`,
+      `        if (Math.abs(getScrollY() - pendingJumpTarget) <= 4 || performance.now() > pendingJumpUntil) {`,
       `          pendingJumpIdx = -1;`,
       `          activeIdx = resolveActiveStage(t);`,
       `        } else {`,
@@ -2183,8 +2447,14 @@ function createDimensionExport() {
       `    let t = s.mode === 'scroll' ? getScrollProgress() : (reduced ? 0 : lastProgress);`,
       `    if (s.mode === 'scroll') {`,
       `      let activeIdx;`,
-      `      if (pendingJumpIdx >= 0) {`,
-      `        if (Math.abs(window.scrollY - pendingJumpTarget) <= 4 || performance.now() > pendingJumpUntil) {`,
+      `      if (pendingJumpIdx >= 0 && performance.now() <= pendingJumpUntil) {`,
+      `        const nextTarget = computeStageTargetTop(pendingJumpIdx);`,
+      `        if (Math.abs(nextTarget - pendingJumpTarget) > 4) {`,
+      `          pendingJumpTarget = nextTarget;`,
+      `          pendingJumpUntil = performance.now() + 1800;`,
+      `          window.scrollTo({ top: nextTarget, behavior: reduced ? 'auto' : 'smooth' });`,
+      `        }`,
+      `        if (Math.abs(getScrollY() - pendingJumpTarget) <= 4) {`,
       `          pendingJumpIdx = -1;`,
       `          activeIdx = resolveActiveStage(t);`,
       `        } else {`,
@@ -2192,6 +2462,7 @@ function createDimensionExport() {
       `          if (s.story && s.story.chapters && s.story.chapters[activeIdx]) t = s.story.chapters[activeIdx].progress;`,
       `        }`,
       `      } else {`,
+      `        pendingJumpIdx = -1;`,
       `        activeIdx = resolveActiveStage(t);`,
       `      }`,
       `      lastProgress = t;`,
@@ -2228,13 +2499,8 @@ function createDimensionExport() {
       `    const ch = s.story.chapters[idx];`,
       `    currentStage = idx;`,
       `    if (s.mode === 'scroll') {`,
-      `      const sections = document.querySelectorAll('.story-chapter-section');`,
-      `      const m = getScrollMetrics();`,
-      `      const hdr = document.querySelector('header.site-header');`,
-      `      const hdrH = hdr ? Math.ceil(hdr.getBoundingClientRect().height) : 60;`,
-      `      const rawTop = sections[idx] ? (window.scrollY + sections[idx].getBoundingClientRect().top - hdrH) : (m.start + ch.progress * m.max);`,
-      `      const targetTop = idx === 0 ? 0 : Math.max(m.start, Math.min(m.start + m.max, rawTop));`,
-      `      if (!reduced && Math.abs(window.scrollY - targetTop) > 4) {`,
+      `      const targetTop = idx === 0 ? 0 : computeStageTargetTop(idx);`,
+      `      if (!reduced && Math.abs(getScrollY() - targetTop) > 4) {`,
       `        pendingJumpIdx = idx; pendingJumpTarget = targetTop; pendingJumpUntil = performance.now() + 1800;`,
       `      } else {`,
       `        pendingJumpIdx = -1;`,
@@ -2270,7 +2536,7 @@ function createDimensionExport() {
       `    window.addEventListener('wheel', cancelPendingJump, { passive: true });`,
       `    window.addEventListener('touchstart', cancelPendingJump, { passive: true });`,
       `    window.addEventListener('pointerdown', cancelPendingJump, { passive: true });`,
-      `    window.addEventListener('keydown', cancelPendingJump, { passive: true });`,
+      `    window.addEventListener('keydown', onKeydownCancelJump, { passive: true });`,
       `    onScroll();`,
       `  } else {`,
       `    animId = requestAnimationFrame(tick);`,
@@ -2289,7 +2555,7 @@ function createDimensionExport() {
       `      window.removeEventListener('wheel', cancelPendingJump);`,
       `      window.removeEventListener('touchstart', cancelPendingJump);`,
       `      window.removeEventListener('pointerdown', cancelPendingJump);`,
-      `      window.removeEventListener('keydown', cancelPendingJump);`,
+      `      window.removeEventListener('keydown', onKeydownCancelJump);`,
       `      window.removeEventListener('resize', onResize);`,
       `      window.removeEventListener('load', syncLayoutVars);`,
       `      if (rmMq && typeof rmMq.removeEventListener === 'function') rmMq.removeEventListener('change', onReducedChange);`,
@@ -2327,12 +2593,12 @@ function createDimensionExport() {
       '    canvas { position: sticky; top: 60px; width: 100%; height: calc(100vh - 60px); display: block; outline: none; }',
       '    canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }',
       '    .webgl-fallback { position: absolute; inset: 120px 32px auto 32px; z-index: 25; max-width: 560px; padding: 16px 20px; border-radius: 8px; background: rgba(16, 16, 29, 0.92); border: 1px solid var(--border); color: var(--text); font-size: 14px; }',
-      '    .hero-banner { position: absolute; top: 16px; left: 32px; right: 32px; z-index: 20; max-width: 680px; max-height: calc((100vh - var(--header-h, 60px)) * 0.36); overflow-y: auto; pointer-events: auto; background: rgba(16, 16, 29, 0.90); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; backdrop-filter: blur(8px); box-sizing: border-box; overflow-wrap: anywhere; word-break: break-word; }',
+      '    .hero-banner { position: absolute; top: 16px; left: 32px; right: 32px; z-index: 20; max-width: 680px; max-height: calc((100vh - var(--header-h, 60px)) * 0.36); overflow-y: auto; pointer-events: auto; background: rgba(16, 16, 29, 0.90); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; backdrop-filter: blur(8px); box-sizing: border-box; overflow-wrap: anywhere; word-break: break-word; }',
       '    .hero-banner h1 { margin: 0 0 6px 0; font-size: clamp(22px, 2.4vw, 30px); font-weight: 900; line-height: 1.15; letter-spacing: -0.02em; color: #ffffff; }',
       '    .hero-banner p { margin: 0; font-size: 14px; color: #d1c7e8; line-height: 1.4; }',
-      '    .stage-nav { position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; background: var(--card-bg); padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); box-shadow: 0 8px 32px rgba(0,0,0,0.6); backdrop-filter: blur(8px); width: max-content; max-width: calc(100vw - 24px); overflow-x: auto; justify-content: flex-start; box-sizing: border-box; transition: opacity .2s ease, visibility .2s ease; }',
+      '    .stage-nav { position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; background: var(--card-bg); color: var(--text); padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); box-shadow: 0 8px 32px rgba(0,0,0,0.6); backdrop-filter: blur(8px); width: max-content; max-width: calc(100vw - 24px); overflow-x: auto; justify-content: flex-start; box-sizing: border-box; transition: opacity .2s ease, visibility .2s ease; }',
       '    .stage-nav.stage-nav-hidden { opacity: 0; visibility: hidden; pointer-events: none; }',
-      '    .stage-btn { flex: 0 0 auto; white-space: nowrap; background: transparent; border: 1px solid transparent; color: #bcb3cd; font-size: 12px; font-weight: 700; padding: 6px 14px; border-radius: 999px; cursor: pointer; transition: color .2s, background-color .2s, border-color .2s; }',
+      '    .stage-btn { flex: 0 0 auto; white-space: nowrap; display: inline-flex; align-items: center; min-height: 24px; background: transparent; border: 1px solid transparent; color: #bcb3cd; font-size: 12px; font-weight: 700; padding: 6px 14px; border-radius: 999px; cursor: pointer; transition: color .2s, background-color .2s, border-color .2s; }',
       '    .stage-btn:hover { color: #ffffff; background: rgba(255,255,255,0.08); }',
       '    .stage-btn.active, .stage-btn[aria-current="step"] { color: #ffffff; background: rgba(94, 234, 212, 0.16); border-color: var(--accent); }',
       '    .stage-btn:focus-visible { outline: 2px solid var(--accent); }',
@@ -2355,7 +2621,7 @@ function createDimensionExport() {
       '    .story-chapter-section:first-child .story-card { max-height: max(120px, calc(100vh - var(--header-h, 60px) - var(--hero-clear, 160px) - var(--nav-clear, 96px))); overflow-y: auto; }',
       '    @media (max-width: 768px) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 10px; left: 14px; right: 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 4px; } .hero-banner p { font-size: 13px; line-height: 1.35; } .stage-nav { bottom: 16px; padding: 4px 8px; } .story-chapter-section { padding: 16px 14px 104px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 140px); padding-bottom: 104px; align-items: flex-start; } .story-card { padding: 0.95rem 1.15rem; } .story-card h2 { font-size: 1.15rem; margin-bottom: 6px; } .story-card p { font-size: 0.88rem; line-height: 1.42; } footer { padding: 20px 16px 84px; } }',
       '    @media (max-width: 768px) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } .skip-link { padding: 5px 12px; font-size: 13px; } .skip-link:focus { top: 6px; } .hero-banner { top: 6px; padding: 8px 12px; } .hero-banner h1 { font-size: 17px; line-height: 1.15; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 12px 12px 72px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 110px); padding-bottom: 72px; } .story-card { padding: 0.7rem 0.95rem; } .story-badge { font-size: 10px; margin-bottom: 3px; } .story-card h2 { font-size: 1.02rem; margin-bottom: 4px; } .story-card p { font-size: 0.80rem; line-height: 1.32; } }',
-      '    @media (max-width: 360px) and (max-height: 620px) { .hero-banner { padding: 6px 10px; } .hero-banner h1 { font-size: 15px; line-height: 1.12; } .hero-banner p { font-size: 11px; line-height: 1.2; } .story-card { padding: 0.55rem 0.8rem; } .story-card h2 { font-size: 0.94rem; margin-bottom: 2px; } .story-card p { font-size: 0.74rem; line-height: 1.24; } .stage-nav { bottom: 8px; padding: 3px 6px; } .stage-btn { padding: 4px 10px; font-size: 11px; } }'
+      '    @media (max-width: 360px) and (max-height: 620px) { .hero-banner { padding: 6px 10px; } .hero-banner h1 { font-size: 15px; line-height: 1.12; } .hero-banner p { font-size: 11px; line-height: 1.2; } .story-card { padding: 0.55rem 0.8rem; } .story-card h2 { font-size: 0.94rem; margin-bottom: 2px; } .story-card p { font-size: 0.74rem; line-height: 1.24; } .stage-nav { bottom: 8px; padding: 3px 6px; } .stage-btn { padding: 4px 10px; font-size: 11px; min-height: 24px; } }'
     ].join('\n').replace(/\r\n?/g, '\n');
     const csp = buildScriptCSP(scriptBody, styleBodyLs);
     const html = [

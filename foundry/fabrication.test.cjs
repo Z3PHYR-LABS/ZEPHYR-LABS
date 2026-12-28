@@ -5238,6 +5238,65 @@ test('PR #73 R24 falsification: rotated shifted 1e9 coplanar-fold self-intersect
   assert.throws(() => EnclosureMesh.parseSTL(b200k), /Invalid binary STL|Triangle count/i);
 });
 
+test('PR #73 R25 falsification: exact BigInt orient3d SCI-005(A/B) & 0.37rad fold, slicer >100k corrupt/blank counts, parseAsciiSTL trailing/bogus/split headers, and sniffAsciiSolid 33MB facet branch', () => {
+  const Slicer = require('./slicer.js');
+  const proj = FoundryCore.defaults();
+
+  // 1. SCI-005(A): exact float64 convex tetrahedron passes watertight
+  {
+    const u = [1048576, 0, 0], v = [1048577, 0, 0], w1 = [2097153, 0.125, 0], w2 = [2097153, 0.125, 1 / 65536];
+    const tetA = [[u, w1, v], [u, v, w2], [v, w1, w2], [u, w2, w1]];
+    assert.strictEqual(EnclosureMesh.auditTopology(tetA).watertight, true);
+  }
+  // 2. SCI-005(B): 1e9-shifted rotated non-folding concave pockets pass (dz3 in {1e-6,2e-6,3e-6})
+  const rot1e9 = ([x, y, z]) => [x * 0.6 - z * 0.8 + 1e9, y + 1e9, x * 0.8 + z * 0.6 + 1e9];
+  for (const dz3 of [1e-6, 2e-6, 3e-6]) {
+    const p0 = rot1e9([0, 0, 0]), p1 = rot1e9([10, 0, 0]), p2 = rot1e9([5, 10, 0]);
+    const p3 = rot1e9([5, 1, dz3]), p4 = rot1e9([5, 5, 1e-4]);
+    const pocket = [[p0, p1, p3], [p1, p4, p3], [p4, p0, p3], [p0, p2, p1], [p1, p2, p4], [p2, p0, p4]];
+    const r = (() => { try { return EnclosureMesh.auditTopology(pocket); } catch (e) { return e; } })();
+    if (r instanceof Error) {
+      assert.ok(!/self-intersect/i.test(r.message), `SCI-005(B) dz3=${dz3} false self-intersect: ${r.message}`);
+    }
+  }
+  // 3. Irrational rotation (0.37 rad) + 1e9 shift coplanar fold rejected in BOTH enclosure-mesh & slicer
+  const cR = Math.cos(0.37), sR = Math.sin(0.37);
+  const rotIrr = ([x, y, z]) => [x * cR - z * sR + 1e9, y + 1e9, x * sR + z * cR + 1e9];
+  {
+    const p0 = rotIrr([0, 0, 0]), p1 = rotIrr([10, 0, 0]), p2 = rotIrr([5, 10, 0]);
+    const p3 = rotIrr([5, 1, 0]), p4 = rotIrr([5, 5, 1e-4]);
+    const foldIrr = [[p0, p1, p3], [p1, p4, p3], [p4, p0, p3], [p0, p2, p1], [p1, p2, p4], [p2, p0, p4]];
+    assert.throws(() => EnclosureMesh.auditTopology(foldIrr), /self-intersect/i);
+  }
+
+  // 4. Slicer blank findings count parity & >100k corrupt entries without [object Object]
+  const rBlank = Slicer.auditHumanFit(proj, { pass: true, findings: [{ message: '   ' }, ''] }, { assemblyState: 'open' });
+  assert.strictEqual(rBlank.pass, false);
+  assert.strictEqual(rBlank.checks.layoutInterference.findingsCount, 2);
+  const bigBad = new Array(100001);
+  bigBad[0] = {}; bigBad[1] = []; bigBad[2] = Object.create({ message: 'ok' }); bigBad[3] = Object.create({ message: null });
+  const rBig = Slicer.auditHumanFit(proj, { pass: true, findings: bigBad }, { assemblyState: 'open' });
+  assert.strictEqual(rBig.pass, false);
+  assert.ok(!rBig.findings.some(x => x.includes('[object Object]')));
+
+  // 5. parseAsciiSTL: trailing garbage after inline facet skips line 1; bogus inline before real inline; split headers
+  const cube = [
+    [[0,0,0],[0,10,0],[10,10,0]], [[0,0,0],[10,10,0],[10,0,0]], [[0,0,10],[10,0,10],[10,10,10]], [[0,0,10],[10,10,10],[0,10,10]],
+    [[0,0,0],[10,0,0],[10,0,10]], [[0,0,0],[10,0,10],[0,0,10]], [[0,10,0],[0,10,10],[10,10,10]], [[0,10,0],[10,10,10],[10,10,0]],
+    [[0,0,0],[0,0,10],[0,10,10]], [[0,0,0],[0,10,10],[0,10,0]], [[10,0,0],[10,10,0],[10,10,10]], [[10,0,0],[10,10,10],[10,0,10]]
+  ];
+  const fLine = t => `facet normal 0 0 1 outer loop ${t.map(p => `vertex ${p.join(' ')}`).join(' ')} endloop endfacet`;
+  const body = cube.map(fLine).join('\n');
+  assert.strictEqual(EnclosureMesh.parseSTL('solid ' + fLine(cube[0]) + ' note_from_exporter\n' + body + '\nendsolid ok\n').watertight, true);
+  assert.strictEqual(EnclosureMesh.parseSTL('solid hdr facet\nnormal 0 0 1 outer loop\n' + cube[0].map(p => `vertex ${p.join(' ')}`).join('\n') + '\nendloop endfacet\n' + cube.slice(1).map(fLine).join('\n') + '\nendsolid ok\n').watertight, true);
+
+  // 6. sniffAsciiSolid 33MB facet-header binary tail rejected
+  const bf = Buffer.alloc(33 * 1024 * 1024, 0x20);
+  bf.write('solid ok\nfacet normal 0 0 1\n', 0, 'utf8');
+  bf[500000] = 0x00;
+  assert.throws(() => EnclosureMesh.parseSTL(bf), /Invalid binary STL|Triangle count/i);
+});
+
 
 
 

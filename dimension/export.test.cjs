@@ -688,25 +688,28 @@ test('PR #73 R24 falsification: ASCII-only HTML5 scanHtml (İ/comments/doctype/t
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<textarea><style>body{color:#000;}</style></textarea><xmp><style>body{color:#000;}</style></xmp><template><style>body{color:#000;}</style></template>')).pass, true);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<style>body{color:#000;}')).pass, false);
   // 4. Unclosed string closed at newline (bad-string-token), @charset/@layer statements
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('@charset "utf-8"; @layer base; body{background:#000;color:#000;content:"unterminated\n}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('@charset "utf-8"; @layer base; body{background:#000;content:"unterminated\n}body{color:#000;}')).pass, false);
   // 5. 10,000-deep @media finishes in < 50ms & fails closed
   const deepMedia = '@media (min-width:1px){'.repeat(10000) + 'body{color:#000;}' + '}'.repeat(10000);
   const tM = performance.now();
   assert.equal(DimensionExport.auditAccessibility(mkDoc(deepMedia)).pass, false);
   assert.ok(performance.now() - tM < 50, `R24: 10k-deep @media took ${performance.now() - tM}ms`);
-  // 6. Nested @media > @supports inherits outer @media custom property
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('@media (min-width:1px){:root{--x:#000;}@supports (display:grid){body{background:#000;color:var(--x);}}}')).pass, false);
+  // 6. Nested @media > @supports inherits outer @media custom property (explicit 1.00:1 contrast)
+  const nestRes = DimensionExport.auditAccessibility(mkDoc('@media (min-width:1px){:root{--x:#000;}@supports (display:grid){body{background:#000;color:var(--x);}}}'));
+  assert.equal(nestRes.pass, false);
+  assert.ok(nestRes.violations.some(v => v.message.includes('contrast 1.00:1')));
   // 7. 4,000-deep :not() finishes in < 50ms & fails closed
   const deepNot = ':not('.repeat(4000) + 'div' + ')'.repeat(4000) + '{color:#000;}';
   const tN = performance.now();
   assert.equal(DimensionExport.auditAccessibility(mkDoc(deepNot)).pass, false);
   assert.ok(performance.now() - tN < 50, `R24: 4k-deep :not() took ${performance.now() - tN}ms`);
-  // 8. :is/:where/attr ops, :root vs html/#id specificity, article.story-card
+  // 8. :is/:where/attr ops, :root vs html/#id specificity, article.story-card (separate assertions)
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}:is(body){color:#000;}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}:where(body){color:#000;}')).pass, true);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}.stage-btn[aria-current^="st" i]{color:#000;}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('html{--fg:#000;}:root{--fg:#fff;}body{background:#000;color:var(--fg);}')).pass, true);
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}main#main{color:#000;}article.story-card{color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}main#main{color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}article.story-card{color:#000;}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}div.story-card{color:#000;}')).pass, true);
   // 9. Per-element --fg isolation & 16-level failing diamond reaches outer fallback without poisoning footer
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{--fg:#fff;background:#000;color:var(--fg);}footer{background:#000;color:var(--fg,#fff);}')).pass, true);
@@ -727,4 +730,63 @@ test('PR #73 R24 falsification: ASCII-only HTML5 scanHtml (İ/comments/doctype/t
   assert.match(ls, /function onResize\(\)[\s\S]*?pendingJumpIdx >= 0/);
   assert.ok(!DimensionExport.exportHTML(sc, { title: 'A\u{E0001}B' }).includes('\u{E0001}'));
   assert.match(DimensionExport.exportHTML({ ...sc, mode: 'scroll' }), /Number\.isFinite\(window\.scrollY\)/);
+});
+
+test('PR #73 R25 falsification: global budgets, fail-closed CSS escapes/nesting/malformed, comment-to-space, DOM siblings/combinators/specificity, order-independent DAG varMemo, full-tree contrast, HTML5 script/template/svg/blank-title/CSP/proto-rel, surrogate-safe clip, and runtime guards', () => {
+  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+
+  // 1. Global budget: 64 @media x 10k rules finishes in < 100ms fail-closed
+  const bomb = Array.from({ length: 64 }, () => '@media (min-width:1px){' + 'body{color:#fff;}'.repeat(10000) + '}').join('');
+  const tb = performance.now();
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(bomb)).pass, false);
+  assert.ok(performance.now() - tb < 100, `R25: 64x10k @media bomb took ${performance.now() - tb}ms`);
+
+  // 2. Fail-closed CSS escapes, nested rule, unmatched paren/brace, comment-to-space
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;col\\6fr:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff; & p { color:#000; }}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;} @media (min-width:1px){ body{color:#fff;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}footer/* */p{color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}b/*x*/ody{color:#000;}')).pass, true);
+
+  // 3. DOM siblings (+/~), :first-child/:last-child, invalid selector rejection, unsupported pseudo fail-closed, full specificity
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}main + p.footnote{color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}header ~ footer{color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}h1:first-child{color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}[role="region"]article{color:#000;}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}body:not(){color:#000;}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}body[lang="en" ix]{color:#000;}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}main:has(h1){color:#fff;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}:is(#missing, #specs) h2{color:#000;}section#specs h2{color:#fff;}')).pass, true);
+
+  // 4. Order-independent DAG varMemo & non-ASCII collectVarRefs
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(':root{--a:var(--b);--b:var(--é);--é:#000;}body{background:#fff;color:var(--a);}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(':root{--a:my-var(--a);--a:#000;}body{background:#fff;color:var(--a);}')).pass, true);
+
+  // 5. Full-tree contrast: mid-tone/light/dark exports pass; unparseable ancestor color caught once
+  const sc = DimensionCore.loadProductLaunch();
+  for (const bg of ['#0a0b14', '#ffffff', '#808080', '#767676', '#999999']) {
+    assert.equal(DimensionExport.auditAccessibility(DimensionExport.exportLaunchSite({ ...sc, background: bg })).pass, true, `R25 LaunchSite ${bg}`);
+    assert.equal(DimensionExport.auditAccessibility(DimensionExport.exportHTML({ ...sc, background: bg })).pass, true, `R25 exportHTML ${bg}`);
+    assert.equal(DimensionExport.auditAccessibility(DimensionExport.exportESMHTML({ ...sc, background: bg })).pass, true, `R25 exportESMHTML ${bg}`);
+  }
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('html{color:notacolor;}')).pass, false);
+
+  // 6. HTML5 script double-escaped, self-closing template, svg title, exact skip-link token, blank entity title, weak CSP, protocol-relative URLs
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<script><!--<script></script><style>body{color:#000;}</style>--></script>')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<template/><style>body{color:#000;}</style>')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', '&nbsp;&#160;&#x200b;')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>T</title></head><body><a href="#main" class="no-skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>').pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'unsafe-inline'")).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<img src="//evil.example/x.png" alt="">')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:url(//evil.example/x.png);color:#fff;}')).pass, false);
+
+  // 7. Surrogate-safe escapeHTML/cleanTextOpt, runtime computeStageTargetTop & onKeydownCancelJump, 24px .stage-btn
+  assert.equal(DimensionExport.escapeHTML('X\uD800Y\uDC00Z'), 'XYZ');
+  const ls = DimensionExport.exportLaunchSite(sc);
+  assert.match(ls, /function computeStageTargetTop\(idx\)/);
+  assert.match(ls, /onKeydownCancelJump/);
+  assert.match(ls, /\.stage-btn\s*\{[^}]*min-height:\s*24px;/);
+  assert.match(ls, /\.hero-banner\s*\{[^}]*color:\s*var\(--text\);/);
+  assert.match(ls, /\.stage-nav\s*\{[^}]*color:\s*var\(--text\);/);
+  assert.equal(DimensionExport.auditAccessibility(DimensionExport.exportESMHTML(sc)).pass, true);
 });
