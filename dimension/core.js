@@ -161,12 +161,13 @@ const DimensionFactory=(function makeDimension(){
   let normals=p.attributes.NORMAL===undefined?Array(pos.length).fill(0):access(p.attributes.NORMAL,"VEC3",60000);if(normals.length!==pos.length||!normals.every(Number.isFinite))throw Error("Invalid normals.");
   if(p.attributes.NORMAL===undefined){for(let i=0;i<indices.length;i+=3){const [a,b,c]=indices.slice(i,i+3).map(x=>x*3),u=[0,1,2].map(k=>positions[b+k]-positions[a+k]),v=[0,1,2].map(k=>positions[c+k]-positions[a+k]),n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];for(const j of [a,b,c])for(let k=0;k<3;k++)normals[j+k]+=n[k]}}
   const vertices=[];for(let i=0;i<pos.length;i+=3){const n=normals.slice(i,i+3),l=Math.hypot(...n);vertices.push(...positions.slice(i,i+3),...(l>1e-12?n.map(x=>x/l):[0,1,0]))}
-  const rawBc=pm.baseColorFactor;if(rawBc!==undefined&&!isDenseArray(rawBc,x=>x!==null,4))throw Error("Invalid material baseColorFactor.");
-  if(pm.metallicFactor===null)throw Error("Invalid material metallicFactor: null.");
-  if(pm.roughnessFactor===null)throw Error("Invalid material roughnessFactor: null.");
-  const clamp01=(v,fb=1)=>typeof v==="number"&&Number.isFinite(v)?Math.max(0,Math.min(1,v)):fb;
+  const isFinNum=v=>typeof v==="number"&&Number.isFinite(v);
+  const rawBc=pm.baseColorFactor;if(rawBc!==undefined&&!isDenseArray(rawBc,isFinNum,4))throw Error("Invalid material baseColorFactor.");
+  if(pm.metallicFactor!==undefined&&!isFinNum(pm.metallicFactor))throw Error("Invalid material metallicFactor.");
+  if(pm.roughnessFactor!==undefined&&!isFinNum(pm.roughnessFactor))throw Error("Invalid material roughnessFactor.");
+  const clamp01=(v,fb=1)=>isFinNum(v)?Math.max(0,Math.min(1,v)):fb;
   const bc=rawBc!==undefined?[clamp01(rawBc[0],1),clamp01(rawBc[1],1),clamp01(rawBc[2],1),clamp01(rawBc[3],1)]:[1,1,1,1];
-  const rawEf=mat.emissiveFactor;if(rawEf!==undefined&&!isDenseArray(rawEf,x=>x!==null,3))throw Error("Invalid material emissiveFactor.");
+  const rawEf=mat.emissiveFactor;if(rawEf!==undefined&&!isDenseArray(rawEf,isFinNum,3))throw Error("Invalid material emissiveFactor.");
   let emission=rawEf!==undefined?Math.min(3,Math.max(0,Math.hypot(clamp01(rawEf[0],0),clamp01(rawEf[1],0),clamp01(rawEf[2],0)))):0;
   if((mat.alphaMode&&mat.alphaMode!=="OPAQUE")||bc[3]<1)addWarn("Translucent/masked glTF alphaMode or baseColorFactor alpha < 1 is rendered opaque by the studio shader.");
   if(mat.extensions?.KHR_materials_unlit)emission=1.0;
@@ -224,7 +225,8 @@ const DimensionFactory=(function makeDimension(){
         const seenIds = new Set();
         return cloned.objects.map((o, idx) => {
           if (!o || typeof o !== 'object') return null;
-          const hasExplicitValidId = typeof o.id === 'string' && validIdRe.test(o.id);
+          const isResId = (x) => { const lx = x.toLowerCase(); return lx === '__proto__' || lx === 'constructor' || lx === 'prototype' || Object.getOwnPropertyNames(Object.prototype).some(k => k.toLowerCase() === lx); };
+          const hasExplicitValidId = typeof o.id === 'string' && validIdRe.test(o.id) && !isResId(o.id);
           const rawId = hasExplicitValidId ? o.id : ('obj_' + (idx + 1));
           let id = rawId;
           if (seenIds.has(id) || (!hasExplicitValidId && reservedIds.has(id))) {
@@ -266,31 +268,37 @@ const DimensionFactory=(function makeDimension(){
       const storyEngine = getStory();
       migrated.story = storyEngine ? storyEngine.normalizeStory(cloned.story, base) : safeClone(cloned.story);
     }
-    if (typeof cloned.name === 'string') migrated.name = cloned.name;
-    if (typeof cloned.description === 'string') migrated.description = cloned.description;
+    const stripRe = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/gu;
+    const cleanText = (s, maxU) => {
+      const cleaned = s.replace(stripRe, '');
+      let out = '';
+      for (let i = 0; i < cleaned.length; i++) {
+        const c = cleaned.charCodeAt(i);
+        if (c >= 0xd800 && c <= 0xdbff) {
+          const nx = cleaned.charCodeAt(i + 1);
+          if (nx >= 0xdc00 && nx <= 0xdfff) { out += cleaned[i] + cleaned[i + 1]; i++; }
+        } else if (c >= 0xdc00 && c <= 0xdfff) continue;
+        else out += cleaned[i];
+      }
+      const tr = out.trim();
+      if (tr.length <= maxU) return tr;
+      const hi = tr.charCodeAt(maxU - 1);
+      const lo = tr.charCodeAt(maxU);
+      return (hi >= 0xd800 && hi <= 0xdbff && lo >= 0xdc00 && lo <= 0xdfff) ? tr.slice(0, maxU - 1) : tr.slice(0, maxU);
+    };
+    if (typeof cloned.name === 'string') {
+      const nm = cleanText(cloned.name, 160);
+      if (nm.length > 0) migrated.name = nm;
+    }
+    if (typeof cloned.description === 'string') {
+      const desc = cleanText(cloned.description, 400);
+      if (desc.length > 0) migrated.description = desc;
+    }
     if (Array.isArray(cloned.specs)) {
-      const stripRe = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/gu;
-      const cleanSpec = (s, maxU) => {
-        const cleaned = s.replace(stripRe, '');
-        let out = '';
-        for (let i = 0; i < cleaned.length; i++) {
-          const c = cleaned.charCodeAt(i);
-          if (c >= 0xd800 && c <= 0xdbff) {
-            const nx = cleaned.charCodeAt(i + 1);
-            if (nx >= 0xdc00 && nx <= 0xdfff) { out += cleaned[i] + cleaned[i + 1]; i++; }
-          } else if (c >= 0xdc00 && c <= 0xdfff) continue;
-          else out += cleaned[i];
-        }
-        const tr = out.trim();
-        if (tr.length <= maxU) return tr;
-        const hi = tr.charCodeAt(maxU - 1);
-        const lo = tr.charCodeAt(maxU);
-        return (hi >= 0xd800 && hi <= 0xdbff && lo >= 0xdc00 && lo <= 0xdfff) ? tr.slice(0, maxU - 1) : tr.slice(0, maxU);
-      };
       const hasOwn = Object.prototype.hasOwnProperty;
       migrated.specs = cloned.specs
         .filter(item => item && typeof item === 'object' && !Array.isArray(item) && hasOwn.call(item, 'label') && hasOwn.call(item, 'value') && typeof item.label === 'string' && typeof item.value === 'string')
-        .map(item => ({ label: cleanSpec(item.label, 80), value: cleanSpec(item.value, 160) }))
+        .map(item => ({ label: cleanText(item.label, 80), value: cleanText(item.value, 160) }))
         .filter(item => item.label.length > 0 && item.value.length > 0)
         .slice(0, 24);
     }
@@ -301,6 +309,11 @@ const DimensionFactory=(function makeDimension(){
     return migrate(s);
   }
 
+  const RESERVED_PROTO_NAMES = new Set(['__proto__', 'constructor', 'prototype', ...Object.getOwnPropertyNames(Object.prototype)].map(x => x.toLowerCase()));
+  function isReservedId(id) {
+    return typeof id === 'string' && RESERVED_PROTO_NAMES.has(id.toLowerCase());
+  }
+
   function validate(s){
     if(!s||s.schema!==1||!num(s.duration,1,30)||!["time","scroll"].includes(s.mode)||!hex(s.background)||!s.camera||!num(s.camera.yaw,-6.29,6.29)||!num(s.camera.pitch,-1.5,1.5)||!num(s.camera.distance,3,30)||!isDenseArray(s.objects)||s.objects.length>24)throw Error("Invalid scene.");
     if(s.story !== undefined) {
@@ -309,7 +322,7 @@ const DimensionFactory=(function makeDimension(){
     }
     const ids=new Set();
     for(const o of s.objects){
-      if(!o||typeof o.id!=="string"||!/^[a-z0-9_-]{1,32}$/i.test(o.id)||ids.has(o.id)||!(shapes.includes(o.shape)||o.shape==="imported"&&assets.validMesh(o.mesh))||!assets.validMaterial(o)||!hex(o.color)||!validScale(o.scale)||!timeline.modes.includes(o.easing)||!timeline.validateKeys(o)||!isDenseArray(o.from,v=>num(v,-20,20),6)||!isDenseArray(o.to,v=>num(v,-20,20),6))throw Error("Invalid object.");
+      if(!o||typeof o.id!=="string"||!/^[a-z0-9_-]{1,32}$/i.test(o.id)||isReservedId(o.id)||ids.has(o.id)||!(shapes.includes(o.shape)||o.shape==="imported"&&assets.validMesh(o.mesh))||!assets.validMaterial(o)||!hex(o.color)||!validScale(o.scale)||!timeline.modes.includes(o.easing)||!timeline.validateKeys(o)||!isDenseArray(o.from,v=>num(v,-20,20),6)||!isDenseArray(o.to,v=>num(v,-20,20),6))throw Error("Invalid object.");
       ids.add(o.id);
     }
     if(s.objects.reduce((n,o)=>n+(o.shape==="imported"?o.mesh.vertices.length:0),0)>720000)throw Error("Scene geometry budget reached.");

@@ -63,20 +63,20 @@ console.log("Passed",(function r16Checks(){
     meshes:[{primitives:[{attributes:{POSITION:0},indices:1,material:0}]}],
     buffers:[{byteLength:44}],bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:6}],
     accessors:[{bufferView:0,componentType:5126,count:3,type:"VEC3"},{bufferView:1,componentType:5123,count:3,type:"SCALAR"}],
-    materials:[{pbrMetallicRoughness:{baseColorFactor:["bad",-1,0.5,2],baseColorTexture:{index:0}},emissiveFactor:["bad",-1,0]}],
+    materials:[{pbrMetallicRoughness:{baseColorFactor:[-1,0.5,2,1],baseColorTexture:{index:0}},emissiveFactor:[0,-1,0]}],
     ...extra
   });
   const makePNG=(w,h,ihdrLen=13)=>{const b=Buffer.alloc(24);b.writeUInt32BE(0x89504e47,0);b.writeUInt32BE(0x0d0a1a0a,4);b.writeUInt32BE(ihdrLen,8);b.writeUInt32BE(0x49484452,12);b.writeUInt32BE(w,16);b.writeUInt32BE(h,20);return b;};
   const makeJPEG=(w,h,sof=0xc0)=>Buffer.from([0xff,0xd8,0xff,sof,0x00,0x11,0x08,(h>>8)&255,h&255,(w>>8)&255,w&255,0x03,0x01,0x11,0x00,0x02,0x11,0x01,0x03,0x11,0x01,0xff,0xd9]);
 
-  // Material sanitization & 1 deduplicated warning
+  // Material sanitization & 1 deduplicated warning (R26: reject non-number factors, clamp finite out-of-range)
   const png1=makePNG(16,16);
   const resSan=GLTF.parseGLB(makeGLB(baseDoc({
     buffers:[{byteLength:44+png1.length}],
     bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:6},{buffer:0,byteOffset:44,byteLength:png1.length}],
     images:[{bufferView:2},{bufferView:2}]
   }),png1));
-  assert.deepEqual(resSan.submeshes[0].material.baseColorFactor,[1,0,0.5,1]);
+  assert.deepEqual(resSan.submeshes[0].material.baseColorFactor,[0,0.5,1,1]);
   assert.equal(resSan.submeshes[0].material.emission,0);
   assert.equal(resSan.warnings.filter(w=>/textures\/images/i.test(w)).length,1,"R16: material & images warnings must dedup to 1");
 
@@ -425,3 +425,39 @@ console.log("Passed",(function r25Checks(){
   assert.throws(()=>ctx.DimensionCore.assets.parseGLB(mkGLB({emissiveFactor:[0,null,0]})),/emissiveFactor/i);
   return 5;
 })(),"R25 core null material factors and migrate specs checks");
+
+console.log("Passed",(function r26Checks(){
+  const assert=require("node:assert/strict");
+  const fs=require("node:fs");
+  const path=require("node:path");
+  const vm=require("node:vm");
+  const coreSrc=fs.readFileSync(path.join(__dirname,"core.js"),"utf8");
+  const ctxObj={console,Math,Number,String,Boolean,Array,Object,JSON,DataView,Uint8Array,Int16Array,ArrayBuffer,Error,TypeError,Set,Map,RegExp,Infinity,NaN,TextDecoder:undefined,Buffer:undefined,atob:undefined,require:undefined,DimensionGLTF:undefined};
+  ctxObj.globalThis=ctxObj;
+  const ctx=vm.createContext(ctxObj);
+  vm.runInContext(coreSrc,ctx);
+  const mig=ctx.DimensionCore.migrate({...ctx.DimensionCore.defaults(),name:" \u{E0001}\uD800N ",description:"   \u202e   "});
+  assert.equal(mig.name,"N");
+  assert.equal(mig.description,undefined);
+  const badObj={...ctx.DimensionCore.defaults(),objects:[{...ctx.DimensionCore.defaults().objects[0],id:"toString"}]};
+  assert.throws(()=>ctx.DimensionCore.validate(badObj),/Invalid object/i);
+  const migRes=ctx.DimensionCore.migrate(badObj);
+  assert.notEqual(migRes.objects[0].id,"toString");
+  const mkGLB=(mat)=>{
+    const baseBin=Buffer.alloc(44);
+    [0,0,0,1,0,0,0,1,0].forEach((v,i)=>baseBin.writeFloatLE(v,i*4));
+    [0,1,2].forEach((v,i)=>baseBin.writeUInt16LE(v,36+i*2));
+    const doc={asset:{version:"2.0"},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],meshes:[{primitives:[{attributes:{POSITION:0},indices:1,material:0}]}],materials:[mat],buffers:[{byteLength:44}],bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:6}],accessors:[{bufferView:0,componentType:5126,count:3,type:"VEC3"},{bufferView:1,componentType:5123,count:3,type:"SCALAR"}]};
+    const jb=Buffer.from(JSON.stringify(doc),"utf8"),jp=Math.ceil(jb.length/4)*4;
+    const out=Buffer.alloc(12+8+jp+8+baseBin.length);
+    out.writeUInt32LE(0x46546c67,0);out.writeUInt32LE(2,4);out.writeUInt32LE(out.length,8);
+    out.writeUInt32LE(jp,12);out.writeUInt32LE(0x4e4f534a,16);out.fill(32,20,20+jp);jb.copy(out,20);
+    out.writeUInt32LE(baseBin.length,20+jp);out.writeUInt32LE(0x004e4942,24+jp);baseBin.copy(out,28+jp);
+    return out.buffer.slice(out.byteOffset,out.byteOffset+out.byteLength);
+  };
+  for(const bad of ["bad",true,{}]){
+    assert.throws(()=>ctx.DimensionCore.assets.parseGLB(mkGLB({pbrMetallicRoughness:{baseColorFactor:[bad,0,0,1]}})),/baseColorFactor/i);
+    assert.throws(()=>ctx.DimensionCore.assets.parseGLB(mkGLB({pbrMetallicRoughness:{metallicFactor:bad}})),/metallicFactor/i);
+  }
+  return 10;
+})(),"R26 core cleanText, reserved IDs, and strict finite factors");

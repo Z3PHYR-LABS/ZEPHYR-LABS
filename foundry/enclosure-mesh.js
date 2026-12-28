@@ -227,7 +227,7 @@ const EnclosureMesh=(function makeEnclosure(){
         let allWs = true;
         for (let i = scanStart; i < scanEnd; i++) {
           const b = bytes[i];
-          if (isBadRawCtrl(bytes, i, scanEnd)) return false;
+          if (isBadRawCtrl(bytes, i, bytes.length)) return false;
           if (b === 10 || b === 13) { nlPos = i; break; }
           if (!isWsByte(b)) allWs = false;
         }
@@ -243,7 +243,7 @@ const EnclosureMesh=(function makeEnclosure(){
             while (e < endLim) {
               const b = bytes[e];
               if (b === 10 || b === 13) { sawNl = true; e++; break; }
-              if (isBadRawCtrl(bytes, e, endLim)) return false;
+              if (isBadRawCtrl(bytes, e, bytes.length)) return false;
               e++;
             }
             if (sawNl) {
@@ -251,7 +251,7 @@ const EnclosureMesh=(function makeEnclosure(){
               while (e < wsEnd && isWsByte(bytes[e])) e++;
               const tailLim = Math.min(bytes.length, e + 256);
               while (e < tailLim) {
-                if (isBadRawCtrl(bytes, e, tailLim)) return false;
+                if (isBadRawCtrl(bytes, e, bytes.length)) return false;
                 e++;
               }
             }
@@ -264,8 +264,8 @@ const EnclosureMesh=(function makeEnclosure(){
               return true;
             };
             if (bytes.length > MAX_ASCII_STL_BYTES) {
-              const scanStart = Math.min(bytes.length, sawNl ? e : endLim);
-              if (!hasNoBinaryCtrlBytes(scanStart)) return false;
+              const scanFrom = Math.max(0, Math.min(bytes.length, sawNl ? e : endLim) - 1);
+              if (!hasNoBinaryCtrlBytes(scanFrom)) return false;
             }
             return true;
           }
@@ -523,9 +523,10 @@ const EnclosureMesh=(function makeEnclosure(){
         const ch = checkCharAt(k);
         if (!isWs(ch)) { hasNonWsAfter = true; break; }
       }
-      const hasCompleteInlineFacet = (src, startPos, endPos) => {
+      const tryParseInlineChain = (src, startPos, endPos) => {
         let i = startPos;
         let count = 0;
+        let endAfterValid = startPos;
         const rd = () => {
           while (i < endPos && isWs(src.charCodeAt(i))) i++;
           if (i >= endPos) return null;
@@ -540,14 +541,52 @@ const EnclosureMesh=(function makeEnclosure(){
         };
         while (true) {
           while (i < endPos && isWs(src.charCodeAt(i))) i++;
-          if (i >= endPos) return count > 0;
-          if (!kw('facet') || !kw('normal') || !n3() || !kw('outer') || !kw('loop')) return false;
-          for (let v = 0; v < 3; v++) {
-            if (!kw('vertex') || !n3()) return false;
+          if (i >= endPos) return { count, endAfterValid, failPos: i };
+          if (!kw('facet') || !kw('normal') || !n3() || !kw('outer') || !kw('loop')) {
+            return { count, endAfterValid, failPos: i };
           }
-          if (!kw('endloop') || !kw('endfacet')) return false;
+          let vOk = true;
+          for (let v = 0; v < 3; v++) {
+            if (!kw('vertex') || !n3()) { vOk = false; break; }
+          }
+          if (!vOk || !kw('endloop') || !kw('endfacet')) {
+            return { count, endAfterValid, failPos: i };
+          }
           count++;
+          endAfterValid = i;
         }
+      };
+      const isPartialFacetPrefixExact = (src, startPos, endPos, firstAfter) => {
+        let i = startPos;
+        const rd = () => {
+          while (i < endPos && isWs(src.charCodeAt(i))) i++;
+          if (i >= endPos) return null;
+          const ts = i;
+          while (i < endPos && !isWs(src.charCodeAt(i))) i++;
+          return src.slice(ts, i);
+        };
+        const toks = [];
+        let t;
+        while ((t = rd()) !== null) {
+          if (toks.length > 20) return false;
+          toks.push(t);
+        }
+        if (toks.length < 5 || toks[0].toLowerCase() !== 'facet' || toks[1].toLowerCase() !== 'normal') return false;
+        if (!isValidAsciiNumStr(toks[2]) || !isValidAsciiNumStr(toks[3]) || !isValidAsciiNumStr(toks[4])) return false;
+        if (toks.length < 7 || toks[5].toLowerCase() !== 'outer' || toks[6].toLowerCase() !== 'loop') return false;
+        let idx = 7;
+        let vCount = 0;
+        while (idx < toks.length && vCount < 3) {
+          if (toks[idx].toLowerCase() !== 'vertex') break;
+          if (idx + 3 >= toks.length) return false;
+          if (!isValidAsciiNumStr(toks[idx + 1]) || !isValidAsciiNumStr(toks[idx + 2]) || !isValidAsciiNumStr(toks[idx + 3])) return false;
+          idx += 4;
+          vCount++;
+        }
+        if (firstAfter === 'vertex') return vCount < 3 && idx === toks.length;
+        if (firstAfter === 'endloop') return vCount === 3 && idx === toks.length;
+        if (firstAfter === 'endfacet') return vCount === 3 && idx === toks.length - 1 && toks[idx].toLowerCase() === 'endloop';
+        return false;
       };
       const lineEndsWithSplitFacet = (src, startPos, endPos, firstAfter) => {
         const toks = [];
@@ -581,32 +620,56 @@ const EnclosureMesh=(function makeEnclosure(){
         if (firstAfter === 'loop') return matchTail(['facet', 'normal', '#num', '#num', '#num', 'outer']);
         return -1;
       };
+      const isTrailingAccepted = (endAfterValid, endPos, firstAfter) => {
+        let p0 = endAfterValid;
+        while (p0 < endPos && isWs(text.charCodeAt(p0))) p0++;
+        if (p0 >= endPos) return true;
+        let p1 = p0;
+        while (p1 < endPos && !isWs(text.charCodeAt(p1))) p1++;
+        if (text.slice(p0, p1).toLowerCase() === 'endsolid') return true;
+        if (firstAfter === 'vertex' || firstAfter === 'endloop' || firstAfter === 'endfacet') {
+          if (findInlineFacetStart(text, p0, endPos) === p0 && isPartialFacetPrefixExact(text, p0, endPos, firstAfter)) return true;
+        }
+        return lineEndsWithSplitFacet(text, p0, endPos, firstAfter) === p0;
+      };
       let inlineStart = findInlineFacetStart(text, pos, nlIdx);
       if (!hasNonWsAfter) {
         pos = inlineStart >= 0 ? inlineStart : n;
       } else {
+        let a = nlIdx + 1;
+        while (a < n && isWs(text.charCodeAt(a))) a++;
+        let b = a;
+        while (b < n && !isWs(text.charCodeAt(b))) b++;
+        const firstAfter = text.slice(a, b).toLowerCase();
         let matchedInline = -1;
         let scanFrom = inlineStart;
         while (scanFrom >= 0) {
-          if (hasCompleteInlineFacet(text, scanFrom, nlIdx)) { matchedInline = scanFrom; break; }
-          const nextCand = findInlineFacetStart(text, scanFrom + 5, nlIdx);
-          if (nextCand <= scanFrom) break;
+          const chRes = tryParseInlineChain(text, scanFrom, nlIdx);
+          if (chRes.count > 0 && isTrailingAccepted(chRes.endAfterValid, nlIdx, firstAfter)) {
+            matchedInline = scanFrom;
+            break;
+          }
+          const jumpTo = Math.max(scanFrom + 5, chRes.endAfterValid, chRes.failPos);
+          if (jumpTo >= nlIdx) break;
+          const nextCand = findInlineFacetStart(text, jumpTo, nlIdx);
+          if (nextCand < jumpTo) break;
           scanFrom = nextCand;
         }
         if (matchedInline >= 0) {
           pos = matchedInline;
-        } else {
-          let a = nlIdx + 1;
-          while (a < n && isWs(text.charCodeAt(a))) a++;
-          let b = a;
-          while (b < n && !isWs(text.charCodeAt(b))) b++;
-          const firstAfter = text.slice(a, b).toLowerCase();
-          if (inlineStart >= 0 && (firstAfter === 'vertex' || firstAfter === 'endloop' || firstAfter === 'endfacet')) {
-            pos = inlineStart;
-          } else {
-            const splitStart = lineEndsWithSplitFacet(text, pos, nlIdx, firstAfter);
-            pos = splitStart >= 0 ? splitStart : nlIdx + 1;
+        } else if (firstAfter === 'vertex' || firstAfter === 'endloop' || firstAfter === 'endfacet') {
+          let bestSplit = -1;
+          let sFrom = inlineStart;
+          while (sFrom >= 0) {
+            if (isPartialFacetPrefixExact(text, sFrom, nlIdx, firstAfter)) bestSplit = sFrom;
+            const nc = findInlineFacetStart(text, sFrom + 5, nlIdx);
+            if (nc <= sFrom) break;
+            sFrom = nc;
           }
+          pos = bestSplit >= 0 ? bestSplit : nlIdx + 1;
+        } else {
+          const splitStart = lineEndsWithSplitFacet(text, pos, nlIdx, firstAfter);
+          pos = splitStart >= 0 ? splitStart : nlIdx + 1;
         }
       }
     } else {
@@ -902,38 +965,44 @@ const EnclosureMesh=(function makeEnclosure(){
           else { m = (1n << 52n) | frac; e = expRaw - 1075; }
           return { m: neg ? -m : m, e };
         };
-        const exactDetAbs = () => {
+        const exactDetPow2 = () => {
           const pts = [u, v, wR, wO];
           const ds = [];
-          let eMin = Infinity, eMax = -Infinity;
+          let eMin = Infinity;
           for (let pi = 0; pi < 4; pi++) {
             for (let k = 0; k < 3; k++) {
               const d = decompF64(pts[pi][k]);
               ds.push(d);
-              if (d) { if (d.e < eMin) eMin = d.e; if (d.e > eMax) eMax = d.e; }
+              if (d && d.e < eMin) eMin = d.e;
             }
           }
-          if (eMin === Infinity) return 0;
-          if (eMax - eMin > 1024) return Math.abs((use1 ? n1x : n2x) * (use1 ? a2x : a1x) + (use1 ? n1y : n2y) * (use1 ? a2y : a1y) + (use1 ? n1z : n2z) * (use1 ? a2z : a1z)) * cRLen;
+          if (eMin === Infinity) return null;
           const I = (idx) => ds[idx] ? (ds[idx].m << BigInt(ds[idx].e - eMin)) : 0n;
           const ax = I(3) - I(0), ay = I(4) - I(1), az = I(5) - I(2);
           const bx = I(6) - I(0), by = I(7) - I(1), bz = I(8) - I(2);
           const cx = I(9) - I(0), cy = I(10) - I(1), cz = I(11) - I(2);
           let det = ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
-          if (det === 0n) return 0;
+          if (det === 0n) return null;
           if (det < 0n) det = -det;
           const hex = det.toString(16);
           const topNib = parseInt(hex[0], 16);
           const topBits = topNib >= 8 ? 4 : (topNib >= 4 ? 3 : (topNib >= 2 ? 2 : 1));
           const bitLen = (hex.length - 1) * 4 + topBits;
           const shift = Math.max(0, bitLen - 53);
-          const mant = Number(det >> BigInt(shift));
-          const exp2 = 3 * eMin + shift;
-          if (exp2 > 1023) return Infinity;
-          if (exp2 < -1074) return 0;
-          return mant * Math.pow(2, exp2);
+          return { mant: Number(det >> BigInt(shift)), exp2: 3 * eMin + shift };
         };
-        const distOpp = exactDetAbs() / cRLen;
+        const ldexpSafe = (x, exp) => {
+          if (x === 0) return 0;
+          if (exp > 1024) return Infinity;
+          if (exp < -1130) return 0;
+          let r = x, e = exp;
+          while (e > 1020) { r *= Math.pow(2, 1020); e -= 1020; }
+          while (e < -1020) { r *= Math.pow(2, -1020); e += 1020; }
+          return r * Math.pow(2, e);
+        };
+        const dp = exactDetPow2();
+        const cDec = decompF64(cRLen);
+        const distOpp = (!dp || !cDec) ? 0 : ldexpSafe(dp.mant / Number(cDec.m), dp.exp2 - cDec.e);
         const distTol = Number.isFinite(refBarySum)
           ? Math.max(1e-12, 1.5 * Math.sqrt(3) * 0.5 * cScale * Number.EPSILON * refBarySum)
           : Infinity;

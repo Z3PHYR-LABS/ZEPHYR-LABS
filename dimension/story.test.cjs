@@ -1553,6 +1553,18 @@ test('PR #73 R25 falsification: addChapter rejects reserved prototype IDs (__pro
   }
 });
 
+test('PR #73 R26 falsification: case-insensitive reserved IDs rejected in validateStory/addChapter and lone surrogates stripped in escapeHTML', () => {
+  const st = DimensionStory.defaultStory();
+  for (const reserved of ['CONSTRUCTOR', 'toString', 'hasOwnProperty', 'ValueOf']) {
+    const res = DimensionStory.addChapter(st, { id: reserved });
+    assert.ok(/^stage-\d+$/.test(res.story.chapters[res.index].id));
+    const bad = DimensionStory.defaultStory();
+    bad.chapters[0].id = reserved;
+    assert.throws(() => DimensionStory.validateStory(bad), /invalid id/i);
+  }
+  assert.equal(DimensionStory.escapeHTML('A\uD800B\uDC00C'), 'ABC');
+});
+
 
 
 

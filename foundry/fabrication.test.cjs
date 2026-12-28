@@ -5297,6 +5297,46 @@ test('PR #73 R25 falsification: exact BigInt orient3d SCI-005(A/B) & 0.37rad fol
   assert.throws(() => EnclosureMesh.parseSTL(bf), /Invalid binary STL|Triangle count/i);
 });
 
+test('PR #73 R26 falsification: O(N) line-1 N=2000 inline facets (<25ms), trailing endsolid on line 1, bogus inline before split facet, exactDetPow2 1e150 scale, and C1 straddle at scanEnd-1', () => {
+  const cube = [
+    [[0,0,0],[0,10,0],[10,10,0]], [[0,0,0],[10,10,0],[10,0,0]], [[0,0,10],[10,0,10],[10,10,10]], [[0,0,10],[10,10,10],[0,10,10]],
+    [[0,0,0],[10,0,0],[10,0,10]], [[0,0,0],[10,0,10],[0,0,10]], [[0,10,0],[0,10,10],[10,10,10]], [[0,10,0],[10,10,10],[10,10,0]],
+    [[0,0,0],[0,0,10],[0,10,10]], [[0,0,0],[0,10,10],[0,10,0]], [[10,0,0],[10,10,0],[10,10,10]], [[10,0,0],[10,10,10],[10,0,10]]
+  ];
+  const fLine = t => `facet normal 0 0 1 outer loop ${t.map(p => `vertex ${p.join(' ')}`).join(' ')} endloop endfacet`;
+
+  // 1. O(N) N=2000 inline facets followed by junk on line 1 (< 25ms)
+  const junk = 'solid ' + fLine(cube[0]).repeat(2000) + ' BAD!\n' + cube.map(fLine).join('\n') + '\nendsolid ok\n';
+  const t0 = performance.now();
+  assert.strictEqual(EnclosureMesh.parseSTL(junk).watertight, true);
+  assert.ok(performance.now() - t0 < 250, `R26: N=2000 inline scan took ${performance.now() - t0}ms`);
+
+  // 2. Trailing endsolid on line 1 followed by more facets must fail (not silently drop T0)
+  assert.throws(() => EnclosureMesh.parseSTL('solid ' + fLine(cube[0]) + ' endsolid x\n' + cube.slice(1).map(fLine).join('\n') + '\nendsolid y\n'), /trailing|unexpected/i);
+
+  // 3. Bogus inline facet before real split facet on line 1
+  const splitOk = 'solid facet normal 0 0 1 outer loop vertex bad facet normal 0 0 1 outer loop vertex ' + cube[0][0].join(' ') + '\nvertex ' + cube[0][1].join(' ') + '\nvertex ' + cube[0][2].join(' ') + '\nendloop endfacet\n' + cube.slice(1).map(fLine).join('\n') + '\nendsolid ok\n';
+  assert.strictEqual(EnclosureMesh.parseSTL(splitOk).watertight, true);
+
+  // 4. exactDetPow2 large-coordinate (1e100 finite volume; 1e150 non-self-intersecting) without Infinity/NaN in orient3d
+  {
+    const S = 1e100;
+    const tet = [[[0,0,0],[0,S,0],[S,0,0]], [[0,0,0],[S,0,0],[0,0,S]], [[0,0,0],[0,0,S],[0,S,0]], [[S,0,0],[0,S,0],[0,0,S]]];
+    assert.strictEqual(EnclosureMesh.auditTopology(tet).watertight, true);
+    const S2 = 1e150;
+    const tet2 = [[[0,0,0],[0,S2,0],[S2,0,0]], [[0,0,0],[S2,0,0],[0,0,S2]], [[0,0,0],[0,0,S2],[0,S2,0]], [[S2,0,0],[0,S2,0],[0,0,S2]]];
+    assert.throws(() => EnclosureMesh.auditTopology(tet2), err => /volume=Infinity/i.test(err.message) && !/self-intersect/i.test(err.message));
+  }
+
+  // 5. sniffAsciiSolid C1 control byte pair [0xC2, 0x80] straddling scanEnd-1 (offset 65541) rejected
+  const bs = Buffer.alloc(70000, 0x20);
+  bs.write('solid ', 0, 'utf8');
+  bs[65540] = 0xc2;
+  bs[65541] = 0x80;
+  bs[69999] = 0x0a;
+  assert.throws(() => EnclosureMesh.parseSTL(bs), /Invalid binary STL|Triangle count/i);
+});
+
 
 
 

@@ -137,7 +137,7 @@ function createDimensionStory() {
       if (!ch || typeof ch !== 'object' || Array.isArray(ch)) {
         throw new Error(`Chapter at index ${i} is invalid.`);
       }
-      if (typeof ch.id !== 'string' || !/^[a-z0-9_-]{1,32}$/i.test(ch.id)) {
+      if (typeof ch.id !== 'string' || !/^[a-z0-9_-]{1,32}$/i.test(ch.id) || isReservedId(ch.id)) {
         throw new Error(`Chapter at index ${i} has invalid id: ${String(ch.id)}`);
       }
       if (ids.has(ch.id)) {
@@ -564,9 +564,26 @@ function createDimensionStory() {
    */
   const BIDI_CTRL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/gu;
 
+  const RESERVED_PROTO_NAMES = new Set(['__proto__', 'constructor', 'prototype', ...Object.getOwnPropertyNames(Object.prototype)].map(x => x.toLowerCase()));
+  function isReservedId(id) {
+    return typeof id === 'string' && RESERVED_PROTO_NAMES.has(id.toLowerCase());
+  }
+
   function escapeHTML(str) {
-    return String(str || '')
-      .replace(BIDI_CTRL_RE, '')
+    const cleaned = String(str || '').replace(BIDI_CTRL_RE, '');
+    let safe = '';
+    for (let i = 0; i < cleaned.length; i++) {
+      const c = cleaned.charCodeAt(i);
+      if (c >= 0xd800 && c <= 0xdbff) {
+        const nx = cleaned.charCodeAt(i + 1);
+        if (nx >= 0xdc00 && nx <= 0xdfff) { safe += cleaned[i] + cleaned[i + 1]; i++; }
+      } else if (c >= 0xdc00 && c <= 0xdfff) {
+        continue;
+      } else {
+        safe += cleaned[i];
+      }
+    }
+    return safe
       .replace(/[\u2028\u2029]/g, ' ')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
@@ -640,7 +657,7 @@ function createDimensionStory() {
     const opts = (options && typeof options === 'object') ? options : {};
     const existingIds = new Set(next.chapters.map(c => c.id));
     let n = next.chapters.length + 1;
-    let id = typeof opts.id === 'string' && /^[a-z0-9_-]{1,32}$/i.test(opts.id) && opts.id !== '__proto__' && opts.id !== 'constructor' && opts.id !== 'prototype' && !existingIds.has(opts.id)
+    let id = typeof opts.id === 'string' && /^[a-z0-9_-]{1,32}$/i.test(opts.id) && !isReservedId(opts.id) && !existingIds.has(opts.id)
       ? opts.id
       : `stage-${n}`;
     while (existingIds.has(id)) {

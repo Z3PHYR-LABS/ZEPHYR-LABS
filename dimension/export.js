@@ -202,11 +202,11 @@ function createDimensionExport() {
   }
 
   function buildScriptCSP(scriptCode, styleCode) {
-    if (styleCode === undefined) {
-      throw new Error('buildScriptCSP requires explicit styleCode.');
+    if (typeof styleCode !== 'string') {
+      throw new Error('buildScriptCSP requires explicit styleCode string.');
     }
     const normalized = String(scriptCode).replace(/\r\n?/g, '\n');
-    const styleDirective = `style-src 'sha256-${sha256Base64(String(styleCode).replace(/\r\n?/g, '\n'))}';`;
+    const styleDirective = `style-src 'sha256-${sha256Base64(styleCode.replace(/\r\n?/g, '\n'))}';`;
     return `default-src 'none'; ${styleDirective} script-src 'sha256-${sha256Base64(normalized)}'; img-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';`;
   }
 
@@ -272,30 +272,36 @@ function createDimensionExport() {
    * Validates and normalizes scene structure before exporting.
    * Strips unsafe or polluted keys and rejects forbidden markup.
    */
+  const RESERVED_PROTO_NAMES = new Set(['__proto__', 'constructor', 'prototype', ...Object.getOwnPropertyNames(Object.prototype)].map(x => x.toLowerCase()));
+  function isReservedId(id) {
+    return typeof id === 'string' && RESERVED_PROTO_NAMES.has(id.toLowerCase());
+  }
+
   function validateExportScene(scene) {
     if (!scene || typeof scene !== 'object' || Array.isArray(scene)) {
       throw new Error('Export scene must be a valid object.');
     }
-    if (scene.background !== undefined && !isSafeHexColor(scene.background)) {
-      throw new Error(`Invalid or unsafe background color: ${String(scene.background)}`);
+    const snap = safeClone(scene);
+    if (snap.background !== undefined && !isSafeHexColor(snap.background)) {
+      throw new Error(`Invalid or unsafe background color: ${String(snap.background)}`);
     }
-    if (Array.isArray(scene.objects)) {
-      for (const obj of scene.objects) {
-        if (!obj || typeof obj.id !== 'string' || !/^[a-z0-9_-]{1,32}$/i.test(obj.id)) {
+    if (Array.isArray(snap.objects)) {
+      for (const obj of snap.objects) {
+        if (!obj || typeof obj.id !== 'string' || !/^[a-z0-9_-]{1,32}$/i.test(obj.id) || isReservedId(obj.id)) {
           throw new Error(`Invalid or unsafe object ID: ${String(obj ? obj.id : 'undefined')}`);
         }
       }
     }
     const StoryPre = getStory();
-    if (scene.story !== undefined && StoryPre && typeof StoryPre.validateStory === 'function') {
-      StoryPre.validateStory(scene.story);
+    if (snap.story !== undefined && StoryPre && typeof StoryPre.validateStory === 'function') {
+      StoryPre.validateStory(snap.story);
     }
     const Core = getCore();
     let validated;
     if (Core && typeof Core.validate === 'function' && typeof Core.migrate === 'function') {
-      validated = Core.validate(Core.migrate(scene));
+      validated = Core.validate(Core.migrate(snap));
     } else {
-      validated = safeClone(scene);
+      validated = safeClone(snap);
       if (!validated.schema) validated.schema = 1;
       if (!Array.isArray(validated.objects)) validated.objects = [];
       if (!validated.camera) validated.camera = { yaw: 0.35, pitch: 0.25, distance: 8 };
@@ -304,11 +310,11 @@ function createDimensionExport() {
     if (!isSafeHexColor(validated.background)) {
       throw new Error(`Invalid or unsafe background color: ${String(validated.background)}`);
     }
-    if (typeof scene.name === 'string') validated.name = cleanTextOpt(scene.name, 160);
-    if (typeof scene.description === 'string') validated.description = cleanTextOpt(scene.description, 400);
-    if (Array.isArray(scene.specs)) {
+    if (typeof snap.name === 'string') validated.name = cleanTextOpt(snap.name, 160);
+    if (typeof snap.description === 'string') validated.description = cleanTextOpt(snap.description, 400);
+    if (Array.isArray(snap.specs)) {
       const hasOwn = Object.prototype.hasOwnProperty;
-      validated.specs = scene.specs
+      validated.specs = snap.specs
         .filter(item => item && typeof item === 'object' && !Array.isArray(item) && hasOwn.call(item, 'label') && hasOwn.call(item, 'value') && typeof item.label === 'string' && typeof item.value === 'string')
         .map(item => ({
           label: cleanTextOpt(item.label, 80),
@@ -320,7 +326,7 @@ function createDimensionExport() {
 
     // Verify no XSS in object identifiers or properties
     for (const obj of validated.objects) {
-      if (typeof obj.id !== 'string' || !/^[a-z0-9_-]{1,32}$/i.test(obj.id)) {
+      if (typeof obj.id !== 'string' || !/^[a-z0-9_-]{1,32}$/i.test(obj.id) || isReservedId(obj.id)) {
         throw new Error(`Invalid or unsafe object ID: ${String(obj.id)}`);
       }
     }
@@ -379,6 +385,7 @@ function createDimensionExport() {
    * WCAG 2.1 SC 2.3.3 reduced motion, and offline-export single-script constraints.
    */
   function exportHTML(scene, options = {}) {
+    options = (options && typeof options === 'object') ? options : {};
     const s = validateExportScene(scene);
     const title = escapeHTML(cleanTextOpt(options.title || 'Dimension 3D Experience', 160) || 'Dimension 3D Experience');
     const canvasLabel = escapeHTML(cleanTextOpt(options.canvasLabel || 'Interactive 3D animated scene', 160) || 'Interactive 3D animated scene');
@@ -612,6 +619,7 @@ function createDimensionExport() {
    * Exports the sanitized scene object and a createDimensionPlayer factory.
    */
   function exportESM(scene, options = {}) {
+    options = (options && typeof options === 'object') ? options : {};
     const s = validateExportScene(scene);
     const engines = getEngineSources();
     const curveEngine = engines.curves ? `const DimensionCurves = (${engines.curves})();` : '';
@@ -839,6 +847,7 @@ function createDimensionExport() {
    * Generates an HTML document that embeds the ESM export script via <script type="module">.
    */
   function exportESMHTML(scene, options = {}) {
+    options = (options && typeof options === 'object') ? options : {};
     const s = validateExportScene(scene);
     const title = escapeHTML(cleanTextOpt(options.title || 'Dimension ESM Experience', 160) || 'Dimension ESM Experience');
     const canvasLabel = escapeHTML(cleanTextOpt(options.canvasLabel || 'Interactive 3D animated scene', 160) || 'Interactive 3D animated scene');
@@ -943,22 +952,70 @@ function createDimensionExport() {
       while (b > a && isAsciiWs(str.charCodeAt(b - 1))) b--;
       return (a === 0 && b === str.length) ? str : str.slice(a, b);
     };
-    const decodeBlankEntities = (raw) => {
-      const BLANK_CP = new Set([9, 10, 12, 13, 32, 160, 0x180e, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2028, 0x2029, 0x202f, 0x205f, 0x2060, 0x3000, 0xfeff]);
-      const NAMED_BLANK = new Set(['nbsp', 'ensp', 'emsp', 'thinsp', 'zwnj', 'zwj', 'lrm', 'rlm', 'tab', 'newline']);
-      return String(raw || '').replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (m, ent) => {
+    const NAMED_HTML_ENTITIES = Object.assign(Object.create(null), {
+      amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
+      nbsp: '\u00a0', nonbreakingspace: '\u00a0', shy: '\u00ad',
+      ensp: '\u2002', emsp: '\u2003', thinsp: '\u2009',
+      zwnj: '\u200c', zwj: '\u200d', zerowidthspace: '\u200b',
+      colon: ':', sol: '/', bsol: '\\', tab: '\t', newline: '\n'
+    });
+    const decodeHtmlEntities = (raw) => {
+      if (typeof raw !== 'string' || !raw.includes('&')) return String(raw || '');
+      return raw.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);?/gi, (m, ent) => {
         if (ent[0] === '#') {
           const cp = (ent[1] === 'x' || ent[1] === 'X') ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
-          return BLANK_CP.has(cp) ? ' ' : m;
+          if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff) return m;
+          return cp === 0 ? '\ufffd' : String.fromCodePoint(cp);
         }
-        return NAMED_BLANK.has(toAsciiLower(ent)) ? ' ' : m;
+        const key = toAsciiLower(ent);
+        return Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, key) ? NAMED_HTML_ENTITIES[key] : m;
       });
+    };
+    const BLANK_TITLE_RE = /[\x00-\x20\x7f-\xa0\xad\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f\u2060-\u206f\u3000\u3164\ufeff\ufffd]/gu;
+    const isExternalUrl = (raw) => {
+      if (typeof raw !== 'string') return false;
+      const clean = trimAsciiWs(raw.replace(/[\t\n\r]+/g, ''));
+      const low = toAsciiLower(clean);
+      return low.startsWith('//') || low.startsWith('\\\\') || low.startsWith('http:') || low.startsWith('https:') || /https?:\/\//i.test(clean);
+    };
+    const decodeCssEscapes = (str) => {
+      if (typeof str !== 'string' || !str.includes('\\')) return String(str || '');
+      let out = '';
+      for (let i = 0; i < str.length; i++) {
+        if (str.charCodeAt(i) === 92 && i + 1 < str.length) {
+          const nx = str.charCodeAt(i + 1);
+          if (nx === 10 || nx === 12) { i++; continue; }
+          if (nx === 13) { i += (str.charCodeAt(i + 2) === 10 ? 2 : 1); continue; }
+          if ((nx >= 48 && nx <= 57) || (nx >= 65 && nx <= 70) || (nx >= 97 && nx <= 102)) {
+            let j = i + 1;
+            while (j < str.length && j < i + 7) {
+              const hc = str.charCodeAt(j);
+              if (!((hc >= 48 && hc <= 57) || (hc >= 65 && hc <= 70) || (hc >= 97 && hc <= 102))) break;
+              j++;
+            }
+            const cp = parseInt(str.slice(i + 1, j), 16);
+            if (j < str.length && isAsciiWs(str.charCodeAt(j))) {
+              if (str.charCodeAt(j) === 13 && str.charCodeAt(j + 1) === 10) j += 2;
+              else j++;
+            }
+            out += (cp > 0 && cp <= 0x10ffff) ? String.fromCodePoint(cp) : '\ufffd';
+            i = j - 1;
+          } else {
+            out += str[i + 1];
+            i++;
+          }
+        } else {
+          out += str[i];
+        }
+      }
+      return out;
     };
 
     const RAWTEXT_TAGS = new Set(['style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript']);
     const scanHtml = (src) => {
       const tags = new Map();
       const styles = [];
+      const inlineStyles = [];
       const resourceUrls = [];
       let titleText = null;
       let hasDoctype = false;
@@ -973,15 +1030,25 @@ function createDimensionExport() {
         let list = tags.get(name);
         if (!list) { list = []; tags.set(name, list); }
         list.push(attrs);
-        for (const rk of ['src', 'href', 'action', 'poster', 'data']) {
-          if (typeof attrs[rk] === 'string') resourceUrls.push(trimAsciiWs(attrs[rk]));
+        for (const rk of ['src', 'href', 'xlink:href', 'action', 'formaction', 'poster', 'data', 'background']) {
+          if (typeof attrs[rk] === 'string') resourceUrls.push(attrs[rk]);
         }
-        if (typeof attrs.srcset === 'string') {
-          for (const entry of attrs.srcset.split(',')) {
-            const u = trimAsciiWs(entry).split(/\s+/)[0];
-            if (u) resourceUrls.push(u);
+        if (typeof attrs.ping === 'string') {
+          for (const u of attrs.ping.split(/[ \t\n\f\r]+/)) if (u) resourceUrls.push(u);
+        }
+        for (const sk of ['srcset', 'imagesrcset']) {
+          if (typeof attrs[sk] === 'string') {
+            for (const entry of attrs[sk].split(',')) {
+              const u = trimAsciiWs(entry).split(/[ \t\n\f\r]+/)[0];
+              if (u) resourceUrls.push(u);
+            }
           }
         }
+        if (name === 'meta' && toAsciiLower(attrs['http-equiv'] || '') === 'refresh' && typeof attrs.content === 'string') {
+          const um = attrs.content.match(/url\s*=\s*['"]?([^'";]+)/i);
+          if (um) resourceUrls.push(um[1]);
+        }
+        if (typeof attrs.style === 'string' && attrs.style.trim()) inlineStyles.push(attrs.style);
       };
       const isNameBound = (ch) => Number.isNaN(ch) || isAsciiWs(ch) || ch === 62 || ch === 47;
       while (i < len) {
@@ -1025,6 +1092,7 @@ function createDimensionExport() {
           continue;
         }
         if (nc === 63) {
+          sawPreDoctypeContent = true;
           const gt = src.indexOf('>', lt + 2);
           i = gt >= 0 ? gt + 1 : len;
           continue;
@@ -1062,11 +1130,9 @@ function createDimensionExport() {
           const ch = src.charCodeAt(p);
           if (ch === 62) { p++; break; }
           if (ch === 47) {
-            if (src.charCodeAt(p + 1) === 62) selfClosing = true;
+            if (src.charCodeAt(p + 1) === 62) { selfClosing = true; p += 2; break; }
             p++;
-            while (p < len && src.charCodeAt(p) !== 62) p++;
-            if (p < len) p++;
-            break;
+            continue;
           }
           const ks = p;
           let isUpper = false;
@@ -1086,18 +1152,19 @@ function createDimensionExport() {
               const q = src.charCodeAt(p++);
               const vs = p;
               while (p < len && src.charCodeAt(p) !== q) p++;
-              val = src.slice(vs, p);
+              val = decodeHtmlEntities(src.slice(vs, p));
               if (p < len) p++;
             } else {
               const vs = p;
               while (p < len && !isAsciiWs(src.charCodeAt(p)) && src.charCodeAt(p) !== 62) p++;
-              val = src.slice(vs, p);
+              val = decodeHtmlEntities(src.slice(vs, p));
             }
           }
           if (attrName && !Object.prototype.hasOwnProperty.call(attrs, attrName)) attrs[attrName] = val;
         }
+        const inForeign = svgDepth > 0 || mathDepth > 0;
         if (tagName === 'template') {
-          templateDepth++;
+          if (!(inForeign && selfClosing)) templateDepth++;
           i = p;
           continue;
         }
@@ -1109,7 +1176,7 @@ function createDimensionExport() {
           break;
         }
         if (tagName === 'script') {
-          // HTML5 §13.2.5.6, 17-29: O(N) script data / escaped / double-escaped scanner
+          if (inForeign && selfClosing) { i = p; continue; }
           let state = 0; // 0=data, 1=escaped, 2=double-escaped
           let sPos = p;
           let closedAt = -1;
@@ -1117,7 +1184,11 @@ function createDimensionExport() {
             const ch = src.charCodeAt(sPos);
             if (state === 0) {
               if (ch === 60) {
-                if (src.startsWith('<!--', sPos)) { state = 1; sPos += 4; continue; }
+                if (src.startsWith('<!--', sPos)) {
+                  if (src.charCodeAt(sPos + 4) === 62) { sPos += 5; continue; }
+                  if (src.charCodeAt(sPos + 4) === 45 && src.charCodeAt(sPos + 5) === 62) { sPos += 6; continue; }
+                  state = 1; sPos += 4; continue;
+                }
                 if (matchAsciiAt(src, sPos, '</script') && isNameBound(src.charCodeAt(sPos + 8))) {
                   const gt = src.indexOf('>', sPos + 8);
                   closedAt = gt >= 0 ? gt + 1 : len;
@@ -1174,7 +1245,7 @@ function createDimensionExport() {
           i = p;
         }
       }
-      return { tags, styles, titleText, hasDoctype, resourceUrls };
+      return { tags, styles, inlineStyles, titleText, hasDoctype, resourceUrls };
     };
 
     const parsedDoc = scanHtml(htmlString);
@@ -1195,14 +1266,16 @@ function createDimensionExport() {
     if (!metaTags.some(a => toAsciiLower(a.name || '') === 'viewport')) {
       findings.push({ rule: 'viewport-meta', message: 'Missing viewport meta tag' });
     }
-    const decodedTitle = parsedDoc.titleText !== null ? decodeBlankEntities(parsedDoc.titleText) : null;
-    const titleMatch = decodedTitle !== null ? [decodedTitle, decodedTitle] : null;
+    const cleanTitle = parsedDoc.titleText !== null
+      ? decodeHtmlEntities(parsedDoc.titleText).replace(BIDI_CTRL_RE, '').replace(BLANK_TITLE_RE, '')
+      : null;
+    const titleMatch = cleanTitle !== null ? [cleanTitle, cleanTitle] : null;
     if (!titleMatch || !titleMatch[1].trim()) {
       findings.push({ rule: 'document-title', message: 'Missing or empty <title>' });
     }
 
-    // 3. Skip link (exact whitespace-delimited class token)
-    const hasSkipLink = getTags('a').some(a => a.href === '#main' && typeof a.class === 'string' && a.class.split(/\s+/).some(tok => toAsciiLower(tok) === 'skip-link'));
+    // 3. Skip link (HTML5 ASCII-whitespace-delimited exact case-sensitive token)
+    const hasSkipLink = getTags('a').some(a => a.href === '#main' && typeof a.class === 'string' && a.class.split(/[ \t\n\f\r]+/).some(tok => tok === 'skip-link'));
     if (!hasSkipLink) {
       findings.push({ rule: 'bypass-skip-link', message: 'Missing keyboard skip-link to #main' });
     }
@@ -1224,64 +1297,170 @@ function createDimensionExport() {
       findings.push({ rule: 'heading-order-h1', message: 'Document must contain at least one <h1>' });
     }
 
-    // 7. CSP presence & policy strength
+    // 7. Strict CSP directive parser
     const hasStrongCSP = metaTags.some(a => {
       if (toAsciiLower(a['http-equiv'] || '') !== 'content-security-policy') return false;
-      const c = typeof a.content === 'string' ? toAsciiLower(a.content) : '';
-      return c.includes('default-src') && !c.includes("'unsafe-inline'") && !c.includes("'unsafe-eval'") && !/default-src\s+\*/.test(c);
+      const content = typeof a.content === 'string' ? trimAsciiWs(a.content) : '';
+      if (!content) return false;
+      let sawDefaultSrc = false;
+      const dirs = content.split(';');
+      for (const rawDir of dirs) {
+        const d = trimAsciiWs(rawDir);
+        if (!d) continue;
+        const parts = d.split(/[ \t\n\f\r]+/);
+        const name = toAsciiLower(parts[0]);
+        const sources = parts.slice(1).map(toAsciiLower);
+        if (name === 'default-src') {
+          if (sources.length === 0) return false;
+          sawDefaultSrc = true;
+        }
+        for (const src of sources) {
+          if (src === '*' || src === "'unsafe-inline'" || src === "'unsafe-eval'" || src === "'unsafe-hashes'" || src === "'wasm-unsafe-eval'" || src.startsWith('http:') || src.startsWith('https:') || src.startsWith('//')) {
+            return false;
+          }
+        }
+      }
+      return sawDefaultSrc;
     });
     if (!hasStrongCSP) {
       findings.push({ rule: 'security-csp', message: 'Missing strict Content-Security-Policy meta tag' });
     }
 
-    // 8. Zero external network requests (http/https + protocol-relative // in resource attrs)
-    const hasProtoRelAttr = parsedDoc.resourceUrls.some(u => u.startsWith('//'));
-    if (/https?:\/\//i.test(htmlString) || hasProtoRelAttr) {
+    // 8. Zero external network requests (http/https + entity-decoded resource attrs + inline style)
+    const hasExtAttr = parsedDoc.resourceUrls.some(isExternalUrl);
+    if (/https?:\/\//i.test(htmlString) || hasExtAttr) {
       findings.push({ rule: 'offline-zero-external', message: 'Document contains prohibited external http(s) or protocol-relative URLs' });
     }
 
-    // 9. Bounded fail-closed CSS parser, full specificity cascade, order-independent Tarjan SCC DAG var(), and full-tree contrast audit
+    const advanceQuote = (src, idx, quote) => {
+      const ch = src.charCodeAt(idx);
+      if (ch === 92) {
+        const next = src.charCodeAt(idx + 1);
+        if (next === 13 && src.charCodeAt(idx + 2) === 10) return { i: idx + 3, quote };
+        return { i: idx + 2, quote };
+      }
+      if (ch === 10 || ch === 13 || ch === 12) return { i: idx + 1, quote: 0 };
+      if (ch === quote) return { i: idx + 1, quote: 0 };
+      return { i: idx + 1, quote };
+    };
+    const stripCssComments = (src) => {
+      let out = '';
+      let i = 0, quote = 0, segStart = 0;
+      while (i < src.length) {
+        const ch = src.charCodeAt(i);
+        if (quote) {
+          const nxt = advanceQuote(src, i, quote);
+          i = nxt.i; quote = nxt.quote;
+          continue;
+        }
+        if (ch === 34 || ch === 39) { quote = ch; i++; continue; }
+        if (ch === 47 && src.charCodeAt(i + 1) === 42) {
+          out += src.slice(segStart, i) + ' ';
+          const ce = src.indexOf('*/', i + 2);
+          i = ce >= 0 ? ce + 2 : src.length;
+          segStart = i;
+          continue;
+        }
+        i++;
+      }
+      return out + src.slice(segStart);
+    };
+    const checkCssExternalUrls = (cssText) => {
+      if (!/url\(|@import|image-set\(/i.test(cssText)) return false;
+      let i = 0;
+      while (i < cssText.length) {
+        if (matchAsciiAt(cssText, i, 'url(')) {
+          let p = i + 4;
+          while (p < cssText.length && isAsciiWs(cssText.charCodeAt(p))) p++;
+          let rawU = '';
+          if (cssText[p] === '"' || cssText[p] === "'") {
+            const q = cssText.charCodeAt(p++);
+            const s = p;
+            while (p < cssText.length && cssText.charCodeAt(p) !== q) {
+              if (cssText.charCodeAt(p) === 92) p += 2;
+              else p++;
+            }
+            rawU = decodeCssEscapes(cssText.slice(s, p));
+            if (p < cssText.length) p++;
+          } else {
+            const s = p;
+            while (p < cssText.length && cssText.charCodeAt(p) !== 41) p++;
+            rawU = decodeCssEscapes(cssText.slice(s, p));
+          }
+          if (isExternalUrl(rawU)) return true;
+          i = p;
+          continue;
+        }
+        if (matchAsciiAt(cssText, i, '@import')) {
+          let p = i + 7;
+          while (p < cssText.length && isAsciiWs(cssText.charCodeAt(p))) p++;
+          if (cssText[p] === '"' || cssText[p] === "'") {
+            const q = cssText.charCodeAt(p++);
+            const s = p;
+            while (p < cssText.length && cssText.charCodeAt(p) !== q) {
+              if (cssText.charCodeAt(p) === 92) p += 2;
+              else p++;
+            }
+            if (isExternalUrl(decodeCssEscapes(cssText.slice(s, p)))) return true;
+            i = p;
+            continue;
+          }
+        }
+        if (matchAsciiAt(cssText, i, 'image-set(')) {
+          let p = i + 10, d = 1;
+          const s = p;
+          while (p < cssText.length && d > 0) {
+            if (cssText[p] === '(') d++;
+            else if (cssText[p] === ')') d--;
+            p++;
+          }
+          const inner = cssText.slice(s, d === 0 ? p - 1 : p);
+          let j = 0;
+          while (j < inner.length) {
+            if (inner[j] === '"' || inner[j] === "'") {
+              const q = inner.charCodeAt(j++), st = j;
+              while (j < inner.length && inner.charCodeAt(j) !== q) { if (inner.charCodeAt(j) === 92) j += 2; else j++; }
+              if (isExternalUrl(decodeCssEscapes(inner.slice(st, j)))) return true;
+            }
+            j++;
+          }
+          i = p;
+          continue;
+        }
+        i++;
+      }
+      return false;
+    };
+
+    if (parsedDoc.inlineStyles.length > 0) {
+      for (const isty of parsedDoc.inlineStyles) {
+        const cleaned = stripCssComments(isty);
+        if (checkCssExternalUrls(cleaned)) {
+          findings.push({ rule: 'offline-zero-external', message: 'Document inline style contains prohibited external URL.' });
+          break;
+        }
+        if (cleaned.includes('\\')) {
+          let escOutside = false;
+          for (let k = 0, q = 0; k < cleaned.length;) {
+            const ch = cleaned.charCodeAt(k);
+            if (q) { const nxt = advanceQuote(cleaned, k, q); k = nxt.i; q = nxt.quote; continue; }
+            if (ch === 34 || ch === 39) { q = ch; k++; continue; }
+            if (ch === 92) { escOutside = true; break; }
+            k++;
+          }
+          if (escOutside) findings.push({ rule: 'color-contrast', message: 'Unsupported CSS escape sequence in inline style.' });
+        }
+      }
+    }
+
+    // 9. Bounded fail-closed CSS parser, full specificity cascade, exact acyclic DAG var(), and full-tree contrast audit
     const cssAll = parsedDoc.styles.join('\n');
     const MAX_CSS_BYTES = 512 * 1024;
     if (cssAll.length > MAX_CSS_BYTES) {
       findings.push({ rule: 'color-contrast', message: 'CSS stylesheet size exceeded audit budget.' });
     } else if (cssAll.length > 0) {
-      const advanceQuote = (src, idx, quote) => {
-        const ch = src.charCodeAt(idx);
-        if (ch === 92) {
-          const next = src.charCodeAt(idx + 1);
-          if (next === 13 && src.charCodeAt(idx + 2) === 10) return { i: idx + 3, quote };
-          return { i: idx + 2, quote };
-        }
-        if (ch === 10 || ch === 13 || ch === 12) return { i: idx + 1, quote: 0 };
-        if (ch === quote) return { i: idx + 1, quote: 0 };
-        return { i: idx + 1, quote };
-      };
-      const stripCssComments = (src) => {
-        let out = '';
-        let i = 0, quote = 0, segStart = 0;
-        while (i < src.length) {
-          const ch = src.charCodeAt(i);
-          if (quote) {
-            const nxt = advanceQuote(src, i, quote);
-            i = nxt.i; quote = nxt.quote;
-            continue;
-          }
-          if (ch === 34 || ch === 39) { quote = ch; i++; continue; }
-          if (ch === 47 && src.charCodeAt(i + 1) === 42) {
-            out += src.slice(segStart, i) + ' ';
-            const ce = src.indexOf('*/', i + 2);
-            i = ce >= 0 ? ce + 2 : src.length;
-            segStart = i;
-            continue;
-          }
-          i++;
-        }
-        return out + src.slice(segStart);
-      };
       const cleanCss = stripCssComments(cssAll);
 
-      // Fail closed on CSS escape sequences outside string literals and protocol-relative CSS URLs
       let cssEscFailed = false;
       let cssMalformedFailed = false;
       const flagCssMalformed = (msg) => {
@@ -1290,18 +1469,20 @@ function createDimensionExport() {
           findings.push({ rule: 'color-contrast', message: msg });
         }
       };
-      for (let k = 0, q = 0; k < cleanCss.length;) {
-        const ch = cleanCss.charCodeAt(k);
-        if (q) { const nxt = advanceQuote(cleanCss, k, q); k = nxt.i; q = nxt.quote; continue; }
-        if (ch === 34 || ch === 39) { q = ch; k++; continue; }
-        if (ch === 92 && !cssEscFailed) {
-          cssEscFailed = true;
-          findings.push({ rule: 'color-contrast', message: 'Unsupported CSS escape sequence outside string literal.' });
+      if (cleanCss.includes('\\')) {
+        for (let k = 0, q = 0; k < cleanCss.length;) {
+          const ch = cleanCss.charCodeAt(k);
+          if (q) { const nxt = advanceQuote(cleanCss, k, q); k = nxt.i; q = nxt.quote; continue; }
+          if (ch === 34 || ch === 39) { q = ch; k++; continue; }
+          if (ch === 92 && !cssEscFailed) {
+            cssEscFailed = true;
+            findings.push({ rule: 'color-contrast', message: 'Unsupported CSS escape sequence outside string literal.' });
+          }
+          k++;
         }
-        k++;
       }
-      if (/url\(\s*['"]?\s*\/\//i.test(cleanCss) || /@import\s+(?:url\(\s*)?['"]?\s*\/\//i.test(cleanCss)) {
-        findings.push({ rule: 'offline-zero-external', message: 'Document CSS contains prohibited protocol-relative URL.' });
+      if (checkCssExternalUrls(cleanCss)) {
+        findings.push({ rule: 'offline-zero-external', message: 'Document CSS contains prohibited external or protocol-relative URL.' });
       }
 
       const stripTrailingImportant = (raw) => {
@@ -1386,7 +1567,7 @@ function createDimensionExport() {
       };
 
       const isContainerAtRule = (header) => {
-        for (const kw of ['@media', '@supports', '@layer', '@container', '@scope']) {
+        for (const kw of ['@media', '@supports', '@layer', '@container', '@scope', '@starting-style']) {
           if (matchAsciiAt(header, 0, kw)) {
             const after = header.charCodeAt(kw.length);
             if (Number.isNaN(after) || isAsciiWs(after) || after === 40) return true;
@@ -1477,7 +1658,7 @@ function createDimensionExport() {
           if (header && header.charCodeAt(0) !== 64) {
             const order = cHeaderStart;
             const decls = parseDecls(inner, order);
-            const touches = Object.keys(decls).some(k => k === 'color' || k === 'bg' || k.startsWith('--'));
+            const touches = Object.keys(decls).some(k => k === 'color' || k === 'bg' || k === 'opacity' || k.startsWith('--'));
             if (touches) {
               const dest = condStack.length > 0 ? condGroups[condStack[condStack.length - 1]].rules : baseRules;
               for (const rawSel of splitTopLevel(header, 44)) {
@@ -1503,7 +1684,8 @@ function createDimensionExport() {
         flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
       }
 
-      // Virtual DOM tree matching exported elements, mirrored attrs, and sibling order
+      // Dynamic virtual DOM matching actual exported element order
+      const hasFootnoteEl = getTags('p').some(a => typeof a.class === 'string' && a.class.split(/[ \t\n\f\r]+/).includes('footnote'));
       const mkEl = (tag, id, classes, attrs, parent) => {
         const effAttrs = Object.assign(Object.create(null), attrs || {});
         if (id) effAttrs.id = id;
@@ -1531,13 +1713,14 @@ function createDimensionExport() {
       const elHero = mkEl('div', '', ['hero-banner'], {}, elMain);
       const elHeroH1 = mkEl('h1', '', [], {}, elHero);
       const elHeroP = mkEl('p', '', [], {}, elHero);
+      const elWebglFallback = mkEl('p', '', ['webgl-fallback'], { role: 'alert', 'aria-live': 'polite' }, elMain);
       const elOverlay = mkEl('div', '', ['story-overlay'], {}, elMain);
       const elSection = mkEl('section', '', ['story-chapter-section'], {}, elOverlay);
       const elCard = mkEl('article', '', ['story-card'], { tabindex: '0', role: 'region', 'aria-roledescription': 'story chapter' }, elSection);
       const elCardBadge = mkEl('span', '', ['story-badge'], {}, elCard);
       const elCardH2 = mkEl('h2', '', [], {}, elCard);
       const elCardP = mkEl('p', '', [], {}, elCard);
-      const elFootnote = mkEl('p', '', ['footnote'], { role: 'note' }, elBody);
+      if (hasFootnoteEl) mkEl('p', '', ['footnote'], { role: 'note' }, elBody);
       const elStageNav = mkEl('div', '', ['stage-nav'], { role: 'toolbar' }, elBody);
       const elStageBtn = mkEl('button', '', ['stage-btn'], { type: 'button' }, elStageNav);
       const elStageBtnAct = mkEl('button', '', ['stage-btn', 'active'], { type: 'button', 'aria-current': 'step' }, elStageNav);
@@ -1550,6 +1733,9 @@ function createDimensionExport() {
       const elSpecVal = mkEl('div', '', ['val'], {}, elSpecCard);
       const elFooter = mkEl('footer', '', [], { role: 'contentinfo' }, elBody);
       const elFooterP = mkEl('p', '', [], {}, elFooter);
+      void elSkipLink; void elHdrBadge; void elNavA; void elHeroH1; void elHeroP; void elWebglFallback;
+      void elCardBadge; void elCardH2; void elCardP; void elStageBtn; void elStageBtnAct;
+      void elSpecsH2; void elSpecLabel; void elSpecVal; void elFooterP;
 
       const MAX_SEL_DEPTH = 8;
       let selComplexityFailed = false;
@@ -1574,7 +1760,7 @@ function createDimensionExport() {
         const e = caseInsensitive ? toAsciiLower(expected) : expected;
         if (!op) return true;
         if (op === '=') return a === e;
-        if (op === '~=') return e.length > 0 && a.split(/\s+/).includes(e);
+        if (op === '~=') return e.length > 0 && a.split(/[ \t\n\f\r]+/).includes(e);
         if (op === '|=') return a === e || a.startsWith(e + '-');
         if (op === '^=') return e.length > 0 && a.startsWith(e);
         if (op === '$=') return e.length > 0 && a.endsWith(e);
@@ -1626,35 +1812,39 @@ function createDimensionExport() {
         if (!comp || depth > MAX_SEL_DEPTH || ++budget.steps > budget.maxSteps) return { ok: false, spec: [0, 0, 0], fail: true, invalid: false };
         let spec = [0, 0, 0];
         let matched = true;
-        let sawSimpleNonType = false;
+        let sawSimple = false;
         let p = 0;
         const len = comp.length;
         while (p < len) {
           if (++budget.steps > budget.maxSteps) return { ok: false, spec, fail: true, invalid: false };
           const ch = comp.charCodeAt(p);
+          if (ch >= 0x80) return { ok: false, spec, fail: true, invalid: false };
           if (ch === 42) {
-            if (sawSimpleNonType) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
+            if (sawSimple) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
+            sawSimple = true;
             p++;
             continue;
           }
           if (ch === 46) {
-            sawSimpleNonType = true;
+            sawSimple = true;
             const s = ++p;
             while (p < len && isIdentChar(comp.charCodeAt(p))) p++;
+            if (p < len && comp.charCodeAt(p) >= 0x80) return { ok: false, spec, fail: true, invalid: false };
             const cls = toAsciiLower(comp.slice(s, p));
             if (!cls) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
             spec = addSpec(spec, [0, 1, 0]);
             if (matched && (!el || !el.classes.has(cls))) matched = false;
           } else if (ch === 35) {
-            sawSimpleNonType = true;
+            sawSimple = true;
             const s = ++p;
             while (p < len && isIdentChar(comp.charCodeAt(p))) p++;
+            if (p < len && comp.charCodeAt(p) >= 0x80) return { ok: false, spec, fail: true, invalid: false };
             const idv = toAsciiLower(comp.slice(s, p));
             if (!idv) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
             spec = addSpec(spec, [1, 0, 0]);
             if (matched && (!el || toAsciiLower(el.id) !== idv)) matched = false;
           } else if (ch === 91) {
-            sawSimpleNonType = true;
+            sawSimple = true;
             let end = -1, q = 0, k = p + 1;
             while (k < len) {
               const kc = comp.charCodeAt(k);
@@ -1690,11 +1880,12 @@ function createDimensionExport() {
                   else ai++;
                 }
                 if (ai >= inner.length) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
-                val = inner.slice(vs, ai);
+                val = decodeCssEscapes(inner.slice(vs, ai));
                 ai++;
               } else {
                 const vs = ai;
                 while (ai < inner.length && !isAsciiWs(inner.charCodeAt(ai))) ai++;
+                if (ai === vs) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
                 val = inner.slice(vs, ai);
               }
               while (ai < inner.length && isAsciiWs(inner.charCodeAt(ai))) ai++;
@@ -1708,15 +1899,12 @@ function createDimensionExport() {
               if (matched && (!el || !matchAttrOp(el.attrs[attrName], op, val, ciFlag))) matched = false;
             }
           } else if (ch === 58) {
-            sawSimpleNonType = true;
+            sawSimple = true;
             if (comp.charCodeAt(p + 1) === 58) {
-              // Ignore pseudo-elements
               let ps = p + 2;
               while (ps < len && isIdentChar(comp.charCodeAt(ps))) ps++;
-              p = ps;
-              spec = addSpec(spec, [0, 0, 1]);
-              matched = false;
-              continue;
+              if (ps === p + 2) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
+              return { ok: false, spec, fail: true, invalid: false };
             }
             const fn = matchAsciiAt(comp, p, ':not(') ? 'not' : (matchAsciiAt(comp, p, ':is(') ? 'is' : (matchAsciiAt(comp, p, ':where(') ? 'where' : null));
             if (fn) {
@@ -1733,8 +1921,14 @@ function createDimensionExport() {
               if (d !== 0) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
               const argStr = trimAsciiWs(comp.slice(p + openLen, k - 1));
               p = k;
-              const args = splitTopLevel(argStr, 44).map(trimAsciiWs).filter(Boolean);
-              if (args.length === 0) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
+              if (!argStr) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
+              const rawArgs = splitTopLevel(argStr, 44);
+              const args = [];
+              for (const ra of rawArgs) {
+                const tr = trimAsciiWs(ra);
+                if (!tr) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
+                args.push(tr);
+              }
               if (depth + 1 > MAX_SEL_DEPTH) return { ok: false, spec, fail: true, invalid: false };
               let anyMatch = false;
               let bestSpec = [0, 0, 0];
@@ -1768,10 +1962,12 @@ function createDimensionExport() {
                 return { ok: false, spec, fail: true, invalid: false };
               }
             }
-          } else if (isIdentChar(ch)) {
-            if (sawSimpleNonType) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
+          } else if (isAsciiAlpha(ch)) {
+            if (sawSimple) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
+            sawSimple = true;
             const s = p;
             while (p < len && isIdentChar(comp.charCodeAt(p))) p++;
+            if (p < len && comp.charCodeAt(p) >= 0x80) return { ok: false, spec, fail: true, invalid: false };
             const tg = toAsciiLower(comp.slice(s, p));
             spec = addSpec(spec, [0, 0, 1]);
             if (matched && (!el || el.tag !== tg)) matched = false;
@@ -1786,7 +1982,6 @@ function createDimensionExport() {
         const toks = tokenizeSelector(sel, budget);
         if (!toks) return { ok: false, spec: [0, 0, 0], fail: true, invalid: false };
         if (!toks.length || toks[0].comb || toks[toks.length - 1].comb) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
-        // Precompute full selector specificity across all compounds
         let totalSpec = [0, 0, 0];
         for (let ti = 0; ti < toks.length; ti += 2) {
           if (toks[ti].comb) return { ok: false, spec: [0, 0, 0], fail: false, invalid: true };
@@ -1956,7 +2151,7 @@ function createDimensionExport() {
           } else {
             const sp = inner.split('/');
             if (sp.length > 2) return null;
-            rgbToks = trimAsciiWs(sp[0]).split(/\s+/);
+            rgbToks = trimAsciiWs(sp[0]).split(/[ \t\n\f\r]+/);
             if (rgbToks.length !== 3) return null;
             if (sp.length === 2) alphaTok = trimAsciiWs(sp[1]);
           }
@@ -1992,6 +2187,7 @@ function createDimensionExport() {
           varScopeCache.set(el, m);
           return m;
         };
+        const DEPTH_FAIL = Symbol('DEPTH_FAIL');
         const getResolver = (el) => {
           let fn = resolverCache.get(el);
           if (fn) return fn;
@@ -2042,47 +2238,47 @@ function createDimensionExport() {
               }
             }
           }
-          // Order-independent DAG memoization: { val, hopsUsed }
+          // Exact post-Tarjan acyclic DAG memoization (no artificial 16-hop truncation; DEPTH_FAIL sentinel fails closed)
           const varMemo = new Map();
-          const resolveExpr = (raw, hopsUsedSoFar) => {
+          const resolveExpr = (raw) => {
             let cur = raw;
             let inlineSteps = 0;
-            while (cur && inlineSteps <= 32) {
+            while (cur) {
+              if (++inlineSteps > 32) return DEPTH_FAIL;
               const trimmed = trimAsciiWs(cur);
               const vc = parseVarCall(trimmed);
-              if (!vc) return { val: trimmed, hopsUsed: inlineSteps };
+              if (!vc) return trimmed;
               const res = evalVar(vc.name);
-              if (res.val !== null && (hopsUsedSoFar + inlineSteps + res.hopsUsed) <= 16) {
-                return { val: res.val, hopsUsed: inlineSteps + 1 + res.hopsUsed };
-              }
-              if (vc.fallback === null) return { val: null, hopsUsed: 0 };
+              if (res === DEPTH_FAIL) return DEPTH_FAIL;
+              if (res !== null) return res;
+              if (vc.fallback === null) return null;
               cur = vc.fallback;
-              inlineSteps++;
             }
-            return { val: null, hopsUsed: 0 };
+            return null;
           };
           const evalVar = (name) => {
-            if (tooManyVars || cyclic.has(name) || !varsMap.has(name)) return { val: null, hopsUsed: 0 };
+            if (tooManyVars || cyclic.has(name) || !varsMap.has(name)) return null;
             if (varMemo.has(name)) return varMemo.get(name);
             const raw = varsMap.get(name);
-            if (!raw) { const miss = { val: null, hopsUsed: 0 }; varMemo.set(name, miss); return miss; }
-            const res = resolveExpr(raw, 0);
+            if (!raw) { varMemo.set(name, null); return null; }
+            const res = resolveExpr(raw);
             varMemo.set(name, res);
             return res;
           };
           fn = (raw) => {
             if (tooManyVars) return null;
-            const out = resolveExpr(raw, 0);
-            return out.val ? parseLiteralColor(out.val) : null;
+            const out = resolveExpr(raw);
+            if (out === DEPTH_FAIL || !out) return null;
+            return parseLiteralColor(out);
           };
           resolverCache.set(el, fn);
           return fn;
         };
 
-        // Top-down full-tree background & inherited-color contrast walk
         const walkNode = (el, parentBgRgb, parentBgValid, inhColor, bgChangedSinceColor) => {
           if (cssComplexityFailed) return;
           const st = styleOf(el);
+          const elLabel = el.tag === 'body' ? 'Body' : (el.classes.size ? '.' + Array.from(el.classes)[0] : el.tag);
           let bgRgb = parentBgRgb;
           let bgValid = parentBgValid;
           let hasOwnBg = false;
@@ -2091,7 +2287,7 @@ function createDimensionExport() {
             if (parentBgValid) {
               const parsedBg = getResolver(el)(st.bg.value);
               if (!parsedBg) {
-                findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable background color "${st.bg.value}" on ${el.classes.size ? '.' + Array.from(el.classes)[0] : el.tag}` });
+                findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable background color "${st.bg.value}" on ${elLabel}` });
                 bgRgb = null;
                 bgValid = false;
               } else {
@@ -2104,29 +2300,37 @@ function createDimensionExport() {
             }
           }
 
+          if (st.opacity && el !== elHtml) {
+            const ov = parseAlpha(st.opacity.value, false);
+            if (ov === 0) {
+              findings.push({ rule: 'color-contrast', message: `${ctxLabel}${elLabel} has opacity: 0 (invisible text)` });
+            }
+          }
+
           let curColor = inhColor;
           let curBgChanged = bgChangedSinceColor || hasOwnBg;
           const hasOwnColor = Boolean(st.color);
           if (hasOwnColor) {
             const parsedFg = getResolver(el)(st.color.value);
             if (!parsedFg && bgValid) {
-              findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable foreground color "${st.color.value}" on ${el.classes.size ? '.' + Array.from(el.classes)[0] : el.tag}` });
+              findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable foreground color "${st.color.value}" on ${elLabel}` });
             }
             curColor = { parsed: parsedFg, raw: st.color.value, explicit: true, valid: Boolean(parsedFg) };
             curBgChanged = false;
           }
 
-          if (bgValid && bgRgb && el !== elHtml) {
-            const shouldCheck = hasOwnColor || (curBgChanged && (curColor.explicit || el === elBody));
+          if (bgValid && bgRgb) {
+            const shouldCheck = el === elHtml
+              ? (hasOwnColor || hasOwnBg)
+              : (hasOwnColor || curBgChanged);
             if (shouldCheck && curColor.valid && curColor.parsed) {
               const minRatio = (el.tag === 'h1' || el.tag === 'h2') ? 3.0 : 4.5;
               const fgRgb = compositeOver(curColor.parsed, bgRgb);
               const ratio = contrastRatio(toHex(bgRgb), toHex(fgRgb));
               if (ratio !== null && ratio < minRatio) {
-                const label = el.tag === 'body' ? 'Body' : (el.classes.size ? '.' + Array.from(el.classes)[0] : el.tag);
                 findings.push({
                   rule: 'color-contrast',
-                  message: `${ctxLabel}${label} text ${toHex(fgRgb)} on ${toHex(bgRgb)} has contrast ${ratio.toFixed(2)}:1 (requires >= ${minRatio}:1)`
+                  message: `${ctxLabel}${elLabel} text ${toHex(fgRgb)} on ${toHex(bgRgb)} has contrast ${ratio.toFixed(2)}:1 (requires >= ${minRatio}:1)`
                 });
               }
             }
@@ -2152,6 +2356,11 @@ function createDimensionExport() {
         }
         auditRuleSet(merged, `[${grp.header}] `);
       }
+      if (!cssComplexityFailed && condGroups.length > 1) {
+        let allMerged = baseRules.slice();
+        for (const cg of condGroups) allMerged = allMerged.concat(cg.rules);
+        auditRuleSet(allMerged, '[combined @media] ');
+      }
     }
 
     return {
@@ -2168,6 +2377,7 @@ function createDimensionExport() {
    * reduced-motion support, and zero external dependencies.
    */
   function exportLaunchSite(scene, options = {}) {
+    options = (options && typeof options === 'object') ? options : {};
     const s = validateExportScene(scene);
     options = {
       ...options,
@@ -2276,9 +2486,12 @@ function createDimensionExport() {
       `}`,
       `function getScrollMetrics() {`,
       `  const ih = getInnerH();`,
-      `  if (!mainEl) return { start: 0, max: Math.max(1, document.documentElement.scrollHeight - ih) };`,
+      `  if (!mainEl) {`,
+      `    const sh = (typeof document !== 'undefined' && document.documentElement && typeof document.documentElement.scrollHeight === 'number' && Number.isFinite(document.documentElement.scrollHeight)) ? document.documentElement.scrollHeight : ih;`,
+      `    return { start: 0, max: Math.max(1, sh - ih) };`,
+      `  }`,
       `  const rect = mainEl.getBoundingClientRect();`,
-      `  const maxH = Math.max(1, (typeof window !== 'undefined' && typeof window.innerHeight === 'number' && Number.isFinite(window.innerHeight)) ? mainEl.offsetHeight - window.innerHeight : mainEl.offsetHeight - ih);`,
+      `  const maxH = Math.max(1, (typeof window !== 'undefined' && typeof window.innerHeight === 'number' && Number.isFinite(window.innerHeight) && window.innerHeight > 0) ? mainEl.offsetHeight - window.innerHeight : mainEl.offsetHeight - ih);`,
       `  return { start: getScrollY() + rect.top, max: maxH };`,
       `}`,
       `function getScrollProgress() {`,
@@ -2329,10 +2542,17 @@ function createDimensionExport() {
       `  let currentStage = 0;`,
       `  let lastProgress = 0;`,
       `  let pendingJumpIdx = -1, pendingJumpTarget = 0, pendingJumpUntil = 0;`,
-      `  function cancelPendingJump() { pendingJumpIdx = -1; }`,
+      `  function cancelPendingJump(haltSmooth) {`,
+      `    if (pendingJumpIdx < 0) return;`,
+      `    pendingJumpIdx = -1;`,
+      `    if (haltSmooth && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {`,
+      `      window.scrollTo({ top: getScrollY(), behavior: 'auto' });`,
+      `    }`,
+      `  }`,
+      `  function onDirectCancelJump() { cancelPendingJump(true); }`,
       `  function onKeydownCancelJump(e) {`,
       `    const k = e && e.key;`,
-      `    if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'PageUp' || k === 'PageDown' || k === 'Home' || k === 'End' || k === ' ' || k === 'Spacebar') pendingJumpIdx = -1;`,
+      `    if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'PageUp' || k === 'PageDown' || k === 'Home' || k === 'End' || k === ' ' || k === 'Spacebar') cancelPendingJump(false);`,
       `  }`,
       `  function syncStageNavVisibility() {`,
       `    const navEl = document.querySelector('.stage-nav');`,
@@ -2363,7 +2583,7 @@ function createDimensionExport() {
       `        const r = sections[si].getBoundingClientRect();`,
       `        if (r.top <= probeY && r.bottom > probeY) return si;`,
       `      }`,
-      `      if (window.scrollY <= 2) return 0;`,
+      `      if (getScrollY() <= 2) return 0;`,
       `      if (sections[sections.length - 1].getBoundingClientRect().bottom <= probeY) return sections.length - 1;`,
       `    }`,
       `    if (typeof DimensionStory !== 'undefined' && s.story) {`,
@@ -2533,9 +2753,9 @@ function createDimensionExport() {
       `  });`,
       `  if (s.mode === 'scroll') {`,
       `    window.addEventListener('scroll', onScroll, { passive: true });`,
-      `    window.addEventListener('wheel', cancelPendingJump, { passive: true });`,
-      `    window.addEventListener('touchstart', cancelPendingJump, { passive: true });`,
-      `    window.addEventListener('pointerdown', cancelPendingJump, { passive: true });`,
+      `    window.addEventListener('wheel', onDirectCancelJump, { passive: true });`,
+      `    window.addEventListener('touchstart', onDirectCancelJump, { passive: true });`,
+      `    window.addEventListener('pointerdown', onDirectCancelJump, { passive: true });`,
       `    window.addEventListener('keydown', onKeydownCancelJump, { passive: true });`,
       `    onScroll();`,
       `  } else {`,
@@ -2552,9 +2772,9 @@ function createDimensionExport() {
       `      running = false;`,
       `      if (animId) { cancelAnimationFrame(animId); animId = null; }`,
       `      window.removeEventListener('scroll', onScroll);`,
-      `      window.removeEventListener('wheel', cancelPendingJump);`,
-      `      window.removeEventListener('touchstart', cancelPendingJump);`,
-      `      window.removeEventListener('pointerdown', cancelPendingJump);`,
+      `      window.removeEventListener('wheel', onDirectCancelJump);`,
+      `      window.removeEventListener('touchstart', onDirectCancelJump);`,
+      `      window.removeEventListener('pointerdown', onDirectCancelJump);`,
       `      window.removeEventListener('keydown', onKeydownCancelJump);`,
       `      window.removeEventListener('resize', onResize);`,
       `      window.removeEventListener('load', syncLayoutVars);`,
@@ -2676,6 +2896,7 @@ function createDimensionExport() {
 
   return {
     escapeHTML,
+    buildScriptCSP,
     safeScriptJSON,
     safeClone,
     validateExportScene,

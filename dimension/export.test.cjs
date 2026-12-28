@@ -742,14 +742,16 @@ test('PR #73 R25 falsification: global budgets, fail-closed CSS escapes/nesting/
   assert.ok(performance.now() - tb < 100, `R25: 64x10k @media bomb took ${performance.now() - tb}ms`);
 
   // 2. Fail-closed CSS escapes, nested rule, unmatched paren/brace, comment-to-space
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;col\\6fr:#000;}')).pass, false);
+  const escRes = DimensionExport.auditAccessibility(mkDoc('body{background:#000;col\\6fr:#000;}'));
+  assert.equal(escRes.pass, false);
+  assert.ok(escRes.violations.some(v => /escape/i.test(v.message)));
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff; & p { color:#000; }}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;} @media (min-width:1px){ body{color:#fff;}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}footer/* */p{color:#000;}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}b/*x*/ody{color:#000;}')).pass, true);
 
   // 3. DOM siblings (+/~), :first-child/:last-child, invalid selector rejection, unsupported pseudo fail-closed, full specificity
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}main + p.footnote{color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}main + p.footnote{color:#000;}', '<p class="footnote">F</p>')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}header ~ footer{color:#000;}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}h1:first-child{color:#000;}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}[role="region"]article{color:#000;}')).pass, true);
@@ -758,7 +760,7 @@ test('PR #73 R25 falsification: global budgets, fail-closed CSS escapes/nesting/
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}main:has(h1){color:#fff;}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}:is(#missing, #specs) h2{color:#000;}section#specs h2{color:#fff;}')).pass, true);
 
-  // 4. Order-independent DAG varMemo & non-ASCII collectVarRefs
+  // 4. Exact acyclic DAG varMemo & non-ASCII collectVarRefs (non-ASCII selector fails closed)
   assert.equal(DimensionExport.auditAccessibility(mkDoc(':root{--a:var(--b);--b:var(--é);--é:#000;}body{background:#fff;color:var(--a);}')).pass, true);
   assert.equal(DimensionExport.auditAccessibility(mkDoc(':root{--a:my-var(--a);--a:#000;}body{background:#fff;color:var(--a);}')).pass, true);
 
@@ -771,7 +773,7 @@ test('PR #73 R25 falsification: global budgets, fail-closed CSS escapes/nesting/
   }
   assert.equal(DimensionExport.auditAccessibility(mkDoc('html{color:notacolor;}')).pass, false);
 
-  // 6. HTML5 script double-escaped, self-closing template, svg title, exact skip-link token, blank entity title, weak CSP, protocol-relative URLs
+  // 6. HTML5 script double-escaped, self-closing template (in HTML namespace stays open; in svg self-closes), blank entity title, exact skip-link token, weak CSP, protocol-relative URLs
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<script><!--<script></script><style>body{color:#000;}</style>--></script>')).pass, true);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<template/><style>body{color:#000;}</style>')).pass, true);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', '&nbsp;&#160;&#x200b;')).pass, false);
@@ -789,4 +791,51 @@ test('PR #73 R25 falsification: global budgets, fail-closed CSS escapes/nesting/
   assert.match(ls, /\.hero-banner\s*\{[^}]*color:\s*var\(--text\);/);
   assert.match(ls, /\.stage-nav\s*\{[^}]*color:\s*var\(--text\);/);
   assert.equal(DimensionExport.auditAccessibility(DimensionExport.exportESMHTML(sc)).pass, true);
+});
+
+test('PR #73 R26 falsification: entity decoding, <img/src>, foreign self-closing, script <!-->, strict CSP, CSS escapes/inline-style/image-set, @starting-style, combined @media, html/opacity:0, 20-hop var(), dynamic footnote, non-ASCII/empty selectors, buildScriptCSP non-string, single getter read, reserved IDs, and onDirectCancelJump', () => {
+  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+
+  // 1. Entity-encoded & slashed external URLs + inline style + CSS escapes + image-set
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<img/src="//evil.example/x.png">')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<img src="&#47;&#47;evil.example/x.png">')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<div style="background:url(&#x2f;&#x2f;evil.example/x.png)"></div>')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:image-set("\\2f\\2f evil.example/x.png" 1x);color:#fff;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}[class="\\73 kip-link"]{background:#fff;color:#fff;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', '&shy;&#x3164;&nbsp')).pass, false);
+
+  // 2. Strict CSP directive parser, script <!-->, foreign self-closing, case-sensitive skip-link
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'none'; script-src 'unsafe-hashes'")).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'none'; img-src *")).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<script><!--></script><style>body{color:#000;}</style>')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><template/></svg><style>body{color:#000;}</style>')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>T</title></head><body><a href="#main" class="SKIP-LINK">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>').pass, false);
+
+  // 3. @starting-style, combined sibling @media, html/UA bg default, opacity:0, 20-hop var(), dynamic footnote, strict selectors
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}@starting-style{body{color:#000;}}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}@media (min-width:1px){footer{background:#fff;}}@media (min-width:1px){footer{color:#fff;}}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('html{background:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}h1{opacity:0;}')).pass, false);
+  let c20 = ':root{--v0:#000;';
+  for (let i = 1; i <= 20; i++) c20 += `--v${i}:var(--v${i - 1});`;
+  c20 += '}body{background:#000;color:var(--v20);}';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(c20)).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}main + .stage-nav{color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}.é{color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}body:not(#nope, ){color:#000;}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}div*{color:#000;}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}body::before{color:#fff;}')).pass, false);
+
+  // 4. buildScriptCSP non-string throws; single getter read in validateExportScene; options null safe; reserved IDs rejected; onDirectCancelJump wired
+  assert.throws(() => DimensionExport.buildScriptCSP('x', null), /styleCode/);
+  const sc = DimensionCore.loadProductLaunch();
+  assert.doesNotThrow(() => DimensionExport.exportHTML(sc, null));
+  let reads = 0;
+  const trapped = Object.assign({}, sc);
+  Object.defineProperty(trapped, 'background', { enumerable: true, get() { reads++; return '#0a0b14'; } });
+  DimensionExport.exportHTML(trapped);
+  assert.equal(reads, 1, 'validateExportScene must snapshot scene once');
+  assert.throws(() => DimensionExport.exportHTML({ ...sc, objects: [{ ...sc.objects[0], id: 'constructor' }] }), /object ID/i);
+  assert.match(DimensionExport.exportLaunchSite(sc), /onDirectCancelJump/);
+  assert.match(DimensionExport.exportLaunchSite(sc), /getScrollY\(\) <= 2/);
 });

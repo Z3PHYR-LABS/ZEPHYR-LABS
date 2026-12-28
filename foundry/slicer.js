@@ -1375,38 +1375,44 @@
         else { m = (1n << 52n) | frac; e = expRaw - 1075; }
         return { m: neg ? -m : m, e };
       };
-      const exactDetAbs = () => {
+      const exactDetPow2 = () => {
         const pts = [u, v, wR, wO];
         const ds = [];
-        let eMin = Infinity, eMax = -Infinity;
+        let eMin = Infinity;
         for (let pi = 0; pi < 4; pi++) {
           for (let k = 0; k < 3; k++) {
             const d = decompF64(pts[pi][k]);
             ds.push(d);
-            if (d) { if (d.e < eMin) eMin = d.e; if (d.e > eMax) eMax = d.e; }
+            if (d && d.e < eMin) eMin = d.e;
           }
         }
-        if (eMin === Infinity) return 0;
-        if (eMax - eMin > 1024) return Math.abs((use1 ? n1x : n2x) * (use1 ? a2x : a1x) + (use1 ? n1y : n2y) * (use1 ? a2y : a1y) + (use1 ? n1z : n2z) * (use1 ? a2z : a1z)) * cRLen;
+        if (eMin === Infinity) return null;
         const I = (idx) => ds[idx] ? (ds[idx].m << BigInt(ds[idx].e - eMin)) : 0n;
         const ax = I(3) - I(0), ay = I(4) - I(1), az = I(5) - I(2);
         const bx = I(6) - I(0), by = I(7) - I(1), bz = I(8) - I(2);
         const cx = I(9) - I(0), cy = I(10) - I(1), cz = I(11) - I(2);
         let det = ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
-        if (det === 0n) return 0;
+        if (det === 0n) return null;
         if (det < 0n) det = -det;
         const hex = det.toString(16);
         const topNib = parseInt(hex[0], 16);
         const topBits = topNib >= 8 ? 4 : (topNib >= 4 ? 3 : (topNib >= 2 ? 2 : 1));
         const bitLen = (hex.length - 1) * 4 + topBits;
         const shift = Math.max(0, bitLen - 53);
-        const mant = Number(det >> BigInt(shift));
-        const exp2 = 3 * eMin + shift;
-        if (exp2 > 1023) return Infinity;
-        if (exp2 < -1074) return 0;
-        return mant * Math.pow(2, exp2);
+        return { mant: Number(det >> BigInt(shift)), exp2: 3 * eMin + shift };
       };
-      const distOpp = exactDetAbs() / cRLen;
+      const ldexpSafe = (x, exp) => {
+        if (x === 0) return 0;
+        if (exp > 1024) return Infinity;
+        if (exp < -1130) return 0;
+        let r = x, e = exp;
+        while (e > 1020) { r *= Math.pow(2, 1020); e -= 1020; }
+        while (e < -1020) { r *= Math.pow(2, -1020); e += 1020; }
+        return r * Math.pow(2, e);
+      };
+      const dp = exactDetPow2();
+      const cDec = decompF64(cRLen);
+      const distOpp = (!dp || !cDec) ? 0 : ldexpSafe(dp.mant / Number(cDec.m), dp.exp2 - cDec.e);
       const distTol = Number.isFinite(refBarySum)
         ? Math.max(1e-12, 1.5 * Math.sqrt(3) * 0.5 * cScale * Number.EPSILON * refBarySum)
         : Infinity;
