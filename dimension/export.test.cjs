@@ -515,7 +515,21 @@ test('PR #73 R17 falsification: exportLaunchSite strips story/stage-nav in time 
   assert.match(scrollHtml, /--header-h/, 'R17: exportLaunchSite must use --header-h CSS var');
   assert.match(scrollHtml, /--hero-clear/, 'R17: exportLaunchSite must use --hero-clear CSS var');
   const lastStoryCssIdx = scrollHtml.lastIndexOf('.story-card {');
-  const overrideIdx = scrollHtml.lastIndexOf('.story-chapter-section:first-child { min-height: calc(100vh - var(--header-h, 60px));');
+  const overrideIdx = scrollHtml.lastIndexOf('.story-chapter-section { height: auto; min-height: calc(100vh - var(--header-h, 60px));');
   assert.ok(overrideIdx > lastStoryCssIdx, 'R17: exportLaunchSite sticky/overlay/first-child overrides must follow storyCSS');
   assert.doesNotMatch(scrollHtml, /\.stage-nav\s*\{\s*width:\s*90%;\s*overflow-x:\s*auto;\s*justify-content:\s*center;\s*\}/, 'R17: mobile stage-nav must not use justify-content: center (left-clips >=6 chapters)');
+});
+
+test('PR #73 R18 falsification: data-scroll expanding <main>, uniform Launch Site chapter beat, specific .stage-btn transition, and syncStageButtons active state', () => {
+  const sScroll = { ...DimensionCore.defaults(), mode: 'scroll' };
+  for (const [label, html] of [['exportHTML', DimensionExport.exportHTML(sScroll)], ['exportESMHTML', DimensionExport.exportESMHTML(sScroll)]]) {
+    assert.match(html, /main\[data-scroll="true"\]\s*\{\s*height:\s*auto;\s*min-height:\s*240vh;\s*\}/, `R18 ${label}: main[data-scroll] expanding rule`);
+    assert.match(html, /<main id="main" role="main" data-scroll="true">/, `R18 ${label}: data-scroll attr on <main>`);
+  }
+  const lsHtml = DimensionExport.exportLaunchSite(DimensionCore.loadProductLaunch());
+  assert.match(lsHtml, /main\[data-scroll="true"\]\s*\{\s*height:\s*auto;\s*min-height:\s*280vh;\s*\}/);
+  assert.match(lsHtml, /<main role="main" id="main" data-scroll="true">/);
+  assert.match(lsHtml, /\.stage-btn\s*\{[^}]*transition:\s*color \.2s,\s*background-color \.2s,\s*border-color \.2s;/);
+  assert.match(lsHtml, /\.stage-btn\.active,\s*\.stage-btn\[aria-current="step"\]/);
+  assert.match(lsHtml, /function syncStageButtons\(p(?:,\s*forcedIdx)?\)/);
 });

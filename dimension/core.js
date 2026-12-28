@@ -24,10 +24,12 @@ const DimensionFactory=(function makeDimension(){
    }
    return null;
  };
+ const _propIsEnum=Object.prototype.propertyIsEnumerable;
+ const isDenseArray=(arr,pred,expectedLen)=>{if(!Array.isArray(arr))return false;if(expectedLen!==undefined&&arr.length!==expectedLen)return false;for(let i=0;i<arr.length;i++){if(!_propIsEnum.call(arr,i))return false;if(pred&&!pred(arr[i],i))return false;}return true;};
  const timeline=(function timelineTools(){
  const modes=["linear","smooth","hold","ease-in","ease-out","slerp","squad","cubic"];
  const curve=(x,mode)=>mode==="hold"?(x<1?0:1):mode==="smooth"?x*x*(3-2*x):mode==="ease-in"?x*x:mode==="ease-out"?1-(1-x)*(1-x):x;
- const validPose=a=>Array.isArray(a)&&a.length===6&&a.every(v=>typeof v==="number"&&Number.isFinite(v)&&Math.abs(v)<=20);
+ const validPose=a=>isDenseArray(a,v=>typeof v==="number"&&Number.isFinite(v)&&Math.abs(v)<=20,6);
  function validateKeys(o){if(o.keys===undefined)return true;if(!Array.isArray(o.keys)||o.keys.length>62)return false;let last=0;for(const k of o.keys){if(!k||!Number.isInteger(k.tick)||k.tick<=last||k.tick>=1000||!validPose(k.pose)||!modes.includes(k.easing))return false;last=k.tick;}return true}
  function frames(o){return [{tick:0,pose:o.from,easing:o.easing},...(o.keys||[]),{tick:1000,pose:o.to,easing:o.easing}]}
  function sample(o,t,options={}){
@@ -107,7 +109,7 @@ const DimensionFactory=(function makeDimension(){
  const finite=(x,a,b)=>typeof x==="number"&&Number.isFinite(x)&&x>=a&&x<=b;
  const material=o=>({metalness:o.metalness??.15,roughness:o.roughness??.42,emission:o.emission??0,opacity:o.opacity??1});
  function validMaterial(o){const m=material(o);return finite(m.metalness,0,1)&&finite(m.roughness,.08,1)&&finite(m.emission,0,3)&&finite(m.opacity,.05,1)}
- function validMesh(m){return !!m&&Array.isArray(m.vertices)&&m.vertices.length>=18&&m.vertices.length%6===0&&m.vertices.length<=360000&&m.vertices.every(x=>finite(x,-2,2))&&Array.isArray(m.indices)&&m.indices.length>=3&&m.indices.length<=180000&&m.indices.length%3===0&&m.indices.every(x=>Number.isInteger(x)&&x>=0&&x<m.vertices.length/6)}
+ function validMesh(m){return !!m&&Array.isArray(m.vertices)&&m.vertices.length>=18&&m.vertices.length%6===0&&m.vertices.length<=360000&&isDenseArray(m.vertices,x=>finite(x,-2,2))&&Array.isArray(m.indices)&&m.indices.length>=3&&m.indices.length<=180000&&m.indices.length%3===0&&isDenseArray(m.indices,x=>Number.isInteger(x)&&x>=0&&x<m.vertices.length/6)}
  function parseGLB(buffer, options){
   if (typeof DimensionGLTF !== 'undefined' && typeof DimensionGLTF.parseGLB === 'function') {
     return DimensionGLTF.parseGLB(buffer, options);
@@ -124,14 +126,18 @@ const DimensionFactory=(function makeDimension(){
   }
   if(!(buffer instanceof ArrayBuffer)||buffer.byteLength<28||buffer.byteLength>12*1024*1024)throw Error("GLB must be 28 bytes–12 MB.");
   const d=new DataView(buffer);if(d.getUint32(0,true)!==0x46546c67||d.getUint32(4,true)!==2||d.getUint32(8,true)!==buffer.byteLength)throw Error("Expected GLB 2.0.");
-  let offset=12,j=null,bin=null;while(offset<buffer.byteLength){if(offset+8>buffer.byteLength)throw Error("Truncated chunk.");const len=d.getUint32(offset,true),type=d.getUint32(offset+4,true);offset+=8;if(len%4||offset+len>buffer.byteLength)throw Error("Invalid chunk size.");if(type===0x4e4f534a){if(j||bin||len>4*1024*1024)throw Error("Invalid JSON chunk.");let encoded="";for(const byte of new Uint8Array(buffer,offset,len))encoded+="%"+byte.toString(16).padStart(2,"0");j=JSON.parse(decodeURIComponent(encoded).trim());}else if(type===0x004e4942){if(!j||bin)throw Error("Invalid binary chunk.");bin=new DataView(buffer,offset,len);}offset+=len}
-  if(!j||!bin||j.asset?.version!=="2.0"||j.extensionsRequired?.length||j.skins?.length||j.animations?.length||j.buffers?.length!==1||j.buffers[0].uri||!Number.isInteger(j.buffers[0].byteLength)||j.buffers[0].byteLength<0||j.buffers[0].byteLength>bin.byteLength)throw Error("Only embedded, uncompressed, static GLB is supported.");
+  const safeReviver=(k,v)=>(k==="__proto__"||k==="constructor"||k==="prototype"?undefined:v);
+  const decodeUtf8=u8=>{if(typeof TextDecoder==="function")return new TextDecoder("utf-8",{fatal:true}).decode(u8);let s="";const CH=16384;for(let i=0;i<u8.length;i+=CH)s+=String.fromCharCode(...u8.subarray(i,Math.min(u8.length,i+CH)));return s;};
+  const inspectImg=(dv,off,len,budget)=>{if(len<8)return null;if(dv.getUint32(off,false)===0x89504e47&&dv.getUint32(off+4,false)===0x0d0a1a0a){if(len<24)throw Error("Truncated PNG image buffer.");if(dv.getUint32(off+8,false)!==13)throw Error("Invalid PNG IHDR chunk length.");if(dv.getUint32(off+12,false)!==0x49484452)throw Error("Invalid PNG IHDR chunk.");const w=dv.getUint32(off+16,false),h=dv.getUint32(off+20,false);if(w===0||h===0)throw Error("Invalid PNG image dimensions.");if(w>2048||h>2048)throw Error("Texture dimensions "+w+"x"+h+" exceed limit of 2048.");return {w,h};}if(dv.getUint16(off,false)===0xffd8){let cur=off+2,end=off+len;while(cur+1<end){if(budget&&++budget.steps>budget.maxSteps)throw Error("JPEG image header scan budget exceeded.");if(dv.getUint8(cur)!==0xff)break;while(cur<end&&dv.getUint8(cur)===0xff){if(budget&&++budget.steps>budget.maxSteps)throw Error("JPEG image header scan budget exceeded.");cur++;}if(cur>=end)break;const mk=dv.getUint8(cur++);if(mk===0||mk===0xd9||mk===0xda)break;if((mk>=0xd0&&mk<=0xd7)||mk===1||mk===0xd8)continue;if(cur+2>end)break;const sl=dv.getUint16(cur,false);if(sl<2)throw Error("Invalid JPEG segment length.");if((mk>=0xc0&&mk<=0xc3)||(mk>=0xc5&&mk<=0xc7)||(mk>=0xc9&&mk<=0xcb)||(mk>=0xcd&&mk<=0xcf)){if(sl<8||cur+sl>end)throw Error("Truncated JPEG SOF segment.");const nf=dv.getUint8(cur+7);if(nf>0&&sl<8+3*nf)throw Error("Truncated JPEG SOF segment.");const h=dv.getUint16(cur+3,false),w=dv.getUint16(cur+5,false);if(w===0||h===0)throw Error("Invalid JPEG image dimensions.");if(w>2048||h>2048)throw Error("Texture dimensions "+w+"x"+h+" exceed limit of 2048.");return {w,h};}if(cur+sl>end)break;cur+=sl;}}return null;};
+  let offset=12,j=null,bin=null;while(offset<buffer.byteLength){if(offset+8>buffer.byteLength)throw Error("Truncated chunk.");const len=d.getUint32(offset,true),type=d.getUint32(offset+4,true);offset+=8;if(len%4||offset+len>buffer.byteLength)throw Error("Invalid chunk size.");if(type===0x4e4f534a){if(j||bin||len>4*1024*1024)throw Error("Invalid JSON chunk.");j=JSON.parse(decodeUtf8(new Uint8Array(buffer,offset,len)).trim(),safeReviver);}else if(type===0x004e4942){if(!j||bin)throw Error("Invalid binary chunk.");bin=new DataView(buffer,offset,len);}offset+=len}
+  if(!j||!bin||j.asset?.version!=="2.0"||(j.extensionsRequired&&j.extensionsRequired.some(e=>e!=="KHR_materials_unlit"))||j.skins?.length||j.animations?.length||j.buffers?.length!==1||j.buffers[0].uri||!Number.isInteger(j.buffers[0].byteLength)||j.buffers[0].byteLength<0||j.buffers[0].byteLength>bin.byteLength)throw Error("Only embedded, uncompressed, static GLB is supported.");
   const scene=j.scenes?.[j.scene??0],node=j.nodes?.[scene?.nodes?.[0]];if(scene?.nodes?.length!==1||!node||node.children?.length||node.matrix||node.translation||node.rotation||node.scale||node.skin!==undefined||node.weights)throw Error("Use one mesh node with transforms applied and no hierarchy.");
   const m=j.meshes?.[node.mesh],p=m?.primitives?.[0];if(m?.primitives?.length!==1||m.weights||(p.mode??4)!==4||p.targets?.length||p.extensions&&Object.keys(p.extensions).length)throw Error("Use one uncompressed triangle primitive.");
   const mat=p.material===undefined?{}:j.materials?.[p.material],pm=mat?.pbrMetallicRoughness??{};
-  const warnings=[];
-  if(mat&&(mat.normalTexture||mat.occlusionTexture||mat.emissiveTexture||pm.baseColorTexture||pm.metallicRoughnessTexture))warnings.push("Embedded glTF textures/images are ignored by the untextured studio shader.");
-  if(!mat||mat.alphaMode&&mat.alphaMode!=="OPAQUE"||mat.extensions&&Object.keys(mat.extensions).length||mat.emissiveFactor?.some(x=>x!==0)||p.attributes?.COLOR_0!==undefined)throw Error("Only opaque, non-emissive materials are supported.");
+  const warnings=[];const addWarn=msg=>{if(!warnings.includes(msg))warnings.push(msg);};
+  if(mat&&(mat.normalTexture||mat.occlusionTexture||mat.emissiveTexture||pm.baseColorTexture||pm.metallicRoughnessTexture))addWarn("Embedded glTF textures/images are ignored by the untextured studio shader.");
+  if(!mat||(mat.extensions&&Object.keys(mat.extensions).some(e=>e!=="KHR_materials_unlit"))||p.attributes?.COLOR_0!==undefined)throw Error("Unsupported material extensions or vertex colors.");
+  if(Array.isArray(j.images)&&j.images.length>0){if(j.images.length>256)throw Error("Image count "+j.images.length+" exceeds limit of 256.");addWarn("Embedded glTF textures/images are ignored by the untextured studio shader.");const seenR=new Set(),seenU=new Set(),scanB={steps:0,maxSteps:12*1024*1024},decB={bytes:0,maxBytes:16*1024*1024};for(const img of j.images){if(!img||typeof img!=="object")continue;if(img.bufferView!==undefined){if(!Number.isInteger(img.bufferView)||img.bufferView<0||!Array.isArray(j.bufferViews)||!j.bufferViews[img.bufferView])throw Error("Invalid or out-of-bounds image bufferView.");const bv=j.bufferViews[img.bufferView];if(bv.buffer!==0)throw Error("Invalid bufferView: GLB bufferView must reference buffer 0.");const bo=bv.byteOffset===undefined?0:bv.byteOffset,bl=bv.byteLength;if(!Number.isInteger(bo)||bo<0||!Number.isInteger(bl)||bl<0||bo+bl>bin.byteLength)throw Error("Invalid or out-of-bounds image bufferView.");const rk=bo+":"+bl;if(!seenR.has(rk)){seenR.add(rk);inspectImg(bin,bo,bl,scanB);}}if(img.uri!==undefined){if(typeof img.uri!=="string")throw Error("Invalid image uri.");const tu=img.uri.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g,"");if(/^(?:https?|ftp|file|javascript|vbscript|blob):/i.test(tu)||(tu.charCodeAt(0)===47&&tu.charCodeAt(1)===47))throw Error("External or unsafe image URI scheme is not permitted in offline GLB.");if(tu.slice(0,5).toLowerCase()==="data:"){if(img.uri.length>16*1024*1024)throw Error("Embedded image data URI exceeds 16 MB limit.");if(seenU.has(tu))continue;seenU.add(tu);const ci=tu.indexOf(",");if(ci<0)throw Error("Invalid embedded image data URI: missing comma separator.");const parts=tu.slice(5,ci).toLowerCase().split(";").map(x=>x.trim());if(parts.some((x,i)=>i>0&&x===""))throw Error("Invalid embedded image data URI: empty parameter.");const bi=parts.indexOf("base64");if(bi>0&&bi!==parts.length-1)throw Error("Invalid embedded image data URI: malformed base64 parameter.");const mime=parts[0],isB64=parts.length>1&&parts[parts.length-1]==="base64";if(mime==="image/png"||mime==="image/jpeg"||mime==="image/jpg"||mime==="image/x-png"||mime==="image/pjpeg"||mime===""){const pl=tu.slice(ci+1);let b=null;if(isB64){const c64=pl.replace(/[\t\n\f\r ]+/g,"");if(!c64.length||c64.length%4!==0||!/^[A-Za-z0-9+/]*={0,2}$/.test(c64))throw Error("Invalid base64 payload in embedded image data URI.");if(c64.endsWith("==")&&!/[AQgw]==$/.test(c64))throw Error("Invalid base64 padding bits.");if(!c64.endsWith("==")&&c64.endsWith("=")&&!/[AEIMQUYcgkosw048]=$/.test(c64))throw Error("Invalid base64 padding bits.");decB.bytes+=Math.floor((c64.length*3)/4);if(decB.bytes>decB.maxBytes)throw Error("Embedded image data URI decoded byte budget exceeded.");if(typeof Buffer==="function"){const bf=Buffer.from(c64,"base64");b=new Uint8Array(bf.buffer,bf.byteOffset,bf.byteLength);}else if(typeof atob==="function"){const bs=atob(c64);b=new Uint8Array(bs.length);for(let k=0;k<bs.length;k++)b[k]=bs.charCodeAt(k);}}else{const arr=[];for(let k=0;k<pl.length;k++){const ch=pl.charCodeAt(k);if(ch===37){if(k+2>=pl.length||!/^[0-9a-fA-F]{2}$/.test(pl.slice(k+1,k+3)))throw Error("Invalid percent-encoding in embedded image data URI.");arr.push(parseInt(pl.slice(k+1,k+3),16));k+=2;}else arr.push(ch&255);if(decB.bytes+arr.length>decB.maxBytes)throw Error("Embedded image data URI decoded byte budget exceeded.");}decB.bytes+=arr.length;b=new Uint8Array(arr);}if(b&&b.byteLength>0)inspectImg(new DataView(b.buffer,b.byteOffset,b.byteLength),0,b.byteLength,scanB);}}}}}
   function access(id,kind,max){const a=j.accessors?.[id],v=j.bufferViews?.[a?.bufferView],n=kind==="VEC3"?3:1;if(!a||!v||a.sparse||a.normalized||a.type!==kind||v.buffer!==0||!Number.isInteger(a.count)||a.count<1||a.count>max)throw Error("Unsupported accessor.");const size=({5121:1,5123:2,5125:4,5126:4})[a.componentType];if(!size||(n===3?a.componentType!==5126:a.componentType===5126))throw Error("Unsupported component type.");const base=v.byteOffset??0,skip=a.byteOffset??0,stride=v.byteStride??n*size;if(![base,skip,stride,v.byteLength].every(Number.isInteger)||base<0||skip<0||stride<n*size||stride%size||v.byteLength<0||base+v.byteLength>j.buffers[0].byteLength||skip+(a.count-1)*stride+n*size>v.byteLength)throw Error("Accessor exceeds buffer.");const out=[];for(let i=0;i<a.count;i++)for(let k=0;k<n;k++){const x=base+skip+i*stride+k*size;out.push(a.componentType===5126?bin.getFloat32(x,true):a.componentType===5125?bin.getUint32(x,true):a.componentType===5123?bin.getUint16(x,true):bin.getUint8(x));}return out;}
   const pos=access(p.attributes?.POSITION,"VEC3",60000),count=pos.length/3,indices=p.indices===undefined?Array.from({length:count},(_,i)=>i):access(p.indices,"SCALAR",180000);
   if(indices.length%3||indices.some(i=>i>=count)||!pos.every(Number.isFinite))throw Error("Invalid triangles.");
@@ -140,14 +146,19 @@ const DimensionFactory=(function makeDimension(){
   let normals=p.attributes.NORMAL===undefined?Array(pos.length).fill(0):access(p.attributes.NORMAL,"VEC3",60000);if(normals.length!==pos.length||!normals.every(Number.isFinite))throw Error("Invalid normals.");
   if(p.attributes.NORMAL===undefined){for(let i=0;i<indices.length;i+=3){const [a,b,c]=indices.slice(i,i+3).map(x=>x*3),u=[0,1,2].map(k=>positions[b+k]-positions[a+k]),v=[0,1,2].map(k=>positions[c+k]-positions[a+k]),n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];for(const j of [a,b,c])for(let k=0;k<3;k++)normals[j+k]+=n[k]}}
   const vertices=[];for(let i=0;i<pos.length;i+=3){const n=normals.slice(i,i+3),l=Math.hypot(...n);vertices.push(...positions.slice(i,i+3),...(l>1e-12?n.map(x=>x/l):[0,1,0]))}
-  const bc=pm.baseColorFactor??[1,1,1,1];if(!Array.isArray(bc)||bc.length!==4||!bc.every(x=>finite(x,0,1))||bc[3]!==1||!finite(pm.metallicFactor??1,0,1)||!finite(pm.roughnessFactor??1,0,1))throw Error("Invalid material.");
+  const rawBc=Array.isArray(pm.baseColorFactor)?pm.baseColorFactor:[1,1,1,1];
+  const clamp01=(v,fb=1)=>typeof v==="number"&&Number.isFinite(v)?Math.max(0,Math.min(1,v)):fb;
+  const bc=[clamp01(rawBc[0],1),clamp01(rawBc[1],1),clamp01(rawBc[2],1),clamp01(rawBc[3],1)];
+  const rawEf=Array.isArray(mat.emissiveFactor)?mat.emissiveFactor:[0,0,0];
+  let emission=Math.min(3,Math.max(0,Math.hypot(clamp01(rawEf[0],0),clamp01(rawEf[1],0),clamp01(rawEf[2],0))));
+  if(mat.extensions?.KHR_materials_unlit)emission=1.0;
   const srgb=x=>x<=.0031308?12.92*x:1.055*Math.pow(x,1/2.4)-.055;
-  const result={mesh:{vertices,indices},color:"#"+bc.slice(0,3).map(x=>Math.round(srgb(x)*255).toString(16).padStart(2,"0")).join(""),metalness:pm.metallicFactor??1,roughness:Math.max(.08,pm.roughnessFactor??1),emission:0,...(warnings.length?{warnings}:{})};if(!validMesh(result.mesh)||!validMaterial(result))throw Error("Invalid mesh.");return result;
+  const result={mesh:{vertices,indices},color:"#"+bc.slice(0,3).map(x=>Math.round(srgb(x)*255).toString(16).padStart(2,"0")).join(""),metalness:clamp01(pm.metallicFactor,1),roughness:Math.max(.08,clamp01(pm.roughnessFactor,1)),emission,...(warnings.length?{warnings}:{})};if(!validMesh(result.mesh)||!validMaterial(result))throw Error("Invalid mesh.");return result;
  }
  return {material,validMaterial,validMesh,parseGLB};
 })();
   const num=(v,a,b)=>typeof v==="number"&&Number.isFinite(v)&&v>=a&&v<=b,hex=x=>typeof x==="string"&&/^#[0-9a-f]{6}$/i.test(x);
-  const validScale=s=>(typeof s==="number"&&num(s,.1,3))||(Array.isArray(s)&&s.length===3&&s.every(v=>num(v,.1,3)));
+  const validScale=s=>(typeof s==="number"&&num(s,.1,3))||isDenseArray(s,v=>num(v,.1,3),3);
 
   function safeClone(obj, depth = 0, maxDepth = 64) {
     if (depth > maxDepth) {
@@ -212,15 +223,15 @@ const DimensionFactory=(function makeDimension(){
           seenIds.add(id);
         const shape = shapes.includes(o.shape) || o.shape === 'imported' ? o.shape : 'cube';
         const color = typeof o.color === 'string' && hex(o.color) ? o.color : '#a78bfa';
-        const scale = (Array.isArray(o.scale) && o.scale.length === 3 && o.scale.every(v => num(v, 0.1, 3)))
+        const scale = isDenseArray(o.scale, v => num(v, 0.1, 3), 3)
           ? o.scale.slice()
           : (typeof o.scale === 'number' && num(o.scale, 0.1, 3) ? o.scale : 1);
-        const from = Array.isArray(o.from) && o.from.length === 6 && o.from.every(v => num(v, -20, 20)) ? o.from.slice() : [0, 0, 0, 0, 0, 0];
-        const to = Array.isArray(o.to) && o.to.length === 6 && o.to.every(v => num(v, -20, 20)) ? o.to.slice() : [0, 0, 0, 0, 0, 0];
+        const from = isDenseArray(o.from, v => num(v, -20, 20), 6) ? o.from.slice() : [0, 0, 0, 0, 0, 0];
+        const to = isDenseArray(o.to, v => num(v, -20, 20), 6) ? o.to.slice() : [0, 0, 0, 0, 0, 0];
         const easing = timeline.modes.includes(o.easing) ? o.easing : 'smooth';
         const item = { id, shape, color, scale, from, to, easing };
         if (o.keys && Array.isArray(o.keys)) {
-          const validKeys = o.keys.filter(k => k && Number.isInteger(k.tick) && k.tick > 0 && k.tick < 1000 && timeline.modes.includes(k.easing) && Array.isArray(k.pose) && k.pose.length === 6 && k.pose.every(v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 20)).map(k => ({ tick: k.tick, pose: k.pose.slice(), easing: k.easing }));
+          const validKeys = o.keys.filter(k => k && Number.isInteger(k.tick) && k.tick > 0 && k.tick < 1000 && timeline.modes.includes(k.easing) && isDenseArray(k.pose, v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 20, 6)).map(k => ({ tick: k.tick, pose: k.pose.slice(), easing: k.easing }));
           const byTick = new Map();
           for (const k of validKeys) byTick.set(k.tick, k);
           item.keys = [...byTick.values()].sort((a, b) => a.tick - b.tick);
@@ -247,14 +258,14 @@ const DimensionFactory=(function makeDimension(){
   }
 
   function validate(s){
-    if(!s||s.schema!==1||!num(s.duration,1,30)||!["time","scroll"].includes(s.mode)||!hex(s.background)||!s.camera||!num(s.camera.yaw,-6.29,6.29)||!num(s.camera.pitch,-1.5,1.5)||!num(s.camera.distance,3,30)||!Array.isArray(s.objects)||s.objects.length>24)throw Error("Invalid scene.");
+    if(!s||s.schema!==1||!num(s.duration,1,30)||!["time","scroll"].includes(s.mode)||!hex(s.background)||!s.camera||!num(s.camera.yaw,-6.29,6.29)||!num(s.camera.pitch,-1.5,1.5)||!num(s.camera.distance,3,30)||!isDenseArray(s.objects)||s.objects.length>24)throw Error("Invalid scene.");
     if(s.story !== undefined) {
       const storyEngine = getStory();
       if(storyEngine) storyEngine.validateStory(s.story);
     }
     const ids=new Set();
     for(const o of s.objects){
-      if(!o||typeof o.id!=="string"||!/^[a-z0-9_-]{1,32}$/i.test(o.id)||ids.has(o.id)||!(shapes.includes(o.shape)||o.shape==="imported"&&assets.validMesh(o.mesh))||!assets.validMaterial(o)||!hex(o.color)||!validScale(o.scale)||!timeline.modes.includes(o.easing)||!timeline.validateKeys(o)||![o.from,o.to].every(a=>Array.isArray(a)&&a.length===6&&a.every(v=>num(v,-20,20))))throw Error("Invalid object.");
+      if(!o||typeof o.id!=="string"||!/^[a-z0-9_-]{1,32}$/i.test(o.id)||ids.has(o.id)||!(shapes.includes(o.shape)||o.shape==="imported"&&assets.validMesh(o.mesh))||!assets.validMaterial(o)||!hex(o.color)||!validScale(o.scale)||!timeline.modes.includes(o.easing)||!timeline.validateKeys(o)||!isDenseArray(o.from,v=>num(v,-20,20),6)||!isDenseArray(o.to,v=>num(v,-20,20),6))throw Error("Invalid object.");
       ids.add(o.id);
     }
     if(s.objects.reduce((n,o)=>n+(o.shape==="imported"?o.mesh.vertices.length:0),0)>720000)throw Error("Scene geometry budget reached.");

@@ -70,6 +70,32 @@ function createDimensionStory() {
     return delta;
   }
 
+  const _propIsEnum = Object.prototype.propertyIsEnumerable;
+  function isDenseArray(arr, pred, expectedLen) {
+    if (!Array.isArray(arr)) return false;
+    if (expectedLen !== undefined && arr.length !== expectedLen) return false;
+    for (let i = 0; i < arr.length; i++) {
+      if (!_propIsEnum.call(arr, i)) return false;
+      if (pred && !pred(arr[i], i)) return false;
+    }
+    return true;
+  }
+
+  function validateChapterText(ch, field, maxLen, required = false) {
+    const val = ch[field];
+    if (val === undefined) {
+      if (required) throw new Error(`Chapter ${ch.id} ${field} is required.`);
+      return;
+    }
+    if (typeof val !== 'string') {
+      throw new Error(`Chapter ${ch.id} ${field} must be a string.`);
+    }
+    sanitizeString(val, maxLen);
+    if (val.length > maxLen) {
+      throw new Error(`Chapter ${ch.id} ${field} exceeds maximum length of ${maxLen} characters.`);
+    }
+  }
+
   /**
    * Validates a complete Story structure.
    */
@@ -77,7 +103,7 @@ function createDimensionStory() {
     if (!story || typeof story !== 'object' || Array.isArray(story)) {
       throw new Error('Story must be an object.');
     }
-    if (!Array.isArray(story.chapters) || story.chapters.length < 2 || story.chapters.length > 12) {
+    if (!Array.isArray(story.chapters) || story.chapters.length < 2 || story.chapters.length > 12 || !isDenseArray(story.chapters)) {
       throw new Error('Story must contain between 2 and 12 chapters.');
     }
 
@@ -105,16 +131,11 @@ function createDimensionStory() {
       }
       prevProgress = ch.progress;
 
-      sanitizeString(ch.title, 80);
-      if (ch.eyebrow !== undefined) {
-        sanitizeString(ch.eyebrow, 80);
-      }
-      if (ch.badge !== undefined) {
-        sanitizeString(ch.badge, 80);
-      }
-      if (ch.description !== undefined) {
-        sanitizeString(ch.description, 300);
-      }
+      validateChapterText(ch, 'title', 80, false);
+      validateChapterText(ch, 'eyebrow', 80, false);
+      validateChapterText(ch, 'badge', 80, false);
+      validateChapterText(ch, 'label', 80, false);
+      validateChapterText(ch, 'description', 300, false);
 
       if (!ch.camera || typeof ch.camera !== 'object') {
         throw new Error(`Chapter ${ch.id} is missing a valid camera object.`);
@@ -132,7 +153,7 @@ function createDimensionStory() {
         throw new Error(`Chapter ${ch.id} camera fov must be between 15 and 120 degrees.`);
       }
       if (ch.camera.target !== undefined) {
-        if (!Array.isArray(ch.camera.target) || ch.camera.target.length !== 3 || !ch.camera.target.every(v => isFiniteNum(v, -20, 20))) {
+        if (!isDenseArray(ch.camera.target, v => isFiniteNum(v, -20, 20), 3)) {
           throw new Error(`Chapter ${ch.id} camera target must be a 3-element finite array in range [-20, 20].`);
         }
       }
@@ -153,7 +174,7 @@ function createDimensionStory() {
           throw new Error(`Chapter ${ch.id} mobileCamera fov must be between 15 and 120 degrees.`);
         }
         if (ch.mobileCamera.target !== undefined) {
-          if (!Array.isArray(ch.mobileCamera.target) || ch.mobileCamera.target.length !== 3 || !ch.mobileCamera.target.every(v => isFiniteNum(v, -20, 20))) {
+          if (!isDenseArray(ch.mobileCamera.target, v => isFiniteNum(v, -20, 20), 3)) {
             throw new Error(`Chapter ${ch.id} mobileCamera target must be a 3-element finite array in range [-20, 20].`);
           }
         }
@@ -492,7 +513,7 @@ function createDimensionStory() {
     const s = story || defaultStory();
     const count = Array.isArray(s.chapters) && s.chapters.length ? s.chapters.length : 3;
     const secHeight = (240 / count).toFixed(2);
-    return `.story-overlay{position:relative;margin-top:-100vh;pointer-events:none;z-index:2}.story-chapter-section{height:${secHeight}vh;display:flex;align-items:center;padding:2rem;box-sizing:border-box}.story-card{pointer-events:auto;background:rgba(18,17,27,0.88);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,0.18);border-radius:12px;padding:1.4rem 1.8rem;max-width:440px;box-shadow:0 8px 32px rgba(0,0,0,0.4);transition:opacity .25s ease,transform .25s ease}.story-card.active{border-color:#5eead4}.story-card:focus-visible{outline:2px solid #8b7cff;outline-offset:3px}.story-badge{display:inline-block;font:11px monospace;font-weight:700;letter-spacing:1px;color:#5eead4;margin-bottom:6px}.story-card h2{margin:0 0 8px;font-size:1.4rem;color:#f2eefc}.story-card p{margin:0;font-size:0.95rem;line-height:1.5;color:#bcb3cd}`;
+    return `.story-overlay{position:relative;margin-top:-100vh;padding-bottom:64px;pointer-events:none;z-index:2}.story-chapter-section{min-height:${secHeight}vh;height:auto;display:flex;align-items:center;padding:2rem;box-sizing:border-box}.story-card{pointer-events:auto;background:rgba(18,17,27,0.88);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,0.18);border-radius:12px;padding:1.4rem 1.8rem;max-width:440px;box-shadow:0 8px 32px rgba(0,0,0,0.4);transition:opacity .25s ease,transform .25s ease}.story-card.active{border-color:#5eead4}.story-card:focus-visible{outline:2px solid #8b7cff;outline-offset:3px}.story-badge{display:inline-block;font:11px monospace;font-weight:700;letter-spacing:1px;color:#5eead4;margin-bottom:6px}.story-card h2{margin:0 0 8px;font-size:1.4rem;color:#f2eefc}.story-card p{margin:0;font-size:0.95rem;line-height:1.5;color:#bcb3cd}`;
   }
 
   /**

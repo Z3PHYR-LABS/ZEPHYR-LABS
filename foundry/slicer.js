@@ -2714,6 +2714,7 @@
         : `Interference violations detected in 3D placement.`
     };
     if (!layoutPass) {
+      let pushedLayoutFinding = 0;
       if (layoutFindingsList.length > 0) {
         const lfLimit = Math.min(layoutFindingsList.length, 500);
         for (let i = 0; i < lfLimit; i++) {
@@ -2721,13 +2722,15 @@
           const f = layoutFindingsList[i];
           const fMsg = (f && typeof f === 'object') ? ownGet(f, 'message') : undefined;
           findings.push(safeStr(fMsg !== undefined ? fMsg : f));
+          pushedLayoutFinding++;
         }
-      } else {
+      }
+      if (pushedLayoutFinding === 0) {
         findings.push('Interference violations detected in 3D placement.');
       }
     }
 
-    const pass = findings.length === 0;
+    const pass = findings.length === 0 && layoutPass;
     return {
       pass,
       checks,

@@ -1272,7 +1272,8 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       assert.ok(eb1 && eb2, 'R17: #export-launch and #export-esm bounding boxes must exist');
       assert.ok(eb2.y >= eb1.y + eb1.height + 6 || eb1.y >= eb2.y + eb2.height + 6, `R16: export buttons must have vertical gap (${JSON.stringify({ eb1, eb2 })})`);
 
-      // R17: live range slider input previews without pushing undo; returning to original commits 0 undo steps
+      // R17/R18: live range slider input previews without pushing undo; returning to original commits 0 undo steps;
+      // dragging to a new value commits 1 undo restoring pre-drag; uncommitted input + undo + redo never leaks preview
       const initMetal = await metalSlider.inputValue();
       await metalSlider.evaluate(el => { el.value = '0.75'; el.dispatchEvent(new Event('input', { bubbles: true })); });
       assert.equal(await rmPage.locator('#undo').isDisabled(), true, 'R17: live slider input preview must not push undo before change');
@@ -1282,6 +1283,24 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         el.dispatchEvent(new Event('change', { bubbles: true }));
       }, initMetal);
       assert.equal(await rmPage.locator('#undo').isDisabled(), true, 'R17: dragging slider back to original value must commit 0 undo steps');
+      // Drag to 0.75 and commit
+      await metalSlider.evaluate(el => {
+        el.value = '0.75';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      assert.equal(await rmPage.locator('#undo').isDisabled(), false, 'R18: committed slider drag must push 1 undo step');
+      // Uncommitted preview to 0.33 followed by #undo then #redo must restore committed 0.75 (NOT 0.33)
+      await metalSlider.evaluate(el => { el.value = '0.33'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      await rmPage.locator('#undo').click();
+      await rafWait(2);
+      assert.equal(Number(await rmPage.locator('#inspector input[aria-label="Metalness"]').inputValue()), Number(initMetal), 'R18: undo after uncommitted slider preview must restore pre-drag value');
+      await rmPage.locator('#redo').click();
+      await rafWait(2);
+      assert.equal(Number(await rmPage.locator('#inspector input[aria-label="Metalness"]').inputValue()), 0.75, 'R18: redo after uncommitted slider preview must restore committed 0.75 (not 0.33)');
+      await rmPage.locator('#undo').click();
+      await rafWait(2);
+      assert.equal(await rmPage.locator('#undo').isDisabled(), true, 'R18: undoing single committed drag must empty undo stack');
 
       // R16: empty #duration restores value; no-op #duration/#mode/easing keep #undo disabled
       const origDur = await rmPage.locator('#duration').inputValue();
@@ -1330,47 +1349,113 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       }
     }
 
-    // R17: exported Launch Site layout check at 1280x720 and 390x844 (0 overlap header/canvas, hero/card1, and 6-chapter stage-nav scrollLeft===0)
+    // R17/R18: exported Launch Site layout checks for 6- & 12-chapter long descriptions at 1280x720 and 390x844
     const DimCoreMod = require('../dimension/core.js');
     const DimExpMod = require('../dimension/export.js');
-    const sixStory = DimCoreMod.loadProductLaunch();
-    sixStory.story.chapters = [0, 0.2, 0.4, 0.6, 0.8, 1.0].map((prog, idx) => ({
-      id: `ch-${idx + 1}`,
-      progress: prog,
-      title: `Chapter ${idx + 1} Title`,
-      description: `Description for chapter ${idx + 1}.`,
-      camera: { yaw: idx * 0.4, pitch: 0.2, distance: 8, fov: 45, target: [0, 0, 0] },
-      overlayAlign: 'left',
-      easing: 'smooth'
-    }));
-    const launchHtmlR17 = DimExpMod.exportLaunchSite(sixStory);
-    for (const vp of [{ width: 1280, height: 720 }, { width: 390, height: 844 }]) {
-      const lCtx = await browser.newContext({ viewport: vp });
+    const longDesc = 'Detailed spatial engineering telemetry and parametric manufacturing verification showcase. '.repeat(3).slice(0, 280);
+    for (const chCount of [6, 12]) {
+      const storyScene = DimCoreMod.loadProductLaunch();
+      storyScene.story.chapters = Array.from({ length: chCount }, (_, idx) => ({
+        id: `ch-${idx + 1}`,
+        progress: chCount === 1 ? 0 : idx / (chCount - 1),
+        title: `Chapter ${idx + 1} Long Title`,
+        description: longDesc,
+        camera: { yaw: (idx * 0.4) % 3, pitch: 0.2, distance: 8, fov: 45, target: [0, 0, 0] },
+        overlayAlign: 'left',
+        easing: 'smooth'
+      }));
+      const launchHtmlR18 = DimExpMod.exportLaunchSite(storyScene);
+      for (const vp of [{ width: 1280, height: 720 }, { width: 390, height: 844 }]) {
+        const lCtx = await browser.newContext({ viewport: vp, reducedMotion: 'reduce' });
+        try {
+          const lPage = await lCtx.newPage();
+          await lPage.setContent(launchHtmlR18, { waitUntil: 'load' });
+          await lPage.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+          const layout = await lPage.evaluate(() => {
+            const hdr = document.querySelector('header.site-header').getBoundingClientRect();
+            const cnv = document.querySelector('canvas').getBoundingClientRect();
+            const hero = document.querySelector('.hero-banner').getBoundingClientRect();
+            const cards = Array.from(document.querySelectorAll('.story-card')).map(el => el.getBoundingClientRect());
+            const specsTop = document.getElementById('specs').getBoundingClientRect().top;
+            const nav = document.querySelector('.stage-nav');
+            const navRect = nav.getBoundingClientRect();
+            const firstBtn = nav.querySelector('.stage-btn').getBoundingClientRect();
+            let cardOverlap = false;
+            for (let i = 1; i < cards.length; i++) {
+              if (cards[i].top < cards[i - 1].bottom - 1) cardOverlap = true;
+            }
+            return {
+              hdrBottom: hdr.bottom, cnvTop: cnv.top,
+              heroBottom: hero.bottom, card1Top: cards[0].top,
+              lastCardBottom: cards[cards.length - 1].bottom,
+              specsTop,
+              cardOverlap,
+              scrollLeft: nav.scrollLeft,
+              firstBtnVisible: firstBtn.left >= navRect.left - 1 && firstBtn.left >= -1
+            };
+          });
+          assert.ok(layout.cnvTop >= layout.hdrBottom - 1, `R18 (${chCount}ch ${vp.width}x${vp.height}): canvas must start below header`);
+          assert.ok(layout.card1Top >= layout.heroBottom - 1, `R18 (${chCount}ch ${vp.width}x${vp.height}): first story card must clear hero banner`);
+          assert.equal(layout.cardOverlap, false, `R18 (${chCount}ch ${vp.width}x${vp.height}): adjacent cards must not overlap`);
+          assert.ok(layout.lastCardBottom <= layout.specsTop + 1, `R18 (${chCount}ch ${vp.width}x${vp.height}): last card must clear #specs`);
+          assert.equal(layout.scrollLeft, 0, `R17 (${vp.width}x${vp.height}): stage-nav must open at scrollLeft 0`);
+          assert.equal(layout.firstBtnVisible, true, `R17 (${vp.width}x${vp.height}): first stage button must not left-clip`);
+          // Test jumpToStage(0..5) active/aria-current sync and stage visibility
+          if (chCount === 6) {
+            for (let idx = 0; idx < 6; idx++) {
+              await lPage.evaluate((i) => { if (typeof window.jumpToStage === 'function') window.jumpToStage(i); }, idx);
+              await lPage.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+              const actState = await lPage.evaluate((i) => {
+                const btn = document.querySelector(`[data-stage-idx="${i}"]`);
+                const card = document.querySelectorAll('.story-card')[i].getBoundingClientRect();
+                const hdr = document.querySelector('header.site-header').getBoundingClientRect();
+                const nav = document.querySelector('.stage-nav').getBoundingClientRect();
+                return { hasActive: btn.classList.contains('active'), ariaCur: btn.getAttribute('aria-current'), cardTop: card.top, cardBottom: card.bottom, hdrBottom: hdr.bottom, navTop: nav.top };
+              }, idx);
+              assert.equal(actState.hasActive, true, `R18 jumpToStage(${idx}): active class missing`);
+              assert.equal(actState.ariaCur, 'step', `R18 jumpToStage(${idx}): aria-current="step" missing`);
+              assert.ok(actState.cardTop >= actState.hdrBottom - 1, `R18 jumpToStage(${idx} ${vp.width}x${vp.height}): card clipped by header (${JSON.stringify(actState)})`);
+              assert.ok(actState.cardBottom <= actState.navTop + 1, `R18 jumpToStage(${idx} ${vp.width}x${vp.height}): card clipped by stage-nav (${JSON.stringify(actState)})`);
+            }
+          }
+        } finally {
+          await lCtx.close();
+        }
+      }
+    }
+
+    // R18: exportHTML & exportESMHTML 8-chapter long-description 0 card overlap & clears p.footnote
+    const eightScene = {
+      ...DimCoreMod.defaults(),
+      mode: 'scroll',
+      story: {
+        focalRadius: 2,
+        easing: 'smooth',
+        chapters: Array.from({ length: 8 }, (_, idx) => ({
+          id: `e-${idx + 1}`,
+          progress: idx / 7,
+          title: `Section ${idx + 1}`,
+          description: longDesc,
+          camera: { yaw: idx * 0.3, pitch: 0.2, distance: 8, fov: 45, target: [0, 0, 0] }
+        }))
+      }
+    };
+    for (const [label, html] of [['exportHTML', DimExpMod.exportHTML(eightScene)], ['exportESMHTML', DimExpMod.exportESMHTML(eightScene)]]) {
+      const eCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
       try {
-        const lPage = await lCtx.newPage();
-        await lPage.setContent(launchHtmlR17, { waitUntil: 'load' });
-        await lPage.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-        const layout = await lPage.evaluate(() => {
-          const hdr = document.querySelector('header.site-header').getBoundingClientRect();
-          const cnv = document.querySelector('canvas').getBoundingClientRect();
-          const hero = document.querySelector('.hero-banner').getBoundingClientRect();
-          const card1 = document.querySelector('.story-card').getBoundingClientRect();
-          const nav = document.querySelector('.stage-nav');
-          const navRect = nav.getBoundingClientRect();
-          const firstBtn = nav.querySelector('.stage-btn').getBoundingClientRect();
-          return {
-            hdrBottom: hdr.bottom, cnvTop: cnv.top,
-            heroBottom: hero.bottom, card1Top: card1.top,
-            scrollLeft: nav.scrollLeft,
-            firstBtnVisible: firstBtn.left >= navRect.left - 1 && firstBtn.left >= -1
-          };
+        const ePage = await eCtx.newPage();
+        await ePage.setContent(html, { waitUntil: 'load' });
+        const check = await ePage.evaluate(() => {
+          const cards = Array.from(document.querySelectorAll('.story-card')).map(el => el.getBoundingClientRect());
+          const mainBottom = document.getElementById('main').getBoundingClientRect().bottom;
+          let overlap = false;
+          for (let i = 1; i < cards.length; i++) if (cards[i].top < cards[i - 1].bottom - 1) overlap = true;
+          return { overlap, lastBottom: cards[cards.length - 1].bottom, mainBottom };
         });
-        assert.ok(layout.cnvTop >= layout.hdrBottom - 1, `R17 (${vp.width}x${vp.height}): canvas must start below header (${JSON.stringify(layout)})`);
-        assert.ok(layout.card1Top >= layout.heroBottom - 1, `R17 (${vp.width}x${vp.height}): first story card must clear hero banner (${JSON.stringify(layout)})`);
-        assert.equal(layout.scrollLeft, 0, `R17 (${vp.width}x${vp.height}): stage-nav must open at scrollLeft 0`);
-        assert.equal(layout.firstBtnVisible, true, `R17 (${vp.width}x${vp.height}): first stage button must not left-clip`);
+        assert.equal(check.overlap, false, `R18 ${label}: 8-chapter cards must not overlap`);
+        assert.ok(check.lastBottom <= check.mainBottom - 30, `R18 ${label}: final card must have footnote clearance inside <main> (${JSON.stringify(check)})`);
       } finally {
-        await lCtx.close();
+        await eCtx.close();
       }
     }
 

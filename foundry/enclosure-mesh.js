@@ -130,28 +130,68 @@ const EnclosureMesh=(function makeEnclosure(){
     if (typeof input === 'string') {
       tris = parseAsciiSTL(input);
     } else {
-      let buf;
+      let ab, byteOffset, byteLength;
       if (input instanceof ArrayBuffer) {
-        buf = input;
+        ab = input;
+        byteOffset = 0;
+        byteLength = input.byteLength;
       } else if (_isView(input)) {
-        buf = input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength);
+        ab = input.buffer;
+        byteOffset = input.byteOffset;
+        byteLength = input.byteLength;
       } else {
         throw Error('Invalid STL input: expected ArrayBuffer, Uint8Array, Buffer, or string');
       }
 
-      if (buf.byteLength < 84) {
-        const text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
-        if (/^\s*solid\b/i.test(text) && /\bvertex\b/i.test(text)) {
+      const isWsByte = b => b === 32 || b === 9 || b === 10 || b === 13 || b === 11 || b === 12;
+      const isBadCtrlByte = b => (b < 32 && !isWsByte(b)) || b === 0x7f;
+      const bytes = new Uint8Array(ab, byteOffset, byteLength);
+      const matchAsciiKw = (pos, kw) => {
+        if (pos + kw.length > bytes.length) return false;
+        for (let k = 0; k < kw.length; k++) {
+          if ((bytes[pos + k] | 32) !== kw.charCodeAt(k)) return false;
+        }
+        return pos + kw.length === bytes.length || isWsByte(bytes[pos + kw.length]);
+      };
+      const sniffAsciiSolid = () => {
+        let lead = 0;
+        if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) lead = 3;
+        while (lead < bytes.length && isWsByte(bytes[lead])) lead++;
+        if (!matchAsciiKw(lead, 'solid')) return false;
+        const scanStart = lead + 5;
+        const scanEnd = Math.min(bytes.length, scanStart + 4096);
+        let nlPos = -1;
+        for (let i = scanStart; i < scanEnd; i++) {
+          const b = bytes[i];
+          if (isBadCtrlByte(b)) return false;
+          if (b === 10 || b === 13) { nlPos = i; break; }
+        }
+        if (nlPos >= 0) {
+          let p = nlPos + 1;
+          while (p < bytes.length && isWsByte(bytes[p])) p++;
+          if (p >= bytes.length) return true;
+          return matchAsciiKw(p, 'facet') || matchAsciiKw(p, 'endsolid');
+        }
+        // Single-line ASCII STL: require ASCII keyword 'facet' within first 4096 bytes
+        for (let i = scanStart; i + 5 <= scanEnd; i++) {
+          if (isWsByte(bytes[i - 1]) && matchAsciiKw(i, 'facet')) return true;
+        }
+        return false;
+      };
+
+      if (byteLength < 84) {
+        if (sniffAsciiSolid()) {
+          const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
           tris = parseAsciiSTL(text);
         } else {
-          throw Error('Invalid STL buffer: length must be at least 84 bytes (received ' + buf.byteLength + ')');
+          throw Error('Invalid STL buffer: length must be at least 84 bytes (received ' + byteLength + ')');
         }
       } else {
-        const view = new DataView(buf);
+        const view = new DataView(ab, byteOffset, byteLength);
         const count = view.getUint32(80, true);
         const expectedBytes = 84 + 50 * count;
 
-        if (buf.byteLength === expectedBytes) {
+        if (byteLength === expectedBytes) {
           if (count > MAX_TRIANGLES) {
             throw Error('Triangle count ' + count + ' exceeds maximum allowed limit of ' + MAX_TRIANGLES);
           }
@@ -172,33 +212,13 @@ const EnclosureMesh=(function makeEnclosure(){
             const v2 = [floats[9], floats[10], floats[11]];
             tris.push([v0, v1, v2]);
           }
+        } else if (sniffAsciiSolid()) {
+          const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+          tris = parseAsciiSTL(text);
+        } else if (count > MAX_TRIANGLES) {
+          throw Error('Triangle count ' + count + ' exceeds maximum allowed limit of ' + MAX_TRIANGLES);
         } else {
-          const isWsByte = b => b === 32 || b === 9 || b === 10 || b === 13 || b === 11 || b === 12;
-          const bytes = new Uint8Array(buf);
-          let lead = 0;
-          while (lead < bytes.length && isWsByte(bytes[lead])) lead++;
-          const looksAsciiSolid =
-            lead + 5 <= bytes.length &&
-            (bytes[lead] | 32) === 115 &&
-            (bytes[lead + 1] | 32) === 111 &&
-            (bytes[lead + 2] | 32) === 108 &&
-            (bytes[lead + 3] | 32) === 105 &&
-            (bytes[lead + 4] | 32) === 100 &&
-            (lead + 5 === bytes.length || isWsByte(bytes[lead + 5]));
-          if (looksAsciiSolid) {
-            const text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
-            if (/\bvertex\b/i.test(text)) {
-              tris = parseAsciiSTL(text);
-            } else if (count > MAX_TRIANGLES) {
-              throw Error('Triangle count ' + count + ' exceeds maximum allowed limit of ' + MAX_TRIANGLES);
-            } else {
-              throw Error('Invalid binary STL: buffer size ' + buf.byteLength + ' does not match facet count ' + count + ' (expected ' + expectedBytes + ' bytes)');
-            }
-          } else if (count > MAX_TRIANGLES) {
-            throw Error('Triangle count ' + count + ' exceeds maximum allowed limit of ' + MAX_TRIANGLES);
-          } else {
-            throw Error('Invalid binary STL: buffer size ' + buf.byteLength + ' does not match facet count ' + count + ' (expected ' + expectedBytes + ' bytes)');
-          }
+          throw Error('Invalid binary STL: buffer size ' + byteLength + ' does not match facet count ' + count + ' (expected ' + expectedBytes + ' bytes)');
         }
       }
     }
@@ -207,14 +227,18 @@ const EnclosureMesh=(function makeEnclosure(){
   }
 
   function parseAsciiSTL(text) {
+    if (text.length > 0 && text.charCodeAt(0) === 0xfeff) text = text.slice(1);
     const n = text.length;
     let pos = 0;
     const isWs = ch => ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 11 || ch === 12;
     const checkChar = ch => {
-      if (ch < 32 && !isWs(ch)) throw Error('Invalid ASCII STL: unexpected control character');
+      if ((ch < 32 && !isWs(ch)) || (ch >= 127 && ch <= 159)) throw Error('Invalid ASCII STL: unexpected control character');
     };
     const ASCII_NUM_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
-    const clipTok = t => (t.length > 64 ? t.slice(0, 64) + '…' : t);
+    const clipTok = t => {
+      const cps = Array.from(t);
+      return cps.length > 64 ? cps.slice(0, 64).join('') + '…' : t;
+    };
     const skipWs = () => {
       while (pos < n) {
         const ch = text.charCodeAt(pos);
@@ -247,7 +271,8 @@ const EnclosureMesh=(function makeEnclosure(){
       if (ch === 10 || ch === 13) { nlIdx = k; break; }
     }
     const headerSlice = nlIdx >= 0 ? text.slice(pos, nlIdx) : text.slice(pos);
-    const inlineFacetMatch = /\bfacet\s+normal\s+[+-]?(?:\d+\.?\d*|\.\d+)/i.exec(headerSlice);
+    const fullInlineFacetRe = /\bfacet\s+normal\s+[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\s+[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\s+[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\s+outer\s+loop\b/i;
+    const inlineFacetMatch = fullInlineFacetRe.exec(headerSlice);
     if (inlineFacetMatch) {
       pos += inlineFacetMatch.index;
     } else if (nlIdx >= 0) {

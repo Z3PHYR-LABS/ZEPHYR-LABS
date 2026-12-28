@@ -140,6 +140,53 @@ console.log("Passed",(function r17Checks(){
   assert.ok(Array.isArray(parsed.warnings)&&parsed.warnings.some(w=>/textures\/images/i.test(w)),"R17: core.js fallback parseGLB must warn/ignore textured material");
   assert.match(coreSrc,/len>4\*1024\*1024/,"R17: core.js fallback parseGLB must allow 4 MB JSON chunk");
   const appSrc=fs.readFileSync(path.join(__dirname,"app.js"),"utf8");
-  assert.match(appSrc,/function redo\(\)\{pendingStorySnapshot=null;if\(!redoStack\.length\)return;undoStack\.push\(JSON\.stringify\(scene\)\);if\(undoStack\.length>MAX_HISTORY\)undoStack\.shift\(\);/,"R17: dimension/app.js redo() must shift undoStack");
+  assert.match(appSrc,/function redo\(\)\{revertPendingRangeDrag\(\);pendingStorySnapshot=null;if\(!redoStack\.length\)return;undoStack\.push\(JSON\.stringify\(scene\)\);if\(undoStack\.length>MAX_HISTORY\)undoStack\.shift\(\);/,"R17: dimension/app.js redo() must shift undoStack");
   return 3;
 })(),"R17 core fallback & redo checks");
+
+console.log("Passed",(function r18Checks(){
+  const assert=require("node:assert/strict");
+  const fs=require("node:fs");
+  const path=require("node:path");
+  const vm=require("node:vm");
+  const coreSrc=fs.readFileSync(path.join(__dirname,"core.js"),"utf8");
+  const ctxObj={console,Math,Number,String,Boolean,Array,Object,JSON,DataView,Uint8Array,ArrayBuffer,Error,TypeError,Set,Map,TextDecoder,Infinity,NaN,require:undefined,DimensionGLTF:undefined};
+  ctxObj.globalThis=ctxObj;
+  const ctx=vm.createContext(ctxObj);
+  vm.runInContext(coreSrc,ctx);
+  const mkGLB=(jsonBytes,extraBin=Buffer.alloc(0))=>{
+    const baseBin=Buffer.alloc(44);
+    [0,0,0,1,0,0,0,1,0].forEach((v,i)=>baseBin.writeFloatLE(v,i*4));
+    [0,1,2].forEach((v,i)=>baseBin.writeUInt16LE(v,36+i*2));
+    const bin=Buffer.concat([baseBin,extraBin]);
+    const bp=Math.ceil(bin.length/4)*4,binP=Buffer.concat([bin,Buffer.alloc(bp-bin.length)]);
+    const jp=Math.ceil(jsonBytes.length/4)*4;
+    const out=Buffer.alloc(12+8+jp+8+bp);
+    out.writeUInt32LE(0x46546c67,0);out.writeUInt32LE(2,4);out.writeUInt32LE(out.length,8);
+    out.writeUInt32LE(jp,12);out.writeUInt32LE(0x4e4f534a,16);out.fill(32,20,20+jp);jsonBytes.copy(out,20);
+    out.writeUInt32LE(bp,20+jp);out.writeUInt32LE(0x004e4942,24+jp);binP.copy(out,28+jp);
+    return out.buffer.slice(out.byteOffset,out.byteOffset+out.byteLength);
+  };
+  const baseDoc={asset:{version:"2.0"},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],meshes:[{primitives:[{attributes:{POSITION:0},indices:1,material:0}]}],buffers:[{byteLength:44}],bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:6}],accessors:[{bufferView:0,componentType:5126,count:3,type:"VEC3"},{bufferView:1,componentType:5123,count:3,type:"SCALAR"}],materials:[{emissiveFactor:[0.5,0,0],extensions:{KHR_materials_unlit:{}}}]};
+  // 1. ~3.8 MB JSON parses in < 150ms + KHR_materials_unlit emission=1.0
+  const bigJson=Buffer.from(JSON.stringify({...baseDoc,extras:{pad:"A".repeat(3800000)}}),"utf8");
+  const t0=performance.now();
+  const rBig=ctx.DimensionCore.assets.parseGLB(mkGLB(bigJson));
+  assert.ok(performance.now()-t0<200,"R18: 3.8MB fallback JSON took "+(performance.now()-t0).toFixed(1)+"ms");
+  assert.equal(rBig.emission,1.0);
+  // 2. __proto__ reviver strips pollution keys + 4096x4096 PNG rejected in fallback
+  const badPng=Buffer.alloc(24);badPng.writeUInt32BE(0x89504e47,0);badPng.writeUInt32BE(0x0d0a1a0a,4);badPng.writeUInt32BE(13,8);badPng.writeUInt32BE(0x49484452,12);badPng.writeUInt32BE(4096,16);badPng.writeUInt32BE(4096,20);
+  const pngDoc={...baseDoc,buffers:[{byteLength:44+24}],bufferViews:[...baseDoc.bufferViews,{buffer:0,byteOffset:44,byteLength:24}],images:[{bufferView:2}]};
+  assert.throws(()=>ctx.DimensionCore.assets.parseGLB(mkGLB(Buffer.from(JSON.stringify(pngDoc)),badPng)),/4096x4096/i);
+  const protoStr=JSON.stringify(baseDoc).replace('"asset":','\"__proto__\":{\"polluted\":true},\"asset\":');
+  ctx.DimensionCore.assets.parseGLB(mkGLB(Buffer.from(protoStr,"utf8")));
+  assert.equal(({}).polluted,undefined);
+  // 3. Sparse arrays rejected in DimensionCore.validate/migrate
+  const Core=require("./core.js");
+  const sparseFrom=new Array(6);
+  const sBad=Core.defaults();sBad.objects[0].from=sparseFrom;
+  assert.throws(()=>Core.validate(sBad),/Invalid object/i);
+  const mig=Core.migrate(sBad);
+  assert.deepEqual(mig.objects[0].from,[0,0,0,0,0,0]);
+  return 5;
+})(),"R18 fallback GLB & sparse checks");

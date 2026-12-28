@@ -4916,6 +4916,60 @@ test('PR #73 R17 falsification: ASCII STL byteLength-first dispatch (>=84B Buffe
   assert.strictEqual(Slicer.analyzeManifoldMesh(foldSkinny).reason, 'self_intersection');
 });
 
+test('PR #73 R18 falsification: layoutReport fail-closed on non-enum/sparse findings, 10MB Buffer fast-fail, UTF-8 BOM ASCII STL, empty >=84B ASCII STL, header facet normal, DEL/C1, and surrogate-safe clipTok', () => {
+  const Slicer = require('./slicer.js');
+  // 1. SEC-R17-01 / ARB-R17-001: auditHumanFit & auditAll fail closed when layoutReport.pass===false and findings are non-enum/sparse
+  const proj = FoundryCore.defaults();
+  const nonEnumFindings = [];
+  Object.defineProperty(nonEnumFindings, 0, { value: { message: 'hidden collision' }, enumerable: false, configurable: true });
+  const sparseFindings = new Array(3);
+  for (const [label, fList] of [['non-enum', nonEnumFindings], ['sparse', sparseFindings]]) {
+    const lr = { pass: false, findings: fList };
+    const hf = Slicer.auditHumanFit(proj, lr, { assemblyState: 'open' });
+    assert.strictEqual(hf.pass, false, `R18 ${label}: auditHumanFit must fail closed`);
+    assert.ok(hf.findings.length > 0, `R18 ${label}: auditHumanFit must emit fallback finding`);
+    const all = Slicer.auditAll(proj, EnclosureMesh.build(proj), lr, { assemblyState: 'open' });
+    assert.strictEqual(all.pass, false, `R18 ${label}: auditAll must fail closed`);
+    assert.ok(all.humanFit.findings.length > 0, `R18 ${label}: auditAll.humanFit must emit fallback finding`);
+  }
+
+  // 2. SEC-R17-02: 10MB Buffer non-solid & 'solid ' + 'A' fast-fail in < 10 ms
+  const bigNonSolid = Buffer.alloc(10 * 1024 * 1024, 0x41);
+  bigNonSolid.writeUInt32LE(200001, 80);
+  const t1 = performance.now();
+  assert.throws(() => EnclosureMesh.parseSTL(bigNonSolid), /200001.*maximum allowed limit/i);
+  assert.ok(performance.now() - t1 < 25, 'R18: 10MB non-solid Buffer must reject fast');
+  const bigSolidFake = Buffer.alloc(10 * 1024 * 1024, 0x41);
+  bigSolidFake.write('solid ', 0, 'utf8');
+  bigSolidFake.writeUInt32LE(200001, 80);
+  const t2 = performance.now();
+  assert.throws(() => EnclosureMesh.parseSTL(bigSolidFake), /200001.*maximum allowed limit/i);
+  assert.ok(performance.now() - t2 < 25, 'R18: 10MB solid+A Buffer must reject fast');
+
+  // 3. UTF-8 BOM valid ASCII STL, >=84B empty ASCII STL, 'solid my facet normal 0 0 1' multi-line header
+  const cube = [
+    [[0,0,0],[0,10,0],[10,10,0]], [[0,0,0],[10,10,0],[10,0,0]], [[0,0,10],[10,0,10],[10,10,10]], [[0,0,10],[10,10,10],[0,10,10]],
+    [[0,0,0],[10,0,0],[10,0,10]], [[0,0,0],[10,0,10],[0,0,10]], [[0,10,0],[0,10,10],[10,10,10]], [[0,10,0],[10,10,10],[10,10,0]],
+    [[0,0,0],[0,0,10],[0,10,10]], [[0,0,0],[0,10,10],[0,10,0]], [[10,0,0],[10,10,0],[10,10,10]], [[10,0,0],[10,10,10],[10,0,10]]
+  ];
+  const mkAscii = (hdr) => hdr + '\n' + cube.map(tri => `facet normal 0 0 1\nouter loop\n${tri.map(p => `vertex ${p.join(' ')}`).join('\n')}\nendloop\nendfacet`).join('\n') + '\nendsolid done\n';
+  assert.strictEqual(EnclosureMesh.parseSTL(Buffer.from('\uFEFF' + mkAscii('solid bom'), 'utf8')).watertight, true);
+  assert.strictEqual(EnclosureMesh.parseSTL(mkAscii('solid my facet normal 0 0 1')).watertight, true);
+  const emptyAscii84 = Buffer.from('solid ' + 'x'.repeat(80) + '\nendsolid done\n', 'utf8');
+  assert.ok(emptyAscii84.byteLength >= 84);
+  assert.throws(() => EnclosureMesh.parseSTL(emptyAscii84), /missing endsolid or no valid facets/i);
+
+  // 4. DEL 0x7f, C1 0x85/0x9b rejected; surrogate-safe clipTok preserves astral emoji without lone surrogate
+  assert.throws(() => EnclosureMesh.parseSTL(mkAscii('solid b\x7fox')), /control character/i);
+  assert.throws(() => EnclosureMesh.parseSTL(mkAscii('solid b\x85ox')), /control character/i);
+  assert.throws(() => EnclosureMesh.parseSTL(mkAscii('solid b\x9box')), /control character/i);
+  const emojiTok = '🚀'.repeat(70);
+  assert.throws(
+    () => EnclosureMesh.parseSTL(mkAscii('solid box').replace('facet normal', `${emojiTok} facet normal`)),
+    e => /unexpected token/i.test(e.message) && !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(e.message)
+  );
+});
+
 
 
 

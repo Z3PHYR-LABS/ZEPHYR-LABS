@@ -666,13 +666,10 @@ assert.throws(() => {
   const zeroLenJpeg = Buffer.from([
     0xff, 0xd8,             // SOI
     0xff, 0xe0, 0x00, 0x00, // APP0 with invalid segmentLen = 0
-    0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x20, 0x01, 0x01
+    0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x20, 0x01, 0x01, 0x11, 0x00
   ]);
   const view0 = new DataView(zeroLenJpeg.buffer, zeroLenJpeg.byteOffset, zeroLenJpeg.byteLength);
-  const info0 = ImageValidator.inspectImage(view0, 0, zeroLenJpeg.byteLength);
-  assert.equal(info0.mimeType, 'image/jpeg');
-  assert.equal(info0.width, 0);
-  assert.equal(info0.height, 0);
+  assert.throws(() => ImageValidator.inspectImage(view0, 0, zeroLenJpeg.byteLength), /Invalid JPEG segment length/i);
 
   const oneLenJpeg = Buffer.from([
     0xff, 0xd8,             // SOI
@@ -680,10 +677,7 @@ assert.throws(() => {
     0xff, 0xd9              // EOI
   ]);
   const view1 = new DataView(oneLenJpeg.buffer, oneLenJpeg.byteOffset, oneLenJpeg.byteLength);
-  const info1 = ImageValidator.inspectImage(view1, 0, oneLenJpeg.byteLength);
-  assert.equal(info1.mimeType, 'image/jpeg');
-  assert.equal(info1.width, 0);
-  assert.equal(info1.height, 0);
+  assert.throws(() => ImageValidator.inspectImage(view1, 0, oneLenJpeg.byteLength), /Invalid JPEG segment length/i);
 }
 
 // Check 25: Mirrored node (negative determinant) preserves normal direction sign
@@ -740,7 +734,7 @@ assert.throws(() => {
 
 // Check 27 (AUD-PR38-056b2ffa-004): JPEG 0xFF fill bytes, standalone markers, and SOF0-SOF3 dimension enforcement
 {
-  const fillOversized = Buffer.from([0xff, 0xd8, 0xff, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x10, 0x00, 0x10, 0x00, 0x01, 0x01]);
+  const fillOversized = Buffer.from([0xff, 0xd8, 0xff, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x10, 0x00, 0x10, 0x00, 0x01, 0x01, 0x11, 0x00]);
   const vFill = new DataView(fillOversized.buffer, fillOversized.byteOffset, fillOversized.byteLength);
   assert.throws(() => ImageValidator.inspectImage(vFill, 0, fillOversized.byteLength), /exceed limit of 2048/);
 
@@ -968,5 +962,57 @@ for (const badVal of [NaN, Infinity, -Infinity]) {
   assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: 'data:image/png' }] }), fullBin)), /missing comma/i);
 }
 
-console.log('Passed all 33 Dimension glTF 2.0 falsification checks cleanly.');
+// Check 34 (PR #73 R18): RFC 2397 data URIs, unsafe schemes, canonical base64 padding, percent-encoding, bv.buffer===undefined, JPEG SOF truncation, sparse node.matrix
+{
+  const validPng = Buffer.alloc(24);
+  validPng.writeUInt32BE(0x89504e47, 0); validPng.writeUInt32BE(0x0d0a1a0a, 4); validPng.writeUInt32BE(13, 8); validPng.writeUInt32BE(0x49484452, 12); validPng.writeUInt32BE(16, 16); validPng.writeUInt32BE(16, 20);
+  const bigPng = Buffer.from(validPng); bigPng.writeUInt32BE(4096, 16); bigPng.writeUInt32BE(4096, 20);
+  const bigB64 = bigPng.toString('base64');
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const makeDoc = (extra) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: baseBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }],
+    ...extra
+  });
+  for (const [label, uri, re] of [
+    ['leading ws/C0 before data:', ` \x01data:image/png;base64,${bigB64}`, /4096x4096/i],
+    ['space after data:', `data: image/png;base64,${bigB64}`, /4096x4096/i],
+    ['image/x-png alias', `data:image/x-png;base64,${bigB64}`, /4096x4096/i],
+    ['malformed base64 param', `data:image/png;base64;foo,${bigB64}`, /malformed base64/i],
+    ['empty param', `data:image/png;;base64,${bigB64}`, /empty parameter/i],
+    ['percent-encoded big PNG', `data:image/png,${Array.from(bigPng).map(b => '%' + b.toString(16).padStart(2, '0')).join('')}`, /4096x4096/i],
+    ['non-zero == padding bits', 'data:image/png;base64,AB==', /padding bits/i],
+    ['non-zero = padding bits', 'data:image/png;base64,AAB=', /padding bits/i],
+    ['https scheme', 'https://evil.example/x.png', /External or unsafe/i],
+    ['javascript scheme', 'javascript:alert(1)', /External or unsafe/i]
+  ]) {
+    assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri }] }), baseBin)), re, `R18 Check 34: ${label}`);
+  }
+  // bv.buffer === undefined rejected on accessor _accessBuffer
+  assert.throws(() => parseGLB(createGLB(makeDoc({
+    bufferViews: [{ byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }]
+  }), baseBin)), /buffer 0/i);
+  // Truncated JPEG SOF cur + segmentLen > end
+  const truncSof2 = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01]);
+  assert.throws(() => ImageValidator.inspectImage(new DataView(truncSof2.buffer, truncSof2.byteOffset, truncSof2.byteLength), 0, truncSof2.byteLength), /Truncated JPEG SOF/i);
+  // 256 repeated valid data URIs deduplicated quickly
+  const okUri = `data:image/png;base64,${validPng.toString('base64')}`;
+  const tDup = performance.now();
+  const rDup = parseGLB(createGLB(makeDoc({ images: Array.from({ length: 256 }, () => ({ uri: okUri })) }), baseBin));
+  assert.ok(performance.now() - tDup < 150);
+  assert.ok(rDup.warnings.some(w => /textures\/images/i.test(w)));
+  // Sparse node.matrix throws
+  const sparseMat = new Array(16); sparseMat[0] = 1;
+  assert.throws(() => {
+    const parser = new (require('./gltf.js').GLTFParser)(makeDoc({ nodes: [{ mesh: 0, matrix: sparseMat }] }), new DataView(baseBin.buffer, baseBin.byteOffset, baseBin.byteLength));
+    parser.flatten();
+  }, /Invalid non-finite matrix/i);
+}
+
+console.log('Passed all 34 Dimension glTF 2.0 falsification checks cleanly.');
 

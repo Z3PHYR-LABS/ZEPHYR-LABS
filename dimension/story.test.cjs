@@ -1427,6 +1427,27 @@ test('PR #73 R17 falsification: validateStory rejects XSS in legacy ch.badge and
   assert.strictEqual(updated.chapters[0].badge, undefined, 'R17: updating eyebrow must delete legacy ch.badge');
 });
 
+test('PR #73 R18 falsification: strict chapter text validation (type/length/XSS on label/badge/title) and sparse array rejection', () => {
+  for (const field of ['label', 'badge', 'eyebrow', 'title', 'description']) {
+    const sNum = DimensionStory.defaultStory();
+    sNum.chapters[0][field] = 42;
+    assert.throws(() => DimensionStory.validateStory(sNum), /must be a string/i, `R18: numeric ${field}`);
+    const sLong = DimensionStory.defaultStory();
+    const maxLen = field === 'description' ? 300 : 80;
+    sLong.chapters[0][field] = 'A'.repeat(maxLen + 1);
+    assert.throws(() => DimensionStory.validateStory(sLong), /exceeds maximum length/i, `R18: long ${field}`);
+    const sXss = DimensionStory.defaultStory();
+    sXss.chapters[0][field] = '<svg onload=alert(1)>';
+    assert.throws(() => DimensionStory.validateStory(sXss), /prohibited HTML markup/i, `R18: xss ${field}`);
+  }
+  const sSparseCh = DimensionStory.defaultStory();
+  sSparseCh.chapters = new Array(3);
+  assert.throws(() => DimensionStory.validateStory(sSparseCh), /between 2 and 12 chapters/i);
+  const sSparseTgt = DimensionStory.defaultStory();
+  sSparseTgt.chapters[0].camera.target = new Array(3);
+  assert.throws(() => DimensionStory.validateStory(sSparseTgt), /3-element finite array/i);
+});
+
 
 
 
