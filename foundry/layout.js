@@ -181,7 +181,12 @@ const FoundryLayout = (function layoutFactory() {
           } else {
             if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, protoCtorDesc.value, []))) return true;
           }
-          if (_symSpecies !== null && _getOwnDesc(protoCtorDesc.value, _symSpecies) !== undefined) return true;
+          let cur = protoCtorDesc.value, depth = 0;
+          while (cur !== null) {
+            if (++depth > 32) return true;
+            if (_symSpecies !== null && _getOwnDesc(cur, _symSpecies) !== undefined) return true;
+            cur = _getProto(cur);
+          }
         }
         try {
           const p = _reflectApply(_promiseThen, v, [_noop, _noop]);
@@ -208,10 +213,13 @@ const FoundryLayout = (function layoutFactory() {
     const ctor = ctorDesc.value;
     const pDesc = _getOwnDesc(ctor, "prototype");
     if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
-    if (ctor.name !== "Object" || typeof ctor.getOwnPropertyDescriptor !== "function") return false;
+    const ctorNameDesc = _getOwnDesc(ctor, "name");
+    if (!ctorNameDesc || !("value" in ctorNameDesc) || ctorNameDesc.value !== "Object") return false;
+    const gopdDesc = _getOwnDesc(ctor, "getOwnPropertyDescriptor");
+    if (!gopdDesc || !("value" in gopdDesc) || typeof gopdDesc.value !== "function") return false;
     if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, ctor, []))) return false;
     if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, hopDesc.value, []))) return false;
-    if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, ctor.getOwnPropertyDescriptor, []))) return false;
+    if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, gopdDesc.value, []))) return false;
     return true;
   };
 
@@ -331,7 +339,7 @@ const FoundryLayout = (function layoutFactory() {
 
   const _readFiniteVec3 = (arr, posOnly = false) => {
     if (!_isArray(arr) || arr.length !== 3) return null;
-    if (!_reflectApply(_hasOwn, arr, [0]) || !_reflectApply(_hasOwn, arr, [1]) || !_reflectApply(_hasOwn, arr, [2])) return null;
+    if (!_reflectApply(_propIsEnum, arr, [0]) || !_reflectApply(_propIsEnum, arr, [1]) || !_reflectApply(_propIsEnum, arr, [2])) return null;
     const x = arr[0], y = arr[1], z = arr[2];
     if (typeof x !== "number" || !Number.isFinite(x) || (posOnly && !(x > 0))) return null;
     if (typeof y !== "number" || !Number.isFinite(y) || (posOnly && !(y > 0))) return null;
@@ -346,7 +354,7 @@ const FoundryLayout = (function layoutFactory() {
     if (!_isArray(kos)) throw Error(label + ": keepouts must be an array.");
     if (kos.length > 50) throw Error(label + ": keepouts exceeds maximum allowed limit of 50 entries.");
     for (let i = 0; i < kos.length; i++) {
-      if (!_reflectApply(_hasOwn, kos, [i])) throw Error(label + ": sparse keepouts array is not supported.");
+      if (!_reflectApply(_propIsEnum, kos, [i])) throw Error(label + ": sparse keepouts array is not supported.");
     }
   };
 
@@ -398,7 +406,7 @@ const FoundryLayout = (function layoutFactory() {
         throw new Error("Sparse arrays are not supported");
       }
       for (let i = 0; i < arr.length; i++) {
-        if (!_reflectApply(_hasOwn, arr, [i])) throw new Error("Sparse arrays are not supported");
+        if (!_reflectApply(_propIsEnum, arr, [i])) throw new Error("Sparse arrays are not supported");
       }
     }
   };
@@ -709,7 +717,7 @@ const FoundryLayout = (function layoutFactory() {
   }
 
   function _validateUnitAxes(axes, id) {
-    if (!_isArray(axes) || axes.length !== 3 || !_reflectApply(_hasOwn, axes, [0]) || !_reflectApply(_hasOwn, axes, [1]) || !_reflectApply(_hasOwn, axes, [2])) {
+    if (!_isArray(axes) || axes.length !== 3 || !_reflectApply(_propIsEnum, axes, [0]) || !_reflectApply(_propIsEnum, axes, [1]) || !_reflectApply(_propIsEnum, axes, [2])) {
       throw Error(`${id}: invalid OBB axes: expected 3 orthonormal right-handed vectors.`);
     }
     const out = new Array(3);

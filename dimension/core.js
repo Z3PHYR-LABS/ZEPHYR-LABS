@@ -113,21 +113,25 @@ const DimensionFactory=(function makeDimension(){
     return DimensionGLTF.parseGLB(buffer, options);
   }
   if (typeof require === 'function') {
-    try {
-      const gltfMod = require('./core/gltf.js');
-      if (gltfMod && typeof gltfMod.parseGLB === 'function') {
-        return gltfMod.parseGLB(buffer, options);
-      }
-    } catch (_) {}
+    for (const rel of ['./gltf.js', './core/gltf.js']) {
+      try {
+        const gltfMod = require(rel);
+        if (gltfMod && typeof gltfMod.parseGLB === 'function') {
+          return gltfMod.parseGLB(buffer, options);
+        }
+      } catch (_) {}
+    }
   }
   if(!(buffer instanceof ArrayBuffer)||buffer.byteLength<28||buffer.byteLength>12*1024*1024)throw Error("GLB must be 28 bytes–12 MB.");
   const d=new DataView(buffer);if(d.getUint32(0,true)!==0x46546c67||d.getUint32(4,true)!==2||d.getUint32(8,true)!==buffer.byteLength)throw Error("Expected GLB 2.0.");
-  let offset=12,j=null,bin=null;while(offset<buffer.byteLength){if(offset+8>buffer.byteLength)throw Error("Truncated chunk.");const len=d.getUint32(offset,true),type=d.getUint32(offset+4,true);offset+=8;if(len%4||offset+len>buffer.byteLength)throw Error("Invalid chunk size.");if(type===0x4e4f534a){if(j||bin||len>2*1024*1024)throw Error("Invalid JSON chunk.");let encoded="";for(const byte of new Uint8Array(buffer,offset,len))encoded+="%"+byte.toString(16).padStart(2,"0");j=JSON.parse(decodeURIComponent(encoded).trim());}else if(type===0x004e4942){if(!j||bin)throw Error("Invalid binary chunk.");bin=new DataView(buffer,offset,len);}offset+=len}
+  let offset=12,j=null,bin=null;while(offset<buffer.byteLength){if(offset+8>buffer.byteLength)throw Error("Truncated chunk.");const len=d.getUint32(offset,true),type=d.getUint32(offset+4,true);offset+=8;if(len%4||offset+len>buffer.byteLength)throw Error("Invalid chunk size.");if(type===0x4e4f534a){if(j||bin||len>4*1024*1024)throw Error("Invalid JSON chunk.");let encoded="";for(const byte of new Uint8Array(buffer,offset,len))encoded+="%"+byte.toString(16).padStart(2,"0");j=JSON.parse(decodeURIComponent(encoded).trim());}else if(type===0x004e4942){if(!j||bin)throw Error("Invalid binary chunk.");bin=new DataView(buffer,offset,len);}offset+=len}
   if(!j||!bin||j.asset?.version!=="2.0"||j.extensionsRequired?.length||j.skins?.length||j.animations?.length||j.buffers?.length!==1||j.buffers[0].uri||!Number.isInteger(j.buffers[0].byteLength)||j.buffers[0].byteLength<0||j.buffers[0].byteLength>bin.byteLength)throw Error("Only embedded, uncompressed, static GLB is supported.");
   const scene=j.scenes?.[j.scene??0],node=j.nodes?.[scene?.nodes?.[0]];if(scene?.nodes?.length!==1||!node||node.children?.length||node.matrix||node.translation||node.rotation||node.scale||node.skin!==undefined||node.weights)throw Error("Use one mesh node with transforms applied and no hierarchy.");
   const m=j.meshes?.[node.mesh],p=m?.primitives?.[0];if(m?.primitives?.length!==1||m.weights||(p.mode??4)!==4||p.targets?.length||p.extensions&&Object.keys(p.extensions).length)throw Error("Use one uncompressed triangle primitive.");
   const mat=p.material===undefined?{}:j.materials?.[p.material],pm=mat?.pbrMetallicRoughness??{};
-  if(!mat||mat.alphaMode&&mat.alphaMode!=="OPAQUE"||mat.extensions&&Object.keys(mat.extensions).length||mat.normalTexture||mat.occlusionTexture||mat.emissiveTexture||pm.baseColorTexture||pm.metallicRoughnessTexture||mat.emissiveFactor?.some(x=>x!==0)||p.attributes?.COLOR_0!==undefined)throw Error("Only opaque, untextured, non-emissive materials are supported.");
+  const warnings=[];
+  if(mat&&(mat.normalTexture||mat.occlusionTexture||mat.emissiveTexture||pm.baseColorTexture||pm.metallicRoughnessTexture))warnings.push("Embedded glTF textures/images are ignored by the untextured studio shader.");
+  if(!mat||mat.alphaMode&&mat.alphaMode!=="OPAQUE"||mat.extensions&&Object.keys(mat.extensions).length||mat.emissiveFactor?.some(x=>x!==0)||p.attributes?.COLOR_0!==undefined)throw Error("Only opaque, non-emissive materials are supported.");
   function access(id,kind,max){const a=j.accessors?.[id],v=j.bufferViews?.[a?.bufferView],n=kind==="VEC3"?3:1;if(!a||!v||a.sparse||a.normalized||a.type!==kind||v.buffer!==0||!Number.isInteger(a.count)||a.count<1||a.count>max)throw Error("Unsupported accessor.");const size=({5121:1,5123:2,5125:4,5126:4})[a.componentType];if(!size||(n===3?a.componentType!==5126:a.componentType===5126))throw Error("Unsupported component type.");const base=v.byteOffset??0,skip=a.byteOffset??0,stride=v.byteStride??n*size;if(![base,skip,stride,v.byteLength].every(Number.isInteger)||base<0||skip<0||stride<n*size||stride%size||v.byteLength<0||base+v.byteLength>j.buffers[0].byteLength||skip+(a.count-1)*stride+n*size>v.byteLength)throw Error("Accessor exceeds buffer.");const out=[];for(let i=0;i<a.count;i++)for(let k=0;k<n;k++){const x=base+skip+i*stride+k*size;out.push(a.componentType===5126?bin.getFloat32(x,true):a.componentType===5125?bin.getUint32(x,true):a.componentType===5123?bin.getUint16(x,true):bin.getUint8(x));}return out;}
   const pos=access(p.attributes?.POSITION,"VEC3",60000),count=pos.length/3,indices=p.indices===undefined?Array.from({length:count},(_,i)=>i):access(p.indices,"SCALAR",180000);
   if(indices.length%3||indices.some(i=>i>=count)||!pos.every(Number.isFinite))throw Error("Invalid triangles.");
@@ -138,7 +142,7 @@ const DimensionFactory=(function makeDimension(){
   const vertices=[];for(let i=0;i<pos.length;i+=3){const n=normals.slice(i,i+3),l=Math.hypot(...n);vertices.push(...positions.slice(i,i+3),...(l>1e-12?n.map(x=>x/l):[0,1,0]))}
   const bc=pm.baseColorFactor??[1,1,1,1];if(!Array.isArray(bc)||bc.length!==4||!bc.every(x=>finite(x,0,1))||bc[3]!==1||!finite(pm.metallicFactor??1,0,1)||!finite(pm.roughnessFactor??1,0,1))throw Error("Invalid material.");
   const srgb=x=>x<=.0031308?12.92*x:1.055*Math.pow(x,1/2.4)-.055;
-  const result={mesh:{vertices,indices},color:"#"+bc.slice(0,3).map(x=>Math.round(srgb(x)*255).toString(16).padStart(2,"0")).join(""),metalness:pm.metallicFactor??1,roughness:Math.max(.08,pm.roughnessFactor??1),emission:0};if(!validMesh(result.mesh)||!validMaterial(result))throw Error("Invalid mesh.");return result;
+  const result={mesh:{vertices,indices},color:"#"+bc.slice(0,3).map(x=>Math.round(srgb(x)*255).toString(16).padStart(2,"0")).join(""),metalness:pm.metallicFactor??1,roughness:Math.max(.08,pm.roughnessFactor??1),emission:0,...(warnings.length?{warnings}:{})};if(!validMesh(result.mesh)||!validMaterial(result))throw Error("Invalid mesh.");return result;
  }
  return {material,validMaterial,validMesh,parseGLB};
 })();

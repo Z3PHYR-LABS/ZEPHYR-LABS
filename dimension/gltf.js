@@ -230,7 +230,7 @@
   // -------------------------------------------------------------
 
   const ImageValidator = {
-    inspectImage(view, offset, length) {
+    inspectImage(view, offset, length, budget = null) {
       if (length < 8) return null;
       // PNG magic: 0x89 0x50 0x4E 0x47 0x0D 0x0A 0x1A 0x0A
       if (view.getUint32(offset, false) === 0x89504e47 &&
@@ -257,9 +257,17 @@
         let cur = offset + 2;
         const end = offset + length;
         while (cur + 1 < end) {
+          if (budget && ++budget.steps > budget.maxSteps) {
+            throw new Error('JPEG image header scan budget exceeded.');
+          }
           if (view.getUint8(cur) !== 0xff) break;
           // Skip consecutive 0xFF fill bytes before marker code (ISO/IEC 10918-1 B.1.1.2)
-          while (cur < end && view.getUint8(cur) === 0xff) cur++;
+          while (cur < end && view.getUint8(cur) === 0xff) {
+            if (budget && ++budget.steps > budget.maxSteps) {
+              throw new Error('JPEG image header scan budget exceeded.');
+            }
+            cur++;
+          }
           if (cur >= end) break;
           const marker = view.getUint8(cur);
           cur += 1;
@@ -272,7 +280,9 @@
           if (segmentLen < 2) break;
           // All valid JPEG SOF markers (C0..C3, C5..C7, C9..CB, CD..CF)
           if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
-            if (segmentLen < 7 || cur + 7 > end) break;
+            if (segmentLen < 7 || cur + 7 > end) {
+              throw new Error('Truncated JPEG SOF segment.');
+            }
             const height = view.getUint16(cur + 3, false);
             const width = view.getUint16(cur + 5, false);
             if (width === 0 || height === 0) {
@@ -578,12 +588,13 @@
       let totalVertices = 0;
 
       const MAX_IMAGES = 256;
+      const imageScanBudget = { steps: 0, maxSteps: MAX_FILE_SIZE_BYTES };
       if (Array.isArray(this.doc.images) && this.doc.images.length > 0) {
         if (this.doc.images.length > MAX_IMAGES) {
           throw new Error(`Image count ${this.doc.images.length} exceeds limit of ${MAX_IMAGES}.`);
         }
         this._addWarning('Embedded glTF textures/images are ignored by the untextured studio shader.');
-        const validatedImageBvs = new Set();
+        const validatedRanges = new Set();
         for (const img of this.doc.images) {
           if (!img || typeof img !== 'object') continue;
           if (img.bufferView !== undefined) {
@@ -597,6 +608,9 @@
               throw new Error('Invalid or out-of-bounds image bufferView.');
             }
             const bv = this.doc.bufferViews[img.bufferView];
+            if (bv.buffer !== undefined && bv.buffer !== 0) {
+              throw new Error('Invalid image bufferView: GLB bufferView must reference buffer 0.');
+            }
             const bvOffset = bv.byteOffset === undefined ? 0 : bv.byteOffset;
             const bvLen = bv.byteLength;
             if (
@@ -606,30 +620,40 @@
             ) {
               throw new Error('Invalid or out-of-bounds image bufferView.');
             }
-            if (!validatedImageBvs.has(img.bufferView)) {
-              validatedImageBvs.add(img.bufferView);
-              ImageValidator.inspectImage(this.bin, bvOffset, bvLen);
+            const rangeKey = `${bvOffset}:${bvLen}`;
+            if (!validatedRanges.has(rangeKey)) {
+              validatedRanges.add(rangeKey);
+              ImageValidator.inspectImage(this.bin, bvOffset, bvLen, imageScanBudget);
             }
-          } else if (typeof img.uri === 'string' && /^data:image\/(png|jpeg|jpg);base64,/i.test(img.uri)) {
+          }
+          if (typeof img.uri === 'string' && img.uri.slice(0, 5).toLowerCase() === 'data:') {
             if (img.uri.length > 16 * 1024 * 1024) {
               throw new Error('Embedded image data URI exceeds 16 MB limit.');
             }
             const commaIdx = img.uri.indexOf(',');
-            const b64Head = img.uri.slice(commaIdx + 1, commaIdx + 1 + 65536).replace(/\s+/g, '');
-            const alignedLen = b64Head.length - (b64Head.length % 4);
-            if (alignedLen > 0) {
+            if (commaIdx < 0) {
+              throw new Error('Invalid embedded image data URI: missing comma separator.');
+            }
+            const meta = img.uri.slice(0, commaIdx);
+            const parts = meta.toLowerCase().split(';').map(p => p.trim());
+            const mime = parts[0];
+            if ((mime === 'data:image/png' || mime === 'data:image/jpeg' || mime === 'data:image/jpg') && parts[parts.length - 1] === 'base64') {
+              const b64Clean = img.uri.slice(commaIdx + 1).replace(/[\t\n\f\r ]+/g, '');
+              if (b64Clean.length === 0 || b64Clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(b64Clean)) {
+                throw new Error('Invalid base64 payload in embedded image data URI.');
+              }
               let bytes;
               if (typeof Buffer === 'function') {
-                const b = Buffer.from(b64Head.slice(0, alignedLen), 'base64');
+                const b = Buffer.from(b64Clean, 'base64');
                 bytes = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
               } else if (typeof atob === 'function') {
-                const binStr = atob(b64Head.slice(0, alignedLen));
+                const binStr = atob(b64Clean);
                 bytes = new Uint8Array(binStr.length);
                 for (let k = 0; k < binStr.length; k++) bytes[k] = binStr.charCodeAt(k);
               }
               if (bytes && bytes.byteLength > 0) {
                 const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-                ImageValidator.inspectImage(dv, 0, dv.byteLength);
+                ImageValidator.inspectImage(dv, 0, dv.byteLength, imageScanBudget);
               }
             }
           }

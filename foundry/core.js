@@ -204,7 +204,12 @@ const FoundryCore = (function makeFoundry() {
           } else {
             if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, protoCtorDesc.value, []))) return true;
           }
-          if (_symSpecies !== null && _getOwnDesc(protoCtorDesc.value, _symSpecies) !== undefined) return true;
+          let cur = protoCtorDesc.value, depth = 0;
+          while (cur !== null) {
+            if (++depth > 32) return true;
+            if (_symSpecies !== null && _getOwnDesc(cur, _symSpecies) !== undefined) return true;
+            cur = _getProto(cur);
+          }
         }
         try {
           const p = _reflectApply(_promiseThen, v, [_noop, _noop]);
@@ -231,10 +236,13 @@ const FoundryCore = (function makeFoundry() {
     const ctor = ctorDesc.value;
     const pDesc = _getOwnDesc(ctor, 'prototype');
     if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
-    if (ctor.name !== 'Object' || typeof ctor.getOwnPropertyDescriptor !== 'function') return false;
+    const ctorNameDesc = _getOwnDesc(ctor, 'name');
+    if (!ctorNameDesc || !('value' in ctorNameDesc) || ctorNameDesc.value !== 'Object') return false;
+    const gopdDesc = _getOwnDesc(ctor, 'getOwnPropertyDescriptor');
+    if (!gopdDesc || !('value' in gopdDesc) || typeof gopdDesc.value !== 'function') return false;
     if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, ctor, []))) return false;
     if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, hopDesc.value, []))) return false;
-    if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, ctor.getOwnPropertyDescriptor, []))) return false;
+    if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, gopdDesc.value, []))) return false;
     return true;
   };
 
@@ -361,7 +369,7 @@ const FoundryCore = (function makeFoundry() {
         throw new Error('Sparse arrays are not supported');
       }
       for (let i = 0; i < arr.length; i++) {
-        if (!_reflectApply(_hasOwn, arr, [i])) throw new Error('Sparse arrays are not supported');
+        if (!_reflectApply(_propIsEnum, arr, [i])) throw new Error('Sparse arrays are not supported');
       }
     }
   };
@@ -723,7 +731,7 @@ const FoundryCore = (function makeFoundry() {
 
     const partsSnapRaw = new Array(partsVal.length);
     for (let i = 0; i < partsVal.length; i++) {
-      if (!_reflectApply(_hasOwn, partsVal, [i])) continue;
+      if (!_reflectApply(_propIsEnum, partsVal, [i])) continue;
       const x = partsVal[i];
       if (!isPlainObj(x)) {
         partsSnapRaw[i] = x;
@@ -770,7 +778,7 @@ const FoundryCore = (function makeFoundry() {
           const arr = new Array(allocLen);
           const lim = Math.min(bas.length, 20);
           for (let i = 0; i < lim; i++) {
-            if (_reflectApply(_hasOwn, bas, [i])) arr[i] = snapApRaw(bas[i]);
+            if (_reflectApply(_propIsEnum, bas, [i])) arr[i] = snapApRaw(bas[i]);
           }
           mechSnap.buttonApertures = arr;
         }
@@ -867,7 +875,7 @@ const FoundryCore = (function makeFoundry() {
             const seenIds = new Set();
             const limit = Math.min(mechBas.length, 20);
             for (let i = 0; i < limit; i++) {
-              const ba = _reflectApply(_hasOwn, mechBas, [i]) ? mechBas[i] : undefined;
+              const ba = _reflectApply(_propIsEnum, mechBas, [i]) ? mechBas[i] : undefined;
               if (!isPlainObj(ba) && !(typeof ba === 'number' && Number.isFinite(ba) && ba > eps)) {
                 errors.push("Invalid mechanical.buttonApertures entry at index " + i + ": expected object or finite positive number.");
               } else {
@@ -900,7 +908,7 @@ const FoundryCore = (function makeFoundry() {
       const collectedAps = [];
       const secondaryAps = [];
       for (let i = 0; i < partsSnapRaw.length; i++) {
-        const part = _reflectApply(_hasOwn, partsSnapRaw, [i]) ? partsSnapRaw[i] : undefined;
+        const part = _reflectApply(_propIsEnum, partsSnapRaw, [i]) ? partsSnapRaw[i] : undefined;
         if (!isPlainObj(part) || ownGet(part, 'type') !== 'button') continue;
         const pl = ownGet(part, 'placement');
         if (!isPlainObj(pl) || !ownGet(pl, 'inside')) continue;
@@ -959,7 +967,7 @@ const FoundryCore = (function makeFoundry() {
         if (_isArray(mechBas)) {
           const limit = Math.min(mechBas.length, 20);
           for (let i = 0; i < limit; i++) {
-            const ba = _reflectApply(_hasOwn, mechBas, [i]) ? mechBas[i] : undefined;
+            const ba = _reflectApply(_propIsEnum, mechBas, [i]) ? mechBas[i] : undefined;
             if (!isPlainObj(ba) && !(typeof ba === 'number' && Number.isFinite(ba))) continue;
             const dia = extractApDia(ba), rad = typeof dia === 'number' ? dia / 2 : NaN;
             const baX = isPlainObj(ba) ? ownGet(ba, 'x') : undefined;
@@ -993,7 +1001,7 @@ const FoundryCore = (function makeFoundry() {
     const isFiniteVec3 = (arr, posOnly = false) => {
       if (!_isArray(arr) || arr.length !== 3) return false;
       for (let k = 0; k < 3; k++) {
-        if (!_reflectApply(_hasOwn, arr, [k])) return false;
+        if (!_reflectApply(_propIsEnum, arr, [k])) return false;
         const v = arr[k];
         if (typeof v !== 'number' || !Number.isFinite(v) || (posOnly && !(v > 0))) return false;
       }
@@ -1011,7 +1019,7 @@ const FoundryCore = (function makeFoundry() {
       }
       const limit = Math.min(kos.length, 50);
       for (let i = 0; i < limit; i++) {
-        if (!_reflectApply(_hasOwn, kos, [i])) {
+        if (!_reflectApply(_propIsEnum, kos, [i])) {
           errors.push(label + ": keepouts[" + i + "] must be a plain object.");
           continue;
         }
@@ -1037,7 +1045,7 @@ const FoundryCore = (function makeFoundry() {
 
     const partsSnap = [];
     for (let pi = 0; pi < partsSnapRaw.length; pi++) {
-      const x = _reflectApply(_hasOwn, partsSnapRaw, [pi]) ? partsSnapRaw[pi] : undefined;
+      const x = _reflectApply(_propIsEnum, partsSnapRaw, [pi]) ? partsSnapRaw[pi] : undefined;
       const xType = isPlainObj(x) ? ownGet(x, 'type') : undefined;
       const xId = isPlainObj(x) ? ownGet(x, 'id') : undefined;
       if (!isPlainObj(x) || typeof xType !== "string" || !_reflectApply(_hasOwn, types, [xType]) || typeof xId !== "string" || !/^[a-z][a-z0-9_]{0,23}$/.test(xId) || ids.has(xId)) {

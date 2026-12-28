@@ -279,17 +279,17 @@
     const snap = [];
     let maxAbs = 0;
     for (let i = 0; i < len; i++) {
-      if (!_reflectApply(_hasOwn, tris, [i])) {
+      if (!_reflectApply(_propIsEnum, tris, [i])) {
         return { ok: false, reason: 'invalid_triangle', message: 'Invalid mesh: non-finite or sparse triangle coordinate at index ' + i + '.' };
       }
       const tri = tris[i];
-      if (!_isArray(tri) || tri.length < 3 || !_reflectApply(_hasOwn, tri, [0]) || !_reflectApply(_hasOwn, tri, [1]) || !_reflectApply(_hasOwn, tri, [2])) {
+      if (!_isArray(tri) || tri.length < 3 || !_reflectApply(_propIsEnum, tri, [0]) || !_reflectApply(_propIsEnum, tri, [1]) || !_reflectApply(_propIsEnum, tri, [2])) {
         return { ok: false, reason: 'invalid_triangle', message: 'Invalid mesh: non-finite or malformed vertex coordinate at triangle ' + i + '.' };
       }
       const sTri = new Array(3);
       for (let vi = 0; vi < 3; vi++) {
         const p = tri[vi];
-        if (!_isArray(p) || p.length < 3 || !_reflectApply(_hasOwn, p, [0]) || !_reflectApply(_hasOwn, p, [1]) || !_reflectApply(_hasOwn, p, [2])) {
+        if (!_isArray(p) || p.length < 3 || !_reflectApply(_propIsEnum, p, [0]) || !_reflectApply(_propIsEnum, p, [1]) || !_reflectApply(_propIsEnum, p, [2])) {
           return { ok: false, reason: 'invalid_triangle', message: 'Invalid mesh: non-finite or sparse vertex coordinate at triangle ' + i + '.' };
         }
         const x = p[0], y = p[1], z = p[2];
@@ -1006,7 +1006,12 @@
           } else {
             if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, protoCtorDesc.value, []))) return true;
           }
-          if (_symSpecies !== null && _getOwnDesc(protoCtorDesc.value, _symSpecies) !== undefined) return true;
+          let cur = protoCtorDesc.value, depth = 0;
+          while (cur !== null) {
+            if (++depth > 32) return true;
+            if (_symSpecies !== null && _getOwnDesc(cur, _symSpecies) !== undefined) return true;
+            cur = _getProto(cur);
+          }
         }
         try {
           const p = _reflectApply(_promiseThen, v, [_noop, _noop]);
@@ -1033,10 +1038,13 @@
     const ctor = ctorDesc.value;
     const pDesc = _getOwnDesc(ctor, 'prototype');
     if (!pDesc || pDesc.value !== proto || pDesc.writable || pDesc.enumerable || pDesc.configurable) return false;
-    if (ctor.name !== 'Object' || typeof ctor.getOwnPropertyDescriptor !== 'function') return false;
+    const ctorNameDesc = _getOwnDesc(ctor, 'name');
+    if (!ctorNameDesc || !('value' in ctorNameDesc) || ctorNameDesc.value !== 'Object') return false;
+    const gopdDesc = _getOwnDesc(ctor, 'getOwnPropertyDescriptor');
+    if (!gopdDesc || !('value' in gopdDesc) || typeof gopdDesc.value !== 'function') return false;
     if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, ctor, []))) return false;
     if (!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, hopDesc.value, []))) return false;
-    if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, ctor.getOwnPropertyDescriptor, []))) return false;
+    if (!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, gopdDesc.value, []))) return false;
     return true;
   };
 
@@ -1157,10 +1165,10 @@
   function isValidTri(tri) {
     if (!_isArray(tri) || tri.length < 3) return false;
     for (let k = 0; k < 3; k++) {
-      if (!_reflectApply(_hasOwn, tri, [k])) return false;
+      if (!_reflectApply(_propIsEnum, tri, [k])) return false;
       const v = tri[k];
       if (!_isArray(v) || v.length < 3) return false;
-      if (!_reflectApply(_hasOwn, v, [0]) || !_reflectApply(_hasOwn, v, [1]) || !_reflectApply(_hasOwn, v, [2])) return false;
+      if (!_reflectApply(_propIsEnum, v, [0]) || !_reflectApply(_propIsEnum, v, [1]) || !_reflectApply(_propIsEnum, v, [2])) return false;
       if (
         typeof v[0] !== 'number' || !Number.isFinite(v[0]) || Math.abs(v[0]) > 1e6 ||
         typeof v[1] !== 'number' || !Number.isFinite(v[1]) || Math.abs(v[1]) > 1e6 ||
@@ -1173,7 +1181,7 @@
   function validateLidMeshTris(tris) {
     if (!_isArray(tris) || tris.length === 0 || tris.length > 200000) return false;
     for (let i = 0; i < tris.length; i++) {
-      if (!_reflectApply(_hasOwn, tris, [i]) || !isValidTri(tris[i])) return false;
+      if (!_reflectApply(_propIsEnum, tris, [i]) || !isValidTri(tris[i])) return false;
     }
     return true;
   }
@@ -1346,8 +1354,9 @@
       const aOx = use1 ? a2x : a1x, aOy = use1 ? a2y : a1y, aOz = use1 ? a2z : a1z;
       const distOpp = Math.abs(nRx * aOx + nRy * aOy + nRz * aOz);
       const oppScale = Math.hypot(aOx, aOy, aOz);
-      const parFactor = Math.min(64, Math.abs(aOx * eHx + aOy * eHy + aOz * eHz) / eLen);
-      if (distOpp > Math.max(1e-9, 1e-14 * oppScale, 16 * (1 + parFactor) * Number.EPSILON * cScale)) return false;
+      const hRatio = Math.min(c1Len, c2Len) / Math.max(c1Len, c2Len);
+      const parFactor = (Math.abs(aOx * eHx + aOy * eHy + aOz * eHz) + Math.abs(aRx * eHx + aRy * eHy + aRz * eHz) * hRatio) / eLen;
+      if (distOpp > Math.max(1e-9, 1e-14 * oppScale, 4 * (1 + parFactor) * Number.EPSILON * cScale)) return false;
       const bRx = nRy * eHz - nRz * eHy, bRy = nRz * eHx - nRx * eHz, bRz = nRx * eHy - nRy * eHx;
       const sRef = bRx * aRx + bRy * aRy + bRz * aRz;
       const sOpp = bRx * aOx + bRy * aOy + bRz * aOz;
@@ -1439,8 +1448,8 @@
     const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
     const qEps = Math.max(1e-5, span / 1e15);
     const coordUlp = sRes.maxAbs * Number.EPSILON;
-    const isShifted = sRes.maxAbs > 10 * span;
-    if (!Number.isFinite(span) || !Number.isFinite(qEps) || !(qEps > 0) || (span / qEps) > Number.MAX_SAFE_INTEGER || (isShifted && (coordUlp >= qEps || coordUlp > 1e-4 * span))) {
+    const isShifted = span > 0 && sRes.maxAbs > 10 * span;
+    if (!Number.isFinite(span) || !Number.isFinite(qEps) || !(qEps > 0) || (span / qEps) > Number.MAX_SAFE_INTEGER || coordUlp >= qEps || (isShifted && coordUlp > 1e-4 * span)) {
       return { ok: false, reason: 'precision_overflow' };
     }
     const vKey = p => `${Math.round((p[0] - ref[0]) / qEps)},${Math.round((p[1] - ref[1]) / qEps)},${Math.round((p[2] - ref[2]) / qEps)}`;
@@ -2072,7 +2081,7 @@
       }
       const pLimit = Math.min(partsRaw.length, 20);
       for (let i = 0; i < pLimit; i++) {
-        if (!_reflectApply(_hasOwn, partsRaw, [i])) {
+        if (!_reflectApply(_propIsEnum, partsRaw, [i])) {
           failButton('invalid_aperture_entry');
           findings.push(`Invalid project.parts[${i}]: expected a plain object.`);
           continue;
@@ -2170,7 +2179,7 @@
         const seenMechApIds = new Set();
         const limit = Math.min(mechButtonApertures.length, MAX_BUTTON_APERTURES);
         for (let i = 0; i < limit; i++) {
-          const entry = _reflectApply(_hasOwn, mechButtonApertures, [i]) ? mechButtonApertures[i] : undefined;
+          const entry = _reflectApply(_propIsEnum, mechButtonApertures, [i]) ? mechButtonApertures[i] : undefined;
           const snapRes = readAndValidateAperture(entry, `mechanical.buttonApertures[${i}]`, 'mechanical');
           mechApSnapshots.push(snapRes);
           const entryId = snapRes.id;
@@ -2708,7 +2717,7 @@
       if (layoutFindingsList.length > 0) {
         const lfLimit = Math.min(layoutFindingsList.length, 500);
         for (let i = 0; i < lfLimit; i++) {
-          if (!_reflectApply(_hasOwn, layoutFindingsList, [i])) continue;
+          if (!_reflectApply(_propIsEnum, layoutFindingsList, [i])) continue;
           const f = layoutFindingsList[i];
           const fMsg = (f && typeof f === 'object') ? ownGet(f, 'message') : undefined;
           findings.push(safeStr(fMsg !== undefined ? fMsg : f));

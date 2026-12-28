@@ -502,3 +502,20 @@ test('UX-R7-004 falsification: exportLaunchSite includes color-scheme: dark on :
     'Exported Product Launch HTML must style header nav a:focus-visible with 2px solid var(--accent) outline'
   );
 });
+
+test('PR #73 R17 falsification: exportLaunchSite strips story/stage-nav in time mode, uses syncLayoutVars() after storyCSS, and keeps stage-nav flex-start', () => {
+  const story = require('./story.js').defaultStory(DimensionCore.defaults());
+  const timeHtml = DimensionExport.exportLaunchSite({ ...DimensionCore.defaults(), mode: 'time', story });
+  assert.doesNotMatch(timeHtml, /"chapters":/, 'R17: exportLaunchSite time mode must omit story payload');
+  assert.doesNotMatch(timeHtml, /class="stage-nav"/, 'R17: exportLaunchSite time mode must omit .stage-nav');
+  assert.match(timeHtml, /Loop Duration/, 'R17: exportLaunchSite time mode must show Loop Duration');
+
+  const scrollHtml = DimensionExport.exportLaunchSite(DimensionCore.loadProductLaunch());
+  assert.match(scrollHtml, /function syncLayoutVars\(\)/, 'R17: exportLaunchSite must define syncLayoutVars()');
+  assert.match(scrollHtml, /--header-h/, 'R17: exportLaunchSite must use --header-h CSS var');
+  assert.match(scrollHtml, /--hero-clear/, 'R17: exportLaunchSite must use --hero-clear CSS var');
+  const lastStoryCssIdx = scrollHtml.lastIndexOf('.story-card {');
+  const overrideIdx = scrollHtml.lastIndexOf('.story-chapter-section:first-child { min-height: calc(100vh - var(--header-h, 60px));');
+  assert.ok(overrideIdx > lastStoryCssIdx, 'R17: exportLaunchSite sticky/overlay/first-child overrides must follow storyCSS');
+  assert.doesNotMatch(scrollHtml, /\.stage-nav\s*\{\s*width:\s*90%;\s*overflow-x:\s*auto;\s*justify-content:\s*center;\s*\}/, 'R17: mobile stage-nav must not use justify-content: center (left-clips >=6 chapters)');
+});

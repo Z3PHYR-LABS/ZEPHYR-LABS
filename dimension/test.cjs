@@ -109,3 +109,37 @@ console.log("Passed",(function r16Checks(){
   assert.match(ls,/addEventListener\('change', onReducedChange\)/,"R16: exportLaunchSite must listen for dynamic reduced-motion changes");
   return 12;
 })(),"R16 glTF & export checks");
+
+console.log("Passed",(function r17Checks(){
+  const assert=require("node:assert/strict");
+  const fs=require("node:fs");
+  const path=require("node:path");
+  const vm=require("node:vm");
+  const coreSrc=fs.readFileSync(path.join(__dirname,"core.js"),"utf8");
+  const ctxObj={console,Math,Number,String,Boolean,Array,Object,JSON,DataView,Uint8Array,ArrayBuffer,Error,TypeError,Set,Map,decodeURIComponent,Infinity,NaN,require:undefined,DimensionGLTF:undefined};
+  ctxObj.globalThis=ctxObj;
+  const ctx=vm.createContext(ctxObj);
+  vm.runInContext(coreSrc,ctx);
+  const bin=Buffer.alloc(44);
+  [0,0,0,1,0,0,0,1,0].forEach((v,i)=>bin.writeFloatLE(v,i*4));
+  [0,1,2].forEach((v,i)=>bin.writeUInt16LE(v,36+i*2));
+  const json={
+    asset:{version:"2.0"},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],
+    meshes:[{primitives:[{attributes:{POSITION:0},indices:1,material:0}]}],
+    buffers:[{byteLength:44}],bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:6}],
+    accessors:[{bufferView:0,componentType:5126,count:3,type:"VEC3"},{bufferView:1,componentType:5123,count:3,type:"SCALAR"}],
+    materials:[{pbrMetallicRoughness:{baseColorFactor:[1,1,1,1],baseColorTexture:{index:0}}}]
+  };
+  const bytes=Buffer.from(JSON.stringify(json),"utf8"),padLen=Math.ceil(bytes.length/4)*4;
+  const out=Buffer.alloc(12+8+padLen+8+bin.length);
+  out.writeUInt32LE(0x46546c67,0);out.writeUInt32LE(2,4);out.writeUInt32LE(out.length,8);
+  out.writeUInt32LE(padLen,12);out.writeUInt32LE(0x4e4f534a,16);out.fill(32,20,20+padLen);bytes.copy(out,20);
+  out.writeUInt32LE(bin.length,20+padLen);out.writeUInt32LE(0x004e4942,24+padLen);bin.copy(out,28+padLen);
+  const ab=out.buffer.slice(out.byteOffset,out.byteOffset+out.byteLength);
+  const parsed=ctx.DimensionCore.assets.parseGLB(ab);
+  assert.ok(Array.isArray(parsed.warnings)&&parsed.warnings.some(w=>/textures\/images/i.test(w)),"R17: core.js fallback parseGLB must warn/ignore textured material");
+  assert.match(coreSrc,/len>4\*1024\*1024/,"R17: core.js fallback parseGLB must allow 4 MB JSON chunk");
+  const appSrc=fs.readFileSync(path.join(__dirname,"app.js"),"utf8");
+  assert.match(appSrc,/function redo\(\)\{pendingStorySnapshot=null;if\(!redoStack\.length\)return;undoStack\.push\(JSON\.stringify\(scene\)\);if\(undoStack\.length>MAX_HISTORY\)undoStack\.shift\(\);/,"R17: dimension/app.js redo() must shift undoStack");
+  return 3;
+})(),"R17 core fallback & redo checks");

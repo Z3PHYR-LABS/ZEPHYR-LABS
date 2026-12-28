@@ -16,8 +16,8 @@ const EnclosureMesh=(function makeEnclosure(){
  const _MessagePortProto=_MessagePort?_MessagePort.prototype:null,_mpBrandGetter=_MessagePortProto?((_getOwnDesc(_MessagePortProto,"onmessage")||{}).get||null):null,_isMessagePortVal=x=>{if(x===null||typeof x!=="object")return false;if(_reflectApply(_objToStr,x,[])==="[object MessagePort]")return true;if(_MessagePortProto&&_getProto(x)===_MessagePortProto)return true;if(_mpBrandGetter){try{_reflectApply(_mpBrandGetter,x,[]);return true;}catch{}}return false;};
  const _isMessageChannelLike=v=>{if(!_MessagePort||!_reflectApply(_hasOwn,v,["port1"])||!_reflectApply(_hasOwn,v,["port2"]))return false;const d1=_getOwnDesc(v,"port1"),d2=_getOwnDesc(v,"port2");return Boolean(d1&&"value" in d1&&d2&&"value" in d2&&_isMessagePortVal(d1.value)&&_isMessagePortVal(d2.value));};
  const _ctorCanHijackSpecies=C=>{if(C===null||(typeof C!=="object"&&typeof C!=="function"))return false;if(typeof C==="function")return true;if(_clonedPlainProto===null)return true;const cProto=_getProto(C);if(cProto!==null&&cProto!==_objProto)return true;if(_symSpecies!==null&&(_getOwnDesc(C,_symSpecies)!==undefined||(cProto===_objProto&&_getOwnDesc(_objProto,_symSpecies)!==undefined)))return true;if(_getOwnSyms(C).length>0)return true;if(!_isBoundedCloneable(C))return true;try{_sc(C);}catch{return true;}return false;};
- const _hasCapturedSlot=v=>{if(_isError!==null&&_isError(v))return true;if(_isMessageChannelLike(v))return true;if(_wasmModExports!==null){try{_reflectApply(_wasmModExports,_wasmModCtor,[v]);return true;}catch{}}for(let i=0;i<_platformGetters.length;i++){try{_reflectApply(_platformGetters[i],v,[]);return true;}catch{}}for(let i=0;i<_platformMethods.length;i++){try{_reflectApply(_platformMethods[i][0],v,_platformMethods[i][1]);return true;}catch{}}if(!_utilTypes){for(let i=0;i<_jsBuiltinGetters.length;i++){try{_reflectApply(_jsBuiltinGetters[i],v,[]);return true;}catch{}}for(let i=0;i<_jsBuiltinMethods.length;i++){try{_reflectApply(_jsBuiltinMethods[i][0],v,_jsBuiltinMethods[i][1]);return true;}catch{}}if(_promiseThen!==null){const cDesc=_getOwnDesc(v,"constructor");if(cDesc&&(!("value" in cDesc)||_ctorCanHijackSpecies(cDesc.value)))return true;const vProto=_getProto(v);if(!cDesc&&vProto!==null){const protoCtorDesc=_getOwnDesc(vProto,"constructor");if(!protoCtorDesc||!("value" in protoCtorDesc)||typeof protoCtorDesc.value!=="function")return true;if(vProto===_objProto){if(protoCtorDesc.value!==_ObjCtor)return true;}else if(!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr,protoCtorDesc.value,[])))return true;if(_symSpecies!==null&&_getOwnDesc(protoCtorDesc.value,_symSpecies)!==undefined)return true;}try{const p=_reflectApply(_promiseThen,v,[_noop,_noop]);if(p&&typeof p.catch==="function")p.catch(_noop);return true;}catch(e){if(!(e instanceof _TypeError)||(cDesc&&"value" in cDesc&&_nonPromisePlainMsg!==null&&e&&e.message!==_nonPromisePlainMsg&&e&&e.message!==_nonPromiseNullMsg))return true;}}}return false;};
- const _isPlainProto=proto=>{if(proto===null||proto===Object.prototype)return true;if(_getProto(proto)!==null)return false;const hopDesc=_getOwnDesc(proto,"hasOwnProperty"),ctorDesc=_getOwnDesc(proto,"constructor");if(!hopDesc||hopDesc.enumerable||typeof hopDesc.value!=="function")return false;if(!ctorDesc||ctorDesc.enumerable||typeof ctorDesc.value!=="function")return false;const ctor=ctorDesc.value,pDesc=_getOwnDesc(ctor,"prototype");if(!pDesc||pDesc.value!==proto||pDesc.writable||pDesc.enumerable||pDesc.configurable)return false;if(ctor.name!=="Object"||typeof ctor.getOwnPropertyDescriptor!=="function")return false;if(!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr,ctor,[])))return false;if(!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr,hopDesc.value,[])))return false;if(!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr,ctor.getOwnPropertyDescriptor,[])))return false;return true;};
+ const _hasCapturedSlot=v=>{if(_isError!==null&&_isError(v))return true;if(_isMessageChannelLike(v))return true;if(_wasmModExports!==null){try{_reflectApply(_wasmModExports,_wasmModCtor,[v]);return true;}catch{}}for(let i=0;i<_platformGetters.length;i++){try{_reflectApply(_platformGetters[i],v,[]);return true;}catch{}}for(let i=0;i<_platformMethods.length;i++){try{_reflectApply(_platformMethods[i][0],v,_platformMethods[i][1]);return true;}catch{}}if(!_utilTypes){for(let i=0;i<_jsBuiltinGetters.length;i++){try{_reflectApply(_jsBuiltinGetters[i],v,[]);return true;}catch{}}for(let i=0;i<_jsBuiltinMethods.length;i++){try{_reflectApply(_jsBuiltinMethods[i][0],v,_jsBuiltinMethods[i][1]);return true;}catch{}}if(_promiseThen!==null){const cDesc=_getOwnDesc(v,"constructor");if(cDesc&&(!("value" in cDesc)||_ctorCanHijackSpecies(cDesc.value)))return true;const vProto=_getProto(v);if(!cDesc&&vProto!==null){const protoCtorDesc=_getOwnDesc(vProto,"constructor");if(!protoCtorDesc||!("value" in protoCtorDesc)||typeof protoCtorDesc.value!=="function")return true;if(vProto===_objProto){if(protoCtorDesc.value!==_ObjCtor)return true;}else if(!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr,protoCtorDesc.value,[])))return true;let cur=protoCtorDesc.value,depth=0;while(cur!==null){if(++depth>32)return true;if(_symSpecies!==null&&_getOwnDesc(cur,_symSpecies)!==undefined)return true;cur=_getProto(cur);}}try{const p=_reflectApply(_promiseThen,v,[_noop,_noop]);if(p&&typeof p.catch==="function")p.catch(_noop);return true;}catch(e){if(!(e instanceof _TypeError)||(cDesc&&"value" in cDesc&&_nonPromisePlainMsg!==null&&e&&e.message!==_nonPromisePlainMsg&&e&&e.message!==_nonPromiseNullMsg))return true;}}}return false;};
+ const _isPlainProto=proto=>{if(proto===null||proto===Object.prototype)return true;if(_getProto(proto)!==null)return false;const hopDesc=_getOwnDesc(proto,"hasOwnProperty"),ctorDesc=_getOwnDesc(proto,"constructor");if(!hopDesc||hopDesc.enumerable||typeof hopDesc.value!=="function")return false;if(!ctorDesc||ctorDesc.enumerable||typeof ctorDesc.value!=="function")return false;const ctor=ctorDesc.value,pDesc=_getOwnDesc(ctor,"prototype");if(!pDesc||pDesc.value!==proto||pDesc.writable||pDesc.enumerable||pDesc.configurable)return false;const ctorNameDesc=_getOwnDesc(ctor,"name");if(!ctorNameDesc||!("value" in ctorNameDesc)||ctorNameDesc.value!=="Object")return false;const gopdDesc=_getOwnDesc(ctor,"getOwnPropertyDescriptor");if(!gopdDesc||!("value" in gopdDesc)||typeof gopdDesc.value!=="function")return false;if(!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr,ctor,[])))return false;if(!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr,hopDesc.value,[])))return false;if(!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr,gopdDesc.value,[])))return false;return true;};
  const _isBoundedCloneable=root=>{const stack=[root],seen=new Set();let budget=256;while(stack.length>0){const cur=stack.pop();if(seen.has(cur))continue;if(--budget<0)return false;seen.add(cur);if(cur!==root){if(_getOwnSyms(cur).length>0)return false;if(!_isArray(cur)&&!_isPlainProto(_getProto(cur)))return false;}if(_isArray(cur)){const len=cur.length;if(len>256)return false;const names=_getOwnNames(cur);if(names.length<len+1||names.length>257)return false;for(let i=0;i<len;i++){const d=_getOwnDesc(cur,i);if(!d||!("value" in d))return false;const val=d.value;if(val!==null){const t=typeof val;if(t==="function"||t==="symbol")return false;if(t==="object"){if(_isView(val))return false;stack.push(val);}}}continue;}const ownNames=_getOwnNames(cur);if(ownNames.length>256)return false;for(let i=0;i<ownNames.length;i++){const d=_getOwnDesc(cur,ownNames[i]);if(!d||!("value" in d))return false;const val=d.value;if(val!==null){const t=typeof val;if(t==="function"||t==="symbol")return false;if(t==="object"){if(_isView(val))return false;stack.push(val);}}}}return true;};
  // Note: In pure browser JS without node:util.types, ECMAScript provides no non-invasive predicate to distinguish
  // an arbitrary Proxy or iterator/generator carrying any clone-throwing child (Proxy, functions, getters, >256 keys)
@@ -36,7 +36,7 @@ const EnclosureMesh=(function makeEnclosure(){
  if(_isArray(parts)){
    const pLimit=Math.min(parts.length,20);
    for(let i=0;i<pLimit;i++){
-     if(!_reflectApply(_hasOwn,parts,[i]))continue;
+     if(!_reflectApply(_propIsEnum,parts,[i]))continue;
      const part=parts[i];
      if(!isPlainObj(part))continue;
      const pl=ownGet(part,"placement");
@@ -72,7 +72,7 @@ const EnclosureMesh=(function makeEnclosure(){
   if(_isArray(baArr)){
     const baLimit=Math.min(baArr.length,20);
     for(let i=0;i<baLimit;i++){
-      if(!_reflectApply(_hasOwn,baArr,[i]))continue;
+      if(!_reflectApply(_propIsEnum,baArr,[i]))continue;
       const ba=baArr[i];
       if(!isPlainObj(ba)&&!(typeof ba==='number'&&Number.isFinite(ba)))continue;
       const dia=extractApertureDia(ba),rad=typeof dia==='number'?dia/2:NaN;
@@ -82,7 +82,7 @@ const EnclosureMesh=(function makeEnclosure(){
     }
   }
   return buttonApertures;}
-  function validateMechanical(p){const errors=[];const snapshotAp=ap=>{if(!isPlainObj(ap))return ap;const out={};for(const k of ["id","diameter","width","x","y"]){if(_reflectApply(_propIsEnum,ap,[k]))out[k]=ap[k];}return out;};const validateApertureFields=(ap,label)=>{if(!isPlainObj(ap))return;const dVal=ownGet(ap,"diameter"),wVal=ownGet(ap,"width");if(dVal!==undefined&&(typeof dVal!=="number"||!Number.isFinite(dVal)||!(dVal>1e-4))){errors.push("Invalid "+label+".diameter: expected finite positive number > 0.0001 mm.");}if(wVal!==undefined&&(typeof wVal!=="number"||!Number.isFinite(wVal)||!(wVal>1e-4))){errors.push("Invalid "+label+".width: expected finite positive number > 0.0001 mm.");}if(dVal!==undefined&&wVal!==undefined&&typeof dVal==="number"&&typeof wVal==="number"&&Number.isFinite(dVal)&&Number.isFinite(wVal)&&Math.abs(dVal-wVal)>1e-4){errors.push("Invalid "+label+": conflicting diameter ("+dVal+") and width ("+wVal+").");}for(const ck of ["x","y"]){const cv=ownGet(ap,ck);if(cv!==undefined&&(typeof cv!=="number"||!Number.isFinite(cv))){errors.push("Invalid "+label+"."+ck+": expected finite number.");}}};if(!isPlainObj(p))return {ok:false,errors:["Invalid enclosure dimensions"]};const mechRaw=ownGet(p,"mechanical");const partsRaw=ownGet(p,"parts");const mechOk=mechRaw===undefined||isPlainObj(mechRaw);if(!mechOk){errors.push("Invalid mechanical: expected a plain object.");}const m=settingsFromMech(mechOk?mechRaw:undefined);if(typeof m.port!=="boolean")errors.push("mechanical.port must be boolean.");for(const [k,a,b] of [["portWidth",4,30],["portHeight",3,20],["portBottom",0,60],["portOffset",-40,40],["fit",.15,1]]){if(!finite(m[k],a,b))errors.push("Invalid mechanical."+k+": expected finite number between "+a+" and "+b+" mm.");}const mechBaRaw=(mechOk&&mechRaw!==undefined)?ownGet(mechRaw,"buttonAperture"):undefined;const mechBasRaw=(mechOk&&mechRaw!==undefined)?ownGet(mechRaw,"buttonApertures"):undefined;const mechBa=mechBaRaw!==undefined?snapshotAp(mechBaRaw):undefined;if(mechBa!==undefined&&mechBa!==null){if(!isPlainObj(mechBa)&&!(typeof mechBa==="number"&&Number.isFinite(mechBa)))errors.push("Invalid mechanical.buttonAperture: expected object or finite number.");else validateApertureFields(mechBa,"mechanical.buttonAperture");}const dualSecondaryAps=[];const partsSnap=_isArray(partsRaw)?[]:undefined;if(_isArray(partsRaw)){if(partsRaw.length>20)errors.push("Project parts must be an array with 0 to 20 components.");const pLimit=Math.min(partsRaw.length,20);for(let i=0;i<pLimit;i++){if(!_reflectApply(_hasOwn,partsRaw,[i])){errors.push("Invalid parts entry at index "+i+": expected plain object.");partsSnap.push(undefined);continue;}const part=partsRaw[i];if(!isPlainObj(part)){errors.push("Invalid parts entry at index "+i+": expected plain object.");partsSnap.push(undefined);continue;}const rawPid=ownGet(part,"id"),pid=safeStr(rawPid!==undefined?rawPid:i);const partType=ownGet(part,"type");const pl=ownGet(part,"placement");if(pl!==undefined&&!isPlainObj(pl)){errors.push("Invalid part.placement for '"+pid+"': expected plain object.");partsSnap.push({id:rawPid,type:partType,placement:undefined});continue;}if(partType==="button"&&isPlainObj(pl)){const plSnap={};const insideVal=ownGet(pl,"inside");if(_reflectApply(_propIsEnum,pl,["inside"])||insideVal!==undefined)plSnap.inside=insideVal;if(insideVal){for(const coord of ["x","y","z"]){if(_reflectApply(_propIsEnum,pl,[coord])){const cv=pl[coord];plSnap[coord]=cv;if(cv!==undefined&&(typeof cv!=="number"||!Number.isFinite(cv))){errors.push("Invalid part.placement."+coord+" for button '"+pid+"': expected finite number.");}}}const apPrimRaw=ownGet(pl,"actuatorPath"),apSecRaw=ownGet(pl,"aperture");const apPrim=apPrimRaw!==undefined?snapshotAp(apPrimRaw):undefined;const apSec=apSecRaw!==undefined?snapshotAp(apSecRaw):undefined;if(apPrim!==undefined)plSnap.actuatorPath=apPrim;if(apSec!==undefined)plSnap.aperture=apSec;for(const [field,pv] of [["actuatorPath",apPrim],["aperture",apSec]]){if(pv!==undefined&&pv!==null&&pv!==false){if(!isPlainObj(pv)&&!(typeof pv==="number"&&Number.isFinite(pv)&&pv>1e-4))errors.push("Invalid part.placement."+field+" for button '"+pid+"': expected object or finite positive number > 0.0001 mm.");else validateApertureFields(pv,"part.placement."+field+" for button '"+pid+"'");}}if(apPrim&&apSec&&(isPlainObj(apSec)||(typeof apSec==="number"&&Number.isFinite(apSec)))){dualSecondaryAps.push({pl:plSnap,pid,prim:apPrim,ap:apSec});}}partsSnap.push({id:rawPid,type:partType,placement:plSnap});}else{partsSnap.push({id:rawPid,type:partType,placement:undefined});}}}const mechBasSnap=_isArray(mechBasRaw)?[]:null;if(mechBasRaw!==undefined&&mechBasRaw!==null){if(!_isArray(mechBasRaw)){errors.push("Invalid mechanical.buttonApertures: expected array.");}else{if(mechBasRaw.length>20)errors.push("Invalid mechanical.buttonApertures: exceeds maximum allowed limit of 20 entries.");const seenIds=new Set();const limit=Math.min(mechBasRaw.length,20);for(let i=0;i<limit;i++){if(!_reflectApply(_hasOwn,mechBasRaw,[i])){errors.push("Invalid mechanical.buttonApertures entry at index "+i+": expected object or finite number.");mechBasSnap.push(undefined);continue;}const ba=snapshotAp(mechBasRaw[i]);mechBasSnap.push(ba);if(!isPlainObj(ba)&&!(typeof ba==="number"&&Number.isFinite(ba)))errors.push("Invalid mechanical.buttonApertures entry at index "+i+": expected object or finite number.");else{validateApertureFields(ba,"mechanical.buttonApertures["+i+"]");const baId=isPlainObj(ba)?ownGet(ba,"id"):undefined;if(typeof baId==="string"&&baId.trim().length>0){const nid=baId.trim();if(seenIds.has(nid))errors.push("Duplicate mechanical.buttonApertures id '"+safeStr(nid)+"'.");else seenIds.add(nid);}}}}}const bw=ownGet(p,"boardWidth"),bl=ownGet(p,"boardLength"),cl=ownGet(p,"clearance"),wl=ownGet(p,"wall"),ht=ownGet(p,"height");const dimsOk=finite(bw,15,100)&&finite(bl,20,150)&&finite(cl,3,30)&&finite(wl,1.2,5)&&finite(ht,12,70);if(!dimsOk){errors.push("Invalid enclosure dimensions");}const eps=1e-4,t=dimsOk?wl:0,w=dimsOk?bw+2*(cl+t):0,l=dimsOk?bl+2*(cl+t):0,aps=collectButtonApertures(p,w,l,m,partsSnap||[],mechBa===undefined?null:mechBa,mechBasSnap);for(const ap of aps){const apId=safeStr(ap.id);if(typeof ap.dia!=="number"||!Number.isFinite(ap.dia)||!(ap.dia>eps)||typeof ap.x1!=="number"||!Number.isFinite(ap.x1)||typeof ap.x2!=="number"||!Number.isFinite(ap.x2)||typeof ap.y1!=="number"||!Number.isFinite(ap.y1)||typeof ap.y2!=="number"||!Number.isFinite(ap.y2)||!(ap.x2-ap.x1>eps)||!(ap.y2-ap.y1>eps)){errors.push("buttonAperture '"+apId+"' must have finite coordinates and a finite positive diameter > "+eps+" mm (got "+safeStr(ap.dia)+").");}}if(m.port&&dimsOk&&errors.length===0){const h=ht,x=w/2+m.portOffset-m.portWidth/2,z=m.portBottom;if(x<t+1||x+m.portWidth>w-t-1||z<t+1||z+m.portHeight>h-1)errors.push("Port opening must leave at least 1 mm of material beyond the floor, side walls and rim (check mechanical.portBottom, portHeight, portWidth, portOffset).");}if(dimsOk){const secRects=[];if(finite(m.fit,.15,1)){const a=t+m.fit,b=w-a,c=l-a,lip=Math.min(1.5,t),minX=a+lip+eps,maxX=b-lip-eps,minY=a+lip+eps,maxY=c-lip-eps;for(const ap of aps){const apId=safeStr(ap.id);if(typeof ap.x1!=="number"||!Number.isFinite(ap.x1)||typeof ap.x2!=="number"||!Number.isFinite(ap.x2)||typeof ap.y1!=="number"||!Number.isFinite(ap.y1)||typeof ap.y2!=="number"||!Number.isFinite(ap.y2)||ap.x1<minX||ap.x2>maxX||ap.y1<minY||ap.y2>maxY){errors.push("buttonAperture '"+apId+"' must stay strictly inside inner lid cavity ["+minX.toFixed(4)+", "+maxX.toFixed(4)+"] x ["+minY.toFixed(4)+", "+maxY.toFixed(4)+"] mm without intersecting or corner-pinching the lid locating lip.");}}for(const {pl,pid,prim,ap} of dualSecondaryAps){const dia=extractApertureDia(ap),primDia=extractApertureDia(prim),rad=typeof dia==="number"?dia/2:NaN,rawPx=ownGet(pl,"x"),px=rawPx!==undefined?(typeof rawPx==="number"?rawPx:NaN):0,rawPz=ownGet(pl,"z"),rawPy=ownGet(pl,"y"),pyRaw=rawPz!==undefined?rawPz:(rawPy!==undefined?rawPy:0),py=typeof pyRaw==="number"?pyRaw:NaN,primX=isPlainObj(prim)?ownGet(prim,"x"):undefined,primY=isPlainObj(prim)?ownGet(prim,"y"):undefined,apX=isPlainObj(ap)?ownGet(ap,"x"):undefined,apY=isPlainObj(ap)?ownGet(ap,"y"):undefined,primBx=primX!==undefined?(typeof primX==="number"?primX:NaN):(w/2+px),primBy=primY!==undefined?(typeof primY==="number"?primY:NaN):(l/2+py),bx=apX!==undefined?(typeof apX==="number"?apX:NaN):(w/2+px),by=apY!==undefined?(typeof apY==="number"?apY:NaN):(l/2+py),x1=bx-rad,x2=bx+rad,y1=by-rad,y2=by+rad;if(typeof dia!=="number"||!Number.isFinite(dia)||!(dia>eps)||!Number.isFinite(x1)||!Number.isFinite(x2)||!Number.isFinite(y1)||!Number.isFinite(y2)||x1<minX||x2>maxX||y1<minY||y2>maxY){errors.push("part.placement.aperture for button '"+pid+"' must stay strictly inside inner lid cavity ["+minX.toFixed(4)+", "+maxX.toFixed(4)+"] x ["+minY.toFixed(4)+", "+maxY.toFixed(4)+"] mm with diameter > "+eps+" mm.");}else if(Math.abs(primDia-dia)>eps||Math.abs(primBx-bx)>eps||Math.abs(primBy-by)>eps){errors.push("Conflicting part.placement.actuatorPath and part.placement.aperture for button '"+pid+"': resolved (x, y, diameter) must match within 0.0001 mm.");}else{secRects.push({id:pid,x1,x2,y1,y2});}}}for(let i=0;i<aps.length;i++){for(let j=i+1;j<aps.length;j++){const a1=aps[i],a2=aps[j];if(a1.x1<=a2.x2+eps&&a1.x2>=a2.x1-eps&&a1.y1<=a2.y2+eps&&a1.y2>=a2.y1-eps){errors.push("Non-manifold pinch or overlapping buttonApertures detected between '"+safeStr(a1.id)+"' and '"+safeStr(a2.id)+"': apertures must maintain positive separation (> 0.0001 mm).");}}}for(const sr of secRects){for(const ap of aps){if(safeStr(ap.id)===sr.id)continue;if(sr.x1<=ap.x2+eps&&sr.x2>=ap.x1-eps&&sr.y1<=ap.y2+eps&&sr.y2>=ap.y1-eps){errors.push("Non-manifold pinch or overlapping buttonApertures detected between '"+sr.id+"' and '"+safeStr(ap.id)+"': apertures must maintain positive separation (> 0.0001 mm).");}}}}return {ok:errors.length===0,errors,m,_dims:dimsOk?{bw,bl,cl,wl,ht,w,l,h:ht,t:wl}:null,_aps:aps};}
+  function validateMechanical(p){const errors=[];const snapshotAp=ap=>{if(!isPlainObj(ap))return ap;const out={};for(const k of ["id","diameter","width","x","y"]){if(_reflectApply(_propIsEnum,ap,[k]))out[k]=ap[k];}return out;};const validateApertureFields=(ap,label)=>{if(!isPlainObj(ap))return;const dVal=ownGet(ap,"diameter"),wVal=ownGet(ap,"width");if(dVal!==undefined&&(typeof dVal!=="number"||!Number.isFinite(dVal)||!(dVal>1e-4))){errors.push("Invalid "+label+".diameter: expected finite positive number > 0.0001 mm.");}if(wVal!==undefined&&(typeof wVal!=="number"||!Number.isFinite(wVal)||!(wVal>1e-4))){errors.push("Invalid "+label+".width: expected finite positive number > 0.0001 mm.");}if(dVal!==undefined&&wVal!==undefined&&typeof dVal==="number"&&typeof wVal==="number"&&Number.isFinite(dVal)&&Number.isFinite(wVal)&&Math.abs(dVal-wVal)>1e-4){errors.push("Invalid "+label+": conflicting diameter ("+dVal+") and width ("+wVal+").");}for(const ck of ["x","y"]){const cv=ownGet(ap,ck);if(cv!==undefined&&(typeof cv!=="number"||!Number.isFinite(cv))){errors.push("Invalid "+label+"."+ck+": expected finite number.");}}};if(!isPlainObj(p))return {ok:false,errors:["Invalid enclosure dimensions"]};const mechRaw=ownGet(p,"mechanical");const partsRaw=ownGet(p,"parts");const mechOk=mechRaw===undefined||isPlainObj(mechRaw);if(!mechOk){errors.push("Invalid mechanical: expected a plain object.");}const m=settingsFromMech(mechOk?mechRaw:undefined);if(typeof m.port!=="boolean")errors.push("mechanical.port must be boolean.");for(const [k,a,b] of [["portWidth",4,30],["portHeight",3,20],["portBottom",0,60],["portOffset",-40,40],["fit",.15,1]]){if(!finite(m[k],a,b))errors.push("Invalid mechanical."+k+": expected finite number between "+a+" and "+b+" mm.");}const mechBaRaw=(mechOk&&mechRaw!==undefined)?ownGet(mechRaw,"buttonAperture"):undefined;const mechBasRaw=(mechOk&&mechRaw!==undefined)?ownGet(mechRaw,"buttonApertures"):undefined;const mechBa=mechBaRaw!==undefined?snapshotAp(mechBaRaw):undefined;if(mechBa!==undefined&&mechBa!==null){if(!isPlainObj(mechBa)&&!(typeof mechBa==="number"&&Number.isFinite(mechBa)))errors.push("Invalid mechanical.buttonAperture: expected object or finite number.");else validateApertureFields(mechBa,"mechanical.buttonAperture");}const dualSecondaryAps=[];const partsSnap=_isArray(partsRaw)?[]:undefined;if(_isArray(partsRaw)){if(partsRaw.length>20)errors.push("Project parts must be an array with 0 to 20 components.");const pLimit=Math.min(partsRaw.length,20);for(let i=0;i<pLimit;i++){if(!_reflectApply(_propIsEnum,partsRaw,[i])){errors.push("Invalid parts entry at index "+i+": expected plain object.");partsSnap.push(undefined);continue;}const part=partsRaw[i];if(!isPlainObj(part)){errors.push("Invalid parts entry at index "+i+": expected plain object.");partsSnap.push(undefined);continue;}const rawPid=ownGet(part,"id"),pid=safeStr(rawPid!==undefined?rawPid:i);const partType=ownGet(part,"type");const pl=ownGet(part,"placement");if(pl!==undefined&&!isPlainObj(pl)){errors.push("Invalid part.placement for '"+pid+"': expected plain object.");partsSnap.push({id:rawPid,type:partType,placement:undefined});continue;}if(partType==="button"&&isPlainObj(pl)){const plSnap={};const insideVal=ownGet(pl,"inside");if(_reflectApply(_propIsEnum,pl,["inside"])||insideVal!==undefined)plSnap.inside=insideVal;if(insideVal){for(const coord of ["x","y","z"]){if(_reflectApply(_propIsEnum,pl,[coord])){const cv=pl[coord];plSnap[coord]=cv;if(cv!==undefined&&(typeof cv!=="number"||!Number.isFinite(cv))){errors.push("Invalid part.placement."+coord+" for button '"+pid+"': expected finite number.");}}}const apPrimRaw=ownGet(pl,"actuatorPath"),apSecRaw=ownGet(pl,"aperture");const apPrim=apPrimRaw!==undefined?snapshotAp(apPrimRaw):undefined;const apSec=apSecRaw!==undefined?snapshotAp(apSecRaw):undefined;if(apPrim!==undefined)plSnap.actuatorPath=apPrim;if(apSec!==undefined)plSnap.aperture=apSec;for(const [field,pv] of [["actuatorPath",apPrim],["aperture",apSec]]){if(pv!==undefined&&pv!==null&&pv!==false){if(!isPlainObj(pv)&&!(typeof pv==="number"&&Number.isFinite(pv)&&pv>1e-4))errors.push("Invalid part.placement."+field+" for button '"+pid+"': expected object or finite positive number > 0.0001 mm.");else validateApertureFields(pv,"part.placement."+field+" for button '"+pid+"'");}}if(apPrim&&apSec&&(isPlainObj(apSec)||(typeof apSec==="number"&&Number.isFinite(apSec)))){dualSecondaryAps.push({pl:plSnap,pid,prim:apPrim,ap:apSec});}}partsSnap.push({id:rawPid,type:partType,placement:plSnap});}else{partsSnap.push({id:rawPid,type:partType,placement:undefined});}}}const mechBasSnap=_isArray(mechBasRaw)?[]:null;if(mechBasRaw!==undefined&&mechBasRaw!==null){if(!_isArray(mechBasRaw)){errors.push("Invalid mechanical.buttonApertures: expected array.");}else{if(mechBasRaw.length>20)errors.push("Invalid mechanical.buttonApertures: exceeds maximum allowed limit of 20 entries.");const seenIds=new Set();const limit=Math.min(mechBasRaw.length,20);for(let i=0;i<limit;i++){if(!_reflectApply(_propIsEnum,mechBasRaw,[i])){errors.push("Invalid mechanical.buttonApertures entry at index "+i+": expected object or finite number.");mechBasSnap.push(undefined);continue;}const ba=snapshotAp(mechBasRaw[i]);mechBasSnap.push(ba);if(!isPlainObj(ba)&&!(typeof ba==="number"&&Number.isFinite(ba)))errors.push("Invalid mechanical.buttonApertures entry at index "+i+": expected object or finite number.");else{validateApertureFields(ba,"mechanical.buttonApertures["+i+"]");const baId=isPlainObj(ba)?ownGet(ba,"id"):undefined;if(typeof baId==="string"&&baId.trim().length>0){const nid=baId.trim();if(seenIds.has(nid))errors.push("Duplicate mechanical.buttonApertures id '"+safeStr(nid)+"'.");else seenIds.add(nid);}}}}}const bw=ownGet(p,"boardWidth"),bl=ownGet(p,"boardLength"),cl=ownGet(p,"clearance"),wl=ownGet(p,"wall"),ht=ownGet(p,"height");const dimsOk=finite(bw,15,100)&&finite(bl,20,150)&&finite(cl,3,30)&&finite(wl,1.2,5)&&finite(ht,12,70);if(!dimsOk){errors.push("Invalid enclosure dimensions");}const eps=1e-4,t=dimsOk?wl:0,w=dimsOk?bw+2*(cl+t):0,l=dimsOk?bl+2*(cl+t):0,aps=collectButtonApertures(p,w,l,m,partsSnap||[],mechBa===undefined?null:mechBa,mechBasSnap);for(const ap of aps){const apId=safeStr(ap.id);if(typeof ap.dia!=="number"||!Number.isFinite(ap.dia)||!(ap.dia>eps)||typeof ap.x1!=="number"||!Number.isFinite(ap.x1)||typeof ap.x2!=="number"||!Number.isFinite(ap.x2)||typeof ap.y1!=="number"||!Number.isFinite(ap.y1)||typeof ap.y2!=="number"||!Number.isFinite(ap.y2)||!(ap.x2-ap.x1>eps)||!(ap.y2-ap.y1>eps)){errors.push("buttonAperture '"+apId+"' must have finite coordinates and a finite positive diameter > "+eps+" mm (got "+safeStr(ap.dia)+").");}}if(m.port&&dimsOk&&errors.length===0){const h=ht,x=w/2+m.portOffset-m.portWidth/2,z=m.portBottom;if(x<t+1||x+m.portWidth>w-t-1||z<t+1||z+m.portHeight>h-1)errors.push("Port opening must leave at least 1 mm of material beyond the floor, side walls and rim (check mechanical.portBottom, portHeight, portWidth, portOffset).");}if(dimsOk){const secRects=[];if(finite(m.fit,.15,1)){const a=t+m.fit,b=w-a,c=l-a,lip=Math.min(1.5,t),minX=a+lip+eps,maxX=b-lip-eps,minY=a+lip+eps,maxY=c-lip-eps;for(const ap of aps){const apId=safeStr(ap.id);if(typeof ap.x1!=="number"||!Number.isFinite(ap.x1)||typeof ap.x2!=="number"||!Number.isFinite(ap.x2)||typeof ap.y1!=="number"||!Number.isFinite(ap.y1)||typeof ap.y2!=="number"||!Number.isFinite(ap.y2)||ap.x1<minX||ap.x2>maxX||ap.y1<minY||ap.y2>maxY){errors.push("buttonAperture '"+apId+"' must stay strictly inside inner lid cavity ["+minX.toFixed(4)+", "+maxX.toFixed(4)+"] x ["+minY.toFixed(4)+", "+maxY.toFixed(4)+"] mm without intersecting or corner-pinching the lid locating lip.");}}for(const {pl,pid,prim,ap} of dualSecondaryAps){const dia=extractApertureDia(ap),primDia=extractApertureDia(prim),rad=typeof dia==="number"?dia/2:NaN,rawPx=ownGet(pl,"x"),px=rawPx!==undefined?(typeof rawPx==="number"?rawPx:NaN):0,rawPz=ownGet(pl,"z"),rawPy=ownGet(pl,"y"),pyRaw=rawPz!==undefined?rawPz:(rawPy!==undefined?rawPy:0),py=typeof pyRaw==="number"?pyRaw:NaN,primX=isPlainObj(prim)?ownGet(prim,"x"):undefined,primY=isPlainObj(prim)?ownGet(prim,"y"):undefined,apX=isPlainObj(ap)?ownGet(ap,"x"):undefined,apY=isPlainObj(ap)?ownGet(ap,"y"):undefined,primBx=primX!==undefined?(typeof primX==="number"?primX:NaN):(w/2+px),primBy=primY!==undefined?(typeof primY==="number"?primY:NaN):(l/2+py),bx=apX!==undefined?(typeof apX==="number"?apX:NaN):(w/2+px),by=apY!==undefined?(typeof apY==="number"?apY:NaN):(l/2+py),x1=bx-rad,x2=bx+rad,y1=by-rad,y2=by+rad;if(typeof dia!=="number"||!Number.isFinite(dia)||!(dia>eps)||!Number.isFinite(x1)||!Number.isFinite(x2)||!Number.isFinite(y1)||!Number.isFinite(y2)||x1<minX||x2>maxX||y1<minY||y2>maxY){errors.push("part.placement.aperture for button '"+pid+"' must stay strictly inside inner lid cavity ["+minX.toFixed(4)+", "+maxX.toFixed(4)+"] x ["+minY.toFixed(4)+", "+maxY.toFixed(4)+"] mm with diameter > "+eps+" mm.");}else if(Math.abs(primDia-dia)>eps||Math.abs(primBx-bx)>eps||Math.abs(primBy-by)>eps){errors.push("Conflicting part.placement.actuatorPath and part.placement.aperture for button '"+pid+"': resolved (x, y, diameter) must match within 0.0001 mm.");}else{secRects.push({id:pid,x1,x2,y1,y2});}}}for(let i=0;i<aps.length;i++){for(let j=i+1;j<aps.length;j++){const a1=aps[i],a2=aps[j];if(a1.x1<=a2.x2+eps&&a1.x2>=a2.x1-eps&&a1.y1<=a2.y2+eps&&a1.y2>=a2.y1-eps){errors.push("Non-manifold pinch or overlapping buttonApertures detected between '"+safeStr(a1.id)+"' and '"+safeStr(a2.id)+"': apertures must maintain positive separation (> 0.0001 mm).");}}}for(const sr of secRects){for(const ap of aps){if(safeStr(ap.id)===sr.id)continue;if(sr.x1<=ap.x2+eps&&sr.x2>=ap.x1-eps&&sr.y1<=ap.y2+eps&&sr.y2>=ap.y1-eps){errors.push("Non-manifold pinch or overlapping buttonApertures detected between '"+sr.id+"' and '"+safeStr(ap.id)+"': apertures must maintain positive separation (> 0.0001 mm).");}}}}return {ok:errors.length===0,errors,m,_dims:dimsOk?{bw,bl,cl,wl,ht,w,l,h:ht,t:wl}:null,_aps:aps};}
  function dimensions(p){const mechCheck=validateMechanical(p);if(!mechCheck.ok||!mechCheck._dims)throw Error(mechCheck.errors.join(" ")||"Invalid enclosure dimensions");
  const {w,l,h,t}=mechCheck._dims,m=mechCheck.m;
  const x=w/2+m.portOffset-m.portWidth/2, z=m.portBottom, lip= Math.min(1.5,t),depth=2;
@@ -117,7 +117,7 @@ const EnclosureMesh=(function makeEnclosure(){
  return {d,base,lid,buttonApertures};}
  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],sub=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
  const MAX_TRIANGLES=200000;
- function snapshotTris(tris,maxTris=MAX_TRIANGLES){if(!_isArray(tris))throw Error("Malformed triangle array");const len=tris.length;if(!Number.isInteger(len)||len<0||len>maxTris)throw Error("Triangle count "+len+" exceeds maximum allowed limit of "+maxTris);const snap=[];for(let i=0;i<len;i++){if(!_reflectApply(_hasOwn,tris,[i]))throw Error("Malformed or sparse triangle at index "+i);const tri=tris[i];if(!_isArray(tri)||tri.length<3||!_reflectApply(_hasOwn,tri,[0])||!_reflectApply(_hasOwn,tri,[1])||!_reflectApply(_hasOwn,tri,[2]))throw Error("Non-finite coordinate in triangle "+i);const sTri=new Array(3);for(let vi=0;vi<3;vi++){const p=tri[vi];if(!_isArray(p)||p.length<3||!_reflectApply(_hasOwn,p,[0])||!_reflectApply(_hasOwn,p,[1])||!_reflectApply(_hasOwn,p,[2]))throw Error("Non-finite coordinate in triangle "+i);const x=p[0],y=p[1],z=p[2];if(typeof x!=="number"||!Number.isFinite(x)||typeof y!=="number"||!Number.isFinite(y)||typeof z!=="number"||!Number.isFinite(z))throw Error("Non-finite coordinate in triangle "+i);sTri[vi]=[x,y,z];}snap.push(sTri);}return snap;}
+ function snapshotTris(tris,maxTris=MAX_TRIANGLES){if(!_isArray(tris))throw Error("Malformed triangle array");const len=tris.length;if(!Number.isInteger(len)||len<0||len>maxTris)throw Error("Triangle count "+len+" exceeds maximum allowed limit of "+maxTris);const snap=[];for(let i=0;i<len;i++){if(!_reflectApply(_propIsEnum,tris,[i]))throw Error("Malformed or sparse triangle at index "+i);const tri=tris[i];if(!_isArray(tri)||tri.length<3||!_reflectApply(_propIsEnum,tri,[0])||!_reflectApply(_propIsEnum,tri,[1])||!_reflectApply(_propIsEnum,tri,[2]))throw Error("Non-finite coordinate in triangle "+i);const sTri=new Array(3);for(let vi=0;vi<3;vi++){const p=tri[vi];if(!_isArray(p)||p.length<3||!_reflectApply(_propIsEnum,p,[0])||!_reflectApply(_propIsEnum,p,[1])||!_reflectApply(_propIsEnum,p,[2]))throw Error("Non-finite coordinate in triangle "+i);const x=p[0],y=p[1],z=p[2];if(typeof x!=="number"||!Number.isFinite(x)||typeof y!=="number"||!Number.isFinite(y)||typeof z!=="number"||!Number.isFinite(z))throw Error("Non-finite coordinate in triangle "+i);sTri[vi]=[x,y,z];}snap.push(sTri);}return snap;}
  function audit(tris){const snap=snapshotTris(tris);const edges=new Map();let volume=0,area=0,ref=snap.length>0?snap[0][0]:null;const bounds=[[Infinity,Infinity,Infinity],[-Infinity,-Infinity,-Infinity]];
  const key=p=>p.join(",");
  for(let i=0;i<snap.length;i++){const [a,b,c]=snap[i];const n=cross(sub(b,a),sub(c,a));const len=Math.hypot(...n);if(!(len>0))throw Error("Degenerate triangle");area+=len/2;volume+=dot(sub(a,ref),cross(sub(b,ref),sub(c,ref)))/6;for(const p of snap[i])for(let k=0;k<3;k++){bounds[0][k]=Math.min(bounds[0][k],p[k]);bounds[1][k]=Math.max(bounds[1][k],p[k]);}
@@ -149,12 +149,12 @@ const EnclosureMesh=(function makeEnclosure(){
       } else {
         const view = new DataView(buf);
         const count = view.getUint32(80, true);
-        if (count > MAX_TRIANGLES) {
-          throw Error('Triangle count ' + count + ' exceeds maximum allowed limit of ' + MAX_TRIANGLES);
-        }
         const expectedBytes = 84 + 50 * count;
 
         if (buf.byteLength === expectedBytes) {
+          if (count > MAX_TRIANGLES) {
+            throw Error('Triangle count ' + count + ' exceeds maximum allowed limit of ' + MAX_TRIANGLES);
+          }
           let offset = 84;
           for (let i = 0; i < count; i++) {
             const floats = [];
@@ -173,9 +173,29 @@ const EnclosureMesh=(function makeEnclosure(){
             tris.push([v0, v1, v2]);
           }
         } else {
-          const text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
-          if (/^\s*solid\b/i.test(text) && /\bvertex\b/i.test(text)) {
-            tris = parseAsciiSTL(text);
+          const isWsByte = b => b === 32 || b === 9 || b === 10 || b === 13 || b === 11 || b === 12;
+          const bytes = new Uint8Array(buf);
+          let lead = 0;
+          while (lead < bytes.length && isWsByte(bytes[lead])) lead++;
+          const looksAsciiSolid =
+            lead + 5 <= bytes.length &&
+            (bytes[lead] | 32) === 115 &&
+            (bytes[lead + 1] | 32) === 111 &&
+            (bytes[lead + 2] | 32) === 108 &&
+            (bytes[lead + 3] | 32) === 105 &&
+            (bytes[lead + 4] | 32) === 100 &&
+            (lead + 5 === bytes.length || isWsByte(bytes[lead + 5]));
+          if (looksAsciiSolid) {
+            const text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+            if (/\bvertex\b/i.test(text)) {
+              tris = parseAsciiSTL(text);
+            } else if (count > MAX_TRIANGLES) {
+              throw Error('Triangle count ' + count + ' exceeds maximum allowed limit of ' + MAX_TRIANGLES);
+            } else {
+              throw Error('Invalid binary STL: buffer size ' + buf.byteLength + ' does not match facet count ' + count + ' (expected ' + expectedBytes + ' bytes)');
+            }
+          } else if (count > MAX_TRIANGLES) {
+            throw Error('Triangle count ' + count + ' exceeds maximum allowed limit of ' + MAX_TRIANGLES);
           } else {
             throw Error('Invalid binary STL: buffer size ' + buf.byteLength + ' does not match facet count ' + count + ' (expected ' + expectedBytes + ' bytes)');
           }
@@ -189,27 +209,61 @@ const EnclosureMesh=(function makeEnclosure(){
   function parseAsciiSTL(text) {
     const n = text.length;
     let pos = 0;
+    const isWs = ch => ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 11 || ch === 12;
+    const checkChar = ch => {
+      if (ch < 32 && !isWs(ch)) throw Error('Invalid ASCII STL: unexpected control character');
+    };
+    const ASCII_NUM_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+    const clipTok = t => (t.length > 64 ? t.slice(0, 64) + '…' : t);
     const skipWs = () => {
-      while (pos < n && text.charCodeAt(pos) <= 32) pos++;
+      while (pos < n) {
+        const ch = text.charCodeAt(pos);
+        if (isWs(ch)) { pos++; continue; }
+        checkChar(ch);
+        break;
+      }
     };
     const nextTok = () => {
       skipWs();
       if (pos >= n) return null;
       const start = pos;
-      while (pos < n && text.charCodeAt(pos) > 32) pos++;
+      while (pos < n) {
+        const ch = text.charCodeAt(pos);
+        if (isWs(ch)) break;
+        checkChar(ch);
+        pos++;
+      }
       return text.slice(start, pos);
     };
     const first = nextTok();
     if (!first || first.toLowerCase() !== 'solid') {
       throw Error('Invalid ASCII STL: must begin with solid header');
     }
+    // Clean solid [name] header line handling (multi-line vs single-line inline facet)
+    let nlIdx = -1;
+    for (let k = pos; k < n; k++) {
+      const ch = text.charCodeAt(k);
+      checkChar(ch);
+      if (ch === 10 || ch === 13) { nlIdx = k; break; }
+    }
+    const headerSlice = nlIdx >= 0 ? text.slice(pos, nlIdx) : text.slice(pos);
+    const inlineFacetMatch = /\bfacet\s+normal\s+[+-]?(?:\d+\.?\d*|\.\d+)/i.exec(headerSlice);
+    if (inlineFacetMatch) {
+      pos += inlineFacetMatch.index;
+    } else if (nlIdx >= 0) {
+      pos = nlIdx + 1;
+    } else {
+      pos = n;
+    }
     const tris = [];
     let foundFacets = 0;
     let sawEnd = false;
-    let inHeaderLine = true;
     const readFinite3 = (label) => {
       const a = nextTok(), b = nextTok(), c = nextTok();
       if (a === null || b === null || c === null) {
+        throw Error('Invalid ASCII STL: non-finite ' + label + ' coordinate');
+      }
+      if (!ASCII_NUM_RE.test(a) || !ASCII_NUM_RE.test(b) || !ASCII_NUM_RE.test(c)) {
         throw Error('Invalid ASCII STL: non-finite ' + label + ' coordinate');
       }
       const x = Number(a), y = Number(b), z = Number(c);
@@ -219,21 +273,26 @@ const EnclosureMesh=(function makeEnclosure(){
       return [x, y, z];
     };
     while (pos < n) {
-      while (pos < n && text.charCodeAt(pos) <= 32) {
-        const ch = text.charCodeAt(pos);
-        if (ch === 10 || ch === 13) inHeaderLine = false;
-        pos++;
-      }
-      if (pos >= n) break;
       const tok = nextTok();
       if (tok === null) break;
       const low = tok.toLowerCase();
       if (low === 'endsolid') {
         sawEnd = true;
+        // Skip optional solid name on the same line, rejecting disallowed control chars
+        while (pos < n) {
+          const ch = text.charCodeAt(pos);
+          if (ch === 10 || ch === 13) { pos++; break; }
+          checkChar(ch);
+          pos++;
+        }
+        skipWs();
+        if (pos < n) {
+          const rem = nextTok();
+          throw Error('Invalid ASCII STL: unexpected trailing token ' + clipTok(rem));
+        }
         break;
       }
       if (low === 'facet') {
-        inHeaderLine = false;
         const normKw = nextTok();
         if (!normKw || normKw.toLowerCase() !== 'normal') {
           throw Error('Invalid ASCII STL: expected normal after facet');
@@ -268,8 +327,8 @@ const EnclosureMesh=(function makeEnclosure(){
           throw Error('Invalid ASCII STL: missing endfacet');
         }
         tris.push(tri);
-      } else if (!inHeaderLine) {
-        throw Error('Invalid ASCII STL: unexpected token ' + tok);
+      } else {
+        throw Error('Invalid ASCII STL: unexpected token ' + clipTok(tok));
       }
     }
     if (foundFacets === 0 || !sawEnd) {
@@ -303,8 +362,8 @@ const EnclosureMesh=(function makeEnclosure(){
     const span = Math.max(bounds[1][0] - bounds[0][0], bounds[1][1] - bounds[0][1], bounds[1][2] - bounds[0][2]);
     const qEps = Math.max(1e-5, span / 1e15);
     const coordUlp = maxAbs * Number.EPSILON;
-    const isShifted = maxAbs > 10 * span;
-    if (!Number.isFinite(span) || !Number.isFinite(qEps) || !(qEps > 0) || (span / qEps) > Number.MAX_SAFE_INTEGER || (isShifted && (coordUlp >= qEps || coordUlp > 1e-4 * span))) {
+    const isShifted = span > 0 && maxAbs > 10 * span;
+    if (!Number.isFinite(span) || !Number.isFinite(qEps) || !(qEps > 0) || (span / qEps) > Number.MAX_SAFE_INTEGER || coordUlp >= qEps || (isShifted && coordUlp > 1e-4 * span)) {
       throw Error('Invalid mesh: vertex coordinates exceed topology quantization precision.');
     }
     const qKey = p => `${Math.round((p[0] - ref[0]) / qEps)},${Math.round((p[1] - ref[1]) / qEps)},${Math.round((p[2] - ref[2]) / qEps)}`;
@@ -464,8 +523,9 @@ const EnclosureMesh=(function makeEnclosure(){
         const aOx = use1 ? a2x : a1x, aOy = use1 ? a2y : a1y, aOz = use1 ? a2z : a1z;
         const distOpp = Math.abs(nRx * aOx + nRy * aOy + nRz * aOz);
         const oppScale = Math.hypot(aOx, aOy, aOz);
-        const parFactor = Math.min(64, Math.abs(aOx * eHx + aOy * eHy + aOz * eHz) / eLen);
-        if (distOpp > Math.max(1e-9, 1e-14 * oppScale, 16 * (1 + parFactor) * Number.EPSILON * cScale)) return false;
+        const hRatio = Math.min(c1Len, c2Len) / Math.max(c1Len, c2Len);
+        const parFactor = (Math.abs(aOx * eHx + aOy * eHy + aOz * eHz) + Math.abs(aRx * eHx + aRy * eHy + aRz * eHz) * hRatio) / eLen;
+        if (distOpp > Math.max(1e-9, 1e-14 * oppScale, 4 * (1 + parFactor) * Number.EPSILON * cScale)) return false;
         const bRx = nRy * eHz - nRz * eHy, bRy = nRz * eHx - nRx * eHz, bRz = nRx * eHy - nRy * eHx;
         const sRef = bRx * aRx + bRy * aRy + bRz * aRz;
         const sOpp = bRx * aOx + bRy * aOy + bRz * aOz;

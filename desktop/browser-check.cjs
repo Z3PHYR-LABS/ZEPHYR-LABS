@@ -1266,12 +1266,22 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       assert.ok(metalBox && metalBox.height >= 24, `R16: Metalness range slider must be >= 24px tall (${JSON.stringify(metalBox)})`);
       assert.ok(Number(await roughSlider.inputValue()) >= 0.08, 'R16: Roughness slider must reflect >= 0.08 initial value');
 
-      // R16: export buttons vertical gap
+      // R16/R17: export buttons must exist and have vertical gap
       const eb1 = await rmPage.locator('#export-launch').boundingBox();
       const eb2 = await rmPage.locator('#export-esm').boundingBox();
-      if (eb1 && eb2) {
-        assert.ok(eb2.y >= eb1.y + eb1.height + 6 || eb1.y >= eb2.y + eb2.height + 6, `R16: export buttons must have vertical gap (${JSON.stringify({ eb1, eb2 })})`);
-      }
+      assert.ok(eb1 && eb2, 'R17: #export-launch and #export-esm bounding boxes must exist');
+      assert.ok(eb2.y >= eb1.y + eb1.height + 6 || eb1.y >= eb2.y + eb2.height + 6, `R16: export buttons must have vertical gap (${JSON.stringify({ eb1, eb2 })})`);
+
+      // R17: live range slider input previews without pushing undo; returning to original commits 0 undo steps
+      const initMetal = await metalSlider.inputValue();
+      await metalSlider.evaluate(el => { el.value = '0.75'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      assert.equal(await rmPage.locator('#undo').isDisabled(), true, 'R17: live slider input preview must not push undo before change');
+      await metalSlider.evaluate((el, orig) => {
+        el.value = orig;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }, initMetal);
+      assert.equal(await rmPage.locator('#undo').isDisabled(), true, 'R17: dragging slider back to original value must commit 0 undo steps');
 
       // R16: empty #duration restores value; no-op #duration/#mode/easing keep #undo disabled
       const origDur = await rmPage.locator('#duration').inputValue();
@@ -1302,8 +1312,8 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       await rmCtx.close();
     }
 
-    // Corrupted autosave drafts ('{broken-json', 'null', '{"objects":"oops"}') display recovery status in Dimension
-    for (const badDraft of ['{broken-json', 'null', '{"objects":"oops"}']) {
+    // Corrupted autosave drafts (including bad camera.yaw and bad story.chapters) display recovery status in Dimension
+    for (const badDraft of ['{broken-json', 'null', '{"objects":"oops"}', '{"objects":[],"camera":{"yaw":"bad"}}', '{"objects":[],"story":{"chapters":[1]}}']) {
       const recCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       try {
         const recPage = await recCtx.newPage();
@@ -1313,11 +1323,62 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
           try { localStorage.setItem('zephyr.dimension.autosave.v1', val); } catch {}
         }, badDraft);
         await recPage.goto(base + '/dimension/index.html', { waitUntil: 'networkidle' });
-        assert.match(await recPage.locator('#status').textContent(), /recovered.*autosave/i, `R16: Dimension must recover from draft ${badDraft}`);
+        assert.match(await recPage.locator('#status').textContent(), /recovered.*autosave/i, `R17: Dimension must recover from draft ${badDraft}`);
         assertCleanPageDiagnostics(recDiag);
       } finally {
         await recCtx.close();
       }
+    }
+
+    // R17: exported Launch Site layout check at 1280x720 and 390x844 (0 overlap header/canvas, hero/card1, and 6-chapter stage-nav scrollLeft===0)
+    const DimCoreMod = require('../dimension/core.js');
+    const DimExpMod = require('../dimension/export.js');
+    const sixStory = DimCoreMod.loadProductLaunch();
+    sixStory.story.chapters = [0, 0.2, 0.4, 0.6, 0.8, 1.0].map((prog, idx) => ({
+      id: `ch-${idx + 1}`,
+      progress: prog,
+      title: `Chapter ${idx + 1} Title`,
+      description: `Description for chapter ${idx + 1}.`,
+      camera: { yaw: idx * 0.4, pitch: 0.2, distance: 8, fov: 45, target: [0, 0, 0] },
+      overlayAlign: 'left',
+      easing: 'smooth'
+    }));
+    const launchHtmlR17 = DimExpMod.exportLaunchSite(sixStory);
+    for (const vp of [{ width: 1280, height: 720 }, { width: 390, height: 844 }]) {
+      const lCtx = await browser.newContext({ viewport: vp });
+      try {
+        const lPage = await lCtx.newPage();
+        await lPage.setContent(launchHtmlR17, { waitUntil: 'load' });
+        await lPage.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const layout = await lPage.evaluate(() => {
+          const hdr = document.querySelector('header.site-header').getBoundingClientRect();
+          const cnv = document.querySelector('canvas').getBoundingClientRect();
+          const hero = document.querySelector('.hero-banner').getBoundingClientRect();
+          const card1 = document.querySelector('.story-card').getBoundingClientRect();
+          const nav = document.querySelector('.stage-nav');
+          const navRect = nav.getBoundingClientRect();
+          const firstBtn = nav.querySelector('.stage-btn').getBoundingClientRect();
+          return {
+            hdrBottom: hdr.bottom, cnvTop: cnv.top,
+            heroBottom: hero.bottom, card1Top: card1.top,
+            scrollLeft: nav.scrollLeft,
+            firstBtnVisible: firstBtn.left >= navRect.left - 1 && firstBtn.left >= -1
+          };
+        });
+        assert.ok(layout.cnvTop >= layout.hdrBottom - 1, `R17 (${vp.width}x${vp.height}): canvas must start below header (${JSON.stringify(layout)})`);
+        assert.ok(layout.card1Top >= layout.heroBottom - 1, `R17 (${vp.width}x${vp.height}): first story card must clear hero banner (${JSON.stringify(layout)})`);
+        assert.equal(layout.scrollLeft, 0, `R17 (${vp.width}x${vp.height}): stage-nav must open at scrollLeft 0`);
+        assert.equal(layout.firstBtnVisible, true, `R17 (${vp.width}x${vp.height}): first stage button must not left-clip`);
+      } finally {
+        await lCtx.close();
+      }
+    }
+
+    // R17: Reality range sliders meet >= 24px height
+    for (const rPath of ['/reality/index.html', '/reality/spatial.html']) {
+      await page.goto(base + rPath, { waitUntil: 'networkidle' });
+      const rsBox = await page.locator('input[type="range"]').first().boundingBox();
+      assert.ok(rsBox && rsBox.height >= 24, `R17: ${rPath} range slider must be >= 24px tall (${JSON.stringify(rsBox)})`);
     }
 
     // Foundry clearing #dim-wall to '' restores previous valid value instead of coercing to 0 + range slider height >= 24px
@@ -1328,7 +1389,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert.equal(await page.locator('#dim-wall').inputValue(), origWall, 'R15: clearing #dim-wall must restore previous valid value');
     const fSliderBox = await page.locator('.assembly-controls input[type="range"]').first().boundingBox();
     assert.ok(fSliderBox && fSliderBox.height >= 24, `R16: Foundry assembly range slider must be >= 24px tall (${JSON.stringify(fSliderBox)})`);
-    console.log('R14/R15/R16 Dimension reduced-motion/canvas/UX & Foundry empty-input/slider checks passed');
+    console.log('R14/R15/R16/R17 Dimension reduced-motion/canvas/UX, Launch Site layout, Reality/Foundry slider checks passed');
 
     assertCleanPageDiagnostics(diagnostics);
     await page.close();

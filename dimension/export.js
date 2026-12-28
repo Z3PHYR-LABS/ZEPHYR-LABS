@@ -869,7 +869,9 @@ function createDimensionExport() {
       storyCSS = Story.buildStoryCSS(s.story);
     }
 
-    const chapters = (s.story && Array.isArray(s.story.chapters)) ? s.story.chapters : [];
+    const isScroll = s.mode === 'scroll';
+    const exportSceneObj = isScroll ? s : (({ story, ...rest }) => rest)(s);
+    const chapters = (isScroll && s.story && Array.isArray(s.story.chapters)) ? s.story.chapters : [];
     const stageNavHTML = chapters.length > 0
       ? [
           '  <div class="stage-nav" role="toolbar" aria-label="Story chapter controls">',
@@ -891,7 +893,7 @@ function createDimensionExport() {
       ? rawSpecs.filter(item => item && typeof item.label === 'string' && typeof item.value === 'string')
       : [
           { label: 'Scene Objects', value: `${s.objects.length} ${s.objects.length === 1 ? 'component' : 'components'}` },
-          { label: 'Playback Mode', value: s.mode === 'scroll' ? 'Scroll-driven story' : 'Time loop' },
+          { label: 'Playback Mode', value: isScroll ? 'Scroll-driven story' : 'Time loop' },
           chapters.length > 0
             ? { label: 'Story Chapters', value: `${chapters.length} chapters` }
             : { label: 'Loop Duration', value: `${s.duration} s` },
@@ -904,8 +906,8 @@ function createDimensionExport() {
       '        </div>'
     ].join('\n')).join('\n');
 
-    const sceneDataJSON = safeScriptJSON(s);
-    const mainHeight = s.mode === 'scroll' ? '280vh' : '100vh';
+    const sceneDataJSON = safeScriptJSON(exportSceneObj);
+    const mainHeight = isScroll ? '280vh' : '100vh';
 
     const scriptBody = [
       curveEngine,
@@ -916,6 +918,14 @@ function createDimensionExport() {
       `const mainEl = document.getElementById('main') || document.querySelector('main');`,
       `const rmMq = (typeof matchMedia === 'function') ? matchMedia('(prefers-reduced-motion: reduce)') : null;`,
       `const isReduced = () => Boolean(rmMq ? rmMq.matches : (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches));`,
+      `function syncLayoutVars() {`,
+      `  const hdr = document.querySelector('header.site-header');`,
+      `  const hero = document.querySelector('.hero-banner');`,
+      `  const hdrH = hdr ? Math.ceil(hdr.getBoundingClientRect().height) : 60;`,
+      `  const heroClear = hero ? Math.ceil(hero.offsetTop + hero.offsetHeight + 24) : 220;`,
+      `  document.documentElement.style.setProperty('--header-h', hdrH + 'px');`,
+      `  document.documentElement.style.setProperty('--hero-clear', heroClear + 'px');`,
+      `}`,
       `function getScrollMetrics() {`,
       `  if (!mainEl) return { start: 0, max: Math.max(1, document.documentElement.scrollHeight - window.innerHeight) };`,
       `  const rect = mainEl.getBoundingClientRect();`,
@@ -962,6 +972,7 @@ function createDimensionExport() {
       `    }`,
       `  }`,
       `  function onResize() {`,
+      `    syncLayoutVars();`,
       `    const reduced = isReduced();`,
       `    const t = s.mode === 'scroll' ? getScrollProgress() : (reduced ? 0 : lastProgress);`,
       `    draw(s, t, { reducedMotion: reduced });`,
@@ -981,6 +992,7 @@ function createDimensionExport() {
       `      onScroll();`,
       `    }`,
       `  }`,
+      `  syncLayoutVars();`,
       `  if (rmMq && typeof rmMq.addEventListener === 'function') rmMq.addEventListener('change', onReducedChange);`,
       `  function jumpToStage(idx) {`,
       `    if (!s.story || !s.story.chapters || !s.story.chapters[idx]) return;`,
@@ -996,8 +1008,9 @@ function createDimensionExport() {
       `      if (animId) { cancelAnimationFrame(animId); animId = null; }`,
       `      lastProgress = ch.progress;`,
       `      draw(s, ch.progress, { reducedMotion: reduced });`,
-      `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
-      `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, ch.progress, { reducedMotion: reduced });`,
+      `      const overlayEl = document.querySelector('.story-overlay');`,
+      `      if (overlayEl && typeof DimensionStory !== 'undefined' && s.story) {`,
+      `        DimensionStory.syncStoryDOM(overlayEl, s.story, ch.progress, { reducedMotion: reduced });`,
       `      }`,
       `    }`,
       `  }`,
@@ -1015,6 +1028,7 @@ function createDimensionExport() {
       `    animId = requestAnimationFrame(tick);`,
       `  }`,
       `  window.addEventListener('resize', onResize, { passive: true });`,
+      `  window.addEventListener('load', syncLayoutVars, { passive: true });`,
       `  player = {`,
       `    draw,`,
       `    canvas: c,`,
@@ -1025,6 +1039,7 @@ function createDimensionExport() {
       `      if (animId) { cancelAnimationFrame(animId); animId = null; }`,
       `      window.removeEventListener('scroll', onScroll);`,
       `      window.removeEventListener('resize', onResize);`,
+      `      window.removeEventListener('load', syncLayoutVars);`,
       `      if (rmMq && typeof rmMq.removeEventListener === 'function') rmMq.removeEventListener('change', onReducedChange);`,
       `      if (draw && typeof draw.dispose === 'function') draw.dispose();`,
       `      try {`,
@@ -1070,8 +1085,8 @@ function createDimensionExport() {
       '    .hero-banner { position: absolute; top: 32px; left: 32px; z-index: 20; max-width: 480px; pointer-events: none; }',
       '    .hero-banner h1 { margin: 0 0 10px 0; font-size: 32px; font-weight: 900; line-height: 1.2; letter-spacing: -0.02em; color: #ffffff; text-shadow: 0 2px 10px rgba(0,0,0,0.8); }',
       '    .hero-banner p { margin: 0; font-size: 15px; color: #d1c7e8; line-height: 1.5; text-shadow: 0 1px 6px rgba(0,0,0,0.8); }',
-      '    .stage-nav { position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; background: var(--card-bg); padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); box-shadow: 0 8px 32px rgba(0,0,0,0.6); backdrop-filter: blur(8px); }',
-      '    .stage-btn { background: transparent; border: 1px solid transparent; color: #bcb3cd; font-size: 12px; font-weight: 700; padding: 6px 14px; border-radius: 999px; cursor: pointer; transition: all .2s; }',
+      '    .stage-nav { position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; background: var(--card-bg); padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); box-shadow: 0 8px 32px rgba(0,0,0,0.6); backdrop-filter: blur(8px); width: max-content; max-width: calc(100vw - 24px); overflow-x: auto; justify-content: flex-start; box-sizing: border-box; }',
+      '    .stage-btn { flex: 0 0 auto; white-space: nowrap; background: transparent; border: 1px solid transparent; color: #bcb3cd; font-size: 12px; font-weight: 700; padding: 6px 14px; border-radius: 999px; cursor: pointer; transition: all .2s; }',
       '    .stage-btn:hover { color: #ffffff; background: rgba(255,255,255,0.08); }',
       '    .stage-btn:focus-visible { outline: 2px solid var(--accent); }',
       '    .specs-section { position: relative; z-index: 20; background: rgba(10, 11, 20, 0.95); padding: 64px 32px; border-top: 1px solid var(--border); margin-top: -1px; }',
@@ -1082,9 +1097,12 @@ function createDimensionExport() {
       '    .spec-card .label { font-size: 12px; text-transform: uppercase; color: #9a90b3; letter-spacing: 0.05em; font-weight: 700; }',
       '    .spec-card .val { font-size: 16px; font-weight: 700; color: #ffffff; margin-top: 6px; }',
       '    footer { padding: 32px; text-align: center; font-size: 13px; color: #887e9c; background: #07080e; border-top: 1px solid rgba(255,255,255,0.05); }',
-      '    @media (max-width: 768px) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 16px; left: 16px; right: 16px; } .hero-banner h1 { font-size: 24px; } .stage-nav { width: 90%; overflow-x: auto; justify-content: center; } }',
+      '    @media (max-width: 768px) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 16px; left: 16px; right: 16px; } .hero-banner h1 { font-size: 24px; } }',
       '    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }',
       `    ${storyCSS}`,
+      '    canvas { position: sticky; top: var(--header-h, 60px); width: 100%; height: calc(100vh - var(--header-h, 60px)); display: block; outline: none; }',
+      '    .story-overlay { margin-top: calc(-100vh + var(--header-h, 60px)); }',
+      '    .story-chapter-section:first-child { min-height: calc(100vh - var(--header-h, 60px)); padding-top: var(--hero-clear, 220px); padding-bottom: 108px; align-items: flex-end; }',
       '  </style>',
       '</head>',
       '<body>',

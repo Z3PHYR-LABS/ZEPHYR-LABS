@@ -1132,8 +1132,8 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   }
   const nonEnumDense = [1, 2];
   Object.defineProperty(nonEnumDense, '0', { value: 1, enumerable: false, writable: true, configurable: true });
-  assert.doesNotThrow(() => FoundryCore.migrate({ ...base, layoutSettings: { gap: 1, a: nonEnumDense } }), 'R11 Item 2: dense array with non-enumerable index 0 must not be misclassified as sparse');
-  assert.doesNotThrow(() => FoundryLayout.pack({ ...base, layoutSettings: { gap: 1, a: nonEnumDense } }), 'R11 Item 2: pack must not misclassify non-enumerable dense array as sparse');
+  assert.throws(() => FoundryCore.migrate({ ...base, layoutSettings: { gap: 1, a: nonEnumDense } }), /Sparse arrays/i, 'R17 SEC-0109: migrate must reject non-enumerable array index 0 consistently with object keys');
+  assert.throws(() => FoundryLayout.pack({ ...base, layoutSettings: { gap: 1, a: nonEnumDense } }), /Sparse arrays/i, 'R17 SEC-0109: pack must reject non-enumerable array index 0 consistently with object keys');
 
   // 6. Item 3: Unified root parity across inspect, bounds, pack, validateMechanical + Layout.get/component/pack hardening
   const invalidRoots = [
@@ -1946,7 +1946,88 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   }
 }
 
-console.log('Passed 31 schema falsification checks.');
+// 32. PR #73 R17 falsification: inherited Function.prototype[Symbol.species], Object.setPrototypeOf(Object, evil), cross-realm ctor descriptor getters, non-enumerable array elements, and foundry/app.js redo() 41-step cap
+{
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const foundryFiles = ['core.js', 'layout.js', 'enclosure-mesh.js', 'slicer.js', 'app.js'];
+  for (const file of foundryFiles) {
+    const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
+    const ctxObj = {
+      console, Math, Number, String, Boolean, Array, Object, Function, Symbol, RegExp, Date, Error, TypeError,
+      Promise, Map, Set, WeakMap, WeakSet, JSON, Reflect, Proxy, ArrayBuffer, DataView,
+      Float32Array, Float64Array, Int32Array, Uint8Array, Uint16Array, Uint32Array,
+      structuredClone: undefined,
+      require: undefined,
+      document: { getElementById: () => ({ append() {}, replaceChildren() {}, setAttribute() {}, addEventListener() {}, dataset: {}, classList: { toggle() {} }, style: { setProperty() {} }, querySelector: () => null }) },
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      window: { addEventListener() {} }
+    };
+    ctxObj.globalThis = ctxObj;
+    const ctx = vm.createContext(ctxObj);
+    let instrumented;
+    if (file === 'app.js') {
+      instrumented = `${src.slice(0, src.indexOf('const undoStack='))};globalThis.__testIsPlain=isPlainObj;`;
+    } else {
+      const lastRet = src.lastIndexOf('return {');
+      instrumented = `${src.slice(0, lastRet)}globalThis.__testIsPlain=isPlainObj;${src.slice(lastRet)}`;
+    }
+    vm.runInContext(instrumented, ctx);
+    const fn = ctx.__testIsPlain;
+    const realmObj = vm.runInContext('({}).constructor', ctx);
+    const fnProto = Object.getPrototypeOf(realmObj);
+    const target = vm.runInContext('({})', ctx);
+
+    // Inherited Function.prototype[Symbol.species]
+    let speciesHits = 0;
+    Object.defineProperty(fnProto, ctx.Symbol.species, { configurable: true, get() { speciesHits++; return ctx.Promise; } });
+    try {
+      assert.strictEqual(fn(target), false, `R17 32 (${file}): inherited Function.prototype[Symbol.species] must reject`);
+      assert.strictEqual(speciesHits, 0, `R17 32 (${file}): Function.prototype[Symbol.species] getter must have 0 hits`);
+    } finally {
+      delete fnProto[ctx.Symbol.species];
+    }
+
+    // Object.setPrototypeOf(Object, evil)
+    const origObjProto = Object.getPrototypeOf(realmObj);
+    const evilProto = Object.create(null);
+    Object.defineProperty(evilProto, ctx.Symbol.species, { configurable: true, get() { speciesHits++; return ctx.Promise; } });
+    Object.setPrototypeOf(realmObj, evilProto);
+    try {
+      assert.strictEqual(fn(target), false, `R17 32 (${file}): Object.setPrototypeOf(Object, evil) must reject`);
+      assert.strictEqual(speciesHits, 0, `R17 32 (${file}): evil Object proto species getter must have 0 hits`);
+    } finally {
+      Object.setPrototypeOf(realmObj, origObjProto);
+    }
+
+    // Cross-realm ctor getter on name/getOwnPropertyDescriptor must trigger 0 hits
+    let ctorMetaHits = 0;
+    const fakeObjCtor = function Object() {};
+    const fakeProto = Object.create(null);
+    Object.defineProperty(fakeObjCtor, 'prototype', { value: fakeProto, writable: false, enumerable: false, configurable: false });
+    Object.defineProperty(fakeObjCtor, 'name', { get() { ctorMetaHits++; return 'Object'; } });
+    Object.defineProperty(fakeObjCtor, 'getOwnPropertyDescriptor', { get() { ctorMetaHits++; return Object.getOwnPropertyDescriptor; } });
+    Object.defineProperty(fakeProto, 'hasOwnProperty', { value: Object.prototype.hasOwnProperty, enumerable: false });
+    Object.defineProperty(fakeProto, 'constructor', { value: fakeObjCtor, enumerable: false });
+    assert.strictEqual(fn(Object.create(fakeProto)), false, `R17 32 (${file}): fake cross-realm ctor getter must reject`);
+    assert.strictEqual(ctorMetaHits, 0, `R17 32 (${file}): cross-realm ctor name/gopd getters must have 0 hits`);
+  }
+
+  // Non-enumerable array elements rejected/skipped
+  const badParts = [];
+  Object.defineProperty(badParts, 0, { value: { id: 'led1', type: 'led', pin: 18, resistance: 330 }, enumerable: false, configurable: true });
+  assert.throws(() => FoundryCore.parseImport({ ...FoundryCore.defaults(), parts: badParts }), /Sparse|Invalid/i);
+  const badTris = [];
+  Object.defineProperty(badTris, 0, { value: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], enumerable: false, configurable: true });
+  assert.throws(() => require('./enclosure-mesh.js').auditTopology(badTris), /sparse|Malformed/i);
+
+  // foundry/app.js redo() shifts undoStack (not redoStack) at MAX_HISTORY=40
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  assert.match(appSrc, /function redo\(\)\{if\(!redoStack\.length\)return;undoStack\.push\(JSON\.stringify\(project\)\);if\(undoStack\.length>MAX_HISTORY\)undoStack\.shift\(\);/, 'R17 32: foundry/app.js redo() must shift undoStack');
+}
+
+console.log('Passed 32 schema falsification checks.');
 
 
 

@@ -1412,6 +1412,21 @@ test('Falsification (ARB-PR58-003): validateStory/sanitizeString rejects prohibi
   );
 });
 
+test('PR #73 R17 falsification: validateStory rejects XSS in legacy ch.badge and updateChapterCopy deletes ch.badge when eyebrow is edited or cleared', () => {
+  const sBad = DimensionStory.defaultStory();
+  sBad.chapters[0].badge = '<img src=x onerror=alert(1)>';
+  assert.throws(() => DimensionStory.validateStory(sBad), /prohibited HTML markup/i);
+
+  const sLeg = DimensionStory.defaultStory();
+  sLeg.chapters[0].badge = 'LEGACY BADGE';
+  const cleared = DimensionStory.updateChapterCopy(sLeg, 0, { eyebrow: '' });
+  assert.strictEqual(cleared.chapters[0].eyebrow, undefined);
+  assert.strictEqual(cleared.chapters[0].badge, undefined, 'R17: clearing eyebrow must delete legacy ch.badge');
+  const updated = DimensionStory.updateChapterCopy(sLeg, 0, { eyebrow: 'NEW EYEBROW' });
+  assert.strictEqual(updated.chapters[0].eyebrow, 'NEW EYEBROW');
+  assert.strictEqual(updated.chapters[0].badge, undefined, 'R17: updating eyebrow must delete legacy ch.badge');
+});
+
 
 
 

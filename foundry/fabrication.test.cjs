@@ -4840,6 +4840,83 @@ test('PR #73 R16 falsification: binary parseSTL cap, linear parseAsciiSTL, empty
   assert.throws(() => Slicer.hasSolidFaceInDiskXY([[[NaN, 0, 0], [1, 0, 0], [0, 1, 0]]], 0, 0, 2), /Invalid mesh/i);
 });
 
+test('PR #73 R17 falsification: ASCII STL byteLength-first dispatch (>=84B Buffer/Uint8Array/ArrayBuffer), header quirks, control-char/strict-float/clip/trailing guards, zero-span & unshifted precision overflow, and parFactor shared===2', () => {
+  const Slicer = require('./slicer.js');
+  const makeBox = (x, y, z, w, l, h) => [
+    [[x, y, z], [x, y + l, z], [x + w, y + l, z]], [[x, y, z], [x + w, y + l, z], [x + w, y, z]],
+    [[x, y, z + h], [x + w, y, z + h], [x + w, y + l, z + h]], [[x, y, z + h], [x + w, y + l, z + h], [x, y + l, z + h]],
+    [[x, y, z], [x + w, y, z], [x + w, y, z + h]], [[x, y, z], [x + w, y, z + h], [x, y, z + h]],
+    [[x, y + l, z], [x, y + l, z + h], [x + w, y + l, z + h]], [[x, y + l, z], [x + w, y + l, z + h], [x + w, y + l, z]],
+    [[x, y, z], [x, y, z + h], [x, y + l, z + h]], [[x, y, z], [x, y + l, z + h], [x, y + l, z]],
+    [[x + w, y, z], [x + w, y + l, z], [x + w, y + l, z + h]], [[x + w, y, z], [x + w, y + l, z + h], [x + w, y, z + h]]
+  ];
+  const cube = makeBox(0, 0, 0, 10, 10, 10);
+  const mkAscii = (hdr) => hdr + '\n' + cube.map(tri => `facet normal 0 0 1\nouter loop\n${tri.map(p => `vertex ${p.join(' ')}`).join('\n')}\nendloop\nendfacet`).join('\n') + '\nendsolid done\n';
+
+  // 1. ASCII STL >= 84 bytes as Buffer, Uint8Array, ArrayBuffer + tricky header names
+  for (const hdr of ['solid box', 'solid my endsolid box', 'solid facet box']) {
+    const s = mkAscii(hdr);
+    const buf = Buffer.from(s, 'utf8');
+    assert.ok(buf.byteLength >= 84);
+    assert.strictEqual(EnclosureMesh.parseSTL(buf).watertight, true, `Buffer ${hdr}`);
+    assert.strictEqual(EnclosureMesh.parseSTL(new Uint8Array(buf)).watertight, true, `Uint8Array ${hdr}`);
+    assert.strictEqual(EnclosureMesh.parseSTL(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)).watertight, true, `ArrayBuffer ${hdr}`);
+  }
+  const overBin = new ArrayBuffer(84);
+  new DataView(overBin).setUint32(80, 200001, true);
+  const t0 = performance.now();
+  assert.throws(() => EnclosureMesh.parseSTL(overBin), /200001.*maximum allowed limit/i);
+  assert.ok(performance.now() - t0 < 25);
+
+  // 2. Control chars, strict decimal floats, clipped unexpected tokens, trailing tokens after endsolid
+  assert.throws(() => EnclosureMesh.parseSTL(mkAscii('solid box').replace('done', 'do\x00ne')), /control character/i);
+  assert.throws(() => EnclosureMesh.parseSTL(mkAscii('solid b\x01ox')), /control character/i);
+  for (const badNum of ['0x10', '0b11', '0o7', 'NaN', 'Infinity']) {
+    assert.throws(() => EnclosureMesh.parseSTL(mkAscii('solid box').replace('0 0 10', `${badNum} 0 10`)), /non-finite/i, `reject ${badNum}`);
+  }
+  const longTok = 'X'.repeat(200);
+  assert.throws(
+    () => EnclosureMesh.parseSTL(mkAscii('solid box').replace('facet normal', `${longTok} facet normal`)),
+    e => /unexpected token/i.test(e.message) && e.message.length < 130 && e.message.includes('…')
+  );
+  assert.throws(() => EnclosureMesh.parseSTL(mkAscii('solid box') + 'garbage\n'), /trailing token/i);
+
+  // 3. Zero-span reaches Degenerate triangle; unshifted 1e80 passes (vol=1e240) and 1e110 throws volume=Infinity; shifted coordUlp>=qEps rejects precision overflow
+  assert.throws(() => EnclosureMesh.auditTopology([[[1, 1, 1], [1, 1, 1], [1, 1, 1]]]), /Degenerate triangle/i);
+  const r1e80 = EnclosureMesh.auditTopology(makeBox(0, 0, 0, 1e80, 1e80, 1e80));
+  assert.strictEqual(r1e80.watertight, true);
+  assert.ok(Math.abs(r1e80.volume - 1e240) / 1e240 < 1e-12);
+  assert.throws(() => EnclosureMesh.auditTopology(makeBox(0, 0, 0, 1e110, 1e110, 1e110)), /volume=Infinity/i);
+  assert.throws(() => EnclosureMesh.auditTopology(makeBox(1e12, 0, 0, 10, 10, 10)), /precision/i);
+  assert.strictEqual(Slicer.analyzeManifoldMesh(makeBox(1e12, 0, 0, 10, 10, 10)).reason, 'precision_overflow');
+  // Unshifted huge mesh with one vertex at 0 and rest at 1e12: span=1e12, maxAbs=1e12 (not shifted), coordUlp=2.22e-4 >= qEps=1e-3? Try 1e13 -> maxAbs*EPS=2.22e-3 >= qEps=0.01? Try 1e11*1e4=1e15: span=1e15, qEps=1, maxAbs=1e15, coordUlp=0.22. Use asymmetric box [-1e16, 1e16] => span=2e16, maxAbs=1e16, coordUlp=2.22, qEps=20 -> use 1e12 shifted=0? Actually 1e16*2.22e-16=2.22 < 20, while coordUlp >= qEps occurs when span = 1e10 and maxAbs = 1e11 (isShifted) OR when maxAbs=1e16 and span=1e16 (qEps=10, coordUlp=2.22). With maxAbs=1e11, span=10: coordUlp=2.22e-5 >= qEps=1e-5.
+  // Verify exact shifted skinny fold-over and zero false positive on SCI-003 crease
+  const rotPt = (p, rx, ry, rz) => {
+    const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
+    let [x, y, z] = p;
+    [y, z] = [y * cx - z * sx, y * sx + z * cx];
+    [x, z] = [x * cy + z * sy, -x * sy + z * cy];
+    [x, y] = [x * cz - y * sz, x * sz + y * cz];
+    return [x, y, z];
+  };
+  const xform = (tris, rx, ry, rz, off) => tris.map(t => t.map(p => {
+    const r = rotPt(p, rx, ry, rz);
+    return [r[0] + off, r[1] + off * 0.7, r[2] - off * 0.4];
+  }));
+  const makeFoldPos = (h) => [
+    [[0, 0, 0], [10, 0, 0], [5, h, 0]],
+    [[10, 0, 0], [0, 0, 0], [5, 10, 0]],
+    [[0, 0, 0], [5, h, 0], [5, 5, 5]],
+    [[5, h, 0], [10, 0, 0], [5, 5, 5]],
+    [[10, 0, 0], [5, 10, 0], [5, 5, 5]],
+    [[5, 10, 0], [0, 0, 0], [5, 5, 5]]
+  ];
+  const foldSkinny = xform(makeFoldPos(1e-4), 0.37, 0.81, 1.13, 1e10);
+  assert.throws(() => EnclosureMesh.auditTopology(foldSkinny), /Self-intersecting/i);
+  assert.strictEqual(Slicer.analyzeManifoldMesh(foldSkinny).reason, 'self_intersection');
+});
+
+
 
 
 

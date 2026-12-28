@@ -917,5 +917,56 @@ for (const badVal of [NaN, Infinity, -Infinity]) {
   assert.ok(appSrc.includes('zephyr:dimension:story-stage'), 'dimension/app.js must emit zephyr:dimension:story-stage mark');
 }
 
-console.log('Passed all 32 Dimension glTF 2.0 falsification checks cleanly.');
+// Check 33 (PR #73 R17): truncated JPEG SOF, bv.buffer !== 0, 256 aliasing bufferViews dedup, dual bufferView+uri, RFC 2397 MIME params, strict base64
+{
+  // Truncated JPEG SOF throws
+  const truncSof = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x05, 0x08, 0x00]);
+  const vTrunc = new DataView(truncSof.buffer, truncSof.byteOffset, truncSof.byteLength);
+  assert.throws(() => ImageValidator.inspectImage(vTrunc, 0, truncSof.byteLength), /Truncated JPEG SOF/i);
+
+  // Non-zero bv.buffer rejected
+  const validPng = Buffer.alloc(24);
+  validPng.writeUInt32BE(0x89504e47, 0); validPng.writeUInt32BE(0x0d0a1a0a, 4); validPng.writeUInt32BE(13, 8); validPng.writeUInt32BE(0x49484452, 12); validPng.writeUInt32BE(16, 16); validPng.writeUInt32BE(16, 20);
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const fullBin = Buffer.concat([baseBin, validPng]);
+  const makeDoc = (extra) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: fullBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }, { buffer: 0, byteOffset: 44, byteLength: validPng.length }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }],
+    ...extra
+  });
+  assert.throws(() => parseGLB(createGLB(makeDoc({
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }, { buffer: 1, byteOffset: 44, byteLength: validPng.length }],
+    images: [{ bufferView: 2 }]
+  }), fullBin)), /buffer 0/i);
+
+  // 256 aliasing bufferViews over identical range scan once quickly
+  const aliasBvs = [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }];
+  const aliasImgs = [];
+  for (let i = 0; i < 256; i++) {
+    aliasBvs.push({ buffer: 0, byteOffset: 44, byteLength: validPng.length });
+    aliasImgs.push({ bufferView: i + 2 });
+  }
+  const tStart = performance.now();
+  const aliasRes = parseGLB(createGLB(makeDoc({ bufferViews: aliasBvs, images: aliasImgs }), fullBin));
+  assert.ok(performance.now() - tStart < 150);
+  assert.ok(aliasRes.warnings.some(w => /textures\/images/i.test(w)));
+
+  // Dual bufferView + uri validates BOTH
+  const badPng = Buffer.from(validPng); badPng.writeUInt32BE(4096, 16); badPng.writeUInt32BE(4096, 20);
+  const badUri = `data:image/png;charset=utf-8;base64,${badPng.toString('base64')}`;
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ bufferView: 2, uri: badUri }] }), fullBin)), /4096x4096/i);
+
+  // RFC 2397 MIME param, invalid base64, missing comma
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: badUri }] }), fullBin)), /4096x4096/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: 'data:image/png;base64,not!base64' }] }), fullBin)), /Invalid base64/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: 'data:image/png;base64,AA=A' }] }), fullBin)), /Invalid base64/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: 'data:image/png' }] }), fullBin)), /missing comma/i);
+}
+
+console.log('Passed all 33 Dimension glTF 2.0 falsification checks cleanly.');
 

@@ -109,6 +109,9 @@ function createDimensionStory() {
       if (ch.eyebrow !== undefined) {
         sanitizeString(ch.eyebrow, 80);
       }
+      if (ch.badge !== undefined) {
+        sanitizeString(ch.badge, 80);
+      }
       if (ch.description !== undefined) {
         sanitizeString(ch.description, 300);
       }
@@ -595,6 +598,7 @@ function createDimensionStory() {
     }
     const ch = next.chapters[index];
     if (copy.eyebrow !== undefined) {
+      delete ch.badge;
       if (typeof copy.eyebrow === 'string' && copy.eyebrow.trim()) {
         ch.eyebrow = copy.eyebrow;
       } else {
