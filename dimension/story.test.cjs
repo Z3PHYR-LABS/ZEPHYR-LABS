@@ -1469,6 +1469,29 @@ test('PR #73 R19 falsification: required non-empty title, control chars, code-po
   assert.match(DimensionStory.buildStoryCSS(DimensionStory.defaultStory()), /overflow-wrap:anywhere;word-break:break-word/);
 });
 
+test('PR #73 R20 falsification: lone surrogates, bidi/zwsp controls, non-object patch, eyebrow/label pre-trim validation, negative target preserved, activeChapterIndex override, and section-based syncStoryDOM', () => {
+  for (const bad of ['a\uD800b', 'a\u202Eb', 'a\u200Bb']) {
+    const s = DimensionStory.defaultStory(); s.chapters[0].title = bad;
+    assert.throws(() => DimensionStory.validateStory(s), /control characters/i);
+  }
+  assert.throws(() => DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), 0, null), /must be an object/i);
+  assert.throws(() => DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), 0, []), /must be an object/i);
+  assert.throws(() => DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), 0, { eyebrow: 'A'.repeat(81) }), /exceeds maximum length/i);
+  assert.throws(() => DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), 0, { label: 'Bad\x07' }), /control characters/i);
+  const blankLbl = DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), 0, { label: '   ' });
+  assert.strictEqual(blankLbl.chapters[0].label, undefined);
+
+  // ARB-PR73-R19-002: clampCameraWaypoint preserves negative target [-1, 0, 0]
+  const negCam = DimensionStory.captureChapterCamera(DimensionStory.defaultStory(), 0, { yaw: 0, pitch: 0, distance: 8, target: [-1, 0, 0] });
+  assert.deepEqual(negCam.chapters[0].camera.target, [-1, 0, 0]);
+
+  // sampleCamera honors options.activeChapterIndex under reducedMotion
+  const st = DimensionStory.defaultStory();
+  const sOv = DimensionStory.sampleCamera(st, 0, { reducedMotion: true, activeChapterIndex: 1 });
+  assert.strictEqual(sOv.activeChapterIndex, 1);
+  assert.strictEqual(sOv.yaw, st.chapters[1].camera.yaw);
+});
+
 
 
 

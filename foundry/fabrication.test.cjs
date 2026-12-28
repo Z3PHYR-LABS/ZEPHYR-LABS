@@ -5033,6 +5033,72 @@ test('PR #73 R19 falsification: 32MB ASCII cap, hardened O(1) sniffAsciiSolid, 4
   assert.ok(rContra.findings.some(f => /OBB collision/i.test(f)));
 });
 
+test('PR #73 R20 falsification: O(N) inline-facet state machine (200k spaces < 50ms), trailing-newline single-line STL, UTF-8 continuation bytes, pure-JS UTF-8 fallback, 40MB binary error, and slicer non-enum/partial-throw/501 findings', () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const Slicer = require('./slicer.js');
+  const cube = [
+    [[0,0,0],[0,10,0],[10,10,0]], [[0,0,0],[10,10,0],[10,0,0]], [[0,0,10],[10,0,10],[10,10,10]], [[0,0,10],[10,10,10],[0,10,10]],
+    [[0,0,0],[10,0,0],[10,0,10]], [[0,0,0],[10,0,10],[0,0,10]], [[0,10,0],[0,10,10],[10,10,10]], [[0,10,0],[10,10,10],[10,10,0]],
+    [[0,0,0],[0,0,10],[0,10,10]], [[0,0,0],[0,10,10],[0,10,0]], [[10,0,0],[10,10,0],[10,10,10]], [[10,0,0],[10,10,10],[10,0,10]]
+  ];
+  const mkBody = () => cube.map(tri => `facet normal 0 0 1\nouter loop\n${tri.map(p => `vertex ${p.join(' ')}`).join('\n')}\nendloop\nendfacet`).join('\n');
+
+  // 1. O(N) single-pass 200k spaces + 65k spaces fast-fail (< 50ms) and NBSP/hyphen-facet rejection
+  const t200k = performance.now();
+  assert.throws(() => EnclosureMesh.parseSTL('solid ' + ' '.repeat(200000) + 'x'), /missing endsolid/i);
+  assert.ok(performance.now() - t200k < 50, 'R20: 200k spaces must finish in < 50ms');
+  const t65k = performance.now();
+  assert.throws(() => EnclosureMesh.parseSTL(Buffer.from('solid ' + ' '.repeat(65000), 'utf8')), /missing endsolid/i);
+  assert.ok(performance.now() - t65k < 50, 'R20: 65k spaces Buffer must finish in < 50ms');
+
+  // 2. Single-line ASCII STL with trailing LF and CRLF
+  const singleBody = cube.map(tri => `facet normal 0 0 1 outer loop ${tri.map(p => `vertex ${p.join(' ')}`).join(' ')} endloop endfacet`).join(' ');
+  assert.strictEqual(EnclosureMesh.parseSTL('solid ok ' + singleBody + ' endsolid done\n').watertight, true);
+  assert.strictEqual(EnclosureMesh.parseSTL('solid ok ' + singleBody + ' endsolid done\r\n').watertight, true);
+  assert.strictEqual(EnclosureMesh.parseSTL(Buffer.from('solid my\u00a0box\n' + mkBody() + '\nendsolid done\n', 'utf8')).watertight, true);
+
+  // 3. Valid UTF-8 multi-byte characters using continuation bytes 0x80..0x9f (日本語, —, 🚀, π)
+  for (const label of ['日本語', '—', '🚀', 'π']) {
+    assert.strictEqual(EnclosureMesh.parseSTL(Buffer.from(`solid ${label}\n${mkBody()}\nendsolid done\n`, 'utf8')).watertight, true, `R20 UTF-8: ${label}`);
+  }
+  // Wider sniff windows (4097 post-nl spaces, 520 spaces inside facet normal)
+  assert.strictEqual(EnclosureMesh.parseSTL(Buffer.from('solid ok\n' + ' '.repeat(4097) + mkBody() + '\nendsolid done\n', 'utf8')).watertight, true);
+  assert.strictEqual(EnclosureMesh.parseSTL(Buffer.from('solid ok\n' + mkBody().replace('facet normal', 'facet' + ' '.repeat(520) + 'normal') + '\nendsolid done\n', 'utf8')).watertight, true);
+
+  // 4. Pure-JS fatal UTF-8 fallback in enclosure-mesh.js
+  const emSrc = fs.readFileSync(path.join(__dirname, 'enclosure-mesh.js'), 'utf8');
+  const emCtxObj = { console, Math, Number, String, Boolean, Array, Object, JSON, DataView, Uint8Array, Float32Array, Uint16Array, ArrayBuffer, Error, TypeError, RangeError, Set, Map, RegExp, Reflect, Infinity, NaN, TextDecoder: undefined };
+  emCtxObj.globalThis = emCtxObj;
+  const emCtx = vm.createContext(emCtxObj);
+  vm.runInContext(emSrc, emCtx);
+  assert.strictEqual(emCtx.EnclosureMesh.parseSTL(Buffer.from('solid 日本語\n' + mkBody() + '\nendsolid done\n', 'utf8')).watertight, true);
+  assert.throws(() => emCtx.EnclosureMesh.parseSTL(Buffer.concat([Buffer.from('solid ok\n' + mkBody() + '\nendsolid '), Buffer.from([0xff]), Buffer.from('\n')])), /invalid UTF-8/i);
+
+  // 5. 40MB zeroed binary STL with count=10 emits binary size mismatch (not ASCII size limit)
+  const bin40 = Buffer.alloc(40 * 1024 * 1024, 0);
+  bin40.writeUInt32LE(10, 80);
+  assert.throws(() => EnclosureMesh.parseSTL(bin40), /Invalid binary STL: buffer size/i);
+
+  // 6. Cluster 2: non-enumerable findings prop, partial throwing findings[1], and 501 findingsCount
+  const proj = FoundryCore.defaults();
+  const lrNonEnum = { pass: true };
+  Object.defineProperty(lrNonEnum, 'findings', { value: ['secret collision'], enumerable: false });
+  assert.strictEqual(Slicer.auditHumanFit(proj, lrNonEnum, { assemblyState: 'open' }).pass, false);
+
+  const partialFindings = ['First real collision'];
+  Object.defineProperty(partialFindings, 1, { enumerable: true, get() { throw new Error('boom'); } });
+  const rPart = Slicer.auditHumanFit(proj, { pass: false, findings: partialFindings }, { assemblyState: 'open' });
+  assert.strictEqual(rPart.pass, false);
+  assert.strictEqual(rPart.checks.layoutInterference.findingsCount, 2);
+  assert.ok(rPart.findings.some(f => /First real collision/.test(f)) && rPart.findings.some(f => /Corrupt layout/.test(f)));
+
+  const f501 = Array.from({ length: 501 }, (_, i) => `hit-${i}`);
+  const r501 = Slicer.auditHumanFit(proj, { pass: false, findings: f501 }, { assemblyState: 'open' });
+  assert.strictEqual(r501.checks.layoutInterference.findingsCount, 501);
+});
+
 
 
 

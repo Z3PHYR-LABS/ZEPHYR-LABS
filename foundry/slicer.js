@@ -2706,6 +2706,7 @@
     let layoutCorrupt = false;
     let rawPass = false;
     let rawFindingsLen = 0;
+    let totalFindingsCount = 0;
     const extractedFindings = [];
     if (layoutReport !== undefined && layoutReport !== null) {
       try {
@@ -2713,19 +2714,32 @@
           layoutCorrupt = true;
         } else {
           rawPass = ownGet(layoutReport, 'pass') === true;
-          const layoutFindingsRaw = ownGet(layoutReport, 'findings');
-          if (_isArray(layoutFindingsRaw)) {
-            rawFindingsLen = layoutFindingsRaw.length;
-            const lfLimit = Math.min(rawFindingsLen, 500);
-            for (let i = 0; i < lfLimit; i++) {
-              if (!_reflectApply(_propIsEnum, layoutFindingsRaw, [i])) continue;
-              const f = layoutFindingsRaw[i];
-              const fMsg = (f && typeof f === 'object') ? ownGet(f, 'message') : undefined;
-              const txt = safeStr(fMsg !== undefined ? fMsg : f).trim();
-              if (txt.length > 0) extractedFindings.push(txt);
-            }
-          } else if (layoutFindingsRaw !== undefined && layoutFindingsRaw !== null) {
+          if (_reflectApply(_hasOwn, layoutReport, ['findings']) && !_reflectApply(_propIsEnum, layoutReport, ['findings'])) {
             layoutCorrupt = true;
+          } else {
+            const layoutFindingsRaw = ownGet(layoutReport, 'findings');
+            if (_isArray(layoutFindingsRaw)) {
+              rawFindingsLen = layoutFindingsRaw.length;
+              const lfLimit = Math.min(rawFindingsLen, 10000);
+              for (let i = 0; i < lfLimit; i++) {
+                try {
+                  if (!_reflectApply(_propIsEnum, layoutFindingsRaw, [i])) continue;
+                  const f = layoutFindingsRaw[i];
+                  const fMsg = (f && typeof f === 'object') ? ownGet(f, 'message') : undefined;
+                  const txt = safeStr(fMsg !== undefined ? fMsg : f).trim();
+                  if (txt.length > 0) {
+                    totalFindingsCount++;
+                    if (extractedFindings.length < 500) extractedFindings.push(txt);
+                  }
+                } catch {
+                  layoutCorrupt = true;
+                  totalFindingsCount++;
+                  if (extractedFindings.length < 500) extractedFindings.push('Corrupt layout interference finding entry.');
+                }
+              }
+            } else if (layoutFindingsRaw !== undefined && layoutFindingsRaw !== null) {
+              layoutCorrupt = true;
+            }
           }
         }
       } catch {
@@ -2734,10 +2748,10 @@
     }
     const layoutPass = (layoutReport === undefined || layoutReport === null)
       ? true
-      : (!layoutCorrupt && rawPass === true && rawFindingsLen === 0 && extractedFindings.length === 0);
+      : (!layoutCorrupt && rawPass === true && rawFindingsLen === 0 && totalFindingsCount === 0);
     checks.layoutInterference = {
       pass: layoutPass,
-      findingsCount: !layoutPass ? Math.max(extractedFindings.length, 1) : 0,
+      findingsCount: !layoutPass ? Math.max(totalFindingsCount, 1) : 0,
       message: layoutPass
         ? `Zero 3D collisions detected between board, peripherals, walls, lid lip, and keepout zones.`
         : `Interference violations detected in 3D placement.`

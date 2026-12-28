@@ -208,6 +208,12 @@ function createDimensionExport() {
     return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
   }
 
+  function pickAccessibleBodyText(bgHex) {
+    if ((contrastRatio('#f2eefc', bgHex) || 0) >= 4.5) return '#f2eefc';
+    if ((contrastRatio('#12111b', bgHex) || 0) >= 4.5) return '#12111b';
+    return (contrastRatio('#000000', bgHex) || 0) >= (contrastRatio('#ffffff', bgHex) || 0) ? '#000000' : '#ffffff';
+  }
+
   /**
    * Deep prototype-pollution-safe clone.
    */
@@ -371,6 +377,19 @@ function createDimensionExport() {
       `  let currentT = 0;`,
       `  let running = true;`,
       `  let animId = null;`,
+      `  function resolveSectionIdx() {`,
+      `    const secs = document.querySelectorAll('.story-chapter-section');`,
+      `    if (!secs.length || typeof secs[0].getBoundingClientRect !== 'function') return undefined;`,
+      `    const r0 = secs[0].getBoundingClientRect();`,
+      `    if (!r0 || !(r0.height > 0)) return undefined;`,
+      `    const probeY = 40;`,
+      `    for (let si = 0; si < secs.length; si++) {`,
+      `      const sr = secs[si].getBoundingClientRect();`,
+      `      if (sr.top <= probeY && sr.bottom > probeY) return si;`,
+      `    }`,
+      `    if (r0.top > probeY) return 0;`,
+      `    return secs.length - 1;`,
+      `  }`,
       `  function tick(now) {`,
       `    if (!running) return;`,
       `    const reduced = isReduced();`,
@@ -379,7 +398,8 @@ function createDimensionExport() {
       `      ? Math.max(0, Math.min(1, window.scrollY / max))`,
       `      : (reduced ? 0 : ((now - start) / 1000 / s.duration) % 1);`,
       `    currentT = t;`,
-      `    draw(s, t, { reducedMotion: reduced });`,
+      `    const activeIdx = s.mode === 'scroll' ? resolveSectionIdx() : undefined;`,
+      `    draw(s, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
       `    if (s.mode === 'scroll' && typeof DimensionStory !== 'undefined' && s.story) {`,
       `      DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced });`,
       `    }`,
@@ -395,7 +415,7 @@ function createDimensionExport() {
       `      const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);`,
       `      const t = Math.max(0, Math.min(1, window.scrollY / max));`,
       `      currentT = t;`,
-      `      draw(s, t, { reducedMotion: reduced });`,
+      `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: resolveSectionIdx() });`,
       `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
       `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced });`,
       `      }`,
@@ -457,8 +477,7 @@ function createDimensionExport() {
       `}`
     ].join('\n').replace(/\r\n?/g, '\n');
 
-    const bgRgb = parseCssHexColor(s.background);
-    const bodyTextColor = (bgRgb && relativeLuminance(bgRgb) > 0.35) ? '#12111b' : '#f2eefc';
+    const bodyTextColor = pickAccessibleBodyText(s.background);
     const csp = buildScriptCSP(scriptBody);
     const html = [
       '<!doctype html>',
@@ -477,7 +496,7 @@ function createDimensionExport() {
       '    main[data-scroll="true"] { height: auto; min-height: 240vh; }',
       '    canvas { position: sticky; top: 0; width: 100%; height: 100vh; display: block; outline: none; }',
       '    canvas:focus-visible { outline: 2px solid #5eead4; outline-offset: -2px; }',
-      '    p.footnote { position: fixed; bottom: 12px; left: 16px; font-size: 12px; color: #bcb3cd; background: rgba(16, 16, 29, 0.75); padding: 4px 10px; border-radius: 4px; z-index: 10; margin: 0; backdrop-filter: blur(4px); }',
+      '    p.footnote { position: fixed; bottom: 12px; left: 16px; font-size: 12px; color: #e6e0f5; background: rgba(16, 16, 29, 0.92); padding: 4px 10px; border-radius: 4px; z-index: 10; margin: 0; backdrop-filter: blur(4px); }',
       '    @media (prefers-reduced-motion: reduce) {',
       '      .story-card, .skip-link { transition: none !important; }',
       '    }',
@@ -554,10 +573,22 @@ function createDimensionExport() {
       '    } else {',
       '      progress = reducedMotion ? 0 : (((now - startTime) / 1000) / s.duration) % 1;',
       '    }',
-      '    draw(s, progress, { reducedMotion });',
+      '    const overlay = options.storyOverlay || (typeof document !== "undefined" ? document.querySelector(".story-overlay") : null);',
+      '    let esmActiveIdx = undefined;',
+      '    if (s.mode === "scroll" && overlay && typeof overlay.querySelectorAll === "function") {',
+      '      const secs = overlay.querySelectorAll(".story-chapter-section");',
+      '      if (secs && secs.length && typeof secs[0].getBoundingClientRect === "function") {',
+      '        const r0 = secs[0].getBoundingClientRect();',
+      '        if (r0 && r0.height > 0) {',
+      '          const probeY = 40;',
+      '          for (let si = 0; si < secs.length; si++) { const sr = secs[si].getBoundingClientRect(); if (sr.top <= probeY && sr.bottom > probeY) { esmActiveIdx = si; break; } }',
+      '          if (esmActiveIdx === undefined) esmActiveIdx = r0.top > probeY ? 0 : secs.length - 1;',
+      '        }',
+      '      }',
+      '    }',
+      '    draw(s, progress, { reducedMotion, activeChapterIndex: esmActiveIdx });',
       '    if (typeof options.onFrame === "function") options.onFrame(progress);',
       '    if (s.mode === "scroll") {',
-      '      const overlay = options.storyOverlay || (typeof document !== "undefined" && document.querySelector(".story-overlay"));',
       '      if (overlay && typeof DimensionStory !== "undefined" && s.story) {',
       '        DimensionStory.syncStoryDOM(overlay, s.story, progress, { reducedMotion });',
       '      }',
@@ -574,8 +605,20 @@ function createDimensionExport() {
       '    const reducedMotion = getReduced();',
       '    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);',
       '    progress = Math.max(0, Math.min(1, window.scrollY / max));',
-      '    draw(s, progress, { reducedMotion });',
       '    const overlay = options.storyOverlay || document.querySelector(".story-overlay");',
+      '    let esmActiveIdx = undefined;',
+      '    if (overlay && typeof overlay.querySelectorAll === "function") {',
+      '      const secs = overlay.querySelectorAll(".story-chapter-section");',
+      '      if (secs && secs.length && typeof secs[0].getBoundingClientRect === "function") {',
+      '        const r0 = secs[0].getBoundingClientRect();',
+      '        if (r0 && r0.height > 0) {',
+      '          const probeY = 40;',
+      '          for (let si = 0; si < secs.length; si++) { const sr = secs[si].getBoundingClientRect(); if (sr.top <= probeY && sr.bottom > probeY) { esmActiveIdx = si; break; } }',
+      '          if (esmActiveIdx === undefined) esmActiveIdx = r0.top > probeY ? 0 : secs.length - 1;',
+      '        }',
+      '      }',
+      '    }',
+      '    draw(s, progress, { reducedMotion, activeChapterIndex: esmActiveIdx });',
       '    if (overlay && typeof DimensionStory !== "undefined" && s.story) {',
       '      DimensionStory.syncStoryDOM(overlay, s.story, progress, { reducedMotion });',
       '    }',
@@ -709,8 +752,7 @@ function createDimensionExport() {
       'window.scene = scene;'
     ].join('\n').replace(/\r\n?/g, '\n');
 
-    const bgRgbEsm = parseCssHexColor(s.background);
-    const bodyTextColorEsm = (bgRgbEsm && relativeLuminance(bgRgbEsm) > 0.35) ? '#12111b' : '#f2eefc';
+    const bodyTextColorEsm = pickAccessibleBodyText(s.background);
     const csp = buildScriptCSP(runner);
     const html = [
       '<!doctype html>',
@@ -729,7 +771,7 @@ function createDimensionExport() {
       '    main[data-scroll="true"] { height: auto; min-height: 240vh; }',
       '    canvas { position: sticky; top: 0; width: 100%; height: 100vh; display: block; outline: none; }',
       '    canvas:focus-visible { outline: 2px solid #5eead4; outline-offset: -2px; }',
-      '    p.footnote { position: fixed; bottom: 12px; left: 16px; font-size: 12px; color: #bcb3cd; background: rgba(16, 16, 29, 0.75); padding: 4px 10px; border-radius: 4px; z-index: 10; margin: 0; backdrop-filter: blur(4px); }',
+      '    p.footnote { position: fixed; bottom: 12px; left: 16px; font-size: 12px; color: #e6e0f5; background: rgba(16, 16, 29, 0.92); padding: 4px 10px; border-radius: 4px; z-index: 10; margin: 0; backdrop-filter: blur(4px); }',
       '    @media (prefers-reduced-motion: reduce) { .story-card, .skip-link { transition: none !important; } }',
       `    ${storyCSS}`,
       '  </style>',
@@ -826,18 +868,48 @@ function createDimensionExport() {
         }
         return parseCssHexColor(val) ? val : null;
       };
+      let bodyBgHex = null;
       const bodyMatch = css.match(/body\s*\{([^}]*)\}/i);
       if (bodyMatch) {
         const bgMatch = bodyMatch[1].match(/background(?:-color)?\s*:\s*([^;]+)/i);
         const fgMatch = bodyMatch[1].match(/(?:^|;)\s*color\s*:\s*([^;]+)/i);
-        const bgHex = bgMatch ? resolveColor(bgMatch[1]) : null;
+        bodyBgHex = bgMatch ? resolveColor(bgMatch[1]) : null;
         const fgHex = fgMatch ? resolveColor(fgMatch[1]) : null;
-        if (bgHex && fgHex) {
-          const ratio = contrastRatio(bgHex, fgHex);
+        if (bodyBgHex && fgHex) {
+          const ratio = contrastRatio(bodyBgHex, fgHex);
           if (ratio !== null && ratio < 4.5) {
             findings.push({
               rule: 'color-contrast',
-              message: `Body text ${fgHex} on background ${bgHex} has contrast ${ratio.toFixed(2)}:1 (requires >= 4.5:1)`
+              message: `Body text ${fgHex} on background ${bodyBgHex} has contrast ${ratio.toFixed(2)}:1 (requires >= 4.5:1)`
+            });
+          }
+        }
+      }
+      const blendRgbOver = (fgRaw, baseHex) => {
+        if (!fgRaw) return baseHex;
+        const rgbaM = fgRaw.trim().match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/i);
+        if (rgbaM) {
+          const base = parseCssHexColor(baseHex || '#10101d') || [16, 16, 29];
+          const a = rgbaM[4] !== undefined ? Math.max(0, Math.min(1, Number(rgbaM[4]))) : 1;
+          const r = Math.round(Number(rgbaM[1]) * a + base[0] * (1 - a));
+          const g = Math.round(Number(rgbaM[2]) * a + base[1] * (1 - a));
+          const b = Math.round(Number(rgbaM[3]) * a + base[2] * (1 - a));
+          return '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
+        }
+        return resolveColor(fgRaw) || baseHex;
+      };
+      const heroBoxMatch = css.match(/\.hero-banner\s*\{([^}]*)\}/i);
+      const heroBgRaw = heroBoxMatch ? (heroBoxMatch[1].match(/background(?:-color)?\s*:\s*([^;]+)/i)?.[1] || null) : null;
+      const heroEffectiveBg = blendRgbOver(heroBgRaw, bodyBgHex || '#10101d');
+      for (const [sel, label, minRatio] of [['.hero-banner\\s+h1', 'hero h1', 3.0], ['.hero-banner\\s+p', 'hero p', 4.5]]) {
+        const m = css.match(new RegExp(sel + '\\s*\\{([^}]*)\\}', 'i'));
+        const fgHex = m ? resolveColor(m[1].match(/(?:^|;)\s*color\s*:\s*([^;]+)/i)?.[1]) : null;
+        if (heroEffectiveBg && fgHex) {
+          const ratio = contrastRatio(heroEffectiveBg, fgHex);
+          if (ratio !== null && ratio < minRatio) {
+            findings.push({
+              rule: 'color-contrast',
+              message: `${label} text ${fgHex} on ${heroEffectiveBg} has contrast ${ratio.toFixed(2)}:1 (requires >= ${minRatio}:1)`
             });
           }
         }
@@ -887,9 +959,11 @@ function createDimensionExport() {
           '  <div class="stage-nav" role="toolbar" aria-label="Story chapter controls">',
           ...chapters.map((ch, idx) => {
             const num = String(idx + 1).padStart(2, '0');
-            const rawLabel = ch.label || (typeof ch.id === 'string' && ch.id.length > 0
-              ? ch.id.charAt(0).toUpperCase() + ch.id.slice(1).replace(/[-_]+/g, ' ')
-              : (ch.title || `Stage ${num}`));
+            const rawLabel = (typeof ch.label === 'string' && ch.label.trim())
+              ? ch.label.trim()
+              : (typeof ch.id === 'string' && ch.id.length > 0
+                  ? ch.id.charAt(0).toUpperCase() + ch.id.slice(1).replace(/[-_]+/g, ' ')
+                  : (ch.title || `Stage ${num}`));
             return `    <button class="stage-btn" type="button" data-stage-idx="${idx}">${escapeHTML(num + ' ' + rawLabel)}</button>`;
           }),
           '  </div>'
@@ -1001,13 +1075,15 @@ function createDimensionExport() {
       `      ? getScrollProgress()`,
       `      : (reduced ? 0 : ((now - start) / 1000 / s.duration) % 1);`,
       `    lastProgress = t;`,
-      `    draw(s, t, { reducedMotion: reduced });`,
       `    if (s.mode === 'scroll') {`,
       `      const activeIdx = resolveActiveStage(t);`,
+      `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
       `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
       `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
       `      }`,
       `      syncStageButtons(activeIdx);`,
+      `    } else {`,
+      `      draw(s, t, { reducedMotion: reduced });`,
       `    }`,
       `    if (s.mode !== 'scroll' && !reduced) {`,
       `      animId = requestAnimationFrame(tick);`,
@@ -1020,8 +1096,8 @@ function createDimensionExport() {
       `      const reduced = isReduced();`,
       `      const t = getScrollProgress();`,
       `      lastProgress = t;`,
-      `      draw(s, t, { reducedMotion: reduced });`,
       `      const activeIdx = resolveActiveStage(t);`,
+      `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
       `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
       `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
       `      }`,
@@ -1032,7 +1108,16 @@ function createDimensionExport() {
       `    syncLayoutVars();`,
       `    const reduced = isReduced();`,
       `    const t = s.mode === 'scroll' ? getScrollProgress() : (reduced ? 0 : lastProgress);`,
-      `    draw(s, t, { reducedMotion: reduced });`,
+      `    if (s.mode === 'scroll') {`,
+      `      const activeIdx = resolveActiveStage(t);`,
+      `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
+      `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
+      `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
+      `      }`,
+      `      syncStageButtons(activeIdx);`,
+      `    } else {`,
+      `      draw(s, t, { reducedMotion: reduced });`,
+      `    }`,
       `  }`,
       `  function onReducedChange() {`,
       `    const reduced = isReduced();`,
@@ -1064,6 +1149,7 @@ function createDimensionExport() {
       `      const rawTop = sections[idx] ? (window.scrollY + sections[idx].getBoundingClientRect().top - hdrH) : (m.start + ch.progress * m.max);`,
       `      const targetTop = idx === 0 ? 0 : Math.max(m.start, Math.min(m.start + m.max, rawTop));`,
       `      window.scrollTo({ top: targetTop, behavior: reduced ? 'auto' : 'smooth' });`,
+      `      draw(s, ch.progress, { reducedMotion: reduced, activeChapterIndex: idx });`,
       `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
       `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, ch.progress, { reducedMotion: reduced, activeChapterIndex: idx });`,
       `      }`,
@@ -1072,7 +1158,7 @@ function createDimensionExport() {
       `      running = false;`,
       `      if (animId) { cancelAnimationFrame(animId); animId = null; }`,
       `      lastProgress = ch.progress;`,
-      `      draw(s, ch.progress, { reducedMotion: reduced });`,
+      `      draw(s, ch.progress, { reducedMotion: reduced, activeChapterIndex: idx });`,
       `      const overlayEl = document.querySelector('.story-overlay');`,
       `      if (overlayEl && typeof DimensionStory !== 'undefined' && s.story) {`,
       `        DimensionStory.syncStoryDOM(overlayEl, s.story, ch.progress, { reducedMotion: reduced, activeChapterIndex: idx });`,
@@ -1124,8 +1210,7 @@ function createDimensionExport() {
       `}`
     ].join('\n').replace(/\r\n?/g, '\n');
 
-    const bgRgbLs = parseCssHexColor(s.background);
-    const bodyTextColorLs = (bgRgbLs && relativeLuminance(bgRgbLs) > 0.35) ? '#12111b' : '#f2eefc';
+    const bodyTextColorLs = pickAccessibleBodyText(s.background);
     const csp = buildScriptCSP(scriptBody);
     const html = [
       '<!doctype html><html lang="en">',
@@ -1150,9 +1235,9 @@ function createDimensionExport() {
       '    canvas { position: sticky; top: 60px; width: 100%; height: calc(100vh - 60px); display: block; outline: none; }',
       '    canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }',
       '    .webgl-fallback { position: absolute; inset: 120px 32px auto 32px; z-index: 25; max-width: 560px; padding: 16px 20px; border-radius: 8px; background: rgba(16, 16, 29, 0.92); border: 1px solid var(--border); color: var(--text); font-size: 14px; }',
-      '    .hero-banner { position: absolute; top: 16px; left: 32px; right: 32px; z-index: 20; max-width: 680px; pointer-events: none; }',
-      '    .hero-banner h1 { margin: 0 0 6px 0; font-size: clamp(22px, 2.4vw, 30px); font-weight: 900; line-height: 1.15; letter-spacing: -0.02em; color: #ffffff; text-shadow: 0 2px 10px rgba(0,0,0,0.8); }',
-      '    .hero-banner p { margin: 0; font-size: 14px; color: #d1c7e8; line-height: 1.4; text-shadow: 0 1px 6px rgba(0,0,0,0.8); }',
+      '    .hero-banner { position: absolute; top: 16px; left: 32px; right: 32px; z-index: 20; max-width: 680px; pointer-events: none; background: rgba(16, 16, 29, 0.90); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; backdrop-filter: blur(8px); box-sizing: border-box; overflow-wrap: anywhere; word-break: break-word; }',
+      '    .hero-banner h1 { margin: 0 0 6px 0; font-size: clamp(22px, 2.4vw, 30px); font-weight: 900; line-height: 1.15; letter-spacing: -0.02em; color: #ffffff; }',
+      '    .hero-banner p { margin: 0; font-size: 14px; color: #d1c7e8; line-height: 1.4; }',
       '    .stage-nav { position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; background: var(--card-bg); padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); box-shadow: 0 8px 32px rgba(0,0,0,0.6); backdrop-filter: blur(8px); width: max-content; max-width: calc(100vw - 24px); overflow-x: auto; justify-content: flex-start; box-sizing: border-box; }',
       '    .stage-btn { flex: 0 0 auto; white-space: nowrap; background: transparent; border: 1px solid transparent; color: #bcb3cd; font-size: 12px; font-weight: 700; padding: 6px 14px; border-radius: 999px; cursor: pointer; transition: color .2s, background-color .2s, border-color .2s; }',
       '    .stage-btn:hover { color: #ffffff; background: rgba(255,255,255,0.08); }',
@@ -1162,7 +1247,7 @@ function createDimensionExport() {
       '    .specs-container { max-width: 1000px; margin: 0 auto; }',
       '    .specs-section h2 { font-size: 24px; font-weight: 800; color: #ffffff; margin-top: 0; margin-bottom: 24px; letter-spacing: -0.01em; }',
       '    .specs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; }',
-      '    .spec-card { background: rgba(22, 24, 38, 0.8); padding: 18px 20px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.08); }',
+      '    .spec-card { background: rgba(22, 24, 38, 0.8); padding: 18px 20px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.08); box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }',
       '    .spec-card .label { font-size: 12px; text-transform: uppercase; color: #9a90b3; letter-spacing: 0.05em; font-weight: 700; }',
       '    .spec-card .val { font-size: 16px; font-weight: 700; color: #ffffff; margin-top: 6px; }',
       '    footer { padding: 32px; text-align: center; font-size: 13px; color: #887e9c; background: #07080e; border-top: 1px solid rgba(255,255,255,0.05); }',

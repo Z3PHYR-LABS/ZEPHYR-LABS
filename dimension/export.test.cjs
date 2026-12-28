@@ -550,3 +550,25 @@ test('PR #73 R19 falsification: validateExportScene rejects invalid/XSS story be
   assert.match(lsHtml, /activeChapterIndex:\s*activeIdx/);
   assert.match(lsHtml, /navEl\.scrollLeft\s*=/);
 });
+
+test('PR #73 R20 falsification: universal >=4.5:1 contrast across mid-tone backgrounds, hero-banner contrast audit, opaque footnote, blank ch.label fallback, and activeChapterIndex draw forwarding', () => {
+  for (const bg of ['#808080', '#999999', '#767676', '#ffffff', '#000000']) {
+    const s = { ...DimensionCore.defaults(), background: bg };
+    for (const [label, html] of [
+      ['exportHTML', DimensionExport.exportHTML(s)],
+      ['exportESMHTML', DimensionExport.exportESMHTML(s)],
+      ['exportLaunchSite', DimensionExport.exportLaunchSite(s)]
+    ]) {
+      const aud = DimensionExport.auditAccessibility(html);
+      assert.equal(aud.pass, true, `R20 ${label} bg=${bg} must pass >=4.5:1 WCAG AA: ${JSON.stringify(aud.violations)}`);
+    }
+  }
+  const lowHero = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>Low Hero</title><style>body { background: #ffffff; color: #12111b; } .hero-banner p { color: #d1c7e8; }</style></head><body><a href="#main" class="skip-link">Skip</a><main id="main" role="main"><h1>Hi</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>';
+  assert.equal(DimensionExport.auditAccessibility(lowHero).pass, false, 'R20: low-contrast .hero-banner p over #ffffff must fail audit');
+  assert.match(DimensionExport.exportHTML(DimensionCore.defaults()), /p\.footnote\s*\{[^}]*rgba\(16,\s*16,\s*29,\s*0\.92\)/);
+  const blankLblScene = DimensionCore.loadProductLaunch();
+  blankLblScene.story.chapters[0].label = '   ';
+  const lsBlank = DimensionExport.exportLaunchSite(blankLblScene);
+  assert.match(lsBlank, /data-stage-idx="0">01 [^<\s]/);
+  assert.match(lsBlank, /draw\(s,\s*t,\s*\{\s*reducedMotion:\s*reduced,\s*activeChapterIndex:\s*activeIdx\s*\}\)/);
+});

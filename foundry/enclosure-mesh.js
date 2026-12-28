@@ -151,7 +151,6 @@ const EnclosureMesh=(function makeEnclosure(){
       const isBadRawCtrl = (bytesArr, i, lim) => {
         const b = bytesArr[i];
         if ((b < 32 && !isWsByte(b)) || b === 0x7f) return true;
-        if (b >= 0x80 && b <= 0x9f) return true;
         if (b === 0xc2 && i + 1 < lim && bytesArr[i + 1] >= 0x80 && bytesArr[i + 1] <= 0x9f) return true;
         return false;
       };
@@ -190,7 +189,7 @@ const EnclosureMesh=(function makeEnclosure(){
         return i === end;
       };
       const hasFacetHeaderAt = (facetPos) => {
-        const lim = Math.min(bytes.length, facetPos + 512);
+        const lim = Math.min(bytes.length, facetPos + 4096);
         const readTok = (cur) => {
           while (cur < lim && isWsByte(bytes[cur])) cur++;
           if (cur >= lim) return null;
@@ -233,19 +232,20 @@ const EnclosureMesh=(function makeEnclosure(){
           if (!isWsByte(b)) allWs = false;
         }
         if (nlPos >= 0) {
-          const wsAfter = skipWsBytes(nlPos + 1, 4096);
+          const wsAfter = skipWsBytes(nlPos + 1, 65536);
           if (wsAfter.capped) return false;
           const p = wsAfter.p;
           if (p >= bytes.length) return true;
           if (matchAsciiKw(p, 'endsolid')) {
-            const endLim = Math.min(bytes.length, p + 8 + 4096);
+            const endLim = Math.min(bytes.length, p + 8 + 65536);
             let e = p + 8;
             while (e < endLim && bytes[e] !== 10 && bytes[e] !== 13) {
               if (isBadRawCtrl(bytes, e, endLim)) return false;
               e++;
             }
-            const trail = skipWsBytes(e < bytes.length ? e + 1 : e, 4096);
-            if (trail.p < bytes.length && bytes.length > 65536) {
+            if (e < bytes.length && (bytes[e] === 10 || bytes[e] === 13)) e++;
+            while (e < bytes.length && isWsByte(bytes[e])) e++;
+            if (e < bytes.length && bytes.length > 65536) {
               throw Error('Invalid ASCII STL: unexpected trailing token');
             }
             return true;
@@ -260,11 +260,46 @@ const EnclosureMesh=(function makeEnclosure(){
         return false;
       };
       const decodeAsciiStrict = () => {
-        try {
-          return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-        } catch (err) {
-          throw Error('Invalid ASCII STL: invalid UTF-8 encoding');
+        if (typeof TextDecoder === 'function') {
+          try {
+            return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+          } catch (err) {
+            throw Error('Invalid ASCII STL: invalid UTF-8 encoding');
+          }
         }
+        let s = '', c = [], i = 0;
+        const fl = () => { if (c.length) { s += String.fromCharCode.apply(null, c); c.length = 0; } };
+        while (i < bytes.length) {
+          const b0 = bytes[i++];
+          let cp;
+          if (b0 < 0x80) cp = b0;
+          else if ((b0 & 0xe0) === 0xc0) {
+            if (i >= bytes.length) throw Error('Invalid ASCII STL: invalid UTF-8 encoding');
+            const b1 = bytes[i++];
+            if ((b1 & 0xc0) !== 0x80) throw Error('Invalid ASCII STL: invalid UTF-8 encoding');
+            cp = ((b0 & 0x1f) << 6) | (b1 & 0x3f);
+            if (cp < 0x80) throw Error('Invalid ASCII STL: invalid UTF-8 encoding');
+          } else if ((b0 & 0xf0) === 0xe0) {
+            if (i + 1 >= bytes.length) throw Error('Invalid ASCII STL: invalid UTF-8 encoding');
+            const b1 = bytes[i++], b2 = bytes[i++];
+            if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80) throw Error('Invalid ASCII STL: invalid UTF-8 encoding');
+            cp = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f);
+            if (cp < 0x800 || (cp >= 0xd800 && cp <= 0xdfff)) throw Error('Invalid ASCII STL: invalid UTF-8 encoding');
+          } else if ((b0 & 0xf8) === 0xf0) {
+            if (i + 2 >= bytes.length) throw Error('Invalid ASCII STL: invalid UTF-8 encoding');
+            const b1 = bytes[i++], b2 = bytes[i++], b3 = bytes[i++];
+            if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80) throw Error('Invalid ASCII STL: invalid UTF-8 encoding');
+            cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
+            if (cp < 0x10000 || cp > 0x10ffff) throw Error('Invalid ASCII STL: invalid UTF-8 encoding');
+          } else {
+            throw Error('Invalid ASCII STL: invalid UTF-8 encoding');
+          }
+          if (cp <= 0xffff) c.push(cp);
+          else { const u = cp - 0x10000; c.push(0xd800 + (u >> 10), 0xdc00 + (u & 0x3ff)); }
+          if (c.length >= 16384) fl();
+        }
+        fl();
+        return s;
       };
 
       if (byteLength < 84) {
@@ -303,7 +338,10 @@ const EnclosureMesh=(function makeEnclosure(){
           if (count > MAX_TRIANGLES) {
             throw Error('Triangle count ' + count + ' exceeds maximum allowed limit of ' + MAX_TRIANGLES);
           }
-          throw Error('ASCII STL size exceeds maximum allowed limit of ' + MAX_ASCII_STL_BYTES + ' bytes');
+          if (sniffAsciiSolid()) {
+            throw Error('ASCII STL size exceeds maximum allowed limit of ' + MAX_ASCII_STL_BYTES + ' bytes');
+          }
+          throw Error('Invalid binary STL: buffer size ' + byteLength + ' does not match facet count ' + count + ' (expected ' + expectedBytes + ' bytes)');
         } else if (sniffAsciiSolid()) {
           tris = parseAsciiSTL(decodeAsciiStrict());
         } else if (count > MAX_TRIANGLES) {
@@ -368,26 +406,58 @@ const EnclosureMesh=(function makeEnclosure(){
     if (!first || first.toLowerCase() !== 'solid') {
       throw Error('Invalid ASCII STL: must begin with solid header');
     }
-    // Clean solid [name] header line handling (multi-line skips straight to nlIdx+1; single-line uses non-backtracking regex)
+    // O(N) single-pass token state machine finding 'facet normal <num> <num> <num> outer loop' (zero regex, zero backtracking)
+    const findInlineFacetStart = (src, fromPos, toPos) => {
+      let i = fromPos, state = 0, facetStart = -1;
+      while (i < toPos) {
+        while (i < toPos && isWs(src.charCodeAt(i))) i++;
+        if (i >= toPos) break;
+        const ts = i;
+        while (i < toPos && !isWs(src.charCodeAt(i))) i++;
+        const tok = src.slice(ts, i);
+        const low = tok.toLowerCase();
+        if (state === 0) {
+          if (low === 'facet') { state = 1; facetStart = ts; }
+        } else if (state === 1) {
+          if (low === 'normal') state = 2;
+          else if (low === 'facet') { state = 1; facetStart = ts; }
+          else state = 0;
+        } else if (state >= 2 && state <= 4) {
+          if (ASCII_NUM_RE.test(tok)) state++;
+          else if (low === 'facet') { state = 1; facetStart = ts; }
+          else state = 0;
+        } else if (state === 5) {
+          if (low === 'outer') state = 6;
+          else if (low === 'facet') { state = 1; facetStart = ts; }
+          else state = 0;
+        } else if (state === 6) {
+          if (low === 'loop') return facetStart;
+          else if (low === 'facet') { state = 1; facetStart = ts; }
+          else state = 0;
+        }
+      }
+      return -1;
+    };
     let nlIdx = -1;
     for (let k = pos; k < n; k++) {
       const ch = checkCharAt(k);
       if (ch === 10 || ch === 13) { nlIdx = k; break; }
     }
     if (nlIdx >= 0) {
-      pos = nlIdx + 1;
-    } else {
-      const headerSlice = text.slice(pos);
-      const NUM = '[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?';
-      const WS = '[ \\t\\v\\f]+';
-      const fullInlineFacetRe = new RegExp('(?:^|' + WS + ')(facet' + WS + 'normal' + WS + NUM + WS + NUM + WS + NUM + WS + 'outer' + WS + 'loop)(?=$|' + WS + ')', 'i');
-      const inlineFacetMatch = fullInlineFacetRe.exec(headerSlice);
-      if (inlineFacetMatch) {
-        const leadWsLen = inlineFacetMatch[0].length - inlineFacetMatch[1].length;
-        pos += inlineFacetMatch.index + leadWsLen;
-      } else {
-        pos = n;
+      let hasNonWsAfter = false;
+      for (let k = nlIdx + 1; k < n; k++) {
+        const ch = checkCharAt(k);
+        if (!isWs(ch)) { hasNonWsAfter = true; break; }
       }
+      if (hasNonWsAfter) {
+        pos = nlIdx + 1;
+      } else {
+        const found = findInlineFacetStart(text, pos, nlIdx);
+        pos = found >= 0 ? found : n;
+      }
+    } else {
+      const found = findInlineFacetStart(text, pos, n);
+      pos = found >= 0 ? found : n;
     }
     const tris = [];
     let foundFacets = 0;

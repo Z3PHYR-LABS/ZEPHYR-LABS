@@ -267,7 +267,9 @@
           if (budget && ++budget.steps > budget.maxSteps) {
             throw new Error('JPEG image header scan budget exceeded.');
           }
-          if (view.getUint8(cur) !== 0xff) break;
+          if (view.getUint8(cur) !== 0xff) {
+            throw new Error('Invalid JPEG marker.');
+          }
           // Skip consecutive 0xFF fill bytes before marker code (ISO/IEC 10918-1 B.1.1.2)
           while (cur < end && view.getUint8(cur) === 0xff) {
             if (budget && ++budget.steps > budget.maxSteps) {
@@ -278,17 +280,20 @@
           if (cur >= end) break;
           const marker = view.getUint8(cur);
           cur += 1;
-          if (marker === 0x00) break;
+          if (marker === 0x00) throw new Error('Invalid JPEG marker.');
           if (marker === 0xd9 || marker === 0xda) break; // EOI or SOS
           // Standalone markers without segment length: RST0-RST7 (0xD0-0xD7), TEM (0x01), SOI (0xD8)
           if ((marker >= 0xd0 && marker <= 0xd7) || marker === 0x01 || marker === 0xd8) continue;
-          if (cur + 2 > end) break;
+          const isSof = (marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf);
+          if (cur + 2 > end) {
+            throw new Error(isSof ? 'Truncated JPEG SOF segment.' : 'Truncated JPEG segment.');
+          }
           const segmentLen = view.getUint16(cur, false);
           if (segmentLen < 2) {
             throw new Error('Invalid JPEG segment length.');
           }
           // All valid JPEG SOF markers (C0..C3, C5..C7, C9..CB, CD..CF)
-          if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
+          if (isSof) {
             if (segmentLen < 11 || cur + segmentLen > end) {
               throw new Error('Truncated JPEG SOF segment.');
             }
@@ -578,7 +583,7 @@
     }
 
     _extractMaterial(matIndex) {
-      if (matIndex === undefined || matIndex === null || !this.doc.materials?.[matIndex]) {
+      if (matIndex === undefined || matIndex === null) {
         return {
           name: 'default',
           color: '#ffffff',
@@ -588,6 +593,9 @@
           emission: 0,
           unlit: false
         };
+      }
+      if (!Number.isInteger(matIndex) || matIndex < 0 || !Array.isArray(this.doc.materials) || matIndex >= this.doc.materials.length || !this.doc.materials[matIndex]) {
+        throw new Error(`Invalid material index: ${matIndex}.`);
       }
 
       const mat = this.doc.materials[matIndex];
@@ -662,11 +670,26 @@
         }
         return true;
       };
+      if (this.doc.extensionsRequired !== undefined) {
+        if (!Array.isArray(this.doc.extensionsRequired)) {
+          throw new Error('Invalid glTF extensionsRequired: expected array.');
+        }
+        for (const ext of this.doc.extensionsRequired) {
+          if (!SUPPORTED_REQUIRED_EXTENSIONS.has(ext)) {
+            throw new Error(`Unsupported required extension: ${ext}`);
+          }
+        }
+      }
       if (Array.isArray(this.doc.buffers)) {
         for (const bufEntry of this.doc.buffers) {
           if (bufEntry && typeof bufEntry === 'object' && bufEntry.uri !== undefined) {
             throw new Error('External buffer URIs are not permitted in offline GLB.');
           }
+        }
+      }
+      if (this.doc.scene !== undefined) {
+        if (!Number.isInteger(this.doc.scene) || this.doc.scene < 0 || !Array.isArray(this.doc.scenes) || this.doc.scene >= this.doc.scenes.length) {
+          throw new Error(`Invalid glTF scene index: ${this.doc.scene}.`);
         }
       }
       const activeSceneIdx = this.doc.scene ?? 0;
@@ -687,6 +710,7 @@
 
       const MAX_IMAGES = 256;
       const ALLOWED_IMG_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/x-png', 'image/pjpeg']);
+      const mimeFamily = (m) => (m === 'image/png' || m === 'image/x-png') ? 'png' : 'jpeg';
       const decodeBase64Pure = (b64) => {
         const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
         const lut = new Int16Array(128).fill(-1);
@@ -709,21 +733,29 @@
       };
       const imageScanBudget = { steps: 0, maxSteps: MAX_FILE_SIZE_BYTES };
       const dataUriDecodeBudget = { bytes: 0, maxBytes: 16 * 1024 * 1024 };
-      const seenRawUris = new Set();
-      const validatedDataUris = new Set();
-      if (Array.isArray(this.doc.images) && this.doc.images.length > 0) {
+      const seenRawUris = new Map();
+      const validatedDataUris = new Map();
+      if (this.doc.images !== undefined) {
+        if (!Array.isArray(this.doc.images)) {
+          throw new Error('Invalid glTF images: expected array.');
+        }
         if (this.doc.images.length > MAX_IMAGES) {
           throw new Error(`Image count ${this.doc.images.length} exceeds limit of ${MAX_IMAGES}.`);
         }
-        this._addWarning('Embedded glTF textures/images are ignored by the untextured studio shader.');
-        const validatedRanges = new Set();
+        if (this.doc.images.length > 0) {
+          this._addWarning('Embedded glTF textures/images are ignored by the untextured studio shader.');
+        }
+        const validatedRanges = new Map();
         for (const img of this.doc.images) {
-          if (!img || typeof img !== 'object') continue;
-          if (img.mimeType !== undefined) {
+          if (!img || typeof img !== 'object' || Array.isArray(img)) {
+            throw new Error('Invalid glTF image entry: expected object.');
+          }
+          const declFam = img.mimeType !== undefined ? (() => {
             if (typeof img.mimeType !== 'string' || !ALLOWED_IMG_MIMES.has(img.mimeType.toLowerCase())) {
               throw new Error('Unsupported image mimeType: only PNG and JPEG are permitted.');
             }
-          }
+            return mimeFamily(img.mimeType.toLowerCase());
+          })() : null;
           if (img.bufferView !== undefined) {
             if (
               !Number.isInteger(img.bufferView) ||
@@ -748,9 +780,17 @@
               throw new Error('Invalid or out-of-bounds image bufferView.');
             }
             const rangeKey = `${bvOffset}:${bvLen}`;
-            if (!validatedRanges.has(rangeKey)) {
-              validatedRanges.add(rangeKey);
-              ImageValidator.inspectImage(this.bin, bvOffset, bvLen, imageScanBudget);
+            let detBvMime = validatedRanges.get(rangeKey);
+            if (!detBvMime) {
+              const det = ImageValidator.inspectImage(this.bin, bvOffset, bvLen, imageScanBudget);
+              if (!det || !det.mimeType) {
+                throw new Error('Invalid or unrecognized embedded raster image signature.');
+              }
+              detBvMime = det.mimeType;
+              validatedRanges.set(rangeKey, detBvMime);
+            }
+            if (declFam && mimeFamily(detBvMime) !== declFam) {
+              throw new Error('Embedded image bufferView signature does not match declared image.mimeType.');
             }
           }
           if (img.uri !== undefined) {
@@ -760,12 +800,17 @@
             if (img.uri.length > 16 * 1024 * 1024) {
               throw new Error('Embedded image data URI exceeds 16 MB limit.');
             }
-            if (seenRawUris.has(img.uri)) continue;
-            seenRawUris.add(img.uri);
+            const cachedRaw = seenRawUris.get(img.uri);
+            if (cachedRaw) {
+              if (declFam && (declFam !== cachedRaw.family || declFam !== mimeFamily(cachedRaw.detectedMime))) {
+                throw new Error('Embedded image data URI MIME type does not match declared image.mimeType.');
+              }
+              continue;
+            }
             const commaIdx = img.uri.indexOf(',');
             const rawHeader = commaIdx >= 0 ? img.uri.slice(0, commaIdx) : img.uri;
             const trimmedHeader = rawHeader.replace(/^[\x00-\x20\x7f\u00a0\ufeff]+|[\x00-\x20\x7f\u00a0\ufeff]+$/g, '');
-            if (/[\x00-\x1f\x7f]/.test(trimmedHeader)) {
+            if (/[\x00-\x1f\x7f-\x9f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/.test(trimmedHeader)) {
               throw new Error('Only embedded raster image data: URIs are permitted in offline GLB.');
             }
             if (trimmedHeader.slice(0, 5).toLowerCase() !== 'data:') {
@@ -774,8 +819,9 @@
             if (commaIdx < 0) {
               throw new Error('Invalid embedded image data URI: missing comma separator.');
             }
+            const asciiTrim = str => str.replace(/^[ \t]+|[ \t]+$/g, '');
             const meta = trimmedHeader.slice(5);
-            const parts = meta.toLowerCase().split(';').map(p => p.trim());
+            const parts = meta.toLowerCase().split(';').map(asciiTrim);
             if (parts.some((p, idx) => idx > 0 && p === '')) {
               throw new Error('Invalid embedded image data URI: empty parameter.');
             }
@@ -786,22 +832,31 @@
             if (b64Idx > 0 && b64Idx !== parts.length - 1) {
               throw new Error('Invalid embedded image data URI: malformed base64 parameter.');
             }
+            const isBase64 = parts.length > 1 && parts[parts.length - 1] === 'base64';
+            const paramEnd = isBase64 ? parts.length - 1 : parts.length;
+            for (let pi = 1; pi < paramEnd; pi++) {
+              if (!/^charset=[a-z0-9._-]+$/i.test(parts[pi])) {
+                throw new Error('Invalid embedded image data URI: unsupported MIME parameter.');
+              }
+            }
             const mime = parts[0];
             if (!ALLOWED_IMG_MIMES.has(mime)) {
               throw new Error(`Unsupported embedded image MIME type: ${mime || 'empty'}.`);
             }
-            if (img.mimeType !== undefined) {
-              const isPngUri = mime === 'image/png' || mime === 'image/x-png';
-              const isPngDecl = img.mimeType.toLowerCase() === 'image/png' || img.mimeType.toLowerCase() === 'image/x-png';
-              if (isPngUri !== isPngDecl) {
-                throw new Error('Embedded image data URI MIME type does not match declared image.mimeType.');
-              }
+            const uriFam = mimeFamily(mime);
+            if (declFam && uriFam !== declFam) {
+              throw new Error('Embedded image data URI MIME type does not match declared image.mimeType.');
             }
             const payload = img.uri.slice(commaIdx + 1);
             const dedupKey = `${trimmedHeader.toLowerCase()},${payload}`;
-            if (validatedDataUris.has(dedupKey)) continue;
-            validatedDataUris.add(dedupKey);
-            const isBase64 = parts.length > 1 && parts[parts.length - 1] === 'base64';
+            const cachedDet = validatedDataUris.get(dedupKey);
+            if (cachedDet) {
+              seenRawUris.set(img.uri, { family: uriFam, detectedMime: cachedDet });
+              if (declFam && declFam !== mimeFamily(cachedDet)) {
+                throw new Error('Embedded image data URI signature does not match declared image.mimeType.');
+              }
+              continue;
+            }
             let bytes = null;
             if (isBase64) {
               const b64Clean = payload.replace(/[\t\n\f\r ]+/g, '');
@@ -855,10 +910,20 @@
               dataUriDecodeBudget.bytes += outLen;
               bytes = outBuf.subarray(0, outLen);
             }
-            if (bytes && bytes.byteLength > 0) {
-              const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-              ImageValidator.inspectImage(dv, 0, dv.byteLength, imageScanBudget);
+            if (!bytes || bytes.byteLength === 0) {
+              throw new Error('Invalid or unrecognized embedded raster image signature.');
             }
+            const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+            const detected = ImageValidator.inspectImage(dv, 0, dv.byteLength, imageScanBudget);
+            if (!detected || !detected.mimeType) {
+              throw new Error('Invalid or unrecognized embedded raster image signature.');
+            }
+            const detFam = mimeFamily(detected.mimeType);
+            if (detFam !== uriFam || (declFam && detFam !== declFam)) {
+              throw new Error('Embedded image data URI signature does not match declared MIME type.');
+            }
+            validatedDataUris.set(dedupKey, detected.mimeType);
+            seenRawUris.set(img.uri, { family: uriFam, detectedMime: detected.mimeType });
           }
         }
       }
@@ -928,6 +993,11 @@
               rawNormals = this._accessBuffer(prim.attributes.NORMAL, 'VEC3', MAX_TOTAL_VERTICES);
               if (rawNormals.length !== rawPositions.length) {
                 throw new Error('Primitive NORMAL attribute length mismatch.');
+              }
+              for (let ni = 0; ni < rawNormals.length; ni++) {
+                if (!Number.isFinite(rawNormals[ni])) {
+                  throw new Error('Invalid normals.');
+                }
               }
             }
 

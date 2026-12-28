@@ -93,9 +93,19 @@ function createDimensionStory() {
     if (required && val.trim().length === 0) {
       throw new Error(`Chapter ${ch.id} ${field} must not be empty.`);
     }
-    const ctrlRe = allowNewlines ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/ : /[\x00-\x1f\x7f-\x9f]/;
+    const ctrlRe = allowNewlines ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b\u202a-\u202e\u2066-\u2069]/ : /[\x00-\x1f\x7f-\x9f\u200b\u202a-\u202e\u2066-\u2069]/;
     if (ctrlRe.test(val)) {
       throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
+    }
+    for (let si = 0; si < val.length; si++) {
+      const code = val.charCodeAt(si);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const nxt = si + 1 < val.length ? val.charCodeAt(si + 1) : 0;
+        if (nxt < 0xdc00 || nxt > 0xdfff) throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
+        si++;
+      } else if (code >= 0xdc00 && code <= 0xdfff) {
+        throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
+      }
     }
     sanitizeString(val, maxLen);
     let cpLen = 0;
@@ -361,14 +371,18 @@ function createDimensionStory() {
     const chA = chapters[idxA];
     const chB = chapters[idxB];
 
-    // Identify active chapter index (closest chapter center)
+    // Identify active chapter index (explicit override or closest chapter center)
     let activeChapterIndex = idxA;
-    let minDiff = Math.abs(t - chA.progress);
-    for (let i = 0; i < chapters.length; i++) {
-      const diff = Math.abs(t - chapters[i].progress);
-      if (diff < minDiff) {
-        minDiff = diff;
-        activeChapterIndex = i;
+    if (Number.isInteger(options.activeChapterIndex) && options.activeChapterIndex >= 0 && options.activeChapterIndex < chapters.length) {
+      activeChapterIndex = options.activeChapterIndex;
+    } else {
+      let minDiff = Math.abs(t - chA.progress);
+      for (let i = 0; i < chapters.length; i++) {
+        const diff = Math.abs(t - chapters[i].progress);
+        if (diff < minDiff) {
+          minDiff = diff;
+          activeChapterIndex = i;
+        }
       }
     }
 
@@ -474,9 +488,27 @@ function createDimensionStory() {
     const s = story || defaultStory();
     const chapters = s.chapters;
     const t = Math.max(0, Math.min(1, typeof progress === 'number' && Number.isFinite(progress) ? progress : 0));
-    const activeIndex = options.activeChapterIndex !== undefined
-      ? options.activeChapterIndex
-      : sampleCamera(s, t, options).activeChapterIndex;
+    let activeIndex = options.activeChapterIndex;
+    if (activeIndex === undefined) {
+      const sections = container.querySelectorAll('.story-chapter-section');
+      if (sections && sections.length === chapters.length && typeof sections[0].getBoundingClientRect === 'function') {
+        const firstR = sections[0].getBoundingClientRect();
+        if (firstR && firstR.height > 0) {
+          const probeY = 40;
+          let matched = -1;
+          for (let si = 0; si < sections.length; si++) {
+            const sr = sections[si].getBoundingClientRect();
+            if (sr.top <= probeY && sr.bottom > probeY) { matched = si; break; }
+          }
+          if (matched >= 0) activeIndex = matched;
+          else if (firstR.top > probeY) activeIndex = 0;
+          else if (sections[sections.length - 1].getBoundingClientRect().bottom <= probeY) activeIndex = sections.length - 1;
+        }
+      }
+      if (activeIndex === undefined) {
+        activeIndex = sampleCamera(s, t, options).activeChapterIndex;
+      }
+    }
 
     cards.forEach((card, idx) => {
       const ch = chapters[idx];
@@ -555,7 +587,7 @@ function createDimensionStory() {
     const pitch = round3(Math.max(-1.5, Math.min(1.5, isFiniteNum(src.pitch) ? src.pitch : base.pitch)));
     const distance = round3(Math.max(3, Math.min(30, isFiniteNum(src.distance) ? src.distance : base.distance)));
     const fov = round3(Math.max(15, Math.min(120, isFiniteNum(src.fov) ? src.fov : (base.fov || 45))));
-    const rawTgt = isDenseArray(src.target, isFiniteNum, 3) ? src.target : (base.target || [0, 0, 0]);
+    const rawTgt = isDenseArray(src.target, v => isFiniteNum(v), 3) ? src.target : (base.target || [0, 0, 0]);
     const target = rawTgt.map(v => round3(Math.max(-20, Math.min(20, isFiniteNum(v) ? v : 0))));
     return { yaw, pitch, distance, fov, target };
   }
@@ -623,6 +655,9 @@ function createDimensionStory() {
   }
 
   function updateChapterCopy(story, index, copy = {}) {
+    if (copy === null || typeof copy !== 'object' || Array.isArray(copy)) {
+      throw new Error('Chapter copy patch must be an object.');
+    }
     const next = safeClone(story || defaultStory());
     if (!Array.isArray(next.chapters) || !next.chapters[index]) {
       throw new Error(`Chapter at index ${index} does not exist.`);
@@ -630,6 +665,7 @@ function createDimensionStory() {
     const ch = next.chapters[index];
     if (copy.eyebrow !== undefined) {
       if (typeof copy.eyebrow !== 'string') throw new Error('Chapter eyebrow must be a string.');
+      validateChapterText({ id: ch.id, eyebrow: copy.eyebrow }, 'eyebrow', 80, false, false);
       delete ch.badge;
       if (copy.eyebrow.trim()) {
         ch.eyebrow = copy.eyebrow;
@@ -639,7 +675,12 @@ function createDimensionStory() {
     }
     if (copy.label !== undefined) {
       if (typeof copy.label !== 'string') throw new Error('Chapter label must be a string.');
-      ch.label = copy.label;
+      validateChapterText({ id: ch.id, label: copy.label }, 'label', 80, false, false);
+      if (copy.label.trim()) {
+        ch.label = copy.label;
+      } else {
+        delete ch.label;
+      }
     }
     if (copy.title !== undefined) {
       if (typeof copy.title !== 'string') throw new Error('Chapter title must be a string.');

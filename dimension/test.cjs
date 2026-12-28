@@ -231,3 +231,34 @@ console.log("Passed",(function r19Checks(){
   assert.throws(()=>Core.validate(sKeys),/Invalid object/i);
   return 5;
 })(),"R19 fallback parity & sparse keys checks");
+
+console.log("Passed",(function r20Checks(){
+  const assert=require("node:assert/strict");
+  const fs=require("node:fs");
+  const path=require("node:path");
+  const vm=require("node:vm");
+  const coreSrc=fs.readFileSync(path.join(__dirname,"core.js"),"utf8");
+  const ctxObj={console,Math,Number,String,Boolean,Array,Object,JSON,DataView,Uint8Array,Int16Array,ArrayBuffer,Error,TypeError,Set,Map,RegExp,Infinity,NaN,TextDecoder:undefined,Buffer:undefined,atob:undefined,require:undefined,DimensionGLTF:undefined};
+  ctxObj.globalThis=ctxObj;
+  const ctx=vm.createContext(ctxObj);
+  vm.runInContext(coreSrc,ctx);
+  const mkGLB=(jsonObj)=>{
+    const baseBin=Buffer.alloc(44);
+    [0,0,0,1,0,0,0,1,0].forEach((v,i)=>baseBin.writeFloatLE(v,i*4));
+    [0,1,2].forEach((v,i)=>baseBin.writeUInt16LE(v,36+i*2));
+    const jb=Buffer.from(JSON.stringify(jsonObj),"utf8"),jp=Math.ceil(jb.length/4)*4;
+    const out=Buffer.alloc(12+8+jp+8+baseBin.length);
+    out.writeUInt32LE(0x46546c67,0);out.writeUInt32LE(2,4);out.writeUInt32LE(out.length,8);
+    out.writeUInt32LE(jp,12);out.writeUInt32LE(0x4e4f534a,16);out.fill(32,20,20+jp);jb.copy(out,20);
+    out.writeUInt32LE(baseBin.length,20+jp);out.writeUInt32LE(0x004e4942,24+jp);baseBin.copy(out,28+jp);
+    return out.buffer.slice(out.byteOffset,out.byteOffset+out.byteLength);
+  };
+  const validPng=Buffer.alloc(24);validPng.writeUInt32BE(0x89504e47,0);validPng.writeUInt32BE(0x0d0a1a0a,4);validPng.writeUInt32BE(13,8);validPng.writeUInt32BE(0x49484452,12);validPng.writeUInt32BE(16,16);validPng.writeUInt32BE(16,20);
+  const pngUri="data:image/png;base64,"+validPng.toString("base64");
+  const baseDoc={asset:{version:"2.0"},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],meshes:[{primitives:[{attributes:{POSITION:0},indices:1}]}],buffers:[{byteLength:44}],bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:6}],accessors:[{bufferView:0,componentType:5126,count:3,type:"VEC3"},{bufferView:1,componentType:5123,count:3,type:"SCALAR"}]};
+  assert.throws(()=>ctx.DimensionCore.assets.parseGLB(mkGLB({...baseDoc,buffers:[[]]})),/supported/i);
+  assert.throws(()=>ctx.DimensionCore.assets.parseGLB(mkGLB({...baseDoc,meshes:[{primitives:[{attributes:{POSITION:0},indices:1,material:"toString"}]}]})),/Invalid material index/i);
+  assert.throws(()=>ctx.DimensionCore.assets.parseGLB(mkGLB({...baseDoc,images:[{uri:"data:image/png;base64,"+Buffer.from("not a png").toString("base64")}]})),/unrecognized/i);
+  assert.throws(()=>ctx.DimensionCore.assets.parseGLB(mkGLB({...baseDoc,images:[{mimeType:"image/png",uri:pngUri},{mimeType:"image/jpeg",uri:pngUri}]})),/mismatch/i);
+  return 4;
+})(),"R20 fallback GLB parity checks");

@@ -1471,6 +1471,33 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       await nuCtx.close();
     }
 
+    // R20: #import rejects invalid/XSS story without overwriting active scene, plus unbroken 296-char hero/spec wrap on 390x844
+    const impCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    try {
+      const impPage = await impCtx.newPage();
+      await impPage.goto(base + '/dimension/index.html', { waitUntil: 'networkidle' });
+      const badJson = JSON.stringify({ ...DimCoreMod.defaults(), mode: 'scroll', story: { chapters: [{ id: 'a', progress: 0, title: '<script>alert(1)</script>', camera: { yaw: 0, pitch: 0, distance: 8 } }, { id: 'b', progress: 1, title: 'Ok', camera: { yaw: 1, pitch: 0, distance: 8 } }] } });
+      await impPage.locator('#import').setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(badJson, 'utf8') });
+      await impPage.waitForTimeout(100);
+      assert.match(await impPage.locator('#status').textContent(), /prohibited HTML markup/i, 'R20: #import must reject XSS story cleanly');
+      assert.equal(await impPage.locator('#mode').inputValue(), 'time', 'R20: rejected #import must leave active scene untouched');
+    } finally {
+      await impCtx.close();
+    }
+    const wrapScene = DimCoreMod.loadProductLaunch();
+    wrapScene.name = 'H'.repeat(80);
+    wrapScene.description = 'D'.repeat(200);
+    wrapScene.specs = [{ label: 'L'.repeat(40), value: 'V'.repeat(120) }];
+    const wrapCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+    try {
+      const wPage = await wrapCtx.newPage();
+      await wPage.setContent(DimExpMod.exportLaunchSite(wrapScene), { waitUntil: 'load' });
+      const sw = await wPage.evaluate(() => document.documentElement.scrollWidth);
+      assert.ok(sw <= 390, `R20: unbroken hero/spec text must not overflow 390px viewport (got scrollWidth=${sw})`);
+    } finally {
+      await wrapCtx.close();
+    }
+
     // R18/R19: exportHTML & exportESMHTML 8-chapter long-description at 1280x720 and 390x844
     const eightScene = {
       ...DimCoreMod.defaults(),

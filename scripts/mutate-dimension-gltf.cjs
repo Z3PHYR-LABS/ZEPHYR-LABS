@@ -15,7 +15,8 @@ const mutations = [
   {
     name: 'Bypass unsupported required extension check',
     find: 'if (!SUPPORTED_REQUIRED_EXTENSIONS.has(ext)) {',
-    replace: 'if (false) {'
+    replace: 'if (false) {',
+    all: true
   },
   {
     name: 'Disable cyclic node hierarchy detection',
@@ -56,7 +57,7 @@ for (const m of mutations) {
     if (!originalCode.includes(m.find)) {
       throw new Error(`Target snippet not found for mutation: ${m.name}`);
     }
-    const mutated = originalCode.replace(m.find, m.replace);
+    const mutated = m.all ? originalCode.replaceAll(m.find, m.replace) : originalCode.replace(m.find, m.replace);
     fs.writeFileSync(targetFile, mutated, 'utf8');
 
     let testFailed = false;

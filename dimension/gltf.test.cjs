@@ -1099,5 +1099,68 @@ for (const badVal of [NaN, Infinity, -Infinity]) {
   assert.ok(alphaRes.warnings.some(w => /Translucent\/masked/i.test(w)));
 }
 
-console.log('Passed all 35 Dimension glTF 2.0 falsification checks cleanly.');
+// Check 36 (PR #73 R20): Map MIME cross-check, signature mismatch/garbage reject, strict doc.images & header params, JPEG marker/truncation, material:'toString', non-finite NORMAL, flatten() guards
+{
+  const GLTFParser = require('./gltf.js').GLTFParser;
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const validPng = Buffer.alloc(24);
+  validPng.writeUInt32BE(0x89504e47, 0); validPng.writeUInt32BE(0x0d0a1a0a, 4); validPng.writeUInt32BE(13, 8); validPng.writeUInt32BE(0x49484452, 12); validPng.writeUInt32BE(16, 16); validPng.writeUInt32BE(16, 20);
+  const validJpg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9]);
+  const makeDoc = (extra) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: baseBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }],
+    ...extra
+  });
+  const pngUri = `data:image/png;base64,${validPng.toString('base64')}`;
+  const jpgUri = `data:image/jpeg;base64,${validJpg.toString('base64')}`;
+  // seenRawUris cross-checks mimeType on cache hit
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ mimeType: 'image/png', uri: pngUri }, { mimeType: 'image/jpeg', uri: pngUri }] }), baseBin)), /does not match/i);
+  // JPEG-in-PNG and garbage-in-PNG rejected
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: `data:image/png;base64,${validJpg.toString('base64')}` }] }), baseBin)), /does not match/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: `data:image/png;base64,${Buffer.from('not a png').toString('base64')}` }] }), baseBin)), /unrecognized embedded raster/i);
+  // Non-object doc.images / entry, ;evil=param;, Unicode ws in header
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: 'nope' }), baseBin)), /Invalid glTF images/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [null] }), baseBin)), /Invalid glTF image entry/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: `data:image/png;evil=param;base64,${validPng.toString('base64')}` }] }), baseBin)), /unsupported MIME parameter/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: `data:image/png;\u00a0base64,${validPng.toString('base64')}` }] }), baseBin)), /Only embedded raster/i);
+  // validatedRanges cache hit cross-checks mimeType
+  const bvBin = Buffer.concat([baseBin, validPng]);
+  assert.throws(() => parseGLB(createGLB(makeDoc({
+    buffers: [{ byteLength: bvBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }, { buffer: 0, byteOffset: 44, byteLength: validPng.length }],
+    images: [{ mimeType: 'image/png', bufferView: 2 }, { mimeType: 'image/jpeg', bufferView: 2 }]
+  }), bvBin)), /does not match/i);
+  // Valid charset=binary param passes
+  assert.doesNotThrow(() => parseGLB(createGLB(makeDoc({ images: [{ uri: `data:image/jpeg;charset=binary;base64,${validJpg.toString('base64')}` }] }), baseBin)));
+  // JPEG invalid non-0xFF marker and truncated marker length throw
+  for (const [bArr, re] of [
+    [[0xff, 0xd8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], /Invalid JPEG marker/i],
+    [[0xff, 0xd8, 0xff, 0xe0, 0x00, 0x03, 0x00, 0xff, 0xc0, 0x00], /Truncated JPEG SOF/i],
+    [[0xff, 0xd8, 0xff, 0xe0, 0x00, 0x03, 0x00, 0xff, 0xe0, 0x00], /Truncated JPEG segment/i]
+  ]) {
+    const b = Buffer.from(bArr);
+    assert.throws(() => ImageValidator.inspectImage(new DataView(b.buffer, b.byteOffset, b.byteLength), 0, b.byteLength), re);
+  }
+  // material: 'toString' prototype lookup rejected
+  assert.throws(() => parseGLB(createGLB(makeDoc({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 'toString' }] }] }), baseBin)), /Invalid material index/i);
+  // Non-finite NORMAL rejected
+  const nBin = Buffer.alloc(44 + 36); baseBin.copy(nBin, 0);
+  nBin.writeFloatLE(NaN, 44); nBin.writeFloatLE(1, 48); nBin.writeFloatLE(0, 52);
+  assert.throws(() => parseGLB(createGLB(makeDoc({
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 2 }, indices: 1 }] }],
+    buffers: [{ byteLength: nBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }, { buffer: 0, byteOffset: 44, byteLength: 36 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }, { bufferView: 2, componentType: 5126, count: 3, type: 'VEC3' }]
+  }), nBin)), /Invalid normals/i);
+  // Direct GLTFParser.flatten() checks extensionsRequired and invalid doc.scene
+  assert.throws(() => new GLTFParser(makeDoc({ extensionsRequired: ['KHR_draco_mesh_compression'] }), new DataView(baseBin.buffer, baseBin.byteOffset, baseBin.byteLength)).flatten(), /Unsupported required extension/i);
+  assert.throws(() => new GLTFParser(makeDoc({ scene: 9 }), new DataView(baseBin.buffer, baseBin.byteOffset, baseBin.byteLength)).flatten(), /Invalid glTF scene index/i);
+}
+
+console.log('Passed all 36 Dimension glTF 2.0 falsification checks cleanly.');
 
