@@ -395,7 +395,7 @@ function createDimensionExport() {
    * WCAG 2.1 SC 2.3.3 reduced motion, and offline-export single-script constraints.
    */
   function exportHTML(scene, options = {}) {
-    options = (options && typeof options === 'object') ? options : {};
+    options = (options && typeof options === 'object') ? safeClone(options) : {};
     const s = validateExportScene(scene);
     const title = escapeHTML((typeof options.title === 'string' && cleanTextOpt(options.title, 160)) || 'Dimension 3D Experience');
     const canvasLabel = escapeHTML((typeof options.canvasLabel === 'string' && cleanTextOpt(options.canvasLabel, 160)) || 'Interactive 3D animated scene');
@@ -857,7 +857,7 @@ function createDimensionExport() {
    * Generates an HTML document that embeds the ESM export script via <script type="module">.
    */
   function exportESMHTML(scene, options = {}) {
-    options = (options && typeof options === 'object') ? options : {};
+    options = (options && typeof options === 'object') ? safeClone(options) : {};
     const s = validateExportScene(scene);
     const title = escapeHTML((typeof options.title === 'string' && cleanTextOpt(options.title, 160)) || 'Dimension ESM Experience');
     const canvasLabel = escapeHTML((typeof options.canvasLabel === 'string' && cleanTextOpt(options.canvasLabel, 160)) || 'Interactive 3D animated scene');
@@ -992,7 +992,7 @@ function createDimensionExport() {
         return hasOwn.call(NAMED_HTML_ENTITIES, key) ? NAMED_HTML_ENTITIES[key] : m;
       });
     };
-    const BLANK_TITLE_RE = /[\x00-\x20\x7f-\xa0\xad\u115f\u1160\u1680\u17b4\u17b5\u180e\u2000-\u200f\u2028-\u202f\u205f\u2060-\u206f\u2800\u3000\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffd\u{1d159}\u{1d173}-\u{1d17a}]/gu;
+    const BLANK_TITLE_RE = /[\x00-\x20\x7f-\xa0\xad\u115f\u1160\u1680\u17b4\u17b5\u180e\u2000-\u200f\u2028-\u202f\u205f\u2060-\u206f\u2800\u3000\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffd\u{1d159}\u{1d173}-\u{1d17a}\u{e0100}-\u{e01ef}]/gu;
     const SAFE_MEDIA_DATA_RE = /^data:(?:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)|font\/(?:woff2?|ttf|otf)|audio\/(?:mpeg|ogg|wav|webm)|video\/(?:mp4|webm|ogg))(?:;[^,]*)?,/i;
     const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
     const isExternalUrl = (raw, allowSafeMediaData = false) => {
@@ -1049,15 +1049,48 @@ function createDimensionExport() {
     ]);
     const SAFE_MEDIA_SRC_TAGS = new Set(['img', 'source', 'video', 'audio']);
     const SAFE_MEDIA_SRCSET_TAGS = new Set(['img', 'source']);
+    const parseSrcsetUrls = (raw) => {
+      const urls = [];
+      let p = 0;
+      const n = raw.length;
+      while (p < n) {
+        while (p < n && (isAsciiWs(raw.charCodeAt(p)) || raw.charCodeAt(p) === 44)) p++;
+        if (p >= n) break;
+        const us = p;
+        while (p < n && !isAsciiWs(raw.charCodeAt(p))) p++;
+        let url = raw.slice(us, p);
+        while (url.endsWith(',')) { url = url.slice(0, -1); p--; }
+        if (url && !/^data:/i.test(url)) {
+          const commaInUrl = url.indexOf(',');
+          if (commaInUrl >= 0) {
+            urls.push(url.slice(0, commaInUrl));
+            p = us + commaInUrl + 1;
+            continue;
+          }
+        }
+        if (url) urls.push(url);
+        let inParen = 0;
+        while (p < n) {
+          const ch = raw.charCodeAt(p);
+          if (ch === 40) inParen++;
+          else if (ch === 41 && inParen > 0) inParen--;
+          else if (ch === 44 && inParen === 0) { p++; break; }
+          p++;
+        }
+      }
+      return urls;
+    };
     const scanHtml = (src, depth = 0) => {
       const tags = new Map();
       const styles = [];
       const inlineStyles = [];
       const resourceUrls = [];
+      const noscriptCspMetas = [];
       let titleText = null;
       let hasDoctype = false;
       let sawPreDoctypeContent = false;
-      let templateDepth = 0;
+      let noscriptDepth = 0;
+      const templateFrames = [];
       const nsStack = []; // { ns: 'svg'|'math', tag, ip: 'none'|'html'|'mathml-text', styleBuf: string|null }
       const isForeignForTag = (tagName) => {
         if (nsStack.length === 0) return false;
@@ -1069,13 +1102,15 @@ function createDimensionExport() {
       const popNsTo = (newLen) => {
         while (nsStack.length > newLen) {
           const popped = nsStack.pop();
-          if (popped.styleBuf !== null && templateDepth === 0) styles.push(popped.styleBuf);
+          if (popped.styleBuf !== null && templateFrames.length === 0) styles.push(popped.styleBuf);
         }
       };
-      const appendForeignStyleText = (chunk) => {
-        if (!chunk || templateDepth > 0 || nsStack.length === 0) return;
+      const appendForeignStyleText = (chunk, isCdata = false) => {
+        if (!chunk || templateFrames.length > 0 || nsStack.length === 0) return;
         const top = nsStack[nsStack.length - 1];
-        if (top.styleBuf !== null) top.styleBuf += chunk;
+        if (top.styleBuf !== null) {
+          top.styleBuf += (!isCdata && chunk.includes('&')) ? decodeHtmlEntities(chunk) : chunk;
+        }
       };
       const len = src.length;
       let i = 0;
@@ -1083,16 +1118,22 @@ function createDimensionExport() {
         if (typeof url === 'string') resourceUrls.push({ url, allowSafeMediaData: Boolean(allowSafeMediaData) });
       };
       const pushTag = (name, attrs, isForeignNow) => {
-        if (templateDepth > 0) return;
+        if (templateFrames.length > 0) return;
         if (!isForeignNow) {
-          let list = tags.get(name);
-          if (!list) { list = []; tags.set(name, list); }
-          list.push(attrs);
+          if (noscriptDepth > 0) {
+            if (name === 'meta' && toAsciiLower(attrs['http-equiv'] || '') === 'content-security-policy') {
+              noscriptCspMetas.push(attrs);
+            }
+          } else {
+            let list = tags.get(name);
+            if (!list) { list = []; tags.set(name, list); }
+            list.push(attrs);
+          }
         }
         if (typeof attrs.src === 'string') pushUrl(attrs.src, SAFE_MEDIA_SRC_TAGS.has(name));
         if (name === 'video' && typeof attrs.poster === 'string') pushUrl(attrs.poster, true);
         else if (typeof attrs.poster === 'string') pushUrl(attrs.poster, false);
-        for (const rk of ['href', 'xlink:href', 'action', 'formaction', 'data', 'background', 'codebase', 'cite', 'longdesc', 'code']) {
+        for (const rk of ['href', 'xlink:href', 'action', 'formaction', 'data', 'background', 'codebase', 'cite', 'longdesc', 'code', 'manifest', 'profile', 'attributionsrc']) {
           if (typeof attrs[rk] === 'string') pushUrl(attrs[rk], false);
         }
         if (typeof attrs.archive === 'string') {
@@ -1104,10 +1145,7 @@ function createDimensionExport() {
         for (const sk of ['srcset', 'imagesrcset']) {
           if (typeof attrs[sk] === 'string') {
             const allowMedia = sk === 'srcset' && SAFE_MEDIA_SRCSET_TAGS.has(name);
-            for (const entry of attrs[sk].split(',')) {
-              const u = trimAsciiWs(entry).split(/[ \t\n\f\r]+/)[0];
-              if (u) pushUrl(u, allowMedia);
-            }
+            for (const u of parseSrcsetUrls(attrs[sk])) pushUrl(u, allowMedia);
           }
         }
         if (name === 'meta' && typeof attrs['http-equiv'] === 'string' && typeof attrs.content === 'string') {
@@ -1136,6 +1174,7 @@ function createDimensionExport() {
             for (const entry of sub.resourceUrls) resourceUrls.push(entry);
             for (const st of sub.inlineStyles) inlineStyles.push(st);
             for (const st of sub.styles) inlineStyles.push(st);
+            for (const cm of sub.noscriptCspMetas) noscriptCspMetas.push(cm);
           }
         }
         if (typeof attrs.style === 'string' && attrs.style.trim()) inlineStyles.push(attrs.style);
@@ -1156,7 +1195,7 @@ function createDimensionExport() {
         }
         if (nsStack.length > 0 && nsStack[nsStack.length - 1].ip === 'none' && src.startsWith('<![CDATA[', lt)) {
           const ce = src.indexOf(']]>', lt + 9);
-          appendForeignStyleText(ce >= 0 ? src.slice(lt + 9, ce) : src.slice(lt + 9));
+          appendForeignStyleText(ce >= 0 ? src.slice(lt + 9, ce) : src.slice(lt + 9), true);
           i = ce >= 0 ? ce + 3 : len;
           continue;
         }
@@ -1177,7 +1216,7 @@ function createDimensionExport() {
         }
         const nc = src.charCodeAt(lt + 1);
         if (nc === 33) {
-          if (!sawPreDoctypeContent && templateDepth === 0 && tags.size === 0 && matchAsciiAt(src, lt + 2, 'doctype')) {
+          if (!sawPreDoctypeContent && templateFrames.length === 0 && tags.size === 0 && matchAsciiAt(src, lt + 2, 'doctype')) {
             let p = lt + 9;
             if (p < len && isAsciiWs(src.charCodeAt(p))) {
               while (p < len && isAsciiWs(src.charCodeAt(p))) p++;
@@ -1204,14 +1243,18 @@ function createDimensionExport() {
             let p = lt + 2;
             while (p < len && !isNameBound(src.charCodeAt(p))) p++;
             const endName = toAsciiLower(src.slice(lt + 2, p));
+            const minFrame = templateFrames.length > 0 ? templateFrames[templateFrames.length - 1] : 0;
             let matchedFrame = -1;
-            for (let si = nsStack.length - 1; si >= 0; si--) {
+            for (let si = nsStack.length - 1; si >= minFrame; si--) {
               if (nsStack[si].tag === endName) { matchedFrame = si; break; }
             }
             if (matchedFrame >= 0) {
               popNsTo(matchedFrame);
-            } else if (endName === 'template' && !isForeignForTag('') && templateDepth > 0) {
-              templateDepth--;
+            } else if (endName === 'template' && templateFrames.length > 0) {
+              const savedLen = templateFrames.pop();
+              popNsTo(savedLen);
+            } else if (endName === 'noscript' && !isForeignForTag('') && noscriptDepth > 0 && templateFrames.length === 0) {
+              noscriptDepth--;
             }
             const gt = src.indexOf('>', p);
             i = gt >= 0 ? gt + 1 : len;
@@ -1252,7 +1295,7 @@ function createDimensionExport() {
           }
           const rawAttr = src.slice(ks, p);
           const attrName = isUpper ? toAsciiLower(rawAttr) : rawAttr;
-          const isDup = Boolean(attrName && hasOwn.call(attrs, attrName));
+          const isDup = Boolean(attrName && (attrName in attrs));
           while (p < len && isAsciiWs(src.charCodeAt(p))) p++;
           let val = '';
           if (p < len && src.charCodeAt(p) === 61) {
@@ -1261,7 +1304,8 @@ function createDimensionExport() {
             if (p < len && (src.charCodeAt(p) === 34 || src.charCodeAt(p) === 39)) {
               const q = src.charCodeAt(p++);
               const vs = p;
-              while (p < len && src.charCodeAt(p) !== q) p++;
+              const qe = src.indexOf(q === 34 ? '"' : "'", p);
+              p = qe >= 0 ? qe : len;
               if (!isDup) {
                 const rawVal = src.slice(vs, p);
                 val = rawVal.includes('&') ? decodeHtmlEntities(rawVal) : rawVal;
@@ -1281,13 +1325,21 @@ function createDimensionExport() {
         const isBreakout = FOREIGN_BREAKOUT_TAGS.has(tagName)
           || (tagName === 'font' && (hasOwn.call(attrs, 'color') || hasOwn.call(attrs, 'face') || hasOwn.call(attrs, 'size')));
         if (isForeignForTag(tagName) && isBreakout) {
+          const minFrame = templateFrames.length > 0 ? templateFrames[templateFrames.length - 1] : 0;
           let keep = nsStack.length;
-          while (keep > 0 && nsStack[keep - 1].ip === 'none') keep--;
+          while (keep > minFrame && nsStack[keep - 1].ip === 'none') keep--;
           popNsTo(keep);
         }
         const isForeignNow = isForeignForTag(tagName);
         if (tagName === 'template') {
-          if (!isForeignNow) templateDepth++;
+          if (!isForeignNow) {
+            templateFrames.push(nsStack.length);
+            i = p;
+            continue;
+          }
+          if (!selfClosing) {
+            nsStack.push({ ns: nsStack[nsStack.length - 1].ns, tag: 'template', ip: 'none', styleBuf: null });
+          }
           i = p;
           continue;
         }
@@ -1300,12 +1352,16 @@ function createDimensionExport() {
               nsStack.push({ ns: 'svg', tag: tagName, ip: 'html', styleBuf: null });
             } else if (curNs === 'math' && (tagName === 'mi' || tagName === 'mo' || tagName === 'mn' || tagName === 'ms' || tagName === 'mtext')) {
               nsStack.push({ ns: 'math', tag: tagName, ip: 'mathml-text', styleBuf: null });
+            } else if (curNs === 'math' && (tagName === 'mglyph' || tagName === 'malignmark')) {
+              nsStack.push({ ns: 'math', tag: tagName, ip: 'none', styleBuf: null });
             } else if (curNs === 'math' && tagName === 'annotation-xml') {
-              const enc = toAsciiLower(trimAsciiWs(attrs.encoding || ''));
+              const enc = toAsciiLower(attrs.encoding || '');
               nsStack.push({ ns: 'math', tag: 'annotation-xml', ip: (enc === 'text/html' || enc === 'application/xhtml+xml') ? 'html' : 'none', styleBuf: null });
             } else if (tagName === 'style') {
               nsStack.push({ ns: curNs, tag: 'style', ip: 'none', styleBuf: '' });
             }
+          } else if (tagName === 'noscript' && templateFrames.length === 0) {
+            noscriptDepth++;
           }
         }
         pushTag(tagName, attrs, isForeignNow);
@@ -1318,7 +1374,7 @@ function createDimensionExport() {
           break;
         }
         if (tagName === 'script') {
-          let state = 0; // 0=data, 1=escaped, 2=double-escaped
+          let state = 0;
           let sPos = p;
           let closedAt = -1;
           while (sPos < len) {
@@ -1376,10 +1432,10 @@ function createDimensionExport() {
             }
             sFrom = cand + 2;
           }
-          if (templateDepth === 0) {
+          if (templateFrames.length === 0) {
             const rawInner = closeIdx >= 0 ? src.slice(p, closeIdx) : src.slice(p, len);
             if (tagName === 'style') styles.push(rawInner);
-            else if (tagName === 'title' && nsStack.length === 0 && titleText === null) titleText = rawInner;
+            else if (tagName === 'title' && nsStack.length === 0 && noscriptDepth === 0 && titleText === null) titleText = rawInner;
           }
           i = closeIdx >= 0 ? closeEnd : len;
         } else {
@@ -1387,7 +1443,7 @@ function createDimensionExport() {
         }
       }
       popNsTo(0);
-      return { tags, styles, inlineStyles, titleText, hasDoctype, resourceUrls };
+      return { tags, styles, inlineStyles, titleText, hasDoctype, resourceUrls, noscriptCspMetas };
     };
 
     const parsedDoc = scanHtml(htmlString);
@@ -1481,14 +1537,10 @@ function createDimensionExport() {
         }
         if (name === 'default-src') defaultSrcVals = lowSources;
       }
-      if (!seenDirs.has('default-src')) return false;
-      if (!(defaultSrcVals && defaultSrcVals.length === 1 && defaultSrcVals[0] === "'none'")) {
-        if (!seenDirs.has('base-uri') || !seenDirs.has('form-action')) return false;
-      }
-      return true;
+      return seenDirs.has('default-src') && seenDirs.has('base-uri') && seenDirs.has('form-action');
     };
     const cspMetas = metaTags.filter(a => toAsciiLower(a['http-equiv'] || '') === 'content-security-policy');
-    const hasStrongCSP = cspMetas.length > 0 && cspMetas.every(isStrictOfflineCspMeta);
+    const hasStrongCSP = cspMetas.length > 0 && cspMetas.every(isStrictOfflineCspMeta) && parsedDoc.noscriptCspMetas.every(isStrictOfflineCspMeta);
     if (!hasStrongCSP) {
       findings.push({ rule: 'security-csp', message: 'Missing strict Content-Security-Policy meta tag' });
     }
@@ -1513,23 +1565,25 @@ function createDimensionExport() {
     const stripCssComments = (src) => {
       if (!src.includes('/*')) return src;
       let out = '';
-      let i = 0, quote = 0, segStart = 0;
-      while (i < src.length) {
-        const ch = src.charCodeAt(i);
-        if (quote) {
-          const nxt = advanceQuote(src, i, quote);
-          i = nxt.i; quote = nxt.quote;
-          continue;
+      let segStart = 0;
+      const re = /\/\*|["']/g;
+      let m;
+      while ((m = re.exec(src)) !== null) {
+        const tok = m[0];
+        if (tok === '/*') {
+          out += src.slice(segStart, m.index) + ' ';
+          const ce = src.indexOf('*/', m.index + 2);
+          if (ce < 0) return out;
+          segStart = ce + 2;
+          re.lastIndex = segStart;
+        } else {
+          let p = m.index + 1, q = tok.charCodeAt(0);
+          while (p < src.length && q !== 0) {
+            const nxt = advanceQuote(src, p, q);
+            p = nxt.i; q = nxt.quote;
+          }
+          re.lastIndex = p;
         }
-        if (ch === 34 || ch === 39) { quote = ch; i++; continue; }
-        if (ch === 47 && src.charCodeAt(i + 1) === 42) {
-          out += src.slice(segStart, i) + ' ';
-          const ce = src.indexOf('*/', i + 2);
-          i = ce >= 0 ? ce + 2 : src.length;
-          segStart = i;
-          continue;
-        }
-        i++;
       }
       return out + src.slice(segStart);
     };
@@ -1557,83 +1611,108 @@ function createDimensionExport() {
     const checkCssExternalUrls = (cssText, depth = 0) => {
       if (depth > 8) return true;
       if (!/url\(|src\(|@import|image-set\(/i.test(cssText)) return false;
-      let i = 0, quote = 0;
       const len = cssText.length;
-      while (i < len) {
-        const ch = cssText.charCodeAt(i);
-        if (quote) {
-          const nxt = advanceQuote(cssText, i, quote);
-          i = nxt.i; quote = nxt.quote;
+      const re = /url\(|src\(|@import|(?:-webkit-|-moz-)?image-set\(|["'\\]/gi;
+      let m;
+      while ((m = re.exec(cssText)) !== null) {
+        const i = m.index;
+        const tok = toAsciiLower(m[0]);
+        if (tok === '"' || tok === "'") {
+          let p = i + 1, q = tok.charCodeAt(0);
+          while (p < len && q !== 0) {
+            const nxt = advanceQuote(cssText, p, q);
+            p = nxt.i; q = nxt.quote;
+          }
+          re.lastIndex = p;
           continue;
         }
-        if (ch === 34 || ch === 39) { quote = ch; i++; continue; }
-        if (ch === 92) { i += 2; continue; }
+        if (tok === '\\') {
+          re.lastIndex = i + 2;
+          continue;
+        }
         const prevCh = i > 0 ? cssText.charCodeAt(i - 1) : 0;
-        const atWordStart = i === 0 || !isCssIdentChar(prevCh);
-        if (atWordStart && (matchAsciiAt(cssText, i, 'url(') || matchAsciiAt(cssText, i, 'src('))) {
+        if (i > 0 && isCssIdentChar(prevCh)) continue;
+        if (tok === 'url(' || tok === 'src(') {
           const arg = extractUrlArg(cssText, i + 4);
           if (isExternalUrl(arg.url, true)) return true;
-          i = arg.nextIdx;
+          let np = arg.nextIdx;
+          while (np < len && isAsciiWs(cssText.charCodeAt(np))) np++;
+          if (np < len && cssText.charCodeAt(np) === 41) np++;
+          re.lastIndex = np;
           continue;
         }
-        if (atWordStart && matchAsciiAt(cssText, i, '@import')) {
+        if (tok === '@import') {
           let p = i + 7;
           while (p < len && isAsciiWs(cssText.charCodeAt(p))) p++;
+          if (p < len && matchAsciiAt(cssText, p, 'url(')) {
+            const arg = extractUrlArg(cssText, p + 4);
+            if (isExternalUrl(arg.url, false)) return true;
+            let np = arg.nextIdx;
+            while (np < len && isAsciiWs(cssText.charCodeAt(np))) np++;
+            if (np < len && cssText.charCodeAt(np) === 41) np++;
+            re.lastIndex = np;
+            continue;
+          }
           if (p < len && (cssText.charCodeAt(p) === 34 || cssText.charCodeAt(p) === 39)) {
             const arg = extractUrlArg(cssText, p);
             if (isExternalUrl(arg.url, false)) return true;
-            i = arg.nextIdx;
+            re.lastIndex = arg.nextIdx;
             continue;
           }
-          i = p;
+          re.lastIndex = p;
           continue;
         }
-        const imgSetLen = (atWordStart && matchAsciiAt(cssText, i, 'image-set('))
-          ? 10
-          : ((atWordStart && matchAsciiAt(cssText, i, '-webkit-image-set('))
-            ? 18
-            : ((atWordStart && matchAsciiAt(cssText, i, '-moz-image-set(')) ? 15 : 0));
-        if (imgSetLen > 0) {
-          let p = i + imgSetLen, d = 1, iq = 0;
-          const s = p;
-          while (p < len && d > 0) {
-            const ic = cssText.charCodeAt(p);
-            if (iq) { const nxt = advanceQuote(cssText, p, iq); p = nxt.i; iq = nxt.quote; continue; }
-            if (ic === 92) { p += 2; continue; }
-            if (ic === 34 || ic === 39) iq = ic;
-            else if (matchAsciiAt(cssText, p, 'url(') && (p === 0 || !isCssIdentChar(cssText.charCodeAt(p - 1)))) {
-              const arg = extractUrlArg(cssText, p + 4);
-              if (isExternalUrl(arg.url, true)) return true;
-              p = arg.nextIdx;
-              if (p < len && cssText.charCodeAt(p) === 41) p++;
-              continue;
-            } else if (ic === 40) d++;
-            else if (ic === 41) d--;
-            p++;
+        // image-set( / -webkit-image-set( / -moz-image-set(
+        let p = i + tok.length, d = 1, iq = 0;
+        const s = p;
+        while (p < len && d > 0) {
+          const ic = cssText.charCodeAt(p);
+          if (iq) { const nxt = advanceQuote(cssText, p, iq); p = nxt.i; iq = nxt.quote; continue; }
+          if (ic === 92) { p += 2; continue; }
+          if (ic === 34 || ic === 39) iq = ic;
+          else if (matchAsciiAt(cssText, p, 'url(') && (p === 0 || !isCssIdentChar(cssText.charCodeAt(p - 1)))) {
+            const arg = extractUrlArg(cssText, p + 4);
+            if (isExternalUrl(arg.url, true)) return true;
+            p = arg.nextIdx;
+            while (p < len && isAsciiWs(cssText.charCodeAt(p))) p++;
+            if (p < len && cssText.charCodeAt(p) === 41) p++;
+            continue;
+          } else if (ic === 40) d++;
+          else if (ic === 41) d--;
+          p++;
+        }
+        const inner = cssText.slice(s, d === 0 ? p - 1 : p);
+        if (checkCssExternalUrls(inner, depth + 1)) return true;
+        let j = 0, fnDepth = 0;
+        while (j < inner.length) {
+          const jc = inner.charCodeAt(j);
+          if (jc === 92) { j += 2; continue; }
+          if (matchAsciiAt(inner, j, 'url(') && (j === 0 || !isCssIdentChar(inner.charCodeAt(j - 1)))) {
+            const arg = extractUrlArg(inner, j + 4);
+            if (isExternalUrl(arg.url, true)) return true;
+            j = arg.nextIdx;
+            while (j < inner.length && isAsciiWs(inner.charCodeAt(j))) j++;
+            if (j < inner.length && inner.charCodeAt(j) === 41) j++;
+            continue;
           }
-          const inner = cssText.slice(s, d === 0 ? p - 1 : p);
-          if (checkCssExternalUrls(inner, depth + 1)) return true;
-          let j = 0, sq = 0;
-          while (j < inner.length) {
-            const jc = inner.charCodeAt(j);
-            if (jc === 92) { j += 2; continue; }
-            if (jc === 34 || jc === 39) {
-              sq = jc;
-              const st = ++j;
-              while (j < inner.length && sq !== 0) {
-                const nxt = advanceQuote(inner, j, sq);
-                j = nxt.i; sq = nxt.quote;
-              }
-              const endPos = sq === 0 ? j - 1 : j;
-              if (isExternalUrl(decodeCssEscapes(inner.slice(st, Math.max(st, endPos))), true)) return true;
-              continue;
+          if (jc === 40) { fnDepth++; j++; continue; }
+          if (jc === 41) { if (fnDepth > 0) fnDepth--; j++; continue; }
+          if (jc === 34 || jc === 39) {
+            let sq = jc;
+            const st = ++j;
+            while (j < inner.length && sq !== 0) {
+              if (fnDepth > 0 && inner.charCodeAt(j) === 41) { fnDepth--; break; }
+              const nxt = advanceQuote(inner, j, sq);
+              j = nxt.i; sq = nxt.quote;
             }
-            j++;
+            const endPos = sq === 0 ? j - 1 : j;
+            if (isExternalUrl(decodeCssEscapes(inner.slice(st, Math.max(st, endPos))), true)) return true;
+            if (sq !== 0 && j < inner.length) j++;
+            continue;
           }
-          i = p;
-          continue;
+          j++;
         }
-        i++;
+        re.lastIndex = p;
       }
       return false;
     };
@@ -1820,6 +1899,14 @@ function createDimensionExport() {
           else if (op === '<=') applyMin(v, false);
           else if (op === '>') applyMax(v, true);
           else if (op === '>=') applyMax(v, false);
+        }
+        for (const m of body.matchAll(/\(\s*(\d+(?:\.\d+)?)px\s*(<=?)\s*width\s*(<=?)\s*(\d+(?:\.\d+)?)px\s*\)/g)) {
+          applyMin(Number(m[1]), m[2] === '<');
+          applyMax(Number(m[4]), m[3] === '<');
+        }
+        for (const m of body.matchAll(/\(\s*(\d+(?:\.\d+)?)px\s*(>=?)\s*width\s*(>=?)\s*(\d+(?:\.\d+)?)px\s*\)/g)) {
+          applyMax(Number(m[1]), m[2] === '>');
+          applyMin(Number(m[4]), m[3] === '>');
         }
         if (cond.minW > cond.maxW || (cond.minW === cond.maxW && (cond.minOpen || cond.maxOpen))) cond.impossible = true;
         return cond;
@@ -2574,27 +2661,50 @@ function createDimensionExport() {
           return api;
         };
 
-        const walkNode = (el, parentBgRgb, parentBgValid, inhColor, bgChangedSinceColor, parentOpacity, opaqueBackdropRgb) => {
+        const compositeOverBuf = (srcP, dstP) => {
+          const inv = 1 - srcP[3];
+          return [srcP[0] + dstP[0] * inv, srcP[1] + dstP[1] * inv, srcP[2] + dstP[2] * inv, srcP[3] + dstP[3] * inv];
+        };
+        const compositeLayers = (layers, leafFg) => {
+          const render = (idx, parentBuf) => {
+            if (idx >= layers.length) {
+              if (!leafFg) return parentBuf;
+              const fa = leafFg[3];
+              return compositeOverBuf([(leafFg[0] / 255) * fa, (leafFg[1] / 255) * fa, (leafFg[2] / 255) * fa, fa], parentBuf);
+            }
+            const L = layers[idx];
+            if (L.opacity >= 1) {
+              const b = L.bg ? compositeOverBuf([(L.bg[0] / 255) * L.bg[3], (L.bg[1] / 255) * L.bg[3], (L.bg[2] / 255) * L.bg[3], L.bg[3]], parentBuf) : parentBuf;
+              return render(idx + 1, b);
+            }
+            const bgPremul = L.bg ? [(L.bg[0] / 255) * L.bg[3], (L.bg[1] / 255) * L.bg[3], (L.bg[2] / 255) * L.bg[3], L.bg[3]] : [0, 0, 0, 0];
+            const inner = render(idx + 1, bgPremul);
+            const op = L.opacity;
+            return compositeOverBuf([inner[0] * op, inner[1] * op, inner[2] * op, inner[3] * op], parentBuf);
+          };
+          const out = render(0, [1, 1, 1, 1]);
+          return [
+            Math.round(Math.max(0, Math.min(1, out[0])) * 255),
+            Math.round(Math.max(0, Math.min(1, out[1])) * 255),
+            Math.round(Math.max(0, Math.min(1, out[2])) * 255)
+          ];
+        };
+        const walkNode = (el, parentBgValid, inhColor, bgChangedSinceColor, parentOpacity, parentLayers) => {
           if (cssComplexityFailed) return;
           const st = styleOf(el);
           const elLabel = el.tag === 'body' ? 'Body' : (el.classes.size ? '.' + Array.from(el.classes)[0] : el.tag);
-          let bgRgb = parentBgRgb;
           let bgValid = parentBgValid;
           let hasOwnBg = false;
+          let parsedOwnBg = null;
           if (st.bg) {
             hasOwnBg = true;
             if (parentBgValid) {
-              const parsedBg = getResolver(el).resolveColor(st.bg.value);
-              if (!parsedBg) {
+              parsedOwnBg = getResolver(el).resolveColor(st.bg.value);
+              if (!parsedOwnBg) {
                 findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable background color "${st.bg.value}" on ${elLabel}` });
-                bgRgb = null;
                 bgValid = false;
-              } else {
-                bgRgb = compositeOver(parsedBg, parentBgRgb);
-                bgValid = true;
               }
             } else {
-              bgRgb = null;
               bgValid = false;
             }
           }
@@ -2614,7 +2724,7 @@ function createDimensionExport() {
           if (effOpacity < 0.05) {
             findings.push({ rule: 'color-contrast', message: `${ctxLabel}${elLabel} has effective opacity ${effOpacity.toFixed(3)} (< 0.05, invisible text)` });
           }
-          const nextBackdrop = (effOpacity === 1 && bgValid && bgRgb) ? bgRgb : opaqueBackdropRgb;
+          const curLayers = (parsedOwnBg || ownOpacity < 1) ? parentLayers.concat([{ bg: parsedOwnBg, opacity: ownOpacity }]) : parentLayers;
 
           let curColor = inhColor;
           let curBgChanged = bgChangedSinceColor || hasOwnBg;
@@ -2628,15 +2738,14 @@ function createDimensionExport() {
             curBgChanged = false;
           }
 
-          if (bgValid && bgRgb) {
+          if (bgValid) {
             const shouldCheck = (el === elHtml ? (hasOwnColor || hasOwnBg) : (hasOwnColor || curBgChanged))
               || (ownOpacity < 1)
               || (effOpacity < 1 && (hasOwnColor || curBgChanged));
             if (shouldCheck && curColor.valid && curColor.parsed) {
               const minRatio = (el.tag === 'h1' || el.tag === 'h2') ? 3.0 : 4.5;
-              const localFg = compositeOver(curColor.parsed, bgRgb);
-              const visBg = effOpacity < 1 ? compositeOver([bgRgb[0], bgRgb[1], bgRgb[2], effOpacity], opaqueBackdropRgb) : bgRgb;
-              const visFg = effOpacity < 1 ? compositeOver([localFg[0], localFg[1], localFg[2], effOpacity], opaqueBackdropRgb) : localFg;
+              const visBg = compositeLayers(curLayers, null);
+              const visFg = compositeLayers(curLayers, curColor.parsed);
               const ratio = contrastRatio(toHex(visBg), toHex(visFg));
               if (ratio !== null && ratio < minRatio) {
                 findings.push({
@@ -2648,11 +2757,11 @@ function createDimensionExport() {
           }
 
           for (const child of el.children) {
-            walkNode(child, bgRgb, bgValid, curColor, curBgChanged, effOpacity, nextBackdrop);
+            walkNode(child, bgValid, curColor, curBgChanged, effOpacity, curLayers);
           }
         };
 
-        walkNode(elHtml, [255, 255, 255], true, { parsed: [0, 0, 0, 1], raw: '#000000', explicit: false, valid: true }, false, 1, [255, 255, 255]);
+        walkNode(elHtml, true, { parsed: [0, 0, 0, 1], raw: '#000000', explicit: false, valid: true }, false, 1, []);
       };
 
       const chainIdsOf = (grp) => {
@@ -2686,10 +2795,14 @@ function createDimensionExport() {
       const auditedKeys = new Set();
       const MAX_AUDIT_SETS = 512;
       const runAuditIds = (idSet, label) => {
-        if (cssComplexityFailed || auditedKeys.size >= MAX_AUDIT_SETS) return;
+        if (cssComplexityFailed) return;
         const sorted = Array.from(idSet).sort((a, b) => a - b);
         const key = sorted.join(',');
         if (auditedKeys.has(key)) return;
+        if (auditedKeys.size >= MAX_AUDIT_SETS) {
+          flagComplexity('CSS @media combination complexity exceeded audit budget.');
+          return;
+        }
         auditedKeys.add(key);
         let merged = baseRules.slice();
         for (const id of sorted) merged = merged.concat(condGroups[id].rules);
@@ -2710,7 +2823,7 @@ function createDimensionExport() {
           }
         }
         const cliques = [];
-        const MAX_CLIQUES = 64;
+        const MAX_CLIQUES = 128;
         const bronKerbosch = (R, P, X) => {
           if (cliques.length >= MAX_CLIQUES) return;
           if (P.size === 0 && X.size === 0) {
@@ -2738,44 +2851,107 @@ function createDimensionExport() {
         if (cliques.length >= MAX_CLIQUES) {
           flagComplexity('CSS @media clique complexity exceeded audit budget.');
         }
-        for (const clq of cliques) {
-          if (cssComplexityFailed) break;
-          const u = new Set();
-          for (const idx of clq) for (const id of fChains[idx]) u.add(id);
-          runAuditIds(u, `[${clq.map(idx => feasibleActive[idx].header).join(' + ')}] `);
-        }
 
-        // Also audit compatible pairs (i, j) where a later compatible group k > j writes a different value to an overlapping (el, slot)
-        const groupSlotVals = feasibleActive.map(g => {
-          const map = new Map();
-          for (const r of g.rules) {
+        const elIdxMap = new Map();
+        elList.forEach((el, idx) => elIdxMap.set(el, idx));
+        const computeEff = (rules) => {
+          const perEl = new Map();
+          for (const r of rules) {
             if (!r.matches) continue;
             for (const m of r.matches) {
-              for (const [k, d] of Object.entries(r.decls)) {
-                const elIdx = elList.indexOf(m.el);
-                map.set(`${elIdx}:${k}`, d.value);
-              }
+              const ei = elIdxMap.get(m.el);
+              let st = perEl.get(ei);
+              if (!st) { st = Object.create(null); perEl.set(ei, st); }
+              for (const [k, d] of Object.entries(r.decls)) mergeProp(st, k, d, m.spec);
             }
           }
-          return map;
+          return perEl;
+        };
+        const baseEff = computeEff(baseRules);
+        const effs = feasibleActive.map(g => computeEff(g.rules));
+        const effSigs = effs.map(perEl => {
+          const parts = [];
+          const eKeys = Array.from(perEl.keys()).sort((a, b) => a - b);
+          for (const ei of eKeys) {
+            const st = perEl.get(ei);
+            const pKeys = Object.keys(st).sort();
+            for (const pk of pKeys) parts.push(`${ei}:${pk}=${st[pk].important ? '!' : ''}${st[pk].value}`);
+          }
+          return parts.join('|');
         });
-        for (let i = 0; i < fn && !cssComplexityFailed; i++) {
-          for (let j = i + 1; j < fn && !cssComplexityFailed; j++) {
-            if (!adj[i].has(j)) continue;
-            let masked = false;
-            for (let k = j + 1; k < fn && !masked; k++) {
-              if (!adj[i].has(k) || !adj[j].has(k)) continue;
-              for (const [sk, kv] of groupSlotVals[k].entries()) {
-                if ((groupSlotVals[i].has(sk) && groupSlotVals[i].get(sk) !== kv)
-                  || (groupSlotVals[j].has(sk) && groupSlotVals[j].get(sk) !== kv)) {
-                  masked = true;
-                  break;
-                }
+        const isAncOrDesc = (eiA, eiB) => {
+          const a = elList[eiA], b = elList[eiB];
+          let p = a.parent;
+          while (p) { if (p === b) return true; p = p.parent; }
+          p = b.parent;
+          while (p) { if (p === a) return true; p = p.parent; }
+          return false;
+        };
+        const hasDiffWith = (effA, effB) => {
+          for (const [ei, stA] of effA.entries()) {
+            const stB = effB.get(ei);
+            if (stB) {
+              for (const [pk, dA] of Object.entries(stA)) {
+                if ((pk === 'bg' || pk === 'color') && stB[pk] && stB[pk].value !== dA.value) return true;
               }
             }
-            if (masked) {
-              const u = new Set([...fChains[i], ...fChains[j]]);
-              runAuditIds(u, `[${feasibleActive[i].header} + ${feasibleActive[j].header}] `);
+            for (const [ej, stEj] of effB.entries()) {
+              if (ei === ej || !isAncOrDesc(ei, ej)) continue;
+              if ((stA.bg || stA.color || stA.opacity) && (stEj.bg || stEj.color || stEj.opacity)) return true;
+            }
+          }
+          return false;
+        };
+
+        for (const clq of cliques) {
+          if (cssComplexityFailed) break;
+          const seenSigs = new Set();
+          const uniq = [];
+          for (const idx of clq) {
+            const sig = effSigs[idx];
+            if (!seenSigs.has(sig)) { seenSigs.add(sig); uniq.push(idx); }
+          }
+          const alwaysOn = [];
+          const interacting = [];
+          for (const idx of uniq) {
+            const perEl = effs[idx];
+            let touchesVarOrOp = false;
+            for (const st of perEl.values()) {
+              for (const k of Object.keys(st)) {
+                if (k.startsWith('--') || k === 'opacity') { touchesVarOrOp = true; break; }
+              }
+              if (touchesVarOrOp) break;
+            }
+            let interacts = touchesVarOrOp || hasDiffWith(perEl, baseEff);
+            if (!interacts) {
+              for (const other of uniq) {
+                if (other === idx) continue;
+                if (hasDiffWith(perEl, effs[other])) { interacts = true; break; }
+              }
+            }
+            if (interacts) interacting.push(idx);
+            else alwaysOn.push(idx);
+          }
+          const baseIds = new Set();
+          for (const idx of alwaysOn) for (const id of fChains[idx]) baseIds.add(id);
+          if (alwaysOn.length > 0) runAuditIds(baseIds, `[${alwaysOn.map(idx => feasibleActive[idx].header).join(' + ')}] `);
+          if (interacting.length > 0) {
+            if (interacting.length > 9) {
+              flagComplexity('CSS @media interacting subset complexity exceeded audit budget.');
+              break;
+            }
+            const totalMasks = 1 << interacting.length;
+            for (let mask = 1; mask < totalMasks && !cssComplexityFailed; mask++) {
+              const u = new Set(baseIds);
+              const hdrs = alwaysOn.map(idx => feasibleActive[idx].header);
+              for (let b = 0; b < interacting.length; b++) {
+                if (mask & (1 << b)) {
+                  const gIdx = interacting[b];
+                  for (const id of fChains[gIdx]) u.add(id);
+                  hdrs.push(feasibleActive[gIdx].header);
+                }
+              }
+              runAuditIds(u, `[${hdrs.join(' + ')}] `);
             }
           }
         }
@@ -2889,7 +3065,7 @@ function createDimensionExport() {
       `const rmMq = (typeof matchMedia === 'function') ? matchMedia('(prefers-reduced-motion: reduce)') : null;`,
       `const isReduced = () => Boolean(rmMq ? rmMq.matches : (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches));`,
       `function getScrollY() { return (typeof window !== 'undefined' && typeof window.scrollY === 'number' && Number.isFinite(window.scrollY)) ? window.scrollY : 0; }`,
-      `function getInnerH() { return (typeof window !== 'undefined' && typeof window.innerHeight === 'number' && Number.isFinite(window.innerHeight) && window.innerHeight > 0) ? window.innerHeight : 720; }`,
+      `function getInnerH() { const h = (typeof window !== 'undefined') ? window.innerHeight : undefined; return (typeof h === 'number' && Number.isFinite(h) && h > 0) ? h : 720; }`,
       `function syncLayoutVars() {`,
       `  const hdr = document.querySelector('header.site-header');`,
       `  const hero = document.querySelector('.hero-banner');`,
@@ -2910,7 +3086,8 @@ function createDimensionExport() {
       `    return { start: 0, max: Math.max(1, sh - ih) };`,
       `  }`,
       `  const rect = mainEl.getBoundingClientRect();`,
-      `  const rawMainSpan = (typeof window !== 'undefined' && typeof window.innerHeight === 'number' && Number.isFinite(window.innerHeight) && window.innerHeight > 0) ? (mainEl.offsetHeight - window.innerHeight) : (mainEl.offsetHeight - ih);`,
+      `  const offH = mainEl.offsetHeight;`,
+      `  const rawMainSpan = (typeof offH === 'number' && Number.isFinite(offH)) ? (offH - ih) : (mainEl.offsetHeight - window.innerHeight);`,
       `  const maxH = Math.max(1, Number.isFinite(rawMainSpan) ? rawMainSpan : 1);`,
       `  return { start: getScrollY() + rect.top, max: maxH };`,
       `}`,
@@ -3261,10 +3438,11 @@ function createDimensionExport() {
       '    .story-chapter-section { height: auto; min-height: calc(100vh - var(--header-h, 60px)); padding: 24px 2rem 112px; }',
       '    .story-chapter-section:first-child { padding-top: var(--hero-clear, 160px); padding-bottom: 104px; align-items: flex-start; }',
       '    .story-chapter-section:first-child .story-card { max-height: max(120px, calc(100vh - var(--header-h, 60px) - var(--hero-clear, 160px) - var(--nav-clear, 96px))); overflow-y: auto; }',
-      '    @media (max-width: 768px) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 10px; left: 14px; right: 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 4px; } .hero-banner p { font-size: 13px; line-height: 1.35; } .stage-nav { bottom: 16px; padding: 4px 8px; } .story-chapter-section { padding: 16px 14px 104px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 140px); padding-bottom: 104px; align-items: flex-start; } .story-card { padding: 0.95rem 1.15rem; } .story-card h2 { font-size: 1.15rem; margin-bottom: 6px; } .story-card p { font-size: 0.88rem; line-height: 1.42; } footer { padding: 20px 16px 84px; } }',
-      '    @media (max-width: 768px) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } .skip-link { padding: 5px 12px; font-size: 13px; } .skip-link:focus { top: 6px; } .hero-banner { top: 6px; padding: 8px 12px; } .hero-banner h1 { font-size: 17px; line-height: 1.15; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 12px 12px 72px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 110px); padding-bottom: 72px; } .story-card { padding: 0.7rem 0.95rem; } .story-badge { font-size: 10px; margin-bottom: 3px; } .story-card h2 { font-size: 1.02rem; margin-bottom: 4px; } .story-card p { font-size: 0.80rem; line-height: 1.32; } }',
-      '    @media (max-width: 360px) { .stage-nav { gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
-      '    @media (max-width: 360px) and (max-height: 620px) { .hero-banner { padding: 6px 10px; } .hero-banner h1 { font-size: 15px; line-height: 1.12; } .hero-banner p { font-size: 11px; line-height: 1.2; } .story-card { padding: 0.55rem 0.8rem; } .story-card h2 { font-size: 0.94rem; margin-bottom: 2px; } .story-card p { font-size: 0.74rem; line-height: 1.24; } .stage-nav { bottom: 8px; gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }'
+      '    @media (max-width: 768px) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 10px; left: 14px; right: 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 4px; } .hero-banner p { font-size: 13px; line-height: 1.35; } .stage-nav { bottom: 16px; padding: 4px 8px; } .story-chapter-section { padding: 16px 14px 104px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 140px); padding-bottom: 104px; align-items: flex-start; } .story-card { padding: 0.95rem 1.15rem; } .story-card h2 { font-size: 1.15rem; margin-bottom: 6px; } .story-card p { font-size: 0.88rem; line-height: 1.42; } footer { padding: 20px 16px 84px; } }',
+      '    @media (max-width: 768px) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } .skip-link { padding: 5px 12px; font-size: 13px; } .skip-link:focus { top: 6px; } .hero-banner { top: 6px; padding: 8px 12px; } .hero-banner h1 { font-size: 17px; line-height: 1.15; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 12px 12px 72px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 110px); padding-bottom: 72px; align-items: flex-start; } .story-card { padding: 0.7rem 0.95rem; } .story-badge { font-size: 10px; margin-bottom: 3px; } .story-card h2 { font-size: 1.02rem; margin-bottom: 4px; } .story-card p { font-size: 0.80rem; line-height: 1.32; } }',
+      '    @media (max-width: 440px) { .stage-nav { gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
+      '    @media (max-width: 360px) and (max-height: 620px) { .hero-banner { padding: 6px 10px; } .hero-banner h1 { font-size: 15px; line-height: 1.12; } .hero-banner p { font-size: 11px; line-height: 1.2; } .story-card { padding: 0.55rem 0.8rem; } .story-card h2 { font-size: 0.94rem; margin-bottom: 2px; } .story-card p { font-size: 0.74rem; line-height: 1.24; } .stage-nav { bottom: 8px; gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
+      '    @media (max-width: 335px) { .stage-nav { gap: 3px; padding: 3px 4px; } .stage-btn { padding: 4px 5.5px; font-size: 10px; min-height: 24px; } }'
     ].join('\n').replace(/\r\n?/g, '\n');
     const csp = buildScriptCSP(scriptBody, styleBodyLs);
     const html = [

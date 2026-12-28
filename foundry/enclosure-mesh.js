@@ -932,15 +932,15 @@ const EnclosureMesh=(function makeEnclosure(){
         const ex = v[0] - u[0], ey = v[1] - u[1], ez = v[2] - u[2];
         const eLen = Math.hypot(ex, ey, ez);
         if (!(eLen > 0) || !Number.isFinite(eLen)) return false;
+        const eHx = ex / eLen, eHy = ey / eLen, eHz = ez / eLen;
         const a1x = w1[0] - u[0], a1y = w1[1] - u[1], a1z = w1[2] - u[2];
         const a2x = w2[0] - u[0], a2y = w2[1] - u[1], a2z = w2[2] - u[2];
-        const c1x = ey * a1z - ez * a1y, c1y = ez * a1x - ex * a1z, c1z = ex * a1y - ey * a1x;
-        const c2x = ey * a2z - ez * a2y, c2y = ez * a2x - ex * a2z, c2z = ex * a2y - ey * a2x;
-        const c1Len = Math.hypot(c1x, c1y, c1z), c2Len = Math.hypot(c2x, c2y, c2z);
-        if (!(c1Len > 0 && c2Len > 0) || !Number.isFinite(c1Len) || !Number.isFinite(c2Len)) return false;
-        const eHx = ex / eLen, eHy = ey / eLen, eHz = ez / eLen;
-        const n1x = c1x / c1Len, n1y = c1y / c1Len, n1z = c1z / c1Len;
-        const n2x = c2x / c2Len, n2y = c2y / c2Len, n2z = c2z / c2Len;
+        const c1x = eHy * a1z - eHz * a1y, c1y = eHz * a1x - eHx * a1z, c1z = eHx * a1y - eHy * a1x;
+        const c2x = eHy * a2z - eHz * a2y, c2y = eHz * a2x - eHx * a2z, c2z = eHx * a2y - eHy * a2x;
+        const h1 = Math.hypot(c1x, c1y, c1z), h2 = Math.hypot(c2x, c2y, c2z);
+        if (!(h1 > 0 && h2 > 0) || !Number.isFinite(h1) || !Number.isFinite(h2)) return false;
+        const n1x = c1x / h1, n1y = c1y / h1, n1z = c1z / h1;
+        const n2x = c2x / h2, n2y = c2y / h2, n2z = c2z / h2;
         const b1x = n1y * eHz - n1z * eHy, b1y = n1z * eHx - n1x * eHz, b1z = n1x * eHy - n1y * eHx;
         const b2x = n2y * eHz - n2z * eHy, b2y = n2z * eHx - n2x * eHz, b2z = n2x * eHy - n2y * eHx;
         const sr1 = b1x * a1x + b1y * a1y + b1z * a1z;
@@ -953,7 +953,6 @@ const EnclosureMesh=(function makeEnclosure(){
         const bs2 = Number.isFinite(alpha2) ? (1 + Math.abs(1 - alpha2 - beta2) + Math.abs(alpha2) + Math.abs(beta2)) : Infinity;
         const use1 = bs1 <= bs2;
         const refBarySum = use1 ? bs1 : bs2;
-        const cRLen = use1 ? c1Len : c2Len;
         const wR = use1 ? w1 : w2, wO = use1 ? w2 : w1;
         const _f64Buf = new ArrayBuffer(8);
         const _f64Dv = new DataView(_f64Buf);
@@ -1006,9 +1005,10 @@ const EnclosureMesh=(function makeEnclosure(){
           return r * Math.pow(2, e);
         };
         const dp = exactDetPow2();
-        const cDec = decompF64(cRLen);
-        const distOpp = (!dp || !cDec) ? 0 : ldexpSafe(dp.mant / Number(cDec.m), dp.exp2 - cDec.e);
-        const hOpp = (use1 ? c2Len : c1Len) / eLen;
+        const eDec = decompF64(eLen);
+        const hDec = decompF64(use1 ? h1 : h2);
+        const distOpp = (!dp || !eDec || !hDec) ? 0 : ldexpSafe(dp.mant / (Number(eDec.m) * Number(hDec.m)), dp.exp2 - eDec.e - hDec.e);
+        const hOpp = use1 ? h2 : h1;
         const distFloor = hOpp > 0 ? Math.min(1e-12, 1e-8 * hOpp) : 1e-12;
         const distTol = Number.isFinite(refBarySum)
           ? Math.max(distFloor, 1.5 * Math.sqrt(3) * 0.5 * cScale * Number.EPSILON * refBarySum)

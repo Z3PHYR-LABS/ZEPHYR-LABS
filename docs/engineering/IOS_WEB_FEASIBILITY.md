@@ -44,8 +44,8 @@ Users on iPhone and iPad should be aware of genuine platform constraints in iOS/
 1. **7-Day ITP Script-Writable Storage Eviction:**
    - In standard Safari browser tabs, Intelligent Tracking Prevention (ITP) may evict Service Worker caches, `CacheStorage`, `IndexedDB`, and `localStorage` after **7 days of no user interaction** with the origin.
    - **Mitigation:** Adding the portal to the Home Screen (*Share* → *Add to Home Screen*) launches Zephyr Labs in standalone web-app mode (`apple-mobile-web-app-capable`), which receives more durable cache retention on iOS/iPadOS.
-2. **WebGL2 Memory & Context Limits:**
-   - Mobile Safari enforces stricter GPU texture/buffer memory caps and concurrent WebGL context limits than desktop Chromium/Electron. Heavy 3D meshes in Foundry or Dimension may drop frames or trigger WebGL context loss on older iPhones/iPads.
+2. **WebGL Memory & Context Limits (WebGL 1.0 Contexts / WebGL2 Browser Support):**
+   - Mobile Safari enforces stricter GPU texture/buffer memory caps and concurrent WebGL context limits than desktop Chromium/Electron. Foundry, Dimension, and Reality create standard WebGL 1.0 (`getContext('webgl')`) contexts; heavy 3D meshes in Foundry or Dimension may drop frames or trigger WebGL context loss on older iPhones/iPads.
 3. **File Downloads vs. File System Access API:**
    - iOS Safari does not implement the desktop File System Access API (`showSaveFilePicker`). All Zephyr exports (STL, 3MF, glTF/HTML, JSON, CSV, NDJSON, ZIP) use standard in-memory `Blob` downloads routed through Safari's download manager into the iOS **Files** app.
 4. **MotionScope Live Capture Boundary:**

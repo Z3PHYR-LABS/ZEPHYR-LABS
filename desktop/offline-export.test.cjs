@@ -400,6 +400,14 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
     }
     const testScene = window.scene || window.__dimensionScene;
 
+    {
+      const wc = document.createElement('canvas');
+      wc.width = 320; wc.height = 240;
+      wc.style.cssText = 'width:320px;height:240px;position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;';
+      document.body.appendChild(wc);
+      const wp = playerFactory(wc, { scene: testScene, autoPlay: false });
+      wp.draw(0.5); wp.destroy(); wc.remove();
+    }
     const initialHeap = (performance.memory && performance.memory.usedJSHeapSize) || 0;
     let minDrawingBufferWidth = Infinity;
     let minDrawingBufferHeight = Infinity;

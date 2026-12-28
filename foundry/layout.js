@@ -1499,10 +1499,12 @@ const FoundryLayout = (function layoutFactory() {
           // Skip if component exceeds usable interior height
           if (y + q.h + d.gap > d.top + 1e-8) continue;
 
-          const minX = -d.w / 2 + w / 2 + d.gap;
-          const maxX = d.w / 2 - w / 2 - d.gap;
-          const minZ = -d.l / 2 + l / 2 + d.gap;
-          const maxZ = d.l / 2 - l / 2 - d.gap;
+          const onUpperDeck = y > d.gap + 1e-6;
+          const minX = onUpperDeck ? Math.max(-d.w / 2 + w / 2 + d.gap, -result.boardWidth / 2 + w / 2) : (-d.w / 2 + w / 2 + d.gap);
+          const maxX = onUpperDeck ? Math.min(d.w / 2 - w / 2 - d.gap, result.boardWidth / 2 - w / 2) : (d.w / 2 - w / 2 - d.gap);
+          const minZ = onUpperDeck ? Math.max(-d.l / 2 + l / 2 + d.gap, -result.boardLength / 2 + l / 2) : (-d.l / 2 + l / 2 + d.gap);
+          const maxZ = onUpperDeck ? Math.min(d.l / 2 - l / 2 - d.gap, result.boardLength / 2 - l / 2) : (d.l / 2 - l / 2 - d.gap);
+          if (minX > maxX + 1e-8 || minZ > maxZ + 1e-8) continue;
 
           // Search 1 mm grid
           for (let z = minZ; z <= maxZ + 1e-8; z += 1) {

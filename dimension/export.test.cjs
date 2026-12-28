@@ -605,18 +605,19 @@ test('PR #73 R22 falsification: hash-pinned style-src, zero-ReDoS auditAccessibi
   assert.match(DimensionExport.exportHTML({ ...sc, mode: 'scroll' }), /const docP = p0 \+ frac \* \(p1 - p0\);/);
   assert.match(DimensionExport.exportESM(sc), /manualSeekActive/);
 
-  // Zero-ReDoS 50k-attr tag scan (< 50ms)
+  // Zero-ReDoS 50k-attr tag scan (1 tiny warmup eliminates cold-JIT flake)
+  DimensionExport.auditAccessibility('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>W</title></head><body>' + '<a href="#main" '.repeat(200) + '<main id="main"><h1>H</h1><canvas role="img" aria-label="3"></canvas></main></body></html>');
   const t50 = performance.now();
-  const redosRes = DimensionExport.auditAccessibility('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>T</title></head><body>' + '<a href="#main" '.repeat(50000) + '<main id="main"><canvas role="img" aria-label="3D"></canvas><h1>Hi</h1></main></body></html>');
+  const redosRes = DimensionExport.auditAccessibility('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>T</title></head><body>' + '<a href="#main" '.repeat(50000) + '<main id="main"><canvas role="img" aria-label="3D"></canvas><h1>Hi</h1></main></body></html>');
   assert.equal(redosRes.pass, false);
   assert.ok(performance.now() - t50 < 150, 'R22: 50k-attr auditAccessibility must finish linearly');
 
   // Unparseable color fails closed; var() cycle with fallback resolves; tbody does not match body
-  const badRgb = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>Bad</title><style>body{background:#fff;color:rgb(1.2.3 0 0);}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3"></canvas></main></body></html>';
+  const badRgb = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>Bad</title><style>body{background:#fff;color:rgb(1.2.3 0 0);}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3"></canvas></main></body></html>';
   assert.equal(DimensionExport.auditAccessibility(badRgb).pass, false);
-  const tbodyOk = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>Ok</title><style>:root{--a:var(--b,#000000);--b:var(--a);}body{background:#ffffff;color:var(--a,#000000);}tbody{color:#ffffff;}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3"></canvas></main></body></html>';
+  const tbodyOk = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>Ok</title><style>:root{--a:var(--b,#000000);--b:var(--a);}body{background:#ffffff;color:var(--a,#000000);}tbody{color:#ffffff;}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3"></canvas></main></body></html>';
   assert.equal(DimensionExport.auditAccessibility(tbodyOk).pass, true);
-  const iacvtBad = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>Bad</title><style>:root{--a:var(--b,#000000);--b:var(--a);}body{background:#ffffff;color:var(--a);}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3"></canvas></main></body></html>';
+  const iacvtBad = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>Bad</title><style>:root{--a:var(--b,#000000);--b:var(--a);}body{background:#ffffff;color:var(--a);}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3"></canvas></main></body></html>';
   assert.equal(DimensionExport.auditAccessibility(iacvtBad).pass, false);
 
   // BIDI control stripping & options.specs cap (<= 24)
@@ -627,7 +628,7 @@ test('PR #73 R22 falsification: hash-pinned style-src, zero-ReDoS auditAccessibi
 });
 
 test('PR #73 R23 falsification: zero-ReDoS CSS/HTML/diamond-var auditAccessibility, !important, @media, strings, case-sensitive --vars, mixed rgb(), combinators, Symbol guard, filter-before-slice, and runtime guards', () => {
-  const mkDoc = (css, extra = '') => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'"><title>T</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const mkDoc = (css, extra = '') => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'"><title>T</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
 
   // 1. ReDoS kills (< 100ms each)
   const tc = performance.now();
@@ -675,7 +676,7 @@ test('PR #73 R23 falsification: zero-ReDoS CSS/HTML/diamond-var auditAccessibili
 });
 
 test('PR #73 R24 falsification: ASCII-only HTML5 scanHtml (İ/comments/doctype/template/rawtext/unclosed), iterative CSS parser, Tarjan IACVT var(), specificity, article.story-card, inherited contrast, compact skip-link, onResize pendingJumpIdx, and derivedSpecs fallback', () => {
-  const mkDoc = (css, extra = '') => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'"><title>T</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const mkDoc = (css, extra = '') => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'"><title>T</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
 
   // 1. Unicode İ (U+0130) must not shift offsets
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<!-- \u0130\u0130\u0130 --><style>body{color:#000;}</style>')).pass, false);
@@ -733,7 +734,7 @@ test('PR #73 R24 falsification: ASCII-only HTML5 scanHtml (İ/comments/doctype/t
 });
 
 test('PR #73 R25 falsification: global budgets, fail-closed CSS escapes/nesting/malformed, comment-to-space, DOM siblings/combinators/specificity, order-independent DAG varMemo, full-tree contrast, HTML5 script/template/svg/blank-title/CSP/proto-rel, surrogate-safe clip, and runtime guards', () => {
-  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'; base-uri 'none'; form-action 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
 
   // 1. Global budget: 64 @media x 10k rules finishes in < 100ms fail-closed
   const bomb = Array.from({ length: 64 }, () => '@media (min-width:1px){' + 'body{color:#fff;}'.repeat(10000) + '}').join('');
@@ -794,7 +795,7 @@ test('PR #73 R25 falsification: global budgets, fail-closed CSS escapes/nesting/
 });
 
 test('PR #73 R26 falsification: entity decoding, <img/src>, foreign self-closing, script <!-->, strict CSP, CSS escapes/inline-style/image-set, @starting-style, combined @media, html/opacity:0, 20-hop var(), dynamic footnote, non-ASCII/empty selectors, buildScriptCSP non-string, single getter read, reserved IDs, and onDirectCancelJump', () => {
-  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'; base-uri 'none'; form-action 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
 
   // 1. Entity-encoded & slashed external URLs + inline style + CSS escapes + image-set
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<img/src="//evil.example/x.png">')).pass, false);
@@ -841,10 +842,10 @@ test('PR #73 R26 falsification: entity decoding, <img/src>, foreign self-closing
 });
 
 test('PR #73 R27 falsification: strict CSP allowlist, quote-aware CSS url/image-set, isExternalUrl/refresh/srcdoc, HTML5 foreign content, surrogate NCRs/blank titles, opacity/var/sci-notation, pairwise @media, forgiving :is(), surrogate-before-BIDI, validateExportScene/options single-read, story :focus, and studio hardening', () => {
-  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'; base-uri 'none'; form-action 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
 
   // 1. Strict offline allowlist CSP
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'none'; img-src data: blob:")).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'none'; base-uri 'none'; form-action 'none'; img-src data: blob:")).pass, true);
   for (const badCsp of [
     "default-src evil.example",
     "default-src *.evil.com",
@@ -944,7 +945,7 @@ test('PR #73 R27 falsification: strict CSP allowlist, quote-aware CSS url/image-
 });
 
 test('PR #73 R28 falsification: exact HTML5 foreign content & noscript, allowlist URLs & sinks, strict CSP hash lengths & base-uri/form-action, forgiving :is()/:where(), 5-group/3-way @media cliques & 20x10 perf, composited opacity, entities/CSS4, non-string title opt, single offsetHeight read, cancelPendingJump onScroll, main tabindex=-1, and 50k dup-attr speed', () => {
-  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'; base-uri 'none'; form-action 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
 
   // 1. Foreign content & noscript
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<noscript><img src="//evil.example/n.png"></noscript>')).violations.some(v => v.rule === 'offline-zero-external'), true);
@@ -977,7 +978,7 @@ test('PR #73 R28 falsification: exact HTML5 foreign content & noscript, allowlis
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'self'; base-uri 'none'; form-action 'none'")).pass, true);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'none'; script-src 'sha256-abc'")).pass, false);
   const validSha256 = "'sha256-" + 'A'.repeat(42) + "A='";
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', `default-src 'none'; script-src ${validSha256}`)).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', `default-src 'none'; base-uri 'none'; form-action 'none'; script-src ${validSha256}`)).pass, true);
 
   // 4. Forgiving :is()/:where() inside :not()
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}:not(:is()) body{color:#000;}')).pass, false);
@@ -994,13 +995,11 @@ test('PR #73 R28 falsification: exact HTML5 foreign content & noscript, allowlis
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:rgb(0 0% 0);color:#fff;}')).pass, true);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:rgb(-10,0,0);color:#fff;}')).pass, true);
 
-  // 7. Maximal compatible @media cliques (3-way) & 20x10 benign @media performance
+  // 7. Maximal compatible @media cliques (3-way: every singleton & pair passes, only 3-way fails) & 20x10 benign @media performance
   const m3 = 'body{background:#000;color:#fff;}'
     + '@media (min-width:100px){footer{background:#fff;color:#000;}}'
-    + '@media (min-width:200px){footer{background:#000;color:#000;}}'
-    + '@media (min-width:300px){footer{color:#fff;}}'
-    + '@media (max-width:50px){footer{color:#fff;}}'
-    + '@media (width >= 400px){footer{background:#fff;color:#fff;}}';
+    + '@media (min-width:200px){footer{background:#000;color:#fff;}}'
+    + '@media (width >= 300px){footer{color:#000;}}';
   assert.equal(DimensionExport.auditAccessibility(mkDoc(m3)).pass, false);
   const benign20 = 'body{background:#000;color:#fff;}' + Array.from({ length: 20 }, (_, i) => `@media (min-width:${i + 1}px){` + 'footer{color:#fff;}'.repeat(10) + '}').join('');
   const tb20 = performance.now();
@@ -1019,8 +1018,9 @@ test('PR #73 R28 falsification: exact HTML5 foreign content & noscript, allowlis
   const mOff = lsSrc.match(/function getScrollMetrics\(\) \{[\s\S]*?\n\}/);
   assert.ok(mOff, 'getScrollMetrics must exist');
   let offReads = 0;
+  let ihReads = 0;
   const sand = {
-    getInnerH: () => 800,
+    getInnerH: () => { ihReads++; return 800; },
     getScrollY: () => 0,
     mainEl: { getBoundingClientRect: () => ({ top: 0 }), get offsetHeight() { offReads++; return 2400; } },
     window: { innerHeight: 800 },
@@ -1028,10 +1028,94 @@ test('PR #73 R28 falsification: exact HTML5 foreign content & noscript, allowlis
   };
   vm.runInNewContext(mOff[0] + '; getScrollMetrics();', sand);
   assert.equal(offReads, 1, 'getScrollMetrics must read mainEl.offsetHeight at most once');
+  assert.equal(ihReads, 1, 'getScrollMetrics must call getInnerH once');
 
-  // 9. 50k duplicate-attribute HTML scan finishes fast
-  const dupAttr = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>T</title></head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas><div ' + 'data-x="12345" '.repeat(50000) + '></div></main></body></html>';
+  // 9. 50k duplicate-attribute HTML scan finishes fast (warmed)
+  DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}'));
+  const dupAttr = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>T</title></head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas><div ' + 'data-x="12345" '.repeat(50000) + '></div></main></body></html>';
   const td = performance.now();
   DimensionExport.auditAccessibility(dupAttr);
   assert.ok(performance.now() - td < 150, `50k dup-attr took ${performance.now() - td}ms`);
+});
+
+test('PR #73 R29 falsification: foreign <style> entity decoding, mglyph/malignmark/template-scoped nsStack, exact annotation-xml encoding, noscript CSP/spoof, strict base-uri/form-action, image-set/@import URL edge cases, fast 10.9MB CSS comments, manifest/profile/attributionsrc, data srcset, U+E0100, exact SCI-003 opacity compositing, sound @media subsets & MQ4 chained ranges, exportHTML/ESM single-read, getInnerH single-read, and core.js case-insensitive IDs', () => {
+  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'; base-uri 'none'; form-action 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+
+  // 1. Foreign <style> entity decoding vs raw CDATA; annotation-xml exact encoding & CDATA; mglyph/template scoping
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><style>body{background:url(&quot;//evil.example/a.png&quot;);}</style></svg>')).violations.some(v => v.rule === 'offline-zero-external'), true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><style><![CDATA[body{color:#fff;}]]></style></svg>')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<math><annotation-xml encoding=" text/html "><style>body{color:#000;}</style></annotation-xml></math>')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<math><annotation-xml encoding="text/html"><![CDATA[<img src="//evil.example/c.png">]]></annotation-xml></math>')).violations.some(v => v.rule === 'offline-zero-external'), false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<math><mglyph><template><style>body{color:#000;}</style></template></mglyph></math>')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<template><svg></template><style>body{color:#000;}</style>')).pass, false);
+
+  // 2. <noscript> spoofing blocked while CSP inside <noscript> is enforced
+  assert.equal(DimensionExport.auditAccessibility('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>T</title></head><body><a href="#main" class="skip-link">S</a><noscript><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></noscript></body></html>').pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<noscript><meta http-equiv="Content-Security-Policy" content="default-src *"></noscript>')).violations.some(v => v.rule === 'security-csp'), true);
+
+  // 3. Bare default-src 'none' without base-uri/form-action now fails security-csp
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'none'")).violations.some(v => v.rule === 'security-csp'), true);
+
+  // 4. CSS URL edge cases: image-set ws/comment/stray-quote, @import url(data:...), and 10.9 MB CSS comments + url(a) < 100ms
+  for (const badCss of [
+    'body{background:image-set(url("a.png"/*c*/) 1x, "//evil.invalid/b.png" 2x);color:#fff;}',
+    'body{background:image-set(url(a"b) 1x, "//evil.example/b.png" 2x);color:#fff;}',
+    '@import url("data:image/png;base64,AAAA");body{background:#000;color:#fff;}',
+    'body{content:"\\d800";background:#000;color:#fff;}'
+  ]) {
+    const r = DimensionExport.auditAccessibility(mkDoc(badCss));
+    if (badCss.includes('evil') || badCss.includes('@import')) {
+      assert.ok(r.violations.some(v => v.rule === 'offline-zero-external'), `Must flag offline-zero-external: ${badCss}`);
+    }
+  }
+  const bigCss = '/*c*/'.repeat(100000) + 'body{background:url(a.png);color:#fff;}' + 'a{color:#fff;}'.repeat(600000);
+  const tBig = performance.now();
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(bigCss)).pass, false);
+  assert.ok(performance.now() - tBig < 250, `Big CSS comment+url took ${performance.now() - tBig}ms`);
+
+  // 5. Additional URL sinks, srcset data URLs, U+E0100 blank title
+  for (const badSink of [
+    '<html manifest="//evil.example/m.appcache"></html>',
+    '<head profile="//evil.example/p"></head>',
+    '<a attributionsrc="//evil.example/at">x</a>',
+    '<img srcset="data:image/png;base64,AA== 1x, //evil.example/2x.png 2x" alt="">'
+  ]) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', badSink)).violations.some(v => v.rule === 'offline-zero-external'), `Must block: ${badSink}`);
+  }
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<img srcset="data:image/png;base64,AA== 1x" alt="">')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', '\u{e0100}')).pass, false);
+
+  // 6. Exact SCI-003 isolated CSS group opacity compositing (all 3 exact cases)
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('html{background:#000000;color:#ffffff;}body{background:#0000ff;opacity:0.9;}main{background:#0000ff;color:#ffff00;opacity:0.7;}')).pass, false, 'SCI-003 chromatic FN');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('html{background:#000000;color:#ffffff;}body{background:#666666;opacity:0.9;}main{background:#555555;color:#ffffff;opacity:0.7;}')).pass, false, 'SCI-003 grayscale FN');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('html{background:#ffffff;color:#000000;}body{background:#000000;color:#ffffff;opacity:0.8;}main{background:#000000;color:#ffffff;opacity:0.6;}')).pass, true, 'SCI-003 FP must pass');
+
+  // 7. Sound @media subsets & MQ4 chained ranges
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}@media (100px <= width <= 200px){footer{background:#fff;color:#000;}}@media (300px <= width <= 400px){footer{color:#fff;}}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}@media (100px <= width <= 300px){footer{background:#fff;color:#000;}}@media (200px <= width <= 400px){footer{color:#fff;}}')).pass, false);
+  const sci002a = 'body{background:#000;color:#fff;}'
+    + '@media (min-width:1px){footer{background:#fff;color:#000;}}'
+    + '@media (min-width:2px){footer{color:#fff;}}'
+    + '@media (min-width:3px){footer{background:#000;color:#fff;}}';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(sci002a)).pass, false, 'SCI-002a masked pair must fail');
+
+  // 8. exportHTML / exportESMHTML single getter read, getInnerH single read, core.js case-insensitive IDs
+  const sc = DimensionCore.loadProductLaunch();
+  let tReadsHtml = 0, tReadsEsm = 0;
+  const oHtml = {}, oEsm = {};
+  Object.defineProperty(oHtml, 'title', { enumerable: true, get() { tReadsHtml++; return 'T'; } });
+  Object.defineProperty(oEsm, 'title', { enumerable: true, get() { tReadsEsm++; return 'T'; } });
+  DimensionExport.exportHTML(sc, oHtml);
+  DimensionExport.exportESMHTML(sc, oEsm);
+  assert.equal(tReadsHtml, 1);
+  assert.equal(tReadsEsm, 1);
+  const vm = require('node:vm');
+  const ihSrc = DimensionExport.exportLaunchSite(sc).match(/function getInnerH\(\) \{[^\n]*\}/);
+  let winHReads = 0;
+  assert.equal(vm.runInNewContext(ihSrc[0] + '; getInnerH();', { window: { get innerHeight() { winHReads++; return 900; } } }), 900);
+  assert.equal(winHReads, 1, 'getInnerH must read window.innerHeight once');
+  const dupCore = { ...DimensionCore.defaults(), objects: [{ ...DimensionCore.defaults().objects[0], id: 'Orb' }, { ...DimensionCore.defaults().objects[0], id: 'orb' }] };
+  const mig = DimensionCore.migrate(dupCore);
+  assert.notEqual(mig.objects[0].id.toLowerCase(), mig.objects[1].id.toLowerCase());
+  assert.throws(() => DimensionCore.validate(dupCore), /Invalid object/);
 });

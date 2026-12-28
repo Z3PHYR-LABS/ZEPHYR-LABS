@@ -45,7 +45,7 @@ Executed locally via `node scripts/test-safari-webkit.cjs` against a fresh `scri
 ## 3. WebKit Rendering, Offline Storage & Export Constraints
 
 ### 3.1 WebKit Rendering & WebGL2
-- WebKit supports **WebGL2** (`WebGL 2.0` confirmed in Playwright WebKit 27.2 across all 6 routes), enabling Foundry's 3D CAD viewport, Dimension's PBR glTF 2.0 renderer, and Reality's 3D Spatial Lab without external runtime CDNs.
+- WebKit supports **WebGL2** (`WebGL 2.0` confirmed in Playwright WebKit 27.2 across all 6 routes), while Foundry, Dimension, and Reality each create standard WebGL 1.0 (`getContext('webgl')`) contexts for Foundry's 3D CAD viewport, Dimension's PBR glTF 2.0 renderer, and Reality's 3D Spatial Lab without external runtime CDNs.
 - On physical Apple hardware, Safari translates WebGL2 through **ANGLE over Apple Metal**. Compared to desktop Chromium/Electron, iOS/iPadOS Safari enforces tighter per-tab GPU memory budgets, stricter concurrent WebGL context limits, and potential shader precision differences on mobile GPUs. Large meshes in Foundry or Dimension can therefore reduce frame rate or trigger `webglcontextlost` on older iPhones and iPads.
 
 ### 3.2 Offline Storage, Service Worker & 7-Day ITP Eviction

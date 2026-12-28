@@ -5372,6 +5372,43 @@ test('PR #73 R27/R28 falsification: parseAsciiSTL mismatched facet & n3() short-
   assert.strictEqual(FoundryLayout.inspect(packed.project).pass, true);
 });
 
+test('PR #73 R29 falsification: distFloor non-coplanar sliver, s=2e154 overflow-free coplanar fold (SCI-009), and upper-deck PCB footprint support', () => {
+  // 1. Real non-coplanar sliver tetrahedron with eLen=1, hOpp=1e-5 (<1e-4), distFloor=1e-13, distOpp=1e-12 -> clean watertight positive-volume shell
+  const u = [0, 0, 0], v = [1, 0, 0], w1 = [0.6, 1e-5, 0], w2 = [0.4, 1e-5, 1e-12];
+  const nonCoplanarSliver = [[u, v, w1], [v, u, w2], [u, w1, w2], [v, w2, w1]].map(([a, b, c]) => [a, c, b]);
+  assert.strictEqual(EnclosureMesh.auditTopology(nonCoplanarSliver).watertight, true);
+
+  // 2. s = 1e100 through auditTopology AND s = 2e154 directly through trisSelfX (overflow-free eH/h1/h2/eDec/hDec)
+  const S100 = 1e100;
+  const g0 = [0, 0, 0], g1 = [S100, 0, 0], g2 = [0.6 * S100, 0.2 * S100, 0], g3 = [0.4 * S100, 0.1 * S100, 0], g4 = [0.5 * S100, 0.1 * S100, 0.5 * S100];
+  const fold100 = [[g0, g1, g2], [g1, g0, g3], [g2, g1, g4], [g0, g2, g4], [g3, g0, g4], [g1, g3, g4]].map(([a, b, c]) => [a, c, b]);
+  assert.throws(() => EnclosureMesh.auditTopology(fold100), /Self-intersecting mesh detected between triangles 0 and 1/);
+  const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+  const meshSrc = fs.readFileSync(path.join(__dirname, 'enclosure-mesh.js'), 'utf8');
+  const start = meshSrc.indexOf('const pairCoordScale = (t1, t2) => {');
+  const end = meshSrc.indexOf('\n      if (shared === 1) {', start);
+  const fn = vm.runInNewContext(meshSrc.slice(start, end) + '\nreturn false;\n};\n trisSelfX;', {});
+  const S = 2e154;
+  const t1 = [[0, 0, 0], [S, 0, 0], [0.6 * S, 0.2 * S, 0]];
+  const t2 = [[S, 0, 0], [0, 0, 0], [0.4 * S, 0.1 * S, 0]];
+  assert.strictEqual(fn(t1, [0, 1, 2], [0, 0, 1], 0, 0, t2, [1, 0, 3], [0, 0, 1], 0, 0), true, 's=2e154 coplanar fold must be detected without overflow');
+
+  // 3. Sensor Node upper-deck parts stay strictly within ESP32 PCB X/Z footprint
+  const FoundryCore = require('./core.js');
+  const FoundryLayout = require('./layout.js');
+  const sn = FoundryCore.sensorNode();
+  const packed = FoundryLayout.pack(sn);
+  assert.strictEqual(packed.unplaced.length, 0);
+  const bw = packed.project.boardWidth, bl = packed.project.boardLength;
+  for (const part of packed.project.parts) {
+    const p = FoundryLayout.get(part);
+    if (p.inside && p.y > (packed.project.layoutSettings?.gap ?? 1) + 1e-6) {
+      const hw = (p.turn ? p.l : p.w) / 2, hl = (p.turn ? p.w : p.l) / 2;
+      assert.ok(Math.abs(p.x) + hw <= bw / 2 + 1e-6 && Math.abs(p.z) + hl <= bl / 2 + 1e-6, `${part.id} overhangs PCB`);
+    }
+  }
+});
+
 
 
 

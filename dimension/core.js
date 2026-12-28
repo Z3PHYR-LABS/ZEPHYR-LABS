@@ -219,7 +219,7 @@ const DimensionFactory=(function makeDimension(){
         cloned.objects.forEach((o) => {
           if (!o || typeof o !== 'object') return;
           if (typeof o.id === 'string' && validIdRe.test(o.id)) {
-            reservedIds.add(o.id);
+            reservedIds.add(o.id.toLowerCase());
           }
         });
         const seenIds = new Set();
@@ -229,7 +229,7 @@ const DimensionFactory=(function makeDimension(){
           const hasExplicitValidId = typeof o.id === 'string' && validIdRe.test(o.id) && !isResId(o.id);
           const rawId = hasExplicitValidId ? o.id : ('obj_' + (idx + 1));
           let id = rawId;
-          if (seenIds.has(id) || (!hasExplicitValidId && reservedIds.has(id))) {
+          if (seenIds.has(id.toLowerCase()) || (!hasExplicitValidId && reservedIds.has(id.toLowerCase()))) {
             let suffix = 1;
             let candidate;
             do {
@@ -237,10 +237,10 @@ const DimensionFactory=(function makeDimension(){
               const baseId = rawId.slice(0, Math.max(1, 32 - suffixStr.length));
               candidate = baseId + suffixStr;
               suffix++;
-            } while (seenIds.has(candidate) || reservedIds.has(candidate));
+            } while (seenIds.has(candidate.toLowerCase()) || reservedIds.has(candidate.toLowerCase()));
             id = candidate;
           }
-          seenIds.add(id);
+          seenIds.add(id.toLowerCase());
         const shape = shapes.includes(o.shape) || o.shape === 'imported' ? o.shape : 'cube';
         const color = typeof o.color === 'string' && hex(o.color) ? o.color : '#a78bfa';
         const scale = isDenseArray(o.scale, v => num(v, 0.1, 3), 3)
@@ -321,8 +321,8 @@ const DimensionFactory=(function makeDimension(){
     }
     const ids=new Set();
     for(const o of s.objects){
-      if(!o||typeof o.id!=="string"||!/^[a-z0-9_-]{1,32}$/i.test(o.id)||isReservedId(o.id)||ids.has(o.id)||!(shapes.includes(o.shape)||o.shape==="imported"&&assets.validMesh(o.mesh))||!assets.validMaterial(o)||!hex(o.color)||!validScale(o.scale)||!timeline.modes.includes(o.easing)||!timeline.validateKeys(o)||!isDenseArray(o.from,v=>num(v,-20,20),6)||!isDenseArray(o.to,v=>num(v,-20,20),6))throw Error("Invalid object.");
-      ids.add(o.id);
+      if(!o||typeof o.id!=="string"||!/^[a-z0-9_-]{1,32}$/i.test(o.id)||isReservedId(o.id)||ids.has(o.id.toLowerCase())||!(shapes.includes(o.shape)||o.shape==="imported"&&assets.validMesh(o.mesh))||!assets.validMaterial(o)||!hex(o.color)||!validScale(o.scale)||!timeline.modes.includes(o.easing)||!timeline.validateKeys(o)||!isDenseArray(o.from,v=>num(v,-20,20),6)||!isDenseArray(o.to,v=>num(v,-20,20),6))throw Error("Invalid object.");
+      ids.add(o.id.toLowerCase());
     }
     if(s.objects.reduce((n,o)=>n+(o.shape==="imported"?o.mesh.vertices.length:0),0)>720000)throw Error("Scene geometry budget reached.");
     return safeClone(s);
