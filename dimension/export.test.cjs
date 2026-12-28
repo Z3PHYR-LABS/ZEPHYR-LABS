@@ -162,7 +162,7 @@ test('DimensionExport: WCAG 2.1 SC 2.3.3 reduced motion in exported script', () 
   assert.ok(html.includes("const isReduced = () => Boolean(rmMq ? rmMq.matches : (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches));"), 'Exported script must evaluate dynamic matchMedia reduced motion');
   assert.ok(html.includes("rmMq.addEventListener('change', onReducedChange)"), 'Exported script must subscribe to reduced-motion changes');
   assert.ok(html.includes('draw(s, t, { reducedMotion: reduced })'), 'Exported script must pass reducedMotion flag to draw()');
-  assert.ok(html.includes('syncStoryDOM(document.querySelector(\'.story-overlay\'), s.story, t, { reducedMotion: reduced })'), 'syncStoryDOM must receive reducedMotion');
+  assert.ok(html.includes('syncStoryDOM(document.querySelector(\'.story-overlay\'), s.story, t, { reducedMotion: reduced, activeChapterIndex:'), 'syncStoryDOM must receive reducedMotion and activeChapterIndex');
   assert.ok(html.includes('@media (prefers-reduced-motion: reduce)'), 'CSS must include reduced-motion media query');
   assert.ok(html.includes('transition: none !important;'), 'Transitions must be suppressed under reduced-motion');
 });
@@ -622,4 +622,52 @@ test('PR #73 R22 falsification: hash-pinned style-src, zero-ReDoS auditAccessibi
   const lsSpecs = DimensionExport.exportLaunchSite({ ...sc, name: 'Prod\u202eName' }, { specs: manySpecs });
   assert.ok(!lsSpecs.includes('\u202e') && !lsSpecs.includes('\u00ad'));
   assert.equal((lsSpecs.match(/class="spec-card"/g) || []).length, 24);
+});
+
+test('PR #73 R23 falsification: zero-ReDoS CSS/HTML/diamond-var auditAccessibility, !important, @media, strings, case-sensitive --vars, mixed rgb(), combinators, Symbol guard, filter-before-slice, and runtime guards', () => {
+  const mkDoc = (css, extra = '') => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'"><title>T</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+
+  // 1. ReDoS kills (< 100ms each)
+  const tc = performance.now();
+  DimensionExport.auditAccessibility(mkDoc('/*a'.repeat(50000)));
+  assert.ok(performance.now() - tc < 100, 'R23: unclosed comment storm must be O(N)');
+  const ti = performance.now();
+  DimensionExport.auditAccessibility(mkDoc('body{background:#fff;color:#000' + ' '.repeat(40000) + '!important;}'));
+  assert.ok(performance.now() - ti < 100, 'R23: 40k spaces before !important must be O(N)');
+  let diam = ':root{--v0:#000000;';
+  for (let i = 1; i <= 16; i++) diam += `--v${i}:var(--v${i - 1},var(--v${i - 1}));`;
+  diam += '}body{background:#fff;color:var(--v16);}';
+  const td = performance.now();
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(diam)).pass, true);
+  assert.ok(performance.now() - td < 100, 'R23: 16-level diamond var() DAG must be memoized/budgeted');
+
+  // 2. !important, background overriding background-color, @media, strings, --Foo!=--foo, html bg propagation, mixed rgb(), combinators, <stylefoo>, <script>
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#fff!important;color:#000!important;}body{background:#000;color:#fff;}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background-color:#000;background:#fff;color:#fff;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}@media (min-width:1px){body{color:#000;}}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;content:"/* }";color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(':root{--Foo:#000;--foo:#fff;}body{background:#fff;color:var(--Foo);}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('html{background:#fff;}body{color:#fff;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#fff;color:rgb(100% 200 100);}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}.stage-btn[aria-current="step"]{color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}tbody{color:#000;}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<stylefoo>body{color:#000;}</stylefoo><script>const x="<style>body{color:#000;}</style>";</script>')).pass, true);
+
+  // 3. Single violation for unparseable .story-card bg
+  const badCard = DimensionExport.auditAccessibility(mkDoc('.story-card{background:rgb(1.2.3 0 0);color:#fff;}'));
+  assert.equal(badCard.violations.length, 1);
+
+  // 4. Symbol-safe validateExportScene + filter-before-slice + option length caps + runtime guards
+  assert.throws(() => DimensionExport.validateExportScene({ ...DimensionCore.defaults(), background: Symbol('b') }), /Invalid or unsafe background/i);
+  const sc = DimensionCore.loadProductLaunch();
+  const dirtySpecs = [null, { label: 123, value: 'x' }, ...Array.from({ length: 24 }, (_, i) => ({ label: `L${i}`, value: `V${i}` }))];
+  assert.equal((DimensionExport.exportLaunchSite(sc, { specs: dirtySpecs }).match(/class="spec-card"/g) || []).length, 24);
+  const longFoot = 'F'.repeat(300);
+  const htmlOut = DimensionExport.exportHTML(sc, { footnote: longFoot });
+  assert.ok(!htmlOut.includes('F'.repeat(201)));
+  assert.match(htmlOut, /p\.footnote\s*\{[^}]*max-width:\s*calc\(100vw - 32px\)/);
+  assert.match(DimensionExport.exportESM(sc), /Number\.isFinite\(window\.scrollY\)/);
+  assert.match(DimensionExport.exportESM(sc), /seek\(t\)\s*\{\s*if \(isDestroyed\) return;/);
+  assert.match(DimensionExport.exportLaunchSite(sc), /pendingJumpIdx/);
+  assert.match(DimensionExport.exportLaunchSite(sc), /navEl\.inert = hide/);
 });

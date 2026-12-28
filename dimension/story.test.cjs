@@ -1525,6 +1525,15 @@ test('PR #73 R22 falsification: Array camera/mobileCamera rejected, Symbol index
   }
 });
 
+test('PR #73 R23 falsification: Symbol ch.id throws Error (not TypeError) and buildStoryOverlay strips bidi/control/LS/PS', () => {
+  const s = DimensionStory.defaultStory(); s.chapters[0].id = Symbol('s');
+  assert.throws(() => DimensionStory.validateStory(s), e => e instanceof Error && !(e instanceof TypeError) && /invalid id/i.test(e.message));
+  const rawSt = DimensionStory.defaultStory();
+  rawSt.chapters[0].title = 'Hi\u202e\u00ad\u2028There';
+  const html = DimensionStory.buildStoryOverlay(rawSt);
+  assert.ok(!html.includes('\u202e') && !html.includes('\u00ad') && !html.includes('\u2028'));
+});
+
 
 
 

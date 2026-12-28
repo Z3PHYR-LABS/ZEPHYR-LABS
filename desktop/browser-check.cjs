@@ -1606,6 +1606,65 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     } finally {
       await tinyCtx.close();
     }
+    // R23: 160-char unbroken footnote wrapping (all 3 exporters), desktop .skip-link:focus inside 61px header, stress-unbroken-12ch card0/nav clearance, and aria-hidden-focus blur+inert on #specs
+    const r23Ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' });
+    try {
+      const longFoot = 'X'.repeat(160);
+      for (const [label, html] of [
+        ['exportHTML', DimExpMod.exportHTML(seScene, { footnote: longFoot })],
+        ['exportESMHTML', DimExpMod.exportESMHTML(seScene, { footnote: longFoot })],
+        ['exportLaunchSite', DimExpMod.exportLaunchSite(seScene, { footnote: longFoot })]
+      ]) {
+        const rp = await r23Ctx.newPage();
+        try {
+          await rp.setContent(html, { waitUntil: 'load' });
+          const sw = await rp.evaluate(() => document.documentElement.scrollWidth);
+          assert.ok(sw <= 1280, `R23 ${label}: 160-char unbroken footnote must not overflow 1280px (got ${sw})`);
+        } finally {
+          await rp.close();
+        }
+      }
+      const lp = await r23Ctx.newPage();
+      try {
+        await lp.setContent(DimExpMod.exportLaunchSite(seScene), { waitUntil: 'load' });
+        await lp.locator('.skip-link').focus();
+        const sk = await lp.evaluate(() => {
+          const hdr = document.querySelector('header.site-header').getBoundingClientRect();
+          const link = document.querySelector('.skip-link').getBoundingClientRect();
+          return { hdrB: hdr.bottom, linkB: link.bottom + 5 };
+        });
+        assert.ok(sk.linkB <= sk.hdrB + 1, `R23: .skip-link:focus outer outline (${sk.linkB}) must fit inside header (${sk.hdrB})`);
+        await lp.locator('[data-stage-idx="0"]').focus();
+        await lp.evaluate(() => { document.getElementById('specs').scrollIntoView(); window.dispatchEvent(new Event('scroll')); });
+        await lp.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const navFocus = await lp.evaluate(() => ({
+          hidden: document.querySelector('.stage-nav').getAttribute('aria-hidden'),
+          inert: document.querySelector('.stage-nav').inert,
+          containsActive: document.querySelector('.stage-nav').contains(document.activeElement)
+        }));
+        assert.deepEqual(navFocus, { hidden: 'true', inert: true, containsActive: false }, 'R23: hiding .stage-nav must blur focused button and set inert');
+      } finally {
+        await lp.close();
+      }
+      const sp = await r23Ctx.newPage();
+      try {
+        const stress12 = DimCoreMod.loadProductLaunch();
+        stress12.name = 'A'.repeat(120);
+        stress12.description = 'B'.repeat(240);
+        stress12.story.chapters[0].description = 'C'.repeat(240);
+        await sp.setContent(DimExpMod.exportLaunchSite(stress12), { waitUntil: 'load' });
+        await sp.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const stClear = await sp.evaluate(() => ({
+          cardB: document.querySelectorAll('.story-card')[0].getBoundingClientRect().bottom,
+          navT: document.querySelector('.stage-nav').getBoundingClientRect().top
+        }));
+        assert.ok(stClear.cardB <= stClear.navT + 1, `R23 stress-unbroken-12ch: card0 must clear stage-nav (${JSON.stringify(stClear)})`);
+      } finally {
+        await sp.close();
+      }
+    } finally {
+      await r23Ctx.close();
+    }
 
     // R18/R19: exportHTML & exportESMHTML 8-chapter long-description at 1280x720 and 390x844
     const eightScene = {

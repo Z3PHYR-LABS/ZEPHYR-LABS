@@ -5169,6 +5169,40 @@ test('PR #73 R22 falsification: slicer 100001 findings + REAL_COLLISION at [1000
   assert.throws(() => EnclosureMesh.parseSTL(binTail), /Invalid binary STL|Triangle count/i);
 });
 
+test('PR #73 R23 falsification: trisSelfX first-order perturbation tolerance ([1e6,1,0.001], [1e7,1,0.05]), complete line-1 inline facet before \\nendsolid, sniffAsciiSolid binary tails, and slicer {message:null}', () => {
+  const Slicer = require('./slicer.js');
+  const proj = FoundryCore.defaults();
+
+  // 1. Slicer {message: null} and {message: 42} treated as corrupt without literal 'null'
+  const rMsg = Slicer.auditHumanFit(proj, { pass: true, findings: [{ message: null }, { message: 42 }] }, { assemblyState: 'open' });
+  assert.strictEqual(rMsg.pass, false);
+  assert.strictEqual(rMsg.checks.layoutInterference.findingsCount, 2);
+  assert.ok(!rMsg.findings.includes('null') && !rMsg.findings.includes('42'));
+
+  // 2. Complete inline facet on line 1 followed by \nendsolid parses cleanly
+  const cube = [
+    [[0,0,0],[0,10,0],[10,10,0]], [[0,0,0],[10,10,0],[10,0,0]], [[0,0,10],[10,0,10],[10,10,10]], [[0,0,10],[10,10,10],[0,10,10]],
+    [[0,0,0],[10,0,0],[10,0,10]], [[0,0,0],[10,0,10],[0,0,10]], [[0,10,0],[0,10,10],[10,10,10]], [[0,10,0],[10,10,10],[10,10,0]],
+    [[0,0,0],[0,0,10],[0,10,10]], [[0,0,0],[0,10,10],[0,10,0]], [[10,0,0],[10,10,0],[10,10,10]], [[10,0,0],[10,10,10],[10,0,10]]
+  ];
+  const fStr = cube.map(tri => `facet normal 0 0 1 outer loop ${tri.map(p => `vertex ${p.join(' ')}`).join(' ')} endloop endfacet`).join(' ');
+  assert.strictEqual(EnclosureMesh.parseSTL('solid c ' + fStr + '\nendsolid c\n').watertight, true);
+
+  // 3. 33MB binary tail after endsolid\n + 4353 spaces rejected as binary
+  const b4353 = Buffer.alloc(33 * 1024 * 1024, 0x20);
+  b4353.write('solid a\nendsolid a\n', 0, 'utf8');
+  b4353[19 + 4353] = 0x00;
+  assert.throws(() => EnclosureMesh.parseSTL(b4353), /Invalid binary STL|Triangle count/i);
+
+  // 4. Elevated shared===2 non-coplanar wedge at [1e6, 1, 0.001] and [1e7, 1, 0.05] not falsely flagged as fold-over
+  for (const [tA, tB] of [
+    [[[0,0,0],[1e6,0,0],[0,1,0]], [[1e6,0,0],[0,0,0],[0,1,0.001]]],
+    [[[0,0,0],[1e7,0,0],[0,1,0]], [[1e7,0,0],[0,0,0],[0,1,0.05]]]
+  ]) {
+    assert.throws(() => EnclosureMesh.auditTopology([tA, tB]), err => !/self-intersect|fold/i.test(err.message));
+  }
+});
+
 
 
 

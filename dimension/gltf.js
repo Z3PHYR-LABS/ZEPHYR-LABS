@@ -525,6 +525,9 @@
       if (!compSize) {
         throw new Error(`Unsupported component type: ${a.componentType}.`);
       }
+      if (a.normalized !== undefined && typeof a.normalized !== 'boolean') {
+        throw new Error('Invalid accessor normalized flag: expected boolean.');
+      }
       if (a.normalized === true && (!allowNormalized || a.componentType === 5126 || a.componentType === 5125)) {
         throw new Error('Normalized accessor is not supported for this attribute or component type.');
       }

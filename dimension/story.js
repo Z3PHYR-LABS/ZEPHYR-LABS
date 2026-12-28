@@ -138,7 +138,7 @@ function createDimensionStory() {
         throw new Error(`Chapter at index ${i} is invalid.`);
       }
       if (typeof ch.id !== 'string' || !/^[a-z0-9_-]{1,32}$/i.test(ch.id)) {
-        throw new Error(`Chapter at index ${i} has invalid id: ${ch.id}`);
+        throw new Error(`Chapter at index ${i} has invalid id: ${String(ch.id)}`);
       }
       if (ids.has(ch.id)) {
         throw new Error(`Duplicate chapter id: ${ch.id}`);
@@ -562,8 +562,12 @@ function createDimensionStory() {
   /**
    * Encodes HTML special characters to prevent attribute and text XSS breakout.
    */
+  const BIDI_CTRL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff]/g;
+
   function escapeHTML(str) {
     return String(str || '')
+      .replace(BIDI_CTRL_RE, '')
+      .replace(/[\u2028\u2029]/g, ' ')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')

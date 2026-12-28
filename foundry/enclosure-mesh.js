@@ -247,18 +247,28 @@ const EnclosureMesh=(function makeEnclosure(){
               e++;
             }
             if (sawNl) {
-              const wsEnd = Math.min(bytes.length, e + 4096);
+              const wsEnd = Math.min(bytes.length, e + 131072);
               while (e < wsEnd && isWsByte(bytes[e])) e++;
               const tailLim = Math.min(bytes.length, e + 256);
               while (e < tailLim) {
                 if (isBadRawCtrl(bytes, e, tailLim)) return false;
                 e++;
               }
-            } else if (bytes.length > MAX_ASCII_STL_BYTES) {
-              const midLim = Math.min(bytes.length, endLim + 256);
-              for (let k = endLim; k < midLim; k++) if (isBadRawCtrl(bytes, k, midLim)) return false;
-              const endStart = Math.max(endLim, bytes.length - 256);
-              for (let k = endStart; k < bytes.length; k++) if (isBadRawCtrl(bytes, k, bytes.length)) return false;
+            }
+            if (bytes.length > MAX_ASCII_STL_BYTES) {
+              const scanStart = Math.min(bytes.length, sawNl ? e : endLim);
+              const scanEnd = Math.min(bytes.length, scanStart + 131072);
+              for (let k = scanStart; k < scanEnd; k++) if (isBadRawCtrl(bytes, k, scanEnd)) return false;
+              const tailStart = Math.max(scanEnd, bytes.length - 4096);
+              for (let k = tailStart; k < bytes.length; k++) if (isBadRawCtrl(bytes, k, bytes.length)) return false;
+              if (tailStart > scanEnd) {
+                const span = tailStart - scanEnd;
+                for (let s = 0; s < 16; s++) {
+                  const wStart = scanEnd + Math.floor((span * s) / 16);
+                  const wEnd = Math.min(tailStart, wStart + 256);
+                  for (let k = wStart; k < wEnd; k++) if (isBadRawCtrl(bytes, k, wEnd)) return false;
+                }
+              }
             }
             return true;
           }
@@ -497,16 +507,39 @@ const EnclosureMesh=(function makeEnclosure(){
         const ch = checkCharAt(k);
         if (!isWs(ch)) { hasNonWsAfter = true; break; }
       }
+      const hasCompleteInlineFacet = (src, startPos, endPos) => {
+        let i = startPos, sawOuterLoop = false, sawVertex = false, sawEndloop = false;
+        let prevLow = '';
+        while (i < endPos) {
+          while (i < endPos && isWs(src.charCodeAt(i))) i++;
+          if (i >= endPos) break;
+          const ts = i;
+          while (i < endPos && !isWs(src.charCodeAt(i))) i++;
+          const low = src.slice(ts, i).toLowerCase();
+          if (!sawOuterLoop) {
+            if (prevLow === 'outer' && low === 'loop') sawOuterLoop = true;
+          } else if (!sawEndloop) {
+            if (low === 'vertex') sawVertex = true;
+            else if (sawVertex && low === 'endloop') sawEndloop = true;
+          } else if (low === 'endfacet') {
+            return true;
+          }
+          prevLow = low;
+        }
+        return false;
+      };
       const inlineStart = findInlineFacetStart(text, pos, nlIdx);
       if (!hasNonWsAfter) {
         pos = inlineStart >= 0 ? inlineStart : n;
+      } else if (inlineStart >= 0 && hasCompleteInlineFacet(text, inlineStart, nlIdx)) {
+        pos = inlineStart;
       } else {
         let a = nlIdx + 1;
         while (a < n && isWs(text.charCodeAt(a))) a++;
         let b = a;
         while (b < n && !isWs(text.charCodeAt(b))) b++;
         const firstAfter = text.slice(a, b).toLowerCase();
-        pos = (inlineStart >= 0 && firstAfter !== 'facet' && firstAfter !== 'endsolid') ? inlineStart : nlIdx + 1;
+        pos = (inlineStart >= 0 && firstAfter === 'vertex') ? inlineStart : nlIdx + 1;
       }
     } else {
       const found = findInlineFacetStart(text, pos, n);
@@ -764,24 +797,34 @@ const EnclosureMesh=(function makeEnclosure(){
         const ex = v[0] - u[0], ey = v[1] - u[1], ez = v[2] - u[2];
         const eLen = Math.hypot(ex, ey, ez);
         if (!(eLen > 0) || !Number.isFinite(eLen)) return false;
-        const a1x = w1[0] - u[0], a1y = w1[1] - u[1], a1z = w1[2] - u[2];
-        const a2x = w2[0] - u[0], a2y = w2[1] - u[1], a2z = w2[2] - u[2];
+        const d2 = (a, b) => (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]);
+        const p1 = d2(w1, u) <= d2(w1, v) ? u : v;
+        const p2 = d2(w2, u) <= d2(w2, v) ? u : v;
+        const a1x = w1[0] - p1[0], a1y = w1[1] - p1[1], a1z = w1[2] - p1[2];
+        const a2x = w2[0] - p2[0], a2y = w2[1] - p2[1], a2z = w2[2] - p2[2];
         const c1x = ey * a1z - ez * a1y, c1y = ez * a1x - ex * a1z, c1z = ex * a1y - ey * a1x;
         const c2x = ey * a2z - ez * a2y, c2y = ez * a2x - ex * a2z, c2z = ex * a2y - ey * a2x;
         const c1Len = Math.hypot(c1x, c1y, c1z), c2Len = Math.hypot(c2x, c2y, c2z);
         if (!(c1Len > 0 && c2Len > 0) || !Number.isFinite(c1Len) || !Number.isFinite(c2Len)) return false;
         const eHx = ex / eLen, eHy = ey / eLen, eHz = ez / eLen;
-        const use1 = c1Len >= c2Len;
+        const h1 = c1Len / eLen, h2 = c2Len / eLen;
+        const a1Len = Math.hypot(a1x, a1y, a1z), a2Len = Math.hypot(a2x, a2y, a2z);
+        const edgeMaxCoord = Math.max(Math.abs(u[0]), Math.abs(u[1]), Math.abs(u[2]), Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2]));
+        const angErr1 = edgeMaxCoord / eLen + a1Len / h1;
+        const angErr2 = edgeMaxCoord / eLen + a2Len / h2;
+        const use1 = angErr1 <= angErr2;
+        const refAngErr = use1 ? angErr1 : angErr2;
         const nRx = use1 ? c1x / c1Len : c2x / c2Len;
         const nRy = use1 ? c1y / c1Len : c2y / c2Len;
         const nRz = use1 ? c1z / c1Len : c2z / c2Len;
         const aRx = use1 ? a1x : a2x, aRy = use1 ? a1y : a2y, aRz = use1 ? a1z : a2z;
         const aOx = use1 ? a2x : a1x, aOy = use1 ? a2y : a1y, aOz = use1 ? a2z : a1z;
+        const aOLen = use1 ? a2Len : a1Len;
+        const wO = use1 ? w2 : w1, pO = use1 ? p2 : p1;
+        const maxCoordO = Math.max(Math.abs(wO[0]), Math.abs(wO[1]), Math.abs(wO[2]), Math.abs(pO[0]), Math.abs(pO[1]), Math.abs(pO[2]));
         const distOpp = Math.abs(nRx * aOx + nRy * aOy + nRz * aOz);
-        const oppScale = Math.hypot(aOx, aOy, aOz);
-        const hRatio = Math.min(c1Len, c2Len) / Math.max(c1Len, c2Len);
-        const parFactor = (Math.abs(aOx * eHx + aOy * eHy + aOz * eHz) + Math.abs(aRx * eHx + aRy * eHy + aRz * eHz) * hRatio) / eLen;
-        if (distOpp > Math.max(1e-12, 1e-14 * oppScale, 4 * (1 + parFactor) * Number.EPSILON * cScale)) return false;
+        const distTol = Math.max(1e-14, 8 * Number.EPSILON * (refAngErr * aOLen + maxCoordO));
+        if (distOpp > distTol) return false;
         const bRx = nRy * eHz - nRz * eHy, bRy = nRz * eHx - nRx * eHz, bRz = nRx * eHy - nRy * eHx;
         const sRef = bRx * aRx + bRy * aRy + bRz * aRz;
         const sOpp = bRx * aOx + bRy * aOy + bRz * aOz;
