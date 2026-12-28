@@ -1534,6 +1534,17 @@ test('PR #73 R23 falsification: Symbol ch.id throws Error (not TypeError) and bu
   assert.ok(!html.includes('\u202e') && !html.includes('\u00ad') && !html.includes('\u2028'));
 });
 
+test('PR #73 R24 falsification: addChapter null/Symbol options.id safe, removeChapter Symbol RangeError, and U+E0001 tag char blocked/stripped', () => {
+  const st = DimensionStory.defaultStory();
+  assert.doesNotThrow(() => DimensionStory.addChapter(st, null));
+  assert.doesNotThrow(() => DimensionStory.addChapter(st, { id: Symbol('c') }));
+  assert.throws(() => DimensionStory.removeChapter(st, Symbol('r')), RangeError);
+  const badTag = DimensionStory.defaultStory();
+  badTag.chapters[0].title = 'A\u{E0001}B';
+  assert.throws(() => DimensionStory.validateStory(badTag), /control characters/i);
+  assert.ok(!DimensionStory.buildStoryOverlay(badTag).includes('\u{E0001}'));
+});
+
 
 
 

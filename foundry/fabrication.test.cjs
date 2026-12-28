@@ -5194,13 +5194,48 @@ test('PR #73 R23 falsification: trisSelfX first-order perturbation tolerance ([1
   b4353[19 + 4353] = 0x00;
   assert.throws(() => EnclosureMesh.parseSTL(b4353), /Invalid binary STL|Triangle count/i);
 
-  // 4. Elevated shared===2 non-coplanar wedge at [1e6, 1, 0.001] and [1e7, 1, 0.05] not falsely flagged as fold-over
-  for (const [tA, tB] of [
-    [[[0,0,0],[1e6,0,0],[0,1,0]], [[1e6,0,0],[0,0,0],[0,1,0.001]]],
-    [[[0,0,0],[1e7,0,0],[0,1,0]], [[1e7,0,0],[0,0,0],[0,1,0.05]]]
-  ]) {
-    assert.throws(() => EnclosureMesh.auditTopology([tA, tB]), err => !/self-intersect|fold/i.test(err.message));
+  // 4. Closed 4-triangle manifold tetrahedra at (L=1e6, dz=0.001) and (L=1e7, dz=0.05) must pass watertight with 0 self-intersections
+  for (const [L, dz] of [[1e6, 0.001], [1e7, 0.05]]) {
+    const A = [0, 0, 0], B = [L, 0, 0], C = [0, 1, 0], D = [0, 1, dz];
+    const tet = [[A, C, B], [A, B, D], [B, C, D], [A, D, C]];
+    assert.strictEqual(EnclosureMesh.auditTopology(tet).watertight, true);
   }
+});
+
+test('PR #73 R24 falsification: rotated shifted 1e9 coplanar-fold self-intersection, fake inline facet skipped, split line-1 facet header, 33MB 0x00 at 200k, and slicer {}/inherited message corrupt', () => {
+  const Slicer = require('./slicer.js');
+  const proj = FoundryCore.defaults();
+
+  // 1. Slicer {} and Object.create({ message: null }) treated as corrupt without '[object Object]'
+  const inh = Object.create({ message: null });
+  const rObj = Slicer.auditHumanFit(proj, { pass: true, findings: [{}, inh, 123] }, { assemblyState: 'open' });
+  assert.strictEqual(rObj.pass, false);
+  assert.strictEqual(rObj.checks.layoutInterference.findingsCount, 3);
+  assert.ok(!rObj.findings.some(x => x.includes('[object Object]') || x === '123'));
+
+  // 2. Closed 6-triangle rotated & shifted (1e9) low-altitude (1e-4) coplanar-fold rejected as self-intersecting
+  const shift = ([x, y, z]) => [x * 0.6 - z * 0.8 + 1e9, y + 1e9, x * 0.8 + z * 0.6 + 1e9];
+  const p0 = shift([0, 0, 0]), p1 = shift([10, 0, 0]), p2 = shift([5, 10, 0]);
+  const p3 = shift([5, 1, 0]), p4 = shift([5, 5, 1e-4]);
+  // Closed manifold where [p0,p1,p3] folds inward inside [p0,p1,p2]
+  const foldMesh = [[p0, p1, p3], [p1, p4, p3], [p4, p0, p3], [p0, p2, p1], [p1, p2, p4], [p2, p0, p4]];
+  assert.throws(() => EnclosureMesh.auditTopology(foldMesh), /self-intersect/i);
+
+  // 3. Fake inline facet comment skipped; split line-1 facet header parsed cleanly
+  const cube = [
+    [[0,0,0],[0,10,0],[10,10,0]], [[0,0,0],[10,10,0],[10,0,0]], [[0,0,10],[10,0,10],[10,10,10]], [[0,0,10],[10,10,10],[0,10,10]],
+    [[0,0,0],[10,0,0],[10,0,10]], [[0,0,0],[10,0,10],[0,0,10]], [[0,10,0],[0,10,10],[10,10,10]], [[0,10,0],[10,10,10],[10,10,0]],
+    [[0,0,0],[0,0,10],[0,10,10]], [[0,0,0],[0,10,10],[0,10,0]], [[10,0,0],[10,10,0],[10,10,10]], [[10,0,0],[10,10,10],[10,0,10]]
+  ];
+  const body = cube.map(tri => `facet normal 0 0 1\nouter loop\n${tri.map(p => `vertex ${p.join(' ')}`).join('\n')}\nendloop\nendfacet`).join('\n');
+  assert.strictEqual(EnclosureMesh.parseSTL('solid facet normal 0 0 1 outer loop vertex bogus endloop endfacet\n' + body + '\nendsolid ok\n').watertight, true);
+  assert.strictEqual(EnclosureMesh.parseSTL('solid hdr facet normal 0 0 1\nouter loop\n' + cube[0].map(p => `vertex ${p.join(' ')}`).join('\n') + '\nendloop\nendfacet\n' + cube.slice(1).map(tri => `facet normal 0 0 1\nouter loop\n${tri.map(p => `vertex ${p.join(' ')}`).join('\n')}\nendloop\nendfacet`).join('\n') + '\nendsolid ok\n').watertight, true);
+
+  // 4. 33MB binary tail with 0x00 at offset 200k rejected as binary
+  const b200k = Buffer.alloc(33 * 1024 * 1024, 0x20);
+  b200k.write('solid a\nendsolid a\n', 0, 'utf8');
+  b200k[200000] = 0x00;
+  assert.throws(() => EnclosureMesh.parseSTL(b200k), /Invalid binary STL|Triangle count/i);
 });
 
 

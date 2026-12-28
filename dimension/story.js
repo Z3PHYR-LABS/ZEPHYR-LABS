@@ -94,8 +94,8 @@ function createDimensionStory() {
       throw new Error(`Chapter ${ch.id} ${field} must not be empty.`);
     }
     const ctrlRe = allowNewlines
-      ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff]/
-      : /[\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff]/;
+      ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/u
+      : /[\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/u;
     if (ctrlRe.test(val)) {
       throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
     }
@@ -562,7 +562,7 @@ function createDimensionStory() {
   /**
    * Encodes HTML special characters to prevent attribute and text XSS breakout.
    */
-  const BIDI_CTRL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff]/g;
+  const BIDI_CTRL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/gu;
 
   function escapeHTML(str) {
     return String(str || '')
@@ -637,31 +637,32 @@ function createDimensionStory() {
     if (next.chapters.length >= 12) {
       throw new Error('Story cannot exceed 12 chapters.');
     }
+    const opts = (options && typeof options === 'object') ? options : {};
     const existingIds = new Set(next.chapters.map(c => c.id));
     let n = next.chapters.length + 1;
-    let id = options.id && /^[a-z0-9_-]{1,32}$/i.test(options.id) && !existingIds.has(options.id)
-      ? options.id
+    let id = typeof opts.id === 'string' && /^[a-z0-9_-]{1,32}$/i.test(opts.id) && !existingIds.has(opts.id)
+      ? opts.id
       : `stage-${n}`;
     while (existingIds.has(id)) {
       n++;
       id = `stage-${n}`;
     }
     const lastCh = next.chapters[next.chapters.length - 1];
-    const cam = clampCameraWaypoint(options.camera, lastCh && lastCh.camera);
+    const cam = clampCameraWaypoint(opts.camera, lastCh && lastCh.camera);
     const chapter = {
       id,
       progress: 1.0,
-      title: typeof options.title === 'string' && options.title.trim() ? options.title.trim() : `Chapter ${next.chapters.length + 1}`,
-      description: typeof options.description === 'string' ? options.description : 'Describe this 3D camera beat.',
+      title: typeof opts.title === 'string' && opts.title.trim() ? opts.title.trim() : `Chapter ${next.chapters.length + 1}`,
+      description: typeof opts.description === 'string' ? opts.description : 'Describe this 3D camera beat.',
       camera: cam,
-      overlayAlign: ['left', 'right', 'center'].includes(options.overlayAlign) ? options.overlayAlign : 'left',
-      easing: validModes.includes(options.easing) ? options.easing : 'smooth'
+      overlayAlign: ['left', 'right', 'center'].includes(opts.overlayAlign) ? opts.overlayAlign : 'left',
+      easing: validModes.includes(opts.easing) ? opts.easing : 'smooth'
     };
-    if (typeof options.eyebrow === 'string' && options.eyebrow.trim()) {
-      chapter.eyebrow = options.eyebrow.trim();
+    if (typeof opts.eyebrow === 'string' && opts.eyebrow.trim()) {
+      chapter.eyebrow = opts.eyebrow.trim();
     }
-    if (options.mobileCamera) {
-      chapter.mobileCamera = clampCameraWaypoint(options.mobileCamera, cam);
+    if (opts.mobileCamera) {
+      chapter.mobileCamera = clampCameraWaypoint(opts.mobileCamera, cam);
     }
     next.chapters.push(chapter);
     rebalanceProgress(next.chapters);
@@ -675,7 +676,7 @@ function createDimensionStory() {
       throw new Error('Story must keep at least 2 chapters.');
     }
     if (!Number.isInteger(index) || index < 0 || index >= next.chapters.length) {
-      throw new RangeError(`Chapter index ${index} is out of range [0, ${next.chapters.length - 1}].`);
+      throw new RangeError(`Chapter index ${String(index)} is out of range [0, ${next.chapters.length - 1}].`);
     }
     next.chapters.splice(index, 1);
     rebalanceProgress(next.chapters);

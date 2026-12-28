@@ -257,16 +257,30 @@ const EnclosureMesh=(function makeEnclosure(){
             }
             if (bytes.length > MAX_ASCII_STL_BYTES) {
               const scanStart = Math.min(bytes.length, sawNl ? e : endLim);
-              const scanEnd = Math.min(bytes.length, scanStart + 131072);
-              for (let k = scanStart; k < scanEnd; k++) if (isBadRawCtrl(bytes, k, scanEnd)) return false;
-              const tailStart = Math.max(scanEnd, bytes.length - 4096);
-              for (let k = tailStart; k < bytes.length; k++) if (isBadRawCtrl(bytes, k, bytes.length)) return false;
-              if (tailStart > scanEnd) {
-                const span = tailStart - scanEnd;
-                for (let s = 0; s < 16; s++) {
-                  const wStart = scanEnd + Math.floor((span * s) / 16);
-                  const wEnd = Math.min(tailStart, wStart + 256);
-                  for (let k = wStart; k < wEnd; k++) if (isBadRawCtrl(bytes, k, wEnd)) return false;
+              const fullLim = Math.min(bytes.length, 64 * 1024 * 1024);
+              for (let k = scanStart; k < fullLim; k++) {
+                const b = bytes[k];
+                if (b >= 32 && b < 127) continue;
+                if (isBadRawCtrl(bytes, k, fullLim)) return false;
+              }
+              if (bytes.length > fullLim) {
+                const tailStart = Math.max(fullLim, bytes.length - 4096);
+                for (let k = tailStart; k < bytes.length; k++) {
+                  const b = bytes[k];
+                  if (b >= 32 && b < 127) continue;
+                  if (isBadRawCtrl(bytes, k, bytes.length)) return false;
+                }
+                const span = tailStart - fullLim;
+                if (span > 0) {
+                  for (let s = 0; s < 16; s++) {
+                    const wStart = fullLim + Math.floor((span * s) / 16);
+                    const wEnd = Math.min(tailStart, wStart + 256);
+                    for (let k = wStart; k < wEnd; k++) {
+                      const b = bytes[k];
+                      if (b >= 32 && b < 127) continue;
+                      if (isBadRawCtrl(bytes, k, wEnd)) return false;
+                    }
+                  }
                 }
               }
             }
@@ -508,25 +522,43 @@ const EnclosureMesh=(function makeEnclosure(){
         if (!isWs(ch)) { hasNonWsAfter = true; break; }
       }
       const hasCompleteInlineFacet = (src, startPos, endPos) => {
-        let i = startPos, sawOuterLoop = false, sawVertex = false, sawEndloop = false;
-        let prevLow = '';
-        while (i < endPos) {
+        let i = startPos;
+        const rd = () => {
           while (i < endPos && isWs(src.charCodeAt(i))) i++;
-          if (i >= endPos) break;
+          if (i >= endPos) return null;
           const ts = i;
           while (i < endPos && !isWs(src.charCodeAt(i))) i++;
-          const low = src.slice(ts, i).toLowerCase();
-          if (!sawOuterLoop) {
-            if (prevLow === 'outer' && low === 'loop') sawOuterLoop = true;
-          } else if (!sawEndloop) {
-            if (low === 'vertex') sawVertex = true;
-            else if (sawVertex && low === 'endloop') sawEndloop = true;
-          } else if (low === 'endfacet') {
-            return true;
-          }
-          prevLow = low;
+          return src.slice(ts, i);
+        };
+        const kw = (expected) => { const t = rd(); return t !== null && t.toLowerCase() === expected; };
+        const n3 = () => {
+          const a = rd(), b = rd(), c = rd();
+          return a !== null && b !== null && c !== null && isValidAsciiNumStr(a) && isValidAsciiNumStr(b) && isValidAsciiNumStr(c);
+        };
+        if (!kw('facet') || !kw('normal') || !n3() || !kw('outer') || !kw('loop')) return false;
+        for (let v = 0; v < 3; v++) {
+          if (!kw('vertex') || !n3()) return false;
         }
-        return false;
+        return kw('endloop') && kw('endfacet');
+      };
+      const lineEndsWithFacetHeader = (src, startPos, endPos, withOuter) => {
+        const toks = [];
+        let i = endPos;
+        const need = withOuter ? 6 : 5;
+        while (toks.length < need && i > startPos) {
+          while (i > startPos && isWs(src.charCodeAt(i - 1))) i--;
+          if (i <= startPos) break;
+          const te = i;
+          while (i > startPos && !isWs(src.charCodeAt(i - 1))) i--;
+          toks.push({ text: src.slice(i, te), start: i });
+        }
+        if (toks.length !== need) return -1;
+        toks.reverse();
+        const ok = toks[0].text.toLowerCase() === 'facet'
+          && toks[1].text.toLowerCase() === 'normal'
+          && isValidAsciiNumStr(toks[2].text) && isValidAsciiNumStr(toks[3].text) && isValidAsciiNumStr(toks[4].text)
+          && (!withOuter || toks[5].text.toLowerCase() === 'outer');
+        return ok ? toks[0].start : -1;
       };
       const inlineStart = findInlineFacetStart(text, pos, nlIdx);
       if (!hasNonWsAfter) {
@@ -539,7 +571,14 @@ const EnclosureMesh=(function makeEnclosure(){
         let b = a;
         while (b < n && !isWs(text.charCodeAt(b))) b++;
         const firstAfter = text.slice(a, b).toLowerCase();
-        pos = (inlineStart >= 0 && firstAfter === 'vertex') ? inlineStart : nlIdx + 1;
+        if (inlineStart >= 0 && (firstAfter === 'vertex' || firstAfter === 'endloop' || firstAfter === 'endfacet')) {
+          pos = inlineStart;
+        } else if (inlineStart < 0 && (firstAfter === 'outer' || firstAfter === 'loop')) {
+          const splitStart = lineEndsWithFacetHeader(text, pos, nlIdx, firstAfter === 'loop');
+          pos = splitStart >= 0 ? splitStart : nlIdx + 1;
+        } else {
+          pos = nlIdx + 1;
+        }
       }
     } else {
       const found = findInlineFacetStart(text, pos, n);
@@ -810,8 +849,10 @@ const EnclosureMesh=(function makeEnclosure(){
         const h1 = c1Len / eLen, h2 = c2Len / eLen;
         const a1Len = Math.hypot(a1x, a1y, a1z), a2Len = Math.hypot(a2x, a2y, a2z);
         const edgeMaxCoord = Math.max(Math.abs(u[0]), Math.abs(u[1]), Math.abs(u[2]), Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2]));
-        const angErr1 = edgeMaxCoord / eLen + a1Len / h1;
-        const angErr2 = edgeMaxCoord / eLen + a2Len / h2;
+        const maxCoord1 = Math.max(Math.abs(w1[0]), Math.abs(w1[1]), Math.abs(w1[2]), Math.abs(p1[0]), Math.abs(p1[1]), Math.abs(p1[2]));
+        const maxCoord2 = Math.max(Math.abs(w2[0]), Math.abs(w2[1]), Math.abs(w2[2]), Math.abs(p2[0]), Math.abs(p2[1]), Math.abs(p2[2]));
+        const angErr1 = edgeMaxCoord / eLen + maxCoord1 / h1;
+        const angErr2 = edgeMaxCoord / eLen + maxCoord2 / h2;
         const use1 = angErr1 <= angErr2;
         const refAngErr = use1 ? angErr1 : angErr2;
         const nRx = use1 ? c1x / c1Len : c2x / c2Len;

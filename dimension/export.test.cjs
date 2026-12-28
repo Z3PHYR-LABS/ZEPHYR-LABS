@@ -614,8 +614,10 @@ test('PR #73 R22 falsification: hash-pinned style-src, zero-ReDoS auditAccessibi
   // Unparseable color fails closed; var() cycle with fallback resolves; tbody does not match body
   const badRgb = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>Bad</title><style>body{background:#fff;color:rgb(1.2.3 0 0);}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3"></canvas></main></body></html>';
   assert.equal(DimensionExport.auditAccessibility(badRgb).pass, false);
-  const tbodyOk = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>Ok</title><style>:root{--a:var(--b,#000000);--b:var(--a);}body{background:#ffffff;color:var(--a);}tbody{color:#ffffff;}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3"></canvas></main></body></html>';
+  const tbodyOk = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>Ok</title><style>:root{--a:var(--b,#000000);--b:var(--a);}body{background:#ffffff;color:var(--a,#000000);}tbody{color:#ffffff;}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3"></canvas></main></body></html>';
   assert.equal(DimensionExport.auditAccessibility(tbodyOk).pass, true);
+  const iacvtBad = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>Bad</title><style>:root{--a:var(--b,#000000);--b:var(--a);}body{background:#ffffff;color:var(--a);}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3"></canvas></main></body></html>';
+  assert.equal(DimensionExport.auditAccessibility(iacvtBad).pass, false);
 
   // BIDI control stripping & options.specs cap (<= 24)
   const manySpecs = Array.from({ length: 30 }, (_, i) => ({ label: `L${i}\u202e`, value: `V${i}\u00ad` }));
@@ -670,4 +672,59 @@ test('PR #73 R23 falsification: zero-ReDoS CSS/HTML/diamond-var auditAccessibili
   assert.match(DimensionExport.exportESM(sc), /seek\(t\)\s*\{\s*if \(isDestroyed\) return;/);
   assert.match(DimensionExport.exportLaunchSite(sc), /pendingJumpIdx/);
   assert.match(DimensionExport.exportLaunchSite(sc), /navEl\.inert = hide/);
+});
+
+test('PR #73 R24 falsification: ASCII-only HTML5 scanHtml (İ/comments/doctype/template/rawtext/unclosed), iterative CSS parser, Tarjan IACVT var(), specificity, article.story-card, inherited contrast, compact skip-link, onResize pendingJumpIdx, and derivedSpecs fallback', () => {
+  const mkDoc = (css, extra = '') => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'"><title>T</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+
+  // 1. Unicode İ (U+0130) must not shift offsets
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<!-- \u0130\u0130\u0130 --><style>body{color:#000;}</style>')).pass, false);
+  // 2. HTML5 comment forms & commented doctype
+  assert.equal(DimensionExport.auditAccessibility('<!--<!doctype html>--><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>T</title></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3"></canvas></main></body></html>').pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<!--><style>body{color:#000;}</style>')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<!---><style>body{color:#000;}</style>')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<!--x--!><style>body{color:#000;}</style>')).pass, false);
+  // 3. <textarea>/<xmp>/<template>/<plaintext> suppress inner <style>; unclosed <style> still audited
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<textarea><style>body{color:#000;}</style></textarea><xmp><style>body{color:#000;}</style></xmp><template><style>body{color:#000;}</style></template>')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<style>body{color:#000;}')).pass, false);
+  // 4. Unclosed string closed at newline (bad-string-token), @charset/@layer statements
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('@charset "utf-8"; @layer base; body{background:#000;color:#000;content:"unterminated\n}')).pass, false);
+  // 5. 10,000-deep @media finishes in < 50ms & fails closed
+  const deepMedia = '@media (min-width:1px){'.repeat(10000) + 'body{color:#000;}' + '}'.repeat(10000);
+  const tM = performance.now();
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(deepMedia)).pass, false);
+  assert.ok(performance.now() - tM < 50, `R24: 10k-deep @media took ${performance.now() - tM}ms`);
+  // 6. Nested @media > @supports inherits outer @media custom property
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('@media (min-width:1px){:root{--x:#000;}@supports (display:grid){body{background:#000;color:var(--x);}}}')).pass, false);
+  // 7. 4,000-deep :not() finishes in < 50ms & fails closed
+  const deepNot = ':not('.repeat(4000) + 'div' + ')'.repeat(4000) + '{color:#000;}';
+  const tN = performance.now();
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(deepNot)).pass, false);
+  assert.ok(performance.now() - tN < 50, `R24: 4k-deep :not() took ${performance.now() - tN}ms`);
+  // 8. :is/:where/attr ops, :root vs html/#id specificity, article.story-card
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}:is(body){color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}:where(body){color:#000;}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}.stage-btn[aria-current^="st" i]{color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('html{--fg:#000;}:root{--fg:#fff;}body{background:#000;color:var(--fg);}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}main#main{color:#000;}article.story-card{color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}div.story-card{color:#000;}')).pass, true);
+  // 9. Per-element --fg isolation & 16-level failing diamond reaches outer fallback without poisoning footer
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{--fg:#fff;background:#000;color:var(--fg);}footer{background:#000;color:var(--fg,#fff);}')).pass, true);
+  let failDiam = ':root{--v0:var(--missing);';
+  for (let i = 1; i <= 16; i++) failDiam += `--v${i}:var(--v${i - 1},var(--v${i - 1}));`;
+  failDiam += '}body{background:#fff;color:var(--v16,#000000);}footer{background:#000;color:#fff;}';
+  const tD = performance.now();
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(failDiam)).pass, true);
+  assert.ok(performance.now() - tD < 50, `R24: failing 16-level diamond took ${performance.now() - tD}ms`);
+  // 10. .skip-link & inherited-color contrast
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}.skip-link{background:#fff;color:#fff;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}footer{color:#887e9c;background:#07080e;}footer p{background:#887e9c;}')).pass, false);
+  // 11. Compact @media .skip-link, onResize pendingJumpIdx, derivedSpecs all-invalid fallback, U+E0001 tag stripping, finite scrollY in exportHTML
+  const sc = DimensionCore.loadProductLaunch();
+  const ls = DimensionExport.exportLaunchSite(sc, { specs: [null, { label: '\u{E0001} ', value: 'x' }, { label: 'a', value: '   ' }] });
+  assert.equal((ls.match(/class="spec-card"/g) || []).length, 4, 'R24: all-invalid/empty specs must fall back to 4 defaults');
+  assert.match(ls, /@media \(max-width:\s*768px\) and \(max-height:\s*700px\)[\s\S]*?\.skip-link\s*\{\s*padding:\s*5px 12px;/);
+  assert.match(ls, /function onResize\(\)[\s\S]*?pendingJumpIdx >= 0/);
+  assert.ok(!DimensionExport.exportHTML(sc, { title: 'A\u{E0001}B' }).includes('\u{E0001}'));
+  assert.match(DimensionExport.exportHTML({ ...sc, mode: 'scroll' }), /Number\.isFinite\(window\.scrollY\)/);
 });

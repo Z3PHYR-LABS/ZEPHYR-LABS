@@ -2749,7 +2749,10 @@
                       }
                       txt = fMsg.trim();
                     } else {
-                      txt = safeStr(f).trim();
+                      layoutCorrupt = true;
+                      totalFindingsCount++;
+                      if (extractedFindings.length < 500) extractedFindings.push('Corrupt layout interference finding entry.');
+                      continue;
                     }
                     if (txt.length > 0) {
                       totalFindingsCount++;
@@ -2800,7 +2803,9 @@
                       }
                       txt = fMsg.trim();
                     } else {
-                      txt = safeStr(f).trim();
+                      totalFindingsCount++;
+                      if (extractedFindings.length < 500) extractedFindings.push('Corrupt layout interference finding entry.');
+                      continue;
                     }
                     if (txt.length > 0) {
                       totalFindingsCount++;

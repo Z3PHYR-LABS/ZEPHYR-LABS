@@ -532,8 +532,8 @@
         throw new Error('Normalized accessor is not supported for this attribute or component type.');
       }
 
-      const bvOffset = v.byteOffset ?? 0;
-      const accOffset = a.byteOffset ?? 0;
+      const bvOffset = v.byteOffset === undefined ? 0 : v.byteOffset;
+      const accOffset = a.byteOffset === undefined ? 0 : a.byteOffset;
       const bvLength = v.byteLength;
       if (!Number.isInteger(bvOffset) || bvOffset < 0) {
         throw new Error(`Invalid bufferView byteOffset: ${bvOffset}. Must be a non-negative integer.`);
@@ -546,7 +546,7 @@
       }
 
       const baseOffset = bvOffset + accOffset;
-      const stride = v.byteStride ?? (numComp * compSize);
+      const stride = v.byteStride === undefined ? (numComp * compSize) : v.byteStride;
 
       if (!Number.isInteger(stride) || stride < numComp * compSize || stride % compSize !== 0) {
         throw new Error('Invalid bufferView stride.');
@@ -759,7 +759,7 @@
           throw new Error(`Invalid glTF scene index: ${this.doc.scene}.`);
         }
       }
-      const activeSceneIdx = this.doc.scene ?? 0;
+      const activeSceneIdx = this.doc.scene === undefined ? 0 : this.doc.scene;
       const scene = Array.isArray(this.doc.scenes) ? this.doc.scenes[activeSceneIdx] : null;
       if (!scene || typeof scene !== 'object' || Array.isArray(scene)) {
         throw new Error('No scene defined in glTF document.');
@@ -1083,7 +1083,7 @@
             if (prim.material === null) {
               throw new Error('Invalid material index: null.');
             }
-            const mode = prim.mode ?? 4; // 4 = TRIANGLES
+            const mode = prim.mode === undefined ? 4 : prim.mode; // 4 = TRIANGLES
             if (mode !== 4) {
               throw new Error(`Unsupported primitive mode: ${mode}. Only TRIANGLES (4) supported.`);
             }
