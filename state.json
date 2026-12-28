@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-28T05:00:28.445Z",
+  "updatedAt": "2026-12-28T06:19:52.069Z",
   "lastStateDigest": "c9666d987de542e96214c308c73818ae3e45336bb615fde64d75ca52ca0a5801",
   "providers": {
     "codex": {
@@ -47,18 +47,6 @@
   "activeRounds": {},
   "handoffs": [],
   "executionLog": [
-    {
-      "timestamp": "2026-12-27T06:20:48.904Z",
-      "owner": "vm:2135:3047351d",
-      "heartbeat": true,
-      "mainSha": "160363b67a497ffc3104d1105c83b7c86dbe1bea",
-      "mainCiState": "pending",
-      "action": "AUDIT_PROGRAM_ROUND",
-      "stage": null,
-      "prNumber": null,
-      "taskId": null,
-      "digest": "14ab0e0a917bd97aadb17f6e16180c694226c9d9a6de272f540550e2510a58b0"
-    },
     {
       "timestamp": "2026-12-27T07:36:47.752Z",
       "owner": "vm:2339:1c873950",
@@ -406,10 +394,22 @@
       "prNumber": 73,
       "taskId": null,
       "digest": "d474ef7925417f835eb6a19331b36aa57f2801328b7a9261a2f798c7323c0fa9"
+    },
+    {
+      "timestamp": "2026-12-28T06:19:52.069Z",
+      "owner": "vm:2858:daf8fe57",
+      "heartbeat": true,
+      "mainSha": "7fa4bca5900f27786a205519bec307303373b25b",
+      "mainCiState": "pending",
+      "action": "REMEDIATE_PR",
+      "stage": null,
+      "prNumber": 73,
+      "taskId": null,
+      "digest": "d474ef7925417f835eb6a19331b36aa57f2801328b7a9261a2f798c7323c0fa9"
     }
   ],
   "metrics": {
-    "totalPolls": 84,
+    "totalPolls": 85,
     "noopPollsSkipped": 23,
     "aiInvocationsTriggered": 5,
     "duplicateRunsBlocked": 0
