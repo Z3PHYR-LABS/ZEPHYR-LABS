@@ -1302,6 +1302,15 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       await rafWait(2);
       assert.equal(await rmPage.locator('#undo').isDisabled(), true, 'R18: undoing single committed drag must empty undo stack');
 
+      // R19: uncommitted slider preview reverted when clicking #add (never persisted into undoStack/redoStack)
+      const preAddMetal = Number(await rmPage.locator('#inspector input[aria-label="Metalness"]').inputValue());
+      await rmPage.locator('#inspector input[aria-label="Metalness"]').evaluate(el => { el.value = '0.91'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      await rmPage.locator('#add').click();
+      await rafWait(2);
+      await rmPage.locator('#undo').click();
+      await rafWait(2);
+      assert.equal(Number(await rmPage.locator('#inspector input[aria-label="Metalness"]').inputValue()), preAddMetal, 'R19: uncommitted slider preview must revert before #add pushHistory');
+
       // R16: empty #duration restores value; no-op #duration/#mode/easing keep #undo disabled
       const origDur = await rmPage.locator('#duration').inputValue();
       await rmPage.locator('#duration').fill('');
@@ -1349,12 +1358,14 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       }
     }
 
-    // R17/R18: exported Launch Site layout checks for 6- & 12-chapter long descriptions at 1280x720 and 390x844
+    // R17/R18/R19: exported Launch Site layout checks for 6- & 12-chapter long descriptions at 1280x720 and 390x844
     const DimCoreMod = require('../dimension/core.js');
     const DimExpMod = require('../dimension/export.js');
-    const longDesc = 'Detailed spatial engineering telemetry and parametric manufacturing verification showcase. '.repeat(3).slice(0, 280);
+    const longDesc = 'Detailed spatial engineering telemetry and parametric manufacturing verification showcase. '.repeat(3).slice(0, 298);
     for (const chCount of [6, 12]) {
       const storyScene = DimCoreMod.loadProductLaunch();
+      storyScene.name = 'Extended Flagship Telemetry Hardware Enclosure Showcase';
+      storyScene.description = 'Offline-first parametric WebGL2 launch experience with verified chapter alignment across desktop and mobile.';
       storyScene.story.chapters = Array.from({ length: chCount }, (_, idx) => ({
         id: `ch-${idx + 1}`,
         progress: chCount === 1 ? 0 : idx / (chCount - 1),
@@ -1386,7 +1397,8 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             }
             return {
               hdrBottom: hdr.bottom, cnvTop: cnv.top,
-              heroBottom: hero.bottom, card1Top: cards[0].top,
+              heroBottom: hero.bottom, card1Top: cards[0].top, card1Bottom: cards[0].bottom,
+              navTop: navRect.top,
               lastCardBottom: cards[cards.length - 1].bottom,
               specsTop,
               cardOverlap,
@@ -1396,27 +1408,37 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
           });
           assert.ok(layout.cnvTop >= layout.hdrBottom - 1, `R18 (${chCount}ch ${vp.width}x${vp.height}): canvas must start below header`);
           assert.ok(layout.card1Top >= layout.heroBottom - 1, `R18 (${chCount}ch ${vp.width}x${vp.height}): first story card must clear hero banner`);
+          assert.ok(layout.card1Bottom <= layout.navTop + 1, `R19 (${chCount}ch ${vp.width}x${vp.height}): first story card must clear stage-nav (${JSON.stringify(layout)})`);
           assert.equal(layout.cardOverlap, false, `R18 (${chCount}ch ${vp.width}x${vp.height}): adjacent cards must not overlap`);
           assert.ok(layout.lastCardBottom <= layout.specsTop + 1, `R18 (${chCount}ch ${vp.width}x${vp.height}): last card must clear #specs`);
           assert.equal(layout.scrollLeft, 0, `R17 (${vp.width}x${vp.height}): stage-nav must open at scrollLeft 0`);
           assert.equal(layout.firstBtnVisible, true, `R17 (${vp.width}x${vp.height}): first stage button must not left-clip`);
-          // Test jumpToStage(0..5) active/aria-current sync and stage visibility
-          if (chCount === 6) {
-            for (let idx = 0; idx < 6; idx++) {
-              await lPage.evaluate((i) => { if (typeof window.jumpToStage === 'function') window.jumpToStage(i); }, idx);
-              await lPage.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-              const actState = await lPage.evaluate((i) => {
-                const btn = document.querySelector(`[data-stage-idx="${i}"]`);
-                const card = document.querySelectorAll('.story-card')[i].getBoundingClientRect();
-                const hdr = document.querySelector('header.site-header').getBoundingClientRect();
-                const nav = document.querySelector('.stage-nav').getBoundingClientRect();
-                return { hasActive: btn.classList.contains('active'), ariaCur: btn.getAttribute('aria-current'), cardTop: card.top, cardBottom: card.bottom, hdrBottom: hdr.bottom, navTop: nav.top };
-              }, idx);
-              assert.equal(actState.hasActive, true, `R18 jumpToStage(${idx}): active class missing`);
-              assert.equal(actState.ariaCur, 'step', `R18 jumpToStage(${idx}): aria-current="step" missing`);
-              assert.ok(actState.cardTop >= actState.hdrBottom - 1, `R18 jumpToStage(${idx} ${vp.width}x${vp.height}): card clipped by header (${JSON.stringify(actState)})`);
-              assert.ok(actState.cardBottom <= actState.navTop + 1, `R18 jumpToStage(${idx} ${vp.width}x${vp.height}): card clipped by stage-nav (${JSON.stringify(actState)})`);
-            }
+          // Test jumpToStage across ALL chapters (6 & 12) incl. auto-scroll of .stage-nav on 390x844
+          for (let idx = 0; idx < chCount; idx++) {
+            await lPage.evaluate((i) => { if (typeof window.jumpToStage === 'function') window.jumpToStage(i); }, idx);
+            await lPage.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+            const actState = await lPage.evaluate((i) => {
+              const btn = document.querySelector(`[data-stage-idx="${i}"]`);
+              const nav = document.querySelector('.stage-nav');
+              const bRect = btn.getBoundingClientRect();
+              const nRect = nav.getBoundingClientRect();
+              const card = document.querySelectorAll('.story-card')[i].getBoundingClientRect();
+              const cardEl = document.querySelectorAll('[data-story-chapter]')[i];
+              const hdr = document.querySelector('header.site-header').getBoundingClientRect();
+              return {
+                hasActive: btn.classList.contains('active'),
+                ariaCur: btn.getAttribute('aria-current'),
+                cardAriaCur: cardEl.getAttribute('aria-current'),
+                btnVisible: bRect.left >= nRect.left - 2 && bRect.right <= nRect.right + 2,
+                cardTop: card.top, cardBottom: card.bottom, hdrBottom: hdr.bottom, navTop: nRect.top
+              };
+            }, idx);
+            assert.equal(actState.hasActive, true, `R19 jumpToStage(${idx}): active class missing`);
+            assert.equal(actState.ariaCur, 'step', `R19 jumpToStage(${idx}): stage-btn aria-current="step" missing`);
+            assert.equal(actState.cardAriaCur, 'step', `R19 jumpToStage(${idx}): story-card aria-current="step" out of sync`);
+            assert.equal(actState.btnVisible, true, `R19 jumpToStage(${idx} ${vp.width}x${vp.height}): active button must auto-scroll into view inside .stage-nav`);
+            assert.ok(actState.cardTop >= actState.hdrBottom - 1, `R19 jumpToStage(${idx} ${vp.width}x${vp.height}): card clipped by header (${JSON.stringify(actState)})`);
+            assert.ok(actState.cardBottom <= actState.navTop + 1, `R19 jumpToStage(${idx} ${vp.width}x${vp.height}): card clipped by stage-nav (${JSON.stringify(actState)})`);
           }
         } finally {
           await lCtx.close();
@@ -1424,7 +1446,32 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       }
     }
 
-    // R18: exportHTML & exportESMHTML 8-chapter long-description 0 card overlap & clears p.footnote
+    // R19: non-uniform progress [0, 0.85, 0.9, 1.0] active sync parity & unbroken 296-char wrap on 390x844
+    const nonUni = DimCoreMod.loadProductLaunch();
+    nonUni.story.chapters = [0, 0.85, 0.9, 1.0].map((prog, idx) => ({
+      id: `nu-${idx + 1}`, progress: prog, title: `Beat ${idx + 1}`,
+      description: 'A'.repeat(296),
+      camera: { yaw: idx * 0.4, pitch: 0.2, distance: 8, fov: 45, target: [0, 0, 0] },
+      overlayAlign: 'left', easing: 'smooth'
+    }));
+    const nuCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+    try {
+      const nuPage = await nuCtx.newPage();
+      await nuPage.setContent(DimExpMod.exportLaunchSite(nonUni), { waitUntil: 'load' });
+      const sw = await nuPage.evaluate(() => document.documentElement.scrollWidth);
+      assert.ok(sw <= 390, `R19: unbroken 296-char description must not overflow 390px viewport (got scrollWidth=${sw})`);
+      await nuPage.evaluate(() => window.jumpToStage(1));
+      await nuPage.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const sync = await nuPage.evaluate(() => ({
+        btn: document.querySelector('[data-stage-idx="1"]').getAttribute('aria-current'),
+        card: document.querySelectorAll('[data-story-chapter]')[1].getAttribute('aria-current')
+      }));
+      assert.deepEqual(sync, { btn: 'step', card: 'step' }, 'R19: non-uniform chapters must keep btn and card aria-current in sync');
+    } finally {
+      await nuCtx.close();
+    }
+
+    // R18/R19: exportHTML & exportESMHTML 8-chapter long-description at 1280x720 and 390x844
     const eightScene = {
       ...DimCoreMod.defaults(),
       mode: 'scroll',
@@ -1440,22 +1487,24 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         }))
       }
     };
-    for (const [label, html] of [['exportHTML', DimExpMod.exportHTML(eightScene)], ['exportESMHTML', DimExpMod.exportESMHTML(eightScene)]]) {
-      const eCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
-      try {
-        const ePage = await eCtx.newPage();
-        await ePage.setContent(html, { waitUntil: 'load' });
-        const check = await ePage.evaluate(() => {
-          const cards = Array.from(document.querySelectorAll('.story-card')).map(el => el.getBoundingClientRect());
-          const mainBottom = document.getElementById('main').getBoundingClientRect().bottom;
-          let overlap = false;
-          for (let i = 1; i < cards.length; i++) if (cards[i].top < cards[i - 1].bottom - 1) overlap = true;
-          return { overlap, lastBottom: cards[cards.length - 1].bottom, mainBottom };
-        });
-        assert.equal(check.overlap, false, `R18 ${label}: 8-chapter cards must not overlap`);
-        assert.ok(check.lastBottom <= check.mainBottom - 30, `R18 ${label}: final card must have footnote clearance inside <main> (${JSON.stringify(check)})`);
-      } finally {
-        await eCtx.close();
+    for (const vp of [{ width: 1280, height: 720 }, { width: 390, height: 844 }]) {
+      for (const [label, html] of [['exportHTML', DimExpMod.exportHTML(eightScene)], ['exportESMHTML', DimExpMod.exportESMHTML(eightScene)]]) {
+        const eCtx = await browser.newContext({ viewport: vp });
+        try {
+          const ePage = await eCtx.newPage();
+          await ePage.setContent(html, { waitUntil: 'load' });
+          const check = await ePage.evaluate(() => {
+            const cards = Array.from(document.querySelectorAll('.story-card')).map(el => el.getBoundingClientRect());
+            const mainBottom = document.getElementById('main').getBoundingClientRect().bottom;
+            let overlap = false;
+            for (let i = 1; i < cards.length; i++) if (cards[i].top < cards[i - 1].bottom - 1) overlap = true;
+            return { overlap, lastBottom: cards[cards.length - 1].bottom, mainBottom };
+          });
+          assert.equal(check.overlap, false, `R19 ${label} (${vp.width}x${vp.height}): 8-chapter cards must not overlap`);
+          assert.ok(check.lastBottom <= check.mainBottom - 30, `R19 ${label} (${vp.width}x${vp.height}): final card must have footnote clearance inside <main> (${JSON.stringify(check)})`);
+        } finally {
+          await eCtx.close();
+        }
       }
     }
 

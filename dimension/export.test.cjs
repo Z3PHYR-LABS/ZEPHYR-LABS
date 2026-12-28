@@ -342,20 +342,24 @@ test('DimensionExport (SYS-035): rejects CSS injection in background both with C
   );
 });
 
-test('DimensionExport (SYS-035): auditAccessibility computes real WCAG 2.1 luminance contrast (>= 4.5:1)', () => {
+test('DimensionExport (SYS-035): auditAccessibility computes real WCAG 2.1 luminance contrast (>= 4.5:1) and adapts text color on light bg', () => {
+  const lowContrastFixture = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>Low Contrast</title><style>body { background: #ffffff; color: #f2eefc; }</style></head><body><a href="#main" class="skip-link">Skip</a><main id="main" role="main"><h1>Hi</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>';
+  const lowAudit = DimensionExport.auditAccessibility(lowContrastFixture);
+  assert.equal(lowAudit.pass, false, 'Explicit #f2eefc on #ffffff fixture must fail WCAG contrast audit');
+  assert.ok(lowAudit.violations.some(v => v.rule === 'color-contrast'));
+
   const whiteBgScene = { ...DimensionCore.defaults(), background: '#ffffff' };
   const htmlWhite = DimensionExport.exportHTML(whiteBgScene);
   const auditWhite = DimensionExport.auditAccessibility(htmlWhite);
-  assert.equal(auditWhite.pass, false, '#ffffff background with light #f2eefc text must fail WCAG contrast audit');
-  assert.ok(
-    auditWhite.violations.some(v => v.rule === 'color-contrast'),
-    `Expected color-contrast violation, got ${JSON.stringify(auditWhite.violations)}`
-  );
+  assert.equal(auditWhite.pass, true, `R19 adaptive exportHTML white bg must pass contrast: ${JSON.stringify(auditWhite.violations)}`);
 
   const launchWhite = DimensionExport.exportLaunchSite(whiteBgScene);
   const auditLaunchWhite = DimensionExport.auditAccessibility(launchWhite);
-  assert.equal(auditLaunchWhite.pass, false, 'exportLaunchSite with #ffffff background and --text:#f2eefc must fail contrast');
-  assert.ok(auditLaunchWhite.violations.some(v => v.rule === 'color-contrast'));
+  assert.equal(auditLaunchWhite.pass, true, `R19 adaptive exportLaunchSite white bg must pass contrast: ${JSON.stringify(auditLaunchWhite.violations)}`);
+
+  const esmWhite = DimensionExport.exportESMHTML(whiteBgScene);
+  const auditEsmWhite = DimensionExport.auditAccessibility(esmWhite);
+  assert.equal(auditEsmWhite.pass, true, `R19 adaptive exportESMHTML white bg must pass contrast: ${JSON.stringify(auditEsmWhite.violations)}`);
 
   // Default dark scene must still pass cleanly
   const darkAudit = DimensionExport.auditAccessibility(DimensionExport.exportHTML(DimensionCore.defaults()));
@@ -514,9 +518,9 @@ test('PR #73 R17 falsification: exportLaunchSite strips story/stage-nav in time 
   assert.match(scrollHtml, /function syncLayoutVars\(\)/, 'R17: exportLaunchSite must define syncLayoutVars()');
   assert.match(scrollHtml, /--header-h/, 'R17: exportLaunchSite must use --header-h CSS var');
   assert.match(scrollHtml, /--hero-clear/, 'R17: exportLaunchSite must use --hero-clear CSS var');
-  const lastStoryCssIdx = scrollHtml.lastIndexOf('.story-card {');
-  const overrideIdx = scrollHtml.lastIndexOf('.story-chapter-section { height: auto; min-height: calc(100vh - var(--header-h, 60px));');
-  assert.ok(overrideIdx > lastStoryCssIdx, 'R17: exportLaunchSite sticky/overlay/first-child overrides must follow storyCSS');
+  const lastStoryCssIdx = scrollHtml.indexOf('.story-overlay{position:relative;');
+  const overrideIdx = scrollHtml.indexOf('.story-chapter-section { height: auto; min-height: calc(100vh - var(--header-h, 60px));');
+  assert.ok(lastStoryCssIdx >= 0 && overrideIdx > lastStoryCssIdx, 'R17: exportLaunchSite sticky/overlay/first-child overrides must follow storyCSS');
   assert.doesNotMatch(scrollHtml, /\.stage-nav\s*\{\s*width:\s*90%;\s*overflow-x:\s*auto;\s*justify-content:\s*center;\s*\}/, 'R17: mobile stage-nav must not use justify-content: center (left-clips >=6 chapters)');
 });
 
@@ -531,5 +535,18 @@ test('PR #73 R18 falsification: data-scroll expanding <main>, uniform Launch Sit
   assert.match(lsHtml, /<main role="main" id="main" data-scroll="true">/);
   assert.match(lsHtml, /\.stage-btn\s*\{[^}]*transition:\s*color \.2s,\s*background-color \.2s,\s*border-color \.2s;/);
   assert.match(lsHtml, /\.stage-btn\.active,\s*\.stage-btn\[aria-current="step"\]/);
-  assert.match(lsHtml, /function syncStageButtons\(p(?:,\s*forcedIdx)?\)/);
+  assert.match(lsHtml, /function syncStageButtons\(activeIdx\)/);
+  assert.match(lsHtml, /function resolveActiveStage\(p,\s*forcedIdx\)/);
+});
+
+test('PR #73 R19 falsification: validateExportScene rejects invalid/XSS story before migrate() and unifies resolveActiveStage', () => {
+  const badStory = DimensionStory.defaultStory();
+  badStory.chapters[0].title = '<script>alert(1)</script>';
+  assert.throws(
+    () => DimensionExport.validateExportScene({ ...DimensionCore.defaults(), mode: 'scroll', story: badStory }),
+    /prohibited HTML markup/i
+  );
+  const lsHtml = DimensionExport.exportLaunchSite(DimensionCore.loadProductLaunch());
+  assert.match(lsHtml, /activeChapterIndex:\s*activeIdx/);
+  assert.match(lsHtml, /navEl\.scrollLeft\s*=/);
 });

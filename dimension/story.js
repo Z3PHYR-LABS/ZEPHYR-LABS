@@ -81,7 +81,7 @@ function createDimensionStory() {
     return true;
   }
 
-  function validateChapterText(ch, field, maxLen, required = false) {
+  function validateChapterText(ch, field, maxLen, required = false, allowNewlines = false) {
     const val = ch[field];
     if (val === undefined) {
       if (required) throw new Error(`Chapter ${ch.id} ${field} is required.`);
@@ -90,9 +90,19 @@ function createDimensionStory() {
     if (typeof val !== 'string') {
       throw new Error(`Chapter ${ch.id} ${field} must be a string.`);
     }
+    if (required && val.trim().length === 0) {
+      throw new Error(`Chapter ${ch.id} ${field} must not be empty.`);
+    }
+    const ctrlRe = allowNewlines ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/ : /[\x00-\x1f\x7f-\x9f]/;
+    if (ctrlRe.test(val)) {
+      throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
+    }
     sanitizeString(val, maxLen);
-    if (val.length > maxLen) {
-      throw new Error(`Chapter ${ch.id} ${field} exceeds maximum length of ${maxLen} characters.`);
+    let cpLen = 0;
+    for (const _ of val) {
+      if (++cpLen > maxLen) {
+        throw new Error(`Chapter ${ch.id} ${field} exceeds maximum length of ${maxLen} characters.`);
+      }
     }
   }
 
@@ -131,11 +141,11 @@ function createDimensionStory() {
       }
       prevProgress = ch.progress;
 
-      validateChapterText(ch, 'title', 80, false);
-      validateChapterText(ch, 'eyebrow', 80, false);
-      validateChapterText(ch, 'badge', 80, false);
-      validateChapterText(ch, 'label', 80, false);
-      validateChapterText(ch, 'description', 300, false);
+      validateChapterText(ch, 'title', 80, true, false);
+      validateChapterText(ch, 'eyebrow', 80, false, false);
+      validateChapterText(ch, 'badge', 80, false, false);
+      validateChapterText(ch, 'label', 80, false, false);
+      validateChapterText(ch, 'description', 300, false, true);
 
       if (!ch.camera || typeof ch.camera !== 'object') {
         throw new Error(`Chapter ${ch.id} is missing a valid camera object.`);
@@ -513,7 +523,7 @@ function createDimensionStory() {
     const s = story || defaultStory();
     const count = Array.isArray(s.chapters) && s.chapters.length ? s.chapters.length : 3;
     const secHeight = (240 / count).toFixed(2);
-    return `.story-overlay{position:relative;margin-top:-100vh;padding-bottom:64px;pointer-events:none;z-index:2}.story-chapter-section{min-height:${secHeight}vh;height:auto;display:flex;align-items:center;padding:2rem;box-sizing:border-box}.story-card{pointer-events:auto;background:rgba(18,17,27,0.88);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,0.18);border-radius:12px;padding:1.4rem 1.8rem;max-width:440px;box-shadow:0 8px 32px rgba(0,0,0,0.4);transition:opacity .25s ease,transform .25s ease}.story-card.active{border-color:#5eead4}.story-card:focus-visible{outline:2px solid #8b7cff;outline-offset:3px}.story-badge{display:inline-block;font:11px monospace;font-weight:700;letter-spacing:1px;color:#5eead4;margin-bottom:6px}.story-card h2{margin:0 0 8px;font-size:1.4rem;color:#f2eefc}.story-card p{margin:0;font-size:0.95rem;line-height:1.5;color:#bcb3cd}`;
+    return `.story-overlay{position:relative;margin-top:-100vh;padding-bottom:64px;pointer-events:none;z-index:2}.story-chapter-section{min-height:${secHeight}vh;height:auto;display:flex;align-items:center;padding:2rem;box-sizing:border-box}.story-card{pointer-events:auto;background:rgba(18,17,27,0.88);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,0.18);border-radius:12px;padding:1.4rem 1.8rem;width:100%;max-width:440px;box-sizing:border-box;overflow-wrap:anywhere;word-break:break-word;box-shadow:0 8px 32px rgba(0,0,0,0.4);transition:opacity .25s ease,transform .25s ease}.story-card.active{border-color:#5eead4}.story-card:focus-visible{outline:2px solid #8b7cff;outline-offset:3px}.story-badge{display:inline-block;font:11px monospace;font-weight:700;letter-spacing:1px;color:#5eead4;margin-bottom:6px}.story-card h2{margin:0 0 8px;font-size:1.4rem;color:#f2eefc}.story-card p{margin:0;font-size:0.95rem;line-height:1.5;color:#bcb3cd}`;
   }
 
   /**
@@ -545,7 +555,7 @@ function createDimensionStory() {
     const pitch = round3(Math.max(-1.5, Math.min(1.5, isFiniteNum(src.pitch) ? src.pitch : base.pitch)));
     const distance = round3(Math.max(3, Math.min(30, isFiniteNum(src.distance) ? src.distance : base.distance)));
     const fov = round3(Math.max(15, Math.min(120, isFiniteNum(src.fov) ? src.fov : (base.fov || 45))));
-    const rawTgt = Array.isArray(src.target) && src.target.length === 3 ? src.target : (base.target || [0, 0, 0]);
+    const rawTgt = isDenseArray(src.target, isFiniteNum, 3) ? src.target : (base.target || [0, 0, 0]);
     const target = rawTgt.map(v => round3(Math.max(-20, Math.min(20, isFiniteNum(v) ? v : 0))));
     return { yaw, pitch, distance, fov, target };
   }
@@ -619,18 +629,25 @@ function createDimensionStory() {
     }
     const ch = next.chapters[index];
     if (copy.eyebrow !== undefined) {
+      if (typeof copy.eyebrow !== 'string') throw new Error('Chapter eyebrow must be a string.');
       delete ch.badge;
-      if (typeof copy.eyebrow === 'string' && copy.eyebrow.trim()) {
+      if (copy.eyebrow.trim()) {
         ch.eyebrow = copy.eyebrow;
       } else {
         delete ch.eyebrow;
       }
     }
+    if (copy.label !== undefined) {
+      if (typeof copy.label !== 'string') throw new Error('Chapter label must be a string.');
+      ch.label = copy.label;
+    }
     if (copy.title !== undefined) {
-      ch.title = String(copy.title);
+      if (typeof copy.title !== 'string') throw new Error('Chapter title must be a string.');
+      ch.title = copy.title;
     }
     if (copy.description !== undefined) {
-      ch.description = String(copy.description);
+      if (typeof copy.description !== 'string') throw new Error('Chapter description must be a string.');
+      ch.description = copy.description;
     }
     return validateStory(next);
   }

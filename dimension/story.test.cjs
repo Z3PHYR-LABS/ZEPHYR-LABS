@@ -1448,6 +1448,27 @@ test('PR #73 R18 falsification: strict chapter text validation (type/length/XSS 
   assert.throws(() => DimensionStory.validateStory(sSparseTgt), /3-element finite array/i);
 });
 
+test('PR #73 R19 falsification: required non-empty title, control chars, code-point length, non-string updateChapterCopy, sparse clampCameraWaypoint, and story-card overflow-wrap', () => {
+  const sNoTitle = DimensionStory.defaultStory(); delete sNoTitle.chapters[0].title;
+  assert.throws(() => DimensionStory.validateStory(sNoTitle), /title is required/i);
+  const sBlankTitle = DimensionStory.defaultStory(); sBlankTitle.chapters[0].title = '   ';
+  assert.throws(() => DimensionStory.validateStory(sBlankTitle), /must not be empty/i);
+  const sCtrl = DimensionStory.defaultStory(); sCtrl.chapters[0].title = 'Hello\x07World';
+  assert.throws(() => DimensionStory.validateStory(sCtrl), /control characters/i);
+  const sCtrlDesc = DimensionStory.defaultStory(); sCtrlDesc.chapters[0].description = 'Line1\nLine2';
+  assert.doesNotThrow(() => DimensionStory.validateStory(sCtrlDesc));
+  // 80 astral emojis pass code-point length limit (81 throws)
+  const s80Emoji = DimensionStory.defaultStory(); s80Emoji.chapters[0].title = '🚀'.repeat(80);
+  assert.doesNotThrow(() => DimensionStory.validateStory(s80Emoji));
+  const s81Emoji = DimensionStory.defaultStory(); s81Emoji.chapters[0].title = '🚀'.repeat(81);
+  assert.throws(() => DimensionStory.validateStory(s81Emoji), /exceeds maximum length/i);
+  assert.throws(() => DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), 0, { title: 123 }), /must be a string/i);
+  assert.throws(() => DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), 0, { description: null }), /must be a string/i);
+  const sparseCamStory = DimensionStory.captureChapterCamera(DimensionStory.defaultStory(), 0, { yaw: 0, pitch: 0, distance: 8, target: new Array(3) });
+  assert.deepEqual(sparseCamStory.chapters[0].camera.target, [0, 0, 0]);
+  assert.match(DimensionStory.buildStoryCSS(DimensionStory.defaultStory()), /overflow-wrap:anywhere;word-break:break-word/);
+});
+
 
 
 

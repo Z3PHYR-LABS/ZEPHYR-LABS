@@ -125,9 +125,13 @@ const EnclosureMesh=(function makeEnclosure(){
  return {watertight:[...edges.values()].every(([count,dir])=>count===2&&dir===0)&&Number.isFinite(area)&&Number.isFinite(volume)&&volume>0,volume,area,bounds,triangles:snap.length};}
  function stl(tris,name="ZephyrFoundry"){const snap=snapshotTris(tris);const out=new ArrayBuffer(84+50*snap.length),v=new DataView(out),bytes=new Uint8Array(out);for(let i=0;i<Math.min(name.length,80);i++)bytes[i]=name.charCodeAt(i)&127;v.setUint32(80,snap.length,true);let offset=84;for(const [a,b,c] of snap){let n=cross(sub(b,a),sub(c,a));const len=Math.hypot(...n);n=(len>0&&Number.isFinite(len))?[n[0]/len,n[1]/len,n[2]/len]:[0,0,0];for(const x of [...n,...a,...b,...c]){v.setFloat32(offset,x,true);offset+=4}v.setUint16(offset,0,true);offset+=2;}return out;}
  function scad(model){const {d,base,lid}=model;const block=([p,s])=>"  translate("+JSON.stringify(p)+") cube("+JSON.stringify(s)+");";return "// Zephyr Foundry enclosure, millimeters. Verify connector and board fit before printing.\nw="+d.w+"; l="+d.l+"; h="+d.h+";\nmodule base(){union(){\n"+base.boxes.map(block).join("\n")+"\n}}\nmodule lid(){union(){\n"+lid.boxes.map(block).join("\n")+"\n}}\nbase(); translate([w+8,0,0]) lid();\n";}
+  const MAX_ASCII_STL_BYTES = 32 * 1024 * 1024;
   function parseSTL(input) {
     let tris = [];
     if (typeof input === 'string') {
+      if (input.length > MAX_ASCII_STL_BYTES) {
+        throw Error('ASCII STL size exceeds maximum allowed limit of ' + MAX_ASCII_STL_BYTES + ' bytes');
+      }
       tris = parseAsciiSTL(input);
     } else {
       let ab, byteOffset, byteLength;
@@ -144,7 +148,13 @@ const EnclosureMesh=(function makeEnclosure(){
       }
 
       const isWsByte = b => b === 32 || b === 9 || b === 10 || b === 13 || b === 11 || b === 12;
-      const isBadCtrlByte = b => (b < 32 && !isWsByte(b)) || b === 0x7f;
+      const isBadRawCtrl = (bytesArr, i, lim) => {
+        const b = bytesArr[i];
+        if ((b < 32 && !isWsByte(b)) || b === 0x7f) return true;
+        if (b >= 0x80 && b <= 0x9f) return true;
+        if (b === 0xc2 && i + 1 < lim && bytesArr[i + 1] >= 0x80 && bytesArr[i + 1] <= 0x9f) return true;
+        return false;
+      };
       const bytes = new Uint8Array(ab, byteOffset, byteLength);
       const matchAsciiKw = (pos, kw) => {
         if (pos + kw.length > bytes.length) return false;
@@ -153,36 +163,113 @@ const EnclosureMesh=(function makeEnclosure(){
         }
         return pos + kw.length === bytes.length || isWsByte(bytes[pos + kw.length]);
       };
+      const skipWsBytes = (start, maxBytes) => {
+        const lim = Math.min(bytes.length, start + maxBytes);
+        let p = start;
+        while (p < lim && isWsByte(bytes[p])) p++;
+        return { p, capped: p === lim && lim < bytes.length && isWsByte(bytes[p]) };
+      };
+      const isValidAsciiNumBytes = (start, end) => {
+        if (start >= end) return false;
+        let i = start;
+        if (bytes[i] === 43 || bytes[i] === 45) i++;
+        let digits = 0;
+        while (i < end && bytes[i] >= 48 && bytes[i] <= 57) { digits++; i++; }
+        if (i < end && bytes[i] === 46) {
+          i++;
+          while (i < end && bytes[i] >= 48 && bytes[i] <= 57) { digits++; i++; }
+        }
+        if (digits === 0) return false;
+        if (i < end && (bytes[i] === 69 || bytes[i] === 101)) {
+          i++;
+          if (i < end && (bytes[i] === 43 || bytes[i] === 45)) i++;
+          let expDigits = 0;
+          while (i < end && bytes[i] >= 48 && bytes[i] <= 57) { expDigits++; i++; }
+          if (expDigits === 0) return false;
+        }
+        return i === end;
+      };
+      const hasFacetHeaderAt = (facetPos) => {
+        const lim = Math.min(bytes.length, facetPos + 512);
+        const readTok = (cur) => {
+          while (cur < lim && isWsByte(bytes[cur])) cur++;
+          if (cur >= lim) return null;
+          const s = cur;
+          while (cur < lim && !isWsByte(bytes[cur])) cur++;
+          return { s, e: cur };
+        };
+        const eqKw = (tok, kw) => {
+          if (!tok || tok.e - tok.s !== kw.length) return false;
+          for (let k = 0; k < kw.length; k++) {
+            if ((bytes[tok.s + k] | 32) !== kw.charCodeAt(k)) return false;
+          }
+          return true;
+        };
+        const t0 = readTok(facetPos);
+        if (!eqKw(t0, 'facet')) return false;
+        const t1 = readTok(t0.e);
+        if (!eqKw(t1, 'normal')) return false;
+        const nx = readTok(t1.e);
+        const ny = nx ? readTok(nx.e) : null;
+        const nz = ny ? readTok(ny.e) : null;
+        if (!nx || !ny || !nz || !isValidAsciiNumBytes(nx.s, nx.e) || !isValidAsciiNumBytes(ny.s, ny.e) || !isValidAsciiNumBytes(nz.s, nz.e)) return false;
+        const tOuter = readTok(nz.e);
+        const tLoop = tOuter ? readTok(tOuter.e) : null;
+        return eqKw(tOuter, 'outer') && eqKw(tLoop, 'loop');
+      };
       const sniffAsciiSolid = () => {
-        let lead = 0;
-        if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) lead = 3;
-        while (lead < bytes.length && isWsByte(bytes[lead])) lead++;
-        if (!matchAsciiKw(lead, 'solid')) return false;
-        const scanStart = lead + 5;
-        const scanEnd = Math.min(bytes.length, scanStart + 4096);
+        let start = 0;
+        if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) start = 3;
+        const leadRes = skipWsBytes(start, 4096);
+        if (leadRes.capped || !matchAsciiKw(leadRes.p, 'solid')) return false;
+        const scanStart = leadRes.p + 5;
+        const scanEnd = Math.min(bytes.length, scanStart + 65536);
         let nlPos = -1;
+        let allWs = true;
         for (let i = scanStart; i < scanEnd; i++) {
           const b = bytes[i];
-          if (isBadCtrlByte(b)) return false;
+          if (isBadRawCtrl(bytes, i, scanEnd)) return false;
           if (b === 10 || b === 13) { nlPos = i; break; }
+          if (!isWsByte(b)) allWs = false;
         }
         if (nlPos >= 0) {
-          let p = nlPos + 1;
-          while (p < bytes.length && isWsByte(bytes[p])) p++;
+          const wsAfter = skipWsBytes(nlPos + 1, 4096);
+          if (wsAfter.capped) return false;
+          const p = wsAfter.p;
           if (p >= bytes.length) return true;
-          return matchAsciiKw(p, 'facet') || matchAsciiKw(p, 'endsolid');
+          if (matchAsciiKw(p, 'endsolid')) {
+            const endLim = Math.min(bytes.length, p + 8 + 4096);
+            let e = p + 8;
+            while (e < endLim && bytes[e] !== 10 && bytes[e] !== 13) {
+              if (isBadRawCtrl(bytes, e, endLim)) return false;
+              e++;
+            }
+            const trail = skipWsBytes(e < bytes.length ? e + 1 : e, 4096);
+            if (trail.p < bytes.length && bytes.length > 65536) {
+              throw Error('Invalid ASCII STL: unexpected trailing token');
+            }
+            return true;
+          }
+          if (matchAsciiKw(p, 'facet')) return hasFacetHeaderAt(p);
+          return false;
         }
-        // Single-line ASCII STL: require ASCII keyword 'facet' within first 4096 bytes
+        if (bytes.length <= 65536 && allWs && scanEnd === bytes.length) return true;
         for (let i = scanStart; i + 5 <= scanEnd; i++) {
-          if (isWsByte(bytes[i - 1]) && matchAsciiKw(i, 'facet')) return true;
+          if (isWsByte(bytes[i - 1]) && matchAsciiKw(i, 'facet') && hasFacetHeaderAt(i)) return true;
         }
         return false;
+      };
+      const decodeAsciiStrict = () => {
+        try {
+          return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        } catch (err) {
+          throw Error('Invalid ASCII STL: invalid UTF-8 encoding');
+        }
       };
 
       if (byteLength < 84) {
         if (sniffAsciiSolid()) {
-          const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-          tris = parseAsciiSTL(text);
+          tris = parseAsciiSTL(decodeAsciiStrict());
         } else {
           throw Error('Invalid STL buffer: length must be at least 84 bytes (received ' + byteLength + ')');
         }
@@ -212,9 +299,13 @@ const EnclosureMesh=(function makeEnclosure(){
             const v2 = [floats[9], floats[10], floats[11]];
             tris.push([v0, v1, v2]);
           }
+        } else if (byteLength > MAX_ASCII_STL_BYTES) {
+          if (count > MAX_TRIANGLES) {
+            throw Error('Triangle count ' + count + ' exceeds maximum allowed limit of ' + MAX_TRIANGLES);
+          }
+          throw Error('ASCII STL size exceeds maximum allowed limit of ' + MAX_ASCII_STL_BYTES + ' bytes');
         } else if (sniffAsciiSolid()) {
-          const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-          tris = parseAsciiSTL(text);
+          tris = parseAsciiSTL(decodeAsciiStrict());
         } else if (count > MAX_TRIANGLES) {
           throw Error('Triangle count ' + count + ' exceeds maximum allowed limit of ' + MAX_TRIANGLES);
         } else {
@@ -231,19 +322,34 @@ const EnclosureMesh=(function makeEnclosure(){
     const n = text.length;
     let pos = 0;
     const isWs = ch => ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 11 || ch === 12;
-    const checkChar = ch => {
-      if ((ch < 32 && !isWs(ch)) || (ch >= 127 && ch <= 159)) throw Error('Invalid ASCII STL: unexpected control character');
+    const checkCharAt = (idx) => {
+      const ch = text.charCodeAt(idx);
+      if ((ch < 32 && !isWs(ch)) || (ch >= 127 && ch <= 159)) {
+        throw Error('Invalid ASCII STL: unexpected control character');
+      }
+      if (ch >= 0xd800 && ch <= 0xdbff) {
+        const next = idx + 1 < n ? text.charCodeAt(idx + 1) : 0;
+        if (next < 0xdc00 || next > 0xdfff) throw Error('Invalid ASCII STL: unexpected control character');
+      } else if (ch >= 0xdc00 && ch <= 0xdfff) {
+        const prev = idx > 0 ? text.charCodeAt(idx - 1) : 0;
+        if (prev < 0xd800 || prev > 0xdbff) throw Error('Invalid ASCII STL: unexpected control character');
+      }
+      return ch;
     };
     const ASCII_NUM_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
     const clipTok = t => {
-      const cps = Array.from(t);
-      return cps.length > 64 ? cps.slice(0, 64).join('') + '…' : t;
+      let out = '', count = 0;
+      for (const cp of t) {
+        if (count === 64) return out + '…';
+        out += cp;
+        count++;
+      }
+      return out;
     };
     const skipWs = () => {
       while (pos < n) {
-        const ch = text.charCodeAt(pos);
+        const ch = checkCharAt(pos);
         if (isWs(ch)) { pos++; continue; }
-        checkChar(ch);
         break;
       }
     };
@@ -252,9 +358,8 @@ const EnclosureMesh=(function makeEnclosure(){
       if (pos >= n) return null;
       const start = pos;
       while (pos < n) {
-        const ch = text.charCodeAt(pos);
+        const ch = checkCharAt(pos);
         if (isWs(ch)) break;
-        checkChar(ch);
         pos++;
       }
       return text.slice(start, pos);
@@ -263,22 +368,26 @@ const EnclosureMesh=(function makeEnclosure(){
     if (!first || first.toLowerCase() !== 'solid') {
       throw Error('Invalid ASCII STL: must begin with solid header');
     }
-    // Clean solid [name] header line handling (multi-line vs single-line inline facet)
+    // Clean solid [name] header line handling (multi-line skips straight to nlIdx+1; single-line uses non-backtracking regex)
     let nlIdx = -1;
     for (let k = pos; k < n; k++) {
-      const ch = text.charCodeAt(k);
-      checkChar(ch);
+      const ch = checkCharAt(k);
       if (ch === 10 || ch === 13) { nlIdx = k; break; }
     }
-    const headerSlice = nlIdx >= 0 ? text.slice(pos, nlIdx) : text.slice(pos);
-    const fullInlineFacetRe = /\bfacet\s+normal\s+[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\s+[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\s+[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\s+outer\s+loop\b/i;
-    const inlineFacetMatch = fullInlineFacetRe.exec(headerSlice);
-    if (inlineFacetMatch) {
-      pos += inlineFacetMatch.index;
-    } else if (nlIdx >= 0) {
+    if (nlIdx >= 0) {
       pos = nlIdx + 1;
     } else {
-      pos = n;
+      const headerSlice = text.slice(pos);
+      const NUM = '[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?';
+      const WS = '[ \\t\\v\\f]+';
+      const fullInlineFacetRe = new RegExp('(?:^|' + WS + ')(facet' + WS + 'normal' + WS + NUM + WS + NUM + WS + NUM + WS + 'outer' + WS + 'loop)(?=$|' + WS + ')', 'i');
+      const inlineFacetMatch = fullInlineFacetRe.exec(headerSlice);
+      if (inlineFacetMatch) {
+        const leadWsLen = inlineFacetMatch[0].length - inlineFacetMatch[1].length;
+        pos += inlineFacetMatch.index + leadWsLen;
+      } else {
+        pos = n;
+      }
     }
     const tris = [];
     let foundFacets = 0;
@@ -305,9 +414,8 @@ const EnclosureMesh=(function makeEnclosure(){
         sawEnd = true;
         // Skip optional solid name on the same line, rejecting disallowed control chars
         while (pos < n) {
-          const ch = text.charCodeAt(pos);
+          const ch = checkCharAt(pos);
           if (ch === 10 || ch === 13) { pos++; break; }
-          checkChar(ch);
           pos++;
         }
         skipWs();

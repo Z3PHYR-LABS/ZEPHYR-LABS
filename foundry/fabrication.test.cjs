@@ -4970,6 +4970,69 @@ test('PR #73 R18 falsification: layoutReport fail-closed on non-enum/sparse find
   );
 });
 
+test('PR #73 R19 falsification: 32MB ASCII cap, hardened O(1) sniffAsciiSolid, 4100B header, fatal UTF-8, lone surrogates, multi-line full facet header, and layoutReport getter/blank/contradictory fail-closed', () => {
+  const Slicer = require('./slicer.js');
+  const cube = [
+    [[0,0,0],[0,10,0],[10,10,0]], [[0,0,0],[10,10,0],[10,0,0]], [[0,0,10],[10,0,10],[10,10,10]], [[0,0,10],[10,10,10],[0,10,10]],
+    [[0,0,0],[10,0,0],[10,0,10]], [[0,0,0],[10,0,10],[0,0,10]], [[0,10,0],[0,10,10],[10,10,10]], [[0,10,0],[10,10,10],[10,10,0]],
+    [[0,0,0],[0,0,10],[0,10,10]], [[0,0,0],[0,10,10],[0,10,0]], [[10,0,0],[10,10,0],[10,10,10]], [[10,0,0],[10,10,10],[10,0,10]]
+  ];
+  const mkAscii = (hdr) => hdr + '\n' + cube.map(tri => `facet normal 0 0 1\nouter loop\n${tri.map(p => `vertex ${p.join(' ')}`).join('\n')}\nendloop\nendfacet`).join('\n') + '\nendsolid done\n';
+
+  // 1. 50MB oversized spoof fast-fail (< 25ms)
+  const b50 = Buffer.alloc(50 * 1024 * 1024, 0x20);
+  b50.write('solid \n', 0, 'utf8');
+  b50.writeUInt32LE(200001, 80);
+  const t0 = performance.now();
+  assert.throws(() => EnclosureMesh.parseSTL(b50), /maximum allowed limit/i);
+  assert.ok(performance.now() - t0 < 25);
+
+  // 2. 10MB 'solid \n' + spaces, 'solid \nfacet ' + 'A', and 'solid ' + ' facet ' spoofs reject fast
+  for (const [label, init] of [
+    ['newline+spaces', (b) => { b.fill(0x20); b.write('solid \n', 0, 'utf8'); }],
+    ['newline+facet+AAA', (b) => { b.fill(0x41); b.write('solid \nfacet ', 0, 'utf8'); }],
+    ['single-line fake facet', (b) => { b.fill(0x41); b.write('solid  facet ', 0, 'utf8'); }]
+  ]) {
+    const buf = Buffer.alloc(10 * 1024 * 1024);
+    init(buf);
+    buf.writeUInt32LE(200001, 80);
+    const ts = performance.now();
+    assert.throws(() => EnclosureMesh.parseSTL(buf), /200001.*maximum allowed limit/i, `R19: ${label}`);
+    assert.ok(performance.now() - ts < 25, `R19: ${label} must fast-fail`);
+  }
+
+  // 3. Valid 4100B header, multi-line header containing full 'facet normal 0 0 1 outer loop', single-line valid STL
+  assert.strictEqual(EnclosureMesh.parseSTL(Buffer.from(mkAscii('solid ' + 'N'.repeat(4100)), 'utf8')).watertight, true);
+  assert.strictEqual(EnclosureMesh.parseSTL(mkAscii('solid my facet normal 0 0 1 outer loop')).watertight, true);
+  const singleLine = 'solid ' + 'N'.repeat(4100) + ' ' + cube.map(tri => `facet normal 0 0 1 outer loop ${tri.map(p => `vertex ${p.join(' ')}`).join(' ')} endloop endfacet`).join(' ') + ' endsolid done';
+  assert.strictEqual(EnclosureMesh.parseSTL(Buffer.from(singleLine, 'utf8')).watertight, true);
+
+  // 4. Fatal UTF-8 invalid bytes (0x85, 0x9b, 0xff 0xfe) in header (fast-rejected by sniffAsciiSolid -> binary check) and in facet body (fatal TextDecoder), plus lone UTF-16 surrogate
+  for (const badBytes of [[0x85], [0x9b], [0xff, 0xfe]]) {
+    const b = Buffer.concat([Buffer.from('solid a'), Buffer.from(badBytes), Buffer.from('b\n' + cube.map(tri => `facet normal 0 0 1\nouter loop\n${tri.map(p => `vertex ${p.join(' ')}`).join('\n')}\nendloop\nendfacet`).join('\n') + '\nendsolid done\n')]);
+    assert.throws(() => EnclosureMesh.parseSTL(b), /control character|UTF-8|binary STL|maximum allowed limit/i);
+    const bodyBad = Buffer.concat([Buffer.from('solid ok\n' + cube.map(tri => `facet normal 0 0 1\nouter loop\n${tri.map(p => `vertex ${p.join(' ')}`).join('\n')}\nendloop\nendfacet`).join('\n') + '\nendsolid d'), Buffer.from(badBytes), Buffer.from('e\n')]);
+    assert.throws(() => EnclosureMesh.parseSTL(bodyBad), /invalid UTF-8 encoding/i);
+  }
+  assert.throws(() => EnclosureMesh.parseSTL(mkAscii('solid a\uD800b')), /control character/i);
+
+  // 5. Cluster 2: layoutReport getter throw, blank findings: ['   '], contradictory { pass: true, findings: ['collision'] }
+  const proj = FoundryCore.defaults();
+  const throwingLr = {};
+  Object.defineProperty(throwingLr, 'pass', { enumerable: true, get() { throw new Error('boom'); } });
+  const rThrow = Slicer.auditHumanFit(proj, throwingLr, { assemblyState: 'open' });
+  assert.strictEqual(rThrow.pass, false);
+  assert.ok(rThrow.findings.length > 0 && rThrow.checks.layoutInterference.findingsCount === 1);
+
+  const rBlank = Slicer.auditHumanFit(proj, { pass: false, findings: ['   '] }, { assemblyState: 'open' });
+  assert.strictEqual(rBlank.pass, false);
+  assert.ok(rBlank.findings.some(f => /Interference violations/i.test(f)));
+
+  const rContra = Slicer.auditHumanFit(proj, { pass: true, findings: ['OBB collision detected'] }, { assemblyState: 'open' });
+  assert.strictEqual(rContra.pass, false);
+  assert.ok(rContra.findings.some(f => /OBB collision/i.test(f)));
+});
+
 
 
 

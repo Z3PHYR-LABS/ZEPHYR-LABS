@@ -2703,29 +2703,49 @@
     }
 
     // 5. OBB Layout & Interference
-    const layoutPass = (layoutReport === undefined || layoutReport === null) ? true : (isPlainObj(layoutReport) && ownGet(layoutReport, 'pass') === true);
-    const layoutFindingsRaw = (layoutReport && typeof layoutReport === 'object') ? ownGet(layoutReport, 'findings') : undefined;
-    const layoutFindingsList = _isArray(layoutFindingsRaw) ? layoutFindingsRaw : [];
+    let layoutCorrupt = false;
+    let rawPass = false;
+    let rawFindingsLen = 0;
+    const extractedFindings = [];
+    if (layoutReport !== undefined && layoutReport !== null) {
+      try {
+        if (!isPlainObj(layoutReport)) {
+          layoutCorrupt = true;
+        } else {
+          rawPass = ownGet(layoutReport, 'pass') === true;
+          const layoutFindingsRaw = ownGet(layoutReport, 'findings');
+          if (_isArray(layoutFindingsRaw)) {
+            rawFindingsLen = layoutFindingsRaw.length;
+            const lfLimit = Math.min(rawFindingsLen, 500);
+            for (let i = 0; i < lfLimit; i++) {
+              if (!_reflectApply(_propIsEnum, layoutFindingsRaw, [i])) continue;
+              const f = layoutFindingsRaw[i];
+              const fMsg = (f && typeof f === 'object') ? ownGet(f, 'message') : undefined;
+              const txt = safeStr(fMsg !== undefined ? fMsg : f).trim();
+              if (txt.length > 0) extractedFindings.push(txt);
+            }
+          } else if (layoutFindingsRaw !== undefined && layoutFindingsRaw !== null) {
+            layoutCorrupt = true;
+          }
+        }
+      } catch {
+        layoutCorrupt = true;
+      }
+    }
+    const layoutPass = (layoutReport === undefined || layoutReport === null)
+      ? true
+      : (!layoutCorrupt && rawPass === true && rawFindingsLen === 0 && extractedFindings.length === 0);
     checks.layoutInterference = {
       pass: layoutPass,
-      findingsCount: layoutFindingsList.length,
+      findingsCount: !layoutPass ? Math.max(extractedFindings.length, 1) : 0,
       message: layoutPass
         ? `Zero 3D collisions detected between board, peripherals, walls, lid lip, and keepout zones.`
         : `Interference violations detected in 3D placement.`
     };
     if (!layoutPass) {
-      let pushedLayoutFinding = 0;
-      if (layoutFindingsList.length > 0) {
-        const lfLimit = Math.min(layoutFindingsList.length, 500);
-        for (let i = 0; i < lfLimit; i++) {
-          if (!_reflectApply(_propIsEnum, layoutFindingsList, [i])) continue;
-          const f = layoutFindingsList[i];
-          const fMsg = (f && typeof f === 'object') ? ownGet(f, 'message') : undefined;
-          findings.push(safeStr(fMsg !== undefined ? fMsg : f));
-          pushedLayoutFinding++;
-        }
-      }
-      if (pushedLayoutFinding === 0) {
+      if (extractedFindings.length > 0) {
+        for (const msg of extractedFindings) findings.push(msg);
+      } else {
         findings.push('Interference violations detected in 3D placement.');
       }
     }

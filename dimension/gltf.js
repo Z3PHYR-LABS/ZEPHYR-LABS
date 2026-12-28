@@ -114,6 +114,17 @@
     },
 
     fromTRS(translation, rotation, scale) {
+      const _isEnum = Object.prototype.propertyIsEnumerable;
+      const checkVec = (arr, len, label) => {
+        if (arr === undefined) return;
+        if (!Array.isArray(arr) || arr.length !== len) throw new Error(`Invalid glTF node ${label}: expected array of length ${len}.`);
+        for (let i = 0; i < len; i++) {
+          if (!_isEnum.call(arr, i) || !isFiniteNumber(arr[i])) throw new Error(`Invalid non-finite glTF node ${label}.`);
+        }
+      };
+      checkVec(translation, 3, 'translation');
+      checkVec(rotation, 4, 'rotation');
+      checkVec(scale, 3, 'scale');
       const tx = translation ? translation[0] : 0;
       const ty = translation ? translation[1] : 0;
       const tz = translation ? translation[2] : 0;
@@ -126,10 +137,6 @@
       const sx = scale ? scale[0] : 1;
       const sy = scale ? scale[1] : 1;
       const sz = scale ? scale[2] : 1;
-
-      if (![tx, ty, tz, qx, qy, qz, qw, sx, sy, sz].every(isFiniteNumber)) {
-        throw new Error('Invalid non-finite TRS components in glTF node transform.');
-      }
 
       // Normalize quaternion
       let qlen = Math.hypot(qx, qy, qz, qw);
@@ -282,11 +289,11 @@
           }
           // All valid JPEG SOF markers (C0..C3, C5..C7, C9..CB, CD..CF)
           if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
-            if (segmentLen < 8 || cur + segmentLen > end) {
+            if (segmentLen < 11 || cur + segmentLen > end) {
               throw new Error('Truncated JPEG SOF segment.');
             }
             const nf = view.getUint8(cur + 7);
-            if (nf > 0 && segmentLen < 8 + 3 * nf) {
+            if (nf < 1 || segmentLen !== 8 + 3 * nf) {
               throw new Error('Truncated JPEG SOF segment.');
             }
             const height = view.getUint16(cur + 3, false);
@@ -299,7 +306,9 @@
             }
             return { mimeType: 'image/jpeg', width, height, byteLength: length };
           }
-          if (cur + segmentLen > end) break;
+          if (cur + segmentLen > end) {
+            throw new Error('Truncated JPEG segment.');
+          }
           cur += segmentLen;
         }
         return { mimeType: 'image/jpeg', width: 0, height: 0, byteLength: length };
@@ -362,12 +371,42 @@
           }
           const u8 = new Uint8Array(buffer, offset, chunkLen);
           let jsonStr = '';
-          if (typeof TextDecoder !== 'undefined') {
-            jsonStr = new TextDecoder('utf-8').decode(u8);
+          if (typeof TextDecoder === 'function') {
+            jsonStr = new TextDecoder('utf-8', { fatal: true }).decode(u8);
           } else {
-            for (let i = 0; i < u8.length; i++) {
-              jsonStr += String.fromCharCode(u8[i]);
+            const codes = [];
+            let i = 0;
+            const flush = () => { if (codes.length) { jsonStr += String.fromCharCode.apply(null, codes); codes.length = 0; } };
+            while (i < u8.length) {
+              const b0 = u8[i++];
+              let cp;
+              if (b0 < 0x80) cp = b0;
+              else if ((b0 & 0xe0) === 0xc0) {
+                if (i >= u8.length) throw new Error('Invalid UTF-8 in GLB JSON chunk.');
+                const b1 = u8[i++];
+                if ((b1 & 0xc0) !== 0x80) throw new Error('Invalid UTF-8 in GLB JSON chunk.');
+                cp = ((b0 & 0x1f) << 6) | (b1 & 0x3f);
+                if (cp < 0x80) throw new Error('Invalid UTF-8 in GLB JSON chunk.');
+              } else if ((b0 & 0xf0) === 0xe0) {
+                if (i + 1 >= u8.length) throw new Error('Invalid UTF-8 in GLB JSON chunk.');
+                const b1 = u8[i++], b2 = u8[i++];
+                if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80) throw new Error('Invalid UTF-8 in GLB JSON chunk.');
+                cp = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f);
+                if (cp < 0x800 || (cp >= 0xd800 && cp <= 0xdfff)) throw new Error('Invalid UTF-8 in GLB JSON chunk.');
+              } else if ((b0 & 0xf8) === 0xf0) {
+                if (i + 2 >= u8.length) throw new Error('Invalid UTF-8 in GLB JSON chunk.');
+                const b1 = u8[i++], b2 = u8[i++], b3 = u8[i++];
+                if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80) throw new Error('Invalid UTF-8 in GLB JSON chunk.');
+                cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
+                if (cp < 0x10000 || cp > 0x10ffff) throw new Error('Invalid UTF-8 in GLB JSON chunk.');
+              } else {
+                throw new Error('Invalid UTF-8 in GLB JSON chunk.');
+              }
+              if (cp <= 0xffff) codes.push(cp);
+              else { const u = cp - 0x10000; codes.push(0xd800 + (u >> 10), 0xdc00 + (u & 0x3ff)); }
+              if (codes.length >= 16384) flush();
             }
+            flush();
           }
           jsonDoc = safeJsonParse(jsonStr.trim());
         } else if (chunkType === CHUNK_TYPE_BIN) {
@@ -384,11 +423,20 @@
         throw new Error('Missing glTF JSON chunk in GLB container.');
       }
 
-      // Check required extensions
-      if (Array.isArray(jsonDoc.extensionsRequired)) {
+      if (jsonDoc.extensionsRequired !== undefined) {
+        if (!Array.isArray(jsonDoc.extensionsRequired)) {
+          throw new Error('Invalid glTF extensionsRequired: expected array.');
+        }
         for (const ext of jsonDoc.extensionsRequired) {
           if (!SUPPORTED_REQUIRED_EXTENSIONS.has(ext)) {
             throw new Error(`Unsupported required extension: ${ext}`);
+          }
+        }
+      }
+      if (Array.isArray(jsonDoc.buffers)) {
+        for (const bufEntry of jsonDoc.buffers) {
+          if (bufEntry && typeof bufEntry === 'object' && bufEntry.uri !== undefined) {
+            throw new Error('External buffer URIs are not permitted in offline GLB.');
           }
         }
       }
@@ -553,15 +601,39 @@
       ) {
         this._addWarning('Embedded glTF textures/images are ignored by the untextured studio shader.');
       }
-      const rawBc = Array.isArray(pbr.baseColorFactor) ? pbr.baseColorFactor : [1, 1, 1, 1];
+      const _isEnumProp = Object.prototype.propertyIsEnumerable;
+      const isDenseVec = (arr, pred, exactLen) => {
+        if (!Array.isArray(arr)) return false;
+        if (exactLen !== undefined && arr.length !== exactLen) return false;
+        for (let i = 0; i < arr.length; i++) {
+          if (!_isEnumProp.call(arr, i)) return false;
+          if (pred && !pred(arr[i])) return false;
+        }
+        return true;
+      };
+      const rawBc = pbr.baseColorFactor;
+      if (rawBc !== undefined && !isDenseVec(rawBc, null, 4)) {
+        throw new Error('Invalid glTF material baseColorFactor: expected dense 4-element array.');
+      }
       const clamp01 = (v, fb = 1) => isFiniteNumber(v) ? Math.max(0, Math.min(1, v)) : fb;
-      const safeBcf = [clamp01(rawBc[0], 1), clamp01(rawBc[1], 1), clamp01(rawBc[2], 1), clamp01(rawBc[3], 1)];
+      const safeBcf = rawBc !== undefined
+        ? [clamp01(rawBc[0], 1), clamp01(rawBc[1], 1), clamp01(rawBc[2], 1), clamp01(rawBc[3], 1)]
+        : [1, 1, 1, 1];
       const metalness = isFiniteNumber(pbr.metallicFactor) ? Math.max(0, Math.min(1, pbr.metallicFactor)) : 1.0;
       const roughness = isFiniteNumber(pbr.roughnessFactor) ? Math.max(0.08, Math.min(1, pbr.roughnessFactor)) : 1.0;
 
-      const rawEf = Array.isArray(mat.emissiveFactor) ? mat.emissiveFactor : [0, 0, 0];
-      const ef0 = clamp01(rawEf[0], 0), ef1 = clamp01(rawEf[1], 0), ef2 = clamp01(rawEf[2], 0);
+      const rawEf = mat.emissiveFactor;
+      if (rawEf !== undefined && !isDenseVec(rawEf, null, 3)) {
+        throw new Error('Invalid glTF material emissiveFactor: expected dense 3-element array.');
+      }
+      const ef0 = rawEf !== undefined ? clamp01(rawEf[0], 0) : 0;
+      const ef1 = rawEf !== undefined ? clamp01(rawEf[1], 0) : 0;
+      const ef2 = rawEf !== undefined ? clamp01(rawEf[2], 0) : 0;
       let emission = Math.min(3, Math.max(0, Math.hypot(ef0, ef1, ef2)));
+
+      if ((mat.alphaMode && mat.alphaMode !== 'OPAQUE') || safeBcf[3] < 1) {
+        this._addWarning('Translucent/masked glTF alphaMode or baseColorFactor alpha < 1 is rendered opaque by the studio shader.');
+      }
 
       const unlit = !!(mat.extensions?.KHR_materials_unlit);
       if (unlit) {
@@ -580,16 +652,33 @@
     }
 
     flatten() {
+      const _isEnumProp = Object.prototype.propertyIsEnumerable;
+      const isDenseArr = (arr, pred, exactLen) => {
+        if (!Array.isArray(arr)) return false;
+        if (exactLen !== undefined && arr.length !== exactLen) return false;
+        for (let i = 0; i < arr.length; i++) {
+          if (!_isEnumProp.call(arr, i)) return false;
+          if (pred && !pred(arr[i])) return false;
+        }
+        return true;
+      };
+      if (Array.isArray(this.doc.buffers)) {
+        for (const bufEntry of this.doc.buffers) {
+          if (bufEntry && typeof bufEntry === 'object' && bufEntry.uri !== undefined) {
+            throw new Error('External buffer URIs are not permitted in offline GLB.');
+          }
+        }
+      }
       const activeSceneIdx = this.doc.scene ?? 0;
       const scene = this.doc.scenes?.[activeSceneIdx] || (this.doc.scenes && this.doc.scenes[0]);
       if (!scene) {
         throw new Error('No scene defined in glTF document.');
       }
 
-      const rootNodeIndices = Array.isArray(scene.nodes) ? scene.nodes : [];
-      if (rootNodeIndices.length === 0) {
-        throw new Error('Scene contains no root nodes.');
+      if (!isDenseArr(scene.nodes, v => Number.isInteger(v) && v >= 0) || scene.nodes.length === 0) {
+        throw new Error('Scene contains no valid dense root nodes.');
       }
+      const rootNodeIndices = scene.nodes;
 
       const primitiveRecords = [];
       const distinctMaterialIndices = new Set();
@@ -597,8 +686,30 @@
       let totalVertices = 0;
 
       const MAX_IMAGES = 256;
+      const ALLOWED_IMG_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/x-png', 'image/pjpeg']);
+      const decodeBase64Pure = (b64) => {
+        const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+        const lut = new Int16Array(128).fill(-1);
+        for (let k = 0; k < 64; k++) lut[alpha.charCodeAt(k)] = k;
+        const pad = b64.endsWith('==') ? 2 : (b64.endsWith('=') ? 1 : 0);
+        const outLen = ((b64.length * 3) >> 2) - pad;
+        const out = new Uint8Array(outLen);
+        let j = 0;
+        for (let i = 0; i < b64.length; i += 4) {
+          const a = lut[b64.charCodeAt(i)];
+          const b = lut[b64.charCodeAt(i + 1)];
+          const c = b64.charCodeAt(i + 2) === 61 ? 0 : lut[b64.charCodeAt(i + 2)];
+          const d = b64.charCodeAt(i + 3) === 61 ? 0 : lut[b64.charCodeAt(i + 3)];
+          const v = (a << 18) | (b << 12) | (c << 6) | d;
+          if (j < outLen) out[j++] = (v >> 16) & 255;
+          if (j < outLen) out[j++] = (v >> 8) & 255;
+          if (j < outLen) out[j++] = v & 255;
+        }
+        return out;
+      };
       const imageScanBudget = { steps: 0, maxSteps: MAX_FILE_SIZE_BYTES };
       const dataUriDecodeBudget = { bytes: 0, maxBytes: 16 * 1024 * 1024 };
+      const seenRawUris = new Set();
       const validatedDataUris = new Set();
       if (Array.isArray(this.doc.images) && this.doc.images.length > 0) {
         if (this.doc.images.length > MAX_IMAGES) {
@@ -608,6 +719,11 @@
         const validatedRanges = new Set();
         for (const img of this.doc.images) {
           if (!img || typeof img !== 'object') continue;
+          if (img.mimeType !== undefined) {
+            if (typeof img.mimeType !== 'string' || !ALLOWED_IMG_MIMES.has(img.mimeType.toLowerCase())) {
+              throw new Error('Unsupported image mimeType: only PNG and JPEG are permitted.');
+            }
+          }
           if (img.bufferView !== undefined) {
             if (
               !Number.isInteger(img.bufferView) ||
@@ -641,84 +757,107 @@
             if (typeof img.uri !== 'string') {
               throw new Error('Invalid image uri: expected string.');
             }
-            const trimmedUri = img.uri.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '');
-            if (/^(?:https?|ftp|file|javascript|vbscript|blob):/i.test(trimmedUri) || (trimmedUri.charCodeAt(0) === 47 && trimmedUri.charCodeAt(1) === 47)) {
-              throw new Error('External or unsafe image URI scheme is not permitted in offline GLB.');
+            if (img.uri.length > 16 * 1024 * 1024) {
+              throw new Error('Embedded image data URI exceeds 16 MB limit.');
             }
-            if (trimmedUri.slice(0, 5).toLowerCase() === 'data:') {
-              if (img.uri.length > 16 * 1024 * 1024) {
-                throw new Error('Embedded image data URI exceeds 16 MB limit.');
+            if (seenRawUris.has(img.uri)) continue;
+            seenRawUris.add(img.uri);
+            const commaIdx = img.uri.indexOf(',');
+            const rawHeader = commaIdx >= 0 ? img.uri.slice(0, commaIdx) : img.uri;
+            const trimmedHeader = rawHeader.replace(/^[\x00-\x20\x7f\u00a0\ufeff]+|[\x00-\x20\x7f\u00a0\ufeff]+$/g, '');
+            if (/[\x00-\x1f\x7f]/.test(trimmedHeader)) {
+              throw new Error('Only embedded raster image data: URIs are permitted in offline GLB.');
+            }
+            if (trimmedHeader.slice(0, 5).toLowerCase() !== 'data:') {
+              throw new Error('Only embedded raster image data: URIs are permitted in offline GLB.');
+            }
+            if (commaIdx < 0) {
+              throw new Error('Invalid embedded image data URI: missing comma separator.');
+            }
+            const meta = trimmedHeader.slice(5);
+            const parts = meta.toLowerCase().split(';').map(p => p.trim());
+            if (parts.some((p, idx) => idx > 0 && p === '')) {
+              throw new Error('Invalid embedded image data URI: empty parameter.');
+            }
+            if (parts[0] === 'base64') {
+              throw new Error('Invalid embedded image data URI: missing raster image MIME type.');
+            }
+            const b64Idx = parts.indexOf('base64');
+            if (b64Idx > 0 && b64Idx !== parts.length - 1) {
+              throw new Error('Invalid embedded image data URI: malformed base64 parameter.');
+            }
+            const mime = parts[0];
+            if (!ALLOWED_IMG_MIMES.has(mime)) {
+              throw new Error(`Unsupported embedded image MIME type: ${mime || 'empty'}.`);
+            }
+            if (img.mimeType !== undefined) {
+              const isPngUri = mime === 'image/png' || mime === 'image/x-png';
+              const isPngDecl = img.mimeType.toLowerCase() === 'image/png' || img.mimeType.toLowerCase() === 'image/x-png';
+              if (isPngUri !== isPngDecl) {
+                throw new Error('Embedded image data URI MIME type does not match declared image.mimeType.');
               }
-              if (validatedDataUris.has(trimmedUri)) continue;
-              validatedDataUris.add(trimmedUri);
-              const commaIdx = trimmedUri.indexOf(',');
-              if (commaIdx < 0) {
-                throw new Error('Invalid embedded image data URI: missing comma separator.');
+            }
+            const payload = img.uri.slice(commaIdx + 1);
+            const dedupKey = `${trimmedHeader.toLowerCase()},${payload}`;
+            if (validatedDataUris.has(dedupKey)) continue;
+            validatedDataUris.add(dedupKey);
+            const isBase64 = parts.length > 1 && parts[parts.length - 1] === 'base64';
+            let bytes = null;
+            if (isBase64) {
+              const b64Clean = payload.replace(/[\t\n\f\r ]+/g, '');
+              if (b64Clean.length === 0 || b64Clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(b64Clean)) {
+                throw new Error('Invalid base64 payload in embedded image data URI.');
               }
-              const meta = trimmedUri.slice(5, commaIdx);
-              const parts = meta.toLowerCase().split(';').map(p => p.trim());
-              if (parts.some((p, idx) => idx > 0 && p === '')) {
-                throw new Error('Invalid embedded image data URI: empty parameter.');
+              if (b64Clean.endsWith('==') && !/[AQgw]==$/.test(b64Clean)) {
+                throw new Error('Invalid base64 padding bits in embedded image data URI.');
               }
-              const b64Idx = parts.indexOf('base64');
-              if (b64Idx > 0 && b64Idx !== parts.length - 1) {
-                throw new Error('Invalid embedded image data URI: malformed base64 parameter.');
+              if (!b64Clean.endsWith('==') && b64Clean.endsWith('=') && !/[AEIMQUYcgkosw048]=$/.test(b64Clean)) {
+                throw new Error('Invalid base64 padding bits in embedded image data URI.');
               }
-              const mime = parts[0];
-              const isBase64 = parts.length > 1 && parts[parts.length - 1] === 'base64';
-              const isImgMime = mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/jpg' || mime === 'image/x-png' || mime === 'image/pjpeg' || mime === '';
-              if (isImgMime) {
-                const payload = trimmedUri.slice(commaIdx + 1);
-                let bytes = null;
-                if (isBase64) {
-                  const b64Clean = payload.replace(/[\t\n\f\r ]+/g, '');
-                  if (b64Clean.length === 0 || b64Clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(b64Clean)) {
-                    throw new Error('Invalid base64 payload in embedded image data URI.');
-                  }
-                  if (b64Clean.endsWith('==') && !/[AQgw]==$/.test(b64Clean)) {
-                    throw new Error('Invalid base64 padding bits in embedded image data URI.');
-                  }
-                  if (!b64Clean.endsWith('==') && b64Clean.endsWith('=') && !/[AEIMQUYcgkosw048]=$/.test(b64Clean)) {
-                    throw new Error('Invalid base64 padding bits in embedded image data URI.');
-                  }
-                  const estBytes = Math.floor((b64Clean.length * 3) / 4);
-                  dataUriDecodeBudget.bytes += estBytes;
-                  if (dataUriDecodeBudget.bytes > dataUriDecodeBudget.maxBytes) {
-                    throw new Error('Embedded image data URI decoded byte budget exceeded.');
-                  }
-                  if (typeof Buffer === 'function') {
-                    const b = Buffer.from(b64Clean, 'base64');
-                    bytes = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
-                  } else if (typeof atob === 'function') {
-                    const binStr = atob(b64Clean);
-                    bytes = new Uint8Array(binStr.length);
-                    for (let k = 0; k < binStr.length; k++) bytes[k] = binStr.charCodeAt(k);
-                  }
+              const estBytes = Math.floor((b64Clean.length * 3) / 4);
+              dataUriDecodeBudget.bytes += estBytes;
+              if (dataUriDecodeBudget.bytes > dataUriDecodeBudget.maxBytes) {
+                throw new Error('Embedded image data URI decoded byte budget exceeded.');
+              }
+              if (typeof Buffer === 'function') {
+                const b = Buffer.from(b64Clean, 'base64');
+                bytes = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+              } else if (typeof atob === 'function') {
+                const binStr = atob(b64Clean);
+                bytes = new Uint8Array(binStr.length);
+                for (let k = 0; k < binStr.length; k++) bytes[k] = binStr.charCodeAt(k);
+              } else {
+                bytes = decodeBase64Pure(b64Clean);
+              }
+            } else {
+              const outBuf = new Uint8Array(payload.length);
+              let outLen = 0;
+              for (let k = 0; k < payload.length; k++) {
+                const ch = payload.charCodeAt(k);
+                if (ch > 0x7f) {
+                  throw new Error('Invalid non-ASCII character in percent-encoded embedded image data URI.');
+                }
+                if (ch === 37) {
+                  if (k + 2 >= payload.length) throw new Error('Invalid percent-encoding in embedded image data URI.');
+                  const h1 = payload.charCodeAt(k + 1), h2 = payload.charCodeAt(k + 2);
+                  const hexVal = (c) => (c >= 48 && c <= 57 ? c - 48 : (c >= 65 && c <= 70 ? c - 55 : (c >= 97 && c <= 102 ? c - 87 : -1)));
+                  const v1 = hexVal(h1), v2 = hexVal(h2);
+                  if (v1 < 0 || v2 < 0) throw new Error('Invalid percent-encoding in embedded image data URI.');
+                  outBuf[outLen++] = (v1 << 4) | v2;
+                  k += 2;
                 } else {
-                  const outArr = [];
-                  for (let k = 0; k < payload.length; k++) {
-                    const ch = payload.charCodeAt(k);
-                    if (ch === 37) {
-                      if (k + 2 >= payload.length) throw new Error('Invalid percent-encoding in embedded image data URI.');
-                      const hexPair = payload.slice(k + 1, k + 3);
-                      if (!/^[0-9a-fA-F]{2}$/.test(hexPair)) throw new Error('Invalid percent-encoding in embedded image data URI.');
-                      outArr.push(parseInt(hexPair, 16));
-                      k += 2;
-                    } else {
-                      outArr.push(ch & 0xff);
-                    }
-                    if (dataUriDecodeBudget.bytes + outArr.length > dataUriDecodeBudget.maxBytes) {
-                      throw new Error('Embedded image data URI decoded byte budget exceeded.');
-                    }
-                  }
-                  dataUriDecodeBudget.bytes += outArr.length;
-                  bytes = new Uint8Array(outArr);
+                  outBuf[outLen++] = ch;
                 }
-                if (bytes && bytes.byteLength > 0) {
-                  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-                  ImageValidator.inspectImage(dv, 0, dv.byteLength, imageScanBudget);
+                if (dataUriDecodeBudget.bytes + outLen > dataUriDecodeBudget.maxBytes) {
+                  throw new Error('Embedded image data URI decoded byte budget exceeded.');
                 }
               }
+              dataUriDecodeBudget.bytes += outLen;
+              bytes = outBuf.subarray(0, outLen);
+            }
+            if (bytes && bytes.byteLength > 0) {
+              const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+              ImageValidator.inspectImage(dv, 0, dv.byteLength, imageScanBudget);
             }
           }
         }
@@ -740,11 +879,9 @@
         if (!node) return;
 
         let localMatrix;
-        if (Array.isArray(node.matrix) && node.matrix.length === 16) {
-          for (let mi = 0; mi < 16; mi++) {
-            if (!Object.prototype.propertyIsEnumerable.call(node.matrix, mi) || !isFiniteNumber(node.matrix[mi])) {
-              throw new Error(`Invalid non-finite matrix at node ${nodeIndex}.`);
-            }
+        if (node.matrix !== undefined) {
+          if (!isDenseArr(node.matrix, isFiniteNumber, 16)) {
+            throw new Error(`Invalid non-finite matrix at node ${nodeIndex}.`);
           }
           localMatrix = node.matrix.slice();
         } else {
@@ -887,7 +1024,10 @@
           }
         }
 
-        if (Array.isArray(node.children)) {
+        if (node.children !== undefined) {
+          if (!isDenseArr(node.children, v => Number.isInteger(v) && v >= 0)) {
+            throw new Error(`Invalid node.children array at node ${nodeIndex}.`);
+          }
           for (const childIdx of node.children) {
             traverse(childIdx, worldMatrix, depth + 1);
           }

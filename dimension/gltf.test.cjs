@@ -988,8 +988,8 @@ for (const badVal of [NaN, Infinity, -Infinity]) {
     ['percent-encoded big PNG', `data:image/png,${Array.from(bigPng).map(b => '%' + b.toString(16).padStart(2, '0')).join('')}`, /4096x4096/i],
     ['non-zero == padding bits', 'data:image/png;base64,AB==', /padding bits/i],
     ['non-zero = padding bits', 'data:image/png;base64,AAB=', /padding bits/i],
-    ['https scheme', 'https://evil.example/x.png', /External or unsafe/i],
-    ['javascript scheme', 'javascript:alert(1)', /External or unsafe/i]
+    ['https scheme', 'https://evil.example/x.png', /Only embedded raster/i],
+    ['javascript scheme', 'javascript:alert(1)', /Only embedded raster/i]
   ]) {
     assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri }] }), baseBin)), re, `R18 Check 34: ${label}`);
   }
@@ -1014,5 +1014,90 @@ for (const badVal of [NaN, Infinity, -Infinity]) {
   }, /Invalid non-finite matrix/i);
 }
 
-console.log('Passed all 34 Dimension glTF 2.0 falsification checks cleanly.');
+// Check 35 (PR #73 R19): pure-JS fatal UTF-8 & base64 fallbacks, strict offline URI allowlist, ISO JPEG nf/Lf, buffers.uri, dense TRS/material/scenes, alphaMode warning
+{
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const gltfSrc = fs.readFileSync(path.join(__dirname, 'gltf.js'), 'utf8');
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const validPng = Buffer.alloc(24);
+  validPng.writeUInt32BE(0x89504e47, 0); validPng.writeUInt32BE(0x0d0a1a0a, 4); validPng.writeUInt32BE(13, 8); validPng.writeUInt32BE(0x49484452, 12); validPng.writeUInt32BE(16, 16); validPng.writeUInt32BE(16, 20);
+  const bigPng = Buffer.from(validPng); bigPng.writeUInt32BE(4096, 16); bigPng.writeUInt32BE(4096, 20);
+  const makeDoc = (extra) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: baseBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }],
+    ...extra
+  });
+
+  // 1. Pure-JS fatal UTF-8 ('café-日本語' round-trip + invalid 0xFF) and pure-JS base64 fallback
+  const pureCtxObj = { console, Math, Number, String, Boolean, Array, Object, JSON, DataView, Uint8Array, Int16Array, ArrayBuffer, Error, TypeError, Set, Map, RegExp, Infinity, NaN, TextDecoder: undefined, Buffer: undefined, atob: undefined };
+  pureCtxObj.globalThis = pureCtxObj;
+  const pureCtx = vm.createContext(pureCtxObj);
+  vm.runInContext(gltfSrc, pureCtx);
+  const uniDoc = makeDoc({ extras: { zephyr: { schema: 'zephyr.interop.v1', label: 'café-日本語' } } });
+  const uniRes = pureCtx.DimensionGLTF.parseGLB(createGLB(uniDoc, baseBin));
+  assert.equal(uniRes.extras.zephyr.label, 'café-日本語');
+  assert.throws(() => pureCtx.DimensionGLTF.parseGLB(createGLB(makeDoc({ images: [{ uri: `data:image/png;base64,${bigPng.toString('base64')}` }] }), baseBin)), /4096x4096/i);
+  const badUtf8Buf = Buffer.from(createGLB(makeDoc({}), baseBin));
+  const jsonLen = badUtf8Buf.readUInt32LE(12);
+  badUtf8Buf[20 + jsonLen - 1] = 0xff;
+  assert.throws(() => pureCtx.DimensionGLTF.parseGLB(badUtf8Buf.buffer.slice(badUtf8Buf.byteOffset, badUtf8Buf.byteOffset + badUtf8Buf.byteLength)), /Invalid UTF-8/i);
+
+  // 2. Strict offline URI allowlist, interior control chars, MIME/mimeType mismatch, non-ASCII percent reject
+  for (const [label, img, re] of [
+    ['interior tab in scheme', { uri: 'ht\ttp://evil.example/a.png' }, /Only embedded raster/i],
+    ['interior CR in scheme', { uri: 'jav\rascript:alert(1)' }, /Only embedded raster/i],
+    ['relative path', { uri: 'images/tex.png' }, /Only embedded raster/i],
+    ['ws:// scheme', { uri: 'ws://evil.example' }, /Only embedded raster/i],
+    ['data:base64,', { uri: 'data:base64,AAAA' }, /missing raster image MIME/i],
+    ['data:image/svg+xml', { uri: 'data:image/svg+xml;base64,PHN2Zz4=' }, /Unsupported embedded image MIME/i],
+    ['data:text/html', { uri: 'data:text/html,<h1>x</h1>' }, /Unsupported embedded image MIME/i],
+    ['data:image/webp', { uri: 'data:image/webp;base64,AAAA' }, /Unsupported embedded image MIME/i],
+    ['empty MIME data:,', { uri: 'data:,AAAA' }, /Unsupported embedded image MIME/i],
+    ['mimeType svg', { mimeType: 'image/svg+xml', uri: `data:image/png;base64,${validPng.toString('base64')}` }, /Unsupported image mimeType/i],
+    ['mimeType mismatch', { mimeType: 'image/jpeg', uri: `data:image/png;base64,${validPng.toString('base64')}` }, /does not match/i],
+    ['non-ASCII percent payload', { uri: 'data:image/png,\u00ff' }, /non-ASCII/i]
+  ]) {
+    assert.throws(() => parseGLB(createGLB(makeDoc({ images: [img] }), baseBin)), re, `R19 Check 35: ${label}`);
+  }
+
+  // 3. ISO JPEG nf===0, mismatched Lf, non-SOF truncation
+  for (const badJpg of [
+    [0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x10, 0x00, 0x01, 0x11, 0x00],
+    [0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0c, 0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00, 0x00],
+    [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]
+  ]) {
+    const b = Buffer.from(badJpg);
+    assert.throws(() => ImageValidator.inspectImage(new DataView(b.buffer, b.byteOffset, b.byteLength), 0, b.byteLength), /Truncated JPEG/i);
+  }
+
+  // 4. buffers[].uri, node.matrix len 15, sparse arrays, and translucent alpha warning
+  assert.throws(() => parseGLB(createGLB(makeDoc({ buffers: [{ byteLength: baseBin.length, uri: 'https://evil.example/a.bin' }] }), baseBin)), /External buffer URIs/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ nodes: [{ mesh: 0, matrix: new Array(15).fill(0) }] }), baseBin)), /Invalid non-finite matrix/i);
+  const sparseBcf = [1, 1, 1, 1]; delete sparseBcf[1];
+  assert.throws(() => {
+    const parser = new (require('./gltf.js').GLTFParser)(makeDoc({
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+      materials: [{ pbrMetallicRoughness: { baseColorFactor: sparseBcf } }]
+    }), new DataView(baseBin.buffer, baseBin.byteOffset, baseBin.byteLength));
+    parser.flatten();
+  }, /baseColorFactor/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    materials: [{ pbrMetallicRoughness: { baseColorFactor: [1, 1, 1] } }]
+  }), baseBin)), /baseColorFactor/i);
+  const alphaRes = parseGLB(createGLB(makeDoc({
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    materials: [{ alphaMode: 'BLEND', pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 0.5] } }]
+  }), baseBin));
+  assert.ok(alphaRes.warnings.some(w => /Translucent\/masked/i.test(w)));
+}
+
+console.log('Passed all 35 Dimension glTF 2.0 falsification checks cleanly.');
 
