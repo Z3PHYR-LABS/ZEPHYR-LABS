@@ -1006,7 +1006,7 @@ module button_apertures() {
 ${apertureCubes}
 }
 `;
-      lidCutoutCall = `\n    // Button actuator apertures (HD-2026-12-24-03 / AGENTS.md)\n    button_apertures();`;
+      lidCutoutCall = `\n    // Button actuator apertures\n    button_apertures();`;
     }
 
     const lidInner = apertures.length > 0
@@ -1202,7 +1202,7 @@ scale([caliper_scale_x, caliper_scale_y, caliper_scale_z]) {
     )
     lid_obj = lid_obj.cut(ap_cut_${ap.id.replace(/[^a-zA-Z0-9_]/g, '_')})`;
       }).join('\n');
-      cadQueryAperturesCode = `\n    # Button actuator apertures (HD-2026-12-24-03 / AGENTS.md)\n${cuts}`;
+      cadQueryAperturesCode = `\n    # Button actuator apertures\n${cuts}`;
     }
 
     return `#!/usr/bin/env python3

@@ -1739,7 +1739,144 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   }
 }
 
-console.log('Passed 29 schema falsification checks.');
+// 30. PR #73 R15 falsification: non-string part.type, _validateUnitAxes orthogonality/det, thin lipDepth=0.01, getFromPlacement/getKeepouts single-read, pack() non-enumerable & real id, uncaptured builtins, and pure-browser _ctorCanHijackSpecies/Object[Symbol.species]
+{
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const Core = FoundryCore;
+  const Layout = require('./layout.js');
+  const EnclosureMesh = require('./enclosure-mesh.js');
+
+  // 30a. Core.inspect rejects non-string part.type { toString: () => 'button'|'led'|'i2c' } and flipping/throwing toString
+  for (const kind of ['button', 'led', 'i2c']) {
+    const pBad = { ...Core.defaults(), parts: [{ id: 'p1', type: { toString: () => kind }, pin: 34 }] };
+    const rBad = Core.inspect(pBad);
+    assert.ok(rBad.errors.some(e => /Invalid or duplicate component ID/i.test(e)), `R15 30a: non-string type ${kind} must be rejected`);
+  }
+  let typeFlip = 0;
+  const rFlip = Core.inspect({ ...Core.defaults(), parts: [{ id: 'p1', type: { toString: () => (++typeFlip === 1 ? 'button' : 'led') }, pin: 34 }] });
+  assert.ok(rFlip.errors.length > 0, 'R15 30a: flipping toString part.type must fail');
+  const rThrow = Core.inspect({ ...Core.defaults(), parts: [{ id: 'p1', type: { toString: () => { throw new Error('boom'); } }, pin: 34 }] });
+  assert.ok(rThrow.errors.length > 0, 'R15 30a: throwing toString part.type must fail');
+
+  // 30b. FoundryLayout _validateUnitAxes rejects rank-1, sheared, left-handed bases
+  const badAxesList = [
+    [[1, 0, 0], [1, 0, 0], [0, 0, 1]],
+    [[1, 0, 0], [0.5, Math.sqrt(0.75), 0], [0, 0, 1]],
+    [[1, 0, 0], [0, 1, 0], [0, 0, -1]]
+  ];
+  for (const axes of badAxesList) {
+    assert.throws(
+      () => Layout.getKeepouts({ keepouts: [{ size: [2, 2, 2] }] }, { id: 'c1', center: [0, 0, 0], axes }),
+      /orthogonal|right-handed|orthonormal/i,
+      `R15 30b: bad axes ${JSON.stringify(axes)} must throw`
+    );
+  }
+
+  // 30c. checkLidLocatingLip lipDepth=0.01 returns { interferes: false, excess: 0 } below loweredCeiling
+  const dThin = { w: 40, l: 60, top: 20, wall: 2, lipDepth: 0.01, lipWidth: 2 };
+  const belowBox = Layout.obb('b1', [0, 10, 0], [18, 9.9, 28], [0, 0, 0]);
+  const lipRes = Layout.checkLidLocatingLip(belowBox, dThin);
+  assert.strictEqual(lipRes.interferes, false, 'R15 30c: thin lipDepth=0.01 must not false-collide below loweredCeiling');
+  assert.strictEqual(lipRes.excess, 0);
+
+  // 30d. getFromPlacement ignores Object.prototype.custom and flipping non-string type
+  Object.prototype.custom = [99, 99, 99];
+  try {
+    const gProto = Layout.get({ id: 'p1', type: 'custom' });
+    assert.strictEqual(gProto.w, 10, 'R15 30d: Object.prototype.custom must not leak into default sizes');
+  } finally {
+    delete Object.prototype.custom;
+  }
+  const gFlip = Layout.get({ id: 'p1', type: { toString: () => 'led' } });
+  assert.strictEqual(gFlip.w, 10);
+
+  // 30e. getKeepouts reads componentOBB.id <= 1 time
+  let obbIdReads = 0;
+  const mockObb = {
+    center: [0, 0, 0],
+    axes: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+    get id() { obbIdReads++; return 'cmp'; }
+  };
+  Layout.getKeepouts({ keepouts: [{ id: 'k1', size: [2, 2, 2] }] }, mockObb);
+  assert.strictEqual(obbIdReads, 1, `R15 30e: componentOBB.id read ${obbIdReads} times (expected 1)`);
+
+  // 30f. pack() preserves non-enumerable own mechanical/placement and reports real id when keepouts precedes id
+  const pNonEnum = Core.defaults();
+  const mechNonEnum = {};
+  Object.defineProperty(mechNonEnum, 'fit', { value: 0.9, enumerable: false });
+  Object.defineProperty(pNonEnum, 'mechanical', { value: mechNonEnum, enumerable: false });
+  const badPart = {};
+  Object.defineProperty(badPart, 'keepouts', { value: [1, 2, 3].concat(new Array(50).fill({})), enumerable: true });
+  badPart.id = 'real_part_42';
+  badPart.type = 'led';
+  pNonEnum.parts = [badPart];
+  assert.throws(() => Layout.pack(pNonEnum), /real_part_42/, 'R15 30f: pack() must report real id even when keepouts precedes id');
+  const pValidNonEnum = Core.defaults();
+  Object.defineProperty(pValidNonEnum, 'mechanical', { value: mechNonEnum, enumerable: false });
+  const packedNE = Layout.pack(pValidNonEnum);
+  assert.strictEqual(packedNE.project.mechanical.fit, 0.9, 'R15 30f: pack() must preserve non-enumerable own mechanical properties');
+
+  // 30g. Uncaptured builtins: ArrayBuffer.isView=() => false in parseSTL, Object.keys=() => [] in core.parseImport & layout.pack
+  const origIsView = ArrayBuffer.isView;
+  const origKeys = Object.keys;
+  try {
+    const sampleStl = new Uint8Array(EnclosureMesh.stl(EnclosureMesh.build(Core.defaults()).base.tris));
+    ArrayBuffer.isView = () => false;
+    assert.ok(EnclosureMesh.parseSTL(sampleStl).triangles > 0, 'R15 30g: parseSTL must use captured _isView');
+    Object.keys = () => [];
+    const imported = Core.parseImport(Core.defaults());
+    assert.strictEqual(imported.boardWidth, Core.defaults().boardWidth, 'R15 30g: core.parseImport must use captured _keys');
+    const packed = Layout.pack(Core.defaults());
+    assert.strictEqual(packed.project.boardWidth, Core.defaults().boardWidth, 'R15 30g: layout.pack must use captured _keys');
+  } finally {
+    ArrayBuffer.isView = origIsView;
+    Object.keys = origKeys;
+  }
+
+  // 30h. Pure-browser VM (no require, no structuredClone): _ctorCanHijackSpecies & Object[Symbol.species] trigger 0 trap/getter hits across all 5 Foundry files
+  const foundryFiles = ['core.js', 'layout.js', 'enclosure-mesh.js', 'slicer.js', 'app.js'];
+  for (const file of foundryFiles) {
+    const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
+    const ctxObj = {
+      console, Math, Number, String, Boolean, Array, Object, Function, Symbol, RegExp, Date, Error, TypeError,
+      Promise, Map, Set, WeakMap, WeakSet, JSON, Reflect, Proxy, ArrayBuffer, DataView,
+      Float32Array, Float64Array, Int32Array, Uint8Array, Uint16Array, Uint32Array,
+      structuredClone: undefined,
+      require: undefined,
+      document: { getElementById: () => ({ append() {}, replaceChildren() {}, setAttribute() {}, addEventListener() {}, dataset: {}, classList: { toggle() {} }, style: { setProperty() {} }, querySelector: () => null }) },
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      window: { addEventListener() {} }
+    };
+    ctxObj.globalThis = ctxObj;
+    const ctx = vm.createContext(ctxObj);
+    let speciesHits = 0;
+    let proxyHits = 0;
+    Object.defineProperty(ctx.Object, Symbol.species, { configurable: true, get() { speciesHits++; return ctx.Promise; } });
+    let instrumented;
+    if (file === 'app.js') {
+      instrumented = `${src.slice(0, src.indexOf('const undoStack='))};globalThis.__testIsPlain=isPlainObj;`;
+    } else {
+      const lastRet = src.lastIndexOf('return {');
+      assert.ok(lastRet > 0, `R15 30h (${file}): expected return {`);
+      instrumented = `${src.slice(0, lastRet)}globalThis.__testIsPlain=isPlainObj;${src.slice(lastRet)}`;
+    }
+    vm.runInContext(instrumented, ctx);
+    const fn = ctx.__testIsPlain;
+    assert.strictEqual(typeof fn, 'function', `R15 30h (${file}): __testIsPlain must be exposed`);
+    const fakeCtor = new ctx.Proxy({}, { get() { proxyHits++; return undefined; }, getOwnPropertyDescriptor() { proxyHits++; return undefined; } });
+    const o1 = {};
+    o1.constructor = fakeCtor;
+    assert.strictEqual(fn(o1), false, `R15 30h (${file}): Proxy constructor must be rejected`);
+    assert.strictEqual(fn({}), false, `R15 30h (${file}): Object[Symbol.species] must reject without invoking getter`);
+    assert.strictEqual(speciesHits, 0, `R15 30h (${file}): Object[Symbol.species] getter must have 0 hits`);
+    assert.strictEqual(proxyHits, 0, `R15 30h (${file}): Proxy constructor traps must have 0 hits`);
+    delete ctx.Object[Symbol.species];
+  }
+}
+
+console.log('Passed 30 schema falsification checks.');
 
 
 

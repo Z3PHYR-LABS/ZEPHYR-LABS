@@ -12,7 +12,10 @@ const FoundryLayout = (function layoutFactory() {
   const _getOwnDesc = Object.getOwnPropertyDescriptor;
   const _getOwnNames = Object.getOwnPropertyNames;
   const _getOwnSyms = Object.getOwnPropertySymbols;
+  const _keys = Object.keys;
   const _hasOwn = Object.prototype.hasOwnProperty;
+  const _objProto = Object.prototype;
+  const _ObjCtor = Object;
   const _objToStr = Object.prototype.toString;
   const _fnToStr = Function.prototype.toString;
   const _isArray = Array.isArray;
@@ -136,17 +139,13 @@ const FoundryLayout = (function layoutFactory() {
   const _ctorCanHijackSpecies = (C) => {
     if (C === null || (typeof C !== "object" && typeof C !== "function")) return false;
     if (typeof C === "function") return true;
-    let cur = C, depth = 0;
-    while (cur !== null) {
-      if (++depth > 32) return true;
-      if (_symSpecies !== null && _getOwnDesc(cur, _symSpecies) !== undefined) return true;
-      cur = _getProto(cur);
-    }
+    if (_clonedPlainProto === null) return true;
+    const cProto = _getProto(C);
+    if (cProto !== null && cProto !== _objProto) return true;
+    if (_symSpecies !== null && (_getOwnDesc(C, _symSpecies) !== undefined || (cProto === _objProto && _getOwnDesc(_objProto, _symSpecies) !== undefined))) return true;
     if (_getOwnSyms(C).length > 0) return true;
-    if (_clonedPlainProto !== null) {
-      if (!_isBoundedCloneable(C)) return true;
-      try { _sc(C); } catch { return true; }
-    }
+    if (!_isBoundedCloneable(C)) return true;
+    try { _sc(C); } catch { return true; }
     return false;
   };
 
@@ -172,6 +171,7 @@ const FoundryLayout = (function layoutFactory() {
       if (_promiseThen !== null) {
         const cDesc = _getOwnDesc(v, "constructor");
         if (cDesc && (!("value" in cDesc) || _ctorCanHijackSpecies(cDesc.value))) return true;
+        if (!cDesc && _getProto(v) === _objProto && _symSpecies !== null && _getOwnDesc(_ObjCtor, _symSpecies) !== undefined) return true;
         try {
           const p = _reflectApply(_promiseThen, v, [_noop, _noop]);
           if (p && typeof p.catch === "function") p.catch(_noop);
@@ -258,7 +258,8 @@ const FoundryLayout = (function layoutFactory() {
 
   // Note: In pure browser JS without node:util.types, ECMAScript provides no non-invasive predicate to distinguish
   // an arbitrary Proxy or iterator/generator carrying any clone-throwing child (Proxy, functions, getters, >256 keys)
-  // from a plain object, and a port-deleted null-prototype Node MessageChannel has no internal slots.
+  // from a plain object, a port-deleted null-prototype Node MessageChannel has no internal slots, and pure-browser
+  // mode rejects own function-valued constructor properties (never present in JSON) to prevent Promise species spoofing.
   const isPlainObj = v => {
     if (v === null || typeof v !== "object") return false;
     try {
@@ -425,7 +426,7 @@ const FoundryLayout = (function layoutFactory() {
       active.add(node);
       const out = {};
       let maxChildH = 0;
-      for (const key of Object.keys(node)) {
+      for (const key of _getOwnNames(node)) {
         if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
         const child = cloneRec(node[key], d + 1);
         out[key] = child.value;
@@ -549,14 +550,15 @@ const FoundryLayout = (function layoutFactory() {
           ? [0, plYaw, 0]
           : (plTurn === true ? [0, 90, 0] : [0, 0, 0]));
     const xType = (x && typeof x === "object") ? ownGet(x, "type") : undefined;
+    const defaultSize = (typeof xType === "string" && _reflectApply(_hasOwn, sizes, [xType])) ? sizes[xType] : null;
     const out = {
       inside: false,
       x: 0,
       z: 0,
       y: 0,
-      w: sizes[xType]?.[0] ?? 10,
-      l: sizes[xType]?.[1] ?? 10,
-      h: sizes[xType]?.[2] ?? 10,
+      w: defaultSize ? defaultSize[0] : 10,
+      l: defaultSize ? defaultSize[1] : 10,
+      h: defaultSize ? defaultSize[2] : 10,
       turn: false
     };
     for (const k of ["inside", "x", "z", "y", "w", "l", "h", "turn", "yaw"]) {
@@ -629,6 +631,11 @@ const FoundryLayout = (function layoutFactory() {
 
   // --- 3D Vector and Rotation Math ---
   const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross3 = (a, b) => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0]
+  ];
   const len3 = v => Math.hypot(v[0], v[1], v[2]);
   const norm3 = v => {
     const d = len3(v);
@@ -692,7 +699,7 @@ const FoundryLayout = (function layoutFactory() {
 
   function _validateUnitAxes(axes, id) {
     if (!_isArray(axes) || axes.length !== 3 || !_reflectApply(_hasOwn, axes, [0]) || !_reflectApply(_hasOwn, axes, [1]) || !_reflectApply(_hasOwn, axes, [2])) {
-      throw Error(`${id}: invalid OBB axes: expected 3 unit-length finite vectors.`);
+      throw Error(`${id}: invalid OBB axes: expected 3 orthonormal right-handed vectors.`);
     }
     const out = new Array(3);
     for (let k = 0; k < 3; k++) {
@@ -702,16 +709,24 @@ const FoundryLayout = (function layoutFactory() {
       }
       out[k] = vec;
     }
+    const [u0, u1, u2] = out;
+    if (Math.abs(dot3(u0, u1)) > 1e-3 || Math.abs(dot3(u0, u2)) > 1e-3 || Math.abs(dot3(u1, u2)) > 1e-3) {
+      throw Error(`${id}: invalid OBB axes: axes must be pairwise orthogonal.`);
+    }
+    const det = dot3(u0, cross3(u1, u2));
+    if (!Number.isFinite(det) || Math.abs(det - 1) > 1e-2) {
+      throw Error(`${id}: invalid OBB axes: expected right-handed orthonormal basis (det=+1).`);
+    }
     return out;
   }
 
-  function buildObbFromAxes(id, center, halfExtents, axes, rotationDeg, metadata = {}) {
+  function buildObbFromAxes(id, center, halfExtents, axes, rotationDeg, metadata = {}, minHalfExtent = 0.05) {
     const cVec = _readFiniteVec3(center, false);
     if (!cVec) {
       throw Error(`${id}: invalid OBB center.`);
     }
     const heVec = _readFiniteVec3(halfExtents, false);
-    if (!heVec || !finite(heVec[0], 0.05, 300) || !finite(heVec[1], 0.05, 300) || !finite(heVec[2], 0.05, 300)) {
+    if (!heVec || !finite(heVec[0], minHalfExtent, 300) || !finite(heVec[1], minHalfExtent, 300) || !finite(heVec[2], minHalfExtent, 300)) {
       throw Error(`${id}: invalid OBB half-extents.`);
     }
     const axVecs = _validateUnitAxes(axes, id);
@@ -969,14 +984,18 @@ const FoundryLayout = (function layoutFactory() {
     );
 
     // 4 perimeter lip OBBs spanning y in [loweredCeiling, d.top]
+    if (obbB.max[1] <= loweredCeiling + 1e-8) {
+      return { interferes: false, excess: 0 };
+    }
     const midY = (loweredCeiling + d.top) / 2;
-    const halfY = Math.max(0.05, lipDepth / 2);
-    const halfBand = Math.max(0.05, band / 2);
+    const halfY = Math.max(1e-7, lipDepth / 2);
+    const halfBand = Math.max(1e-7, band / 2);
+    const identityAxes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
     const lipStrips = [
-      obb("lip-neg-x", [-d.w / 2 + halfBand, midY, 0], [halfBand, halfY, d.l / 2], [0, 0, 0]),
-      obb("lip-pos-x", [d.w / 2 - halfBand, midY, 0], [halfBand, halfY, d.l / 2], [0, 0, 0]),
-      obb("lip-neg-z", [0, midY, -d.l / 2 + halfBand], [Math.max(0.05, perimeterX), halfY, halfBand], [0, 0, 0]),
-      obb("lip-pos-z", [0, midY, d.l / 2 - halfBand], [Math.max(0.05, perimeterX), halfY, halfBand], [0, 0, 0])
+      buildObbFromAxes("lip-neg-x", [-d.w / 2 + halfBand, midY, 0], [halfBand, halfY, d.l / 2], identityAxes, [0, 0, 0], {}, 1e-7),
+      buildObbFromAxes("lip-pos-x", [d.w / 2 - halfBand, midY, 0], [halfBand, halfY, d.l / 2], identityAxes, [0, 0, 0], {}, 1e-7),
+      buildObbFromAxes("lip-neg-z", [0, midY, -d.l / 2 + halfBand], [Math.max(1e-7, perimeterX), halfY, halfBand], identityAxes, [0, 0, 0], {}, 1e-7),
+      buildObbFromAxes("lip-pos-z", [0, midY, d.l / 2 - halfBand], [Math.max(1e-7, perimeterX), halfY, halfBand], identityAxes, [0, 0, 0], {}, 1e-7)
     ];
 
     for (const lip of lipStrips) {
@@ -1078,10 +1097,10 @@ const FoundryLayout = (function layoutFactory() {
   }
 
   // --- Parametric Keep-Out Zones ---
-  function getKeepoutsFromSnap(itemKeepouts, componentOBB) {
+  function getKeepoutsFromSnap(itemKeepouts, componentOBB, compIdOverride) {
     const keepouts = [];
     if (!_isArray(itemKeepouts) || itemKeepouts.length === 0) return keepouts;
-    const compId = ownGet(componentOBB, "id");
+    const compId = compIdOverride !== undefined ? compIdOverride : ownGet(componentOBB, "id");
     const compCenter = _readFiniteVec3(ownGet(componentOBB, "center"), false);
     if (!compCenter) throw Error(`${compId}: invalid OBB center.`);
     const [u0, u1, u2] = _validateUnitAxes(ownGet(componentOBB, "axes"), compId);
@@ -1120,7 +1139,8 @@ const FoundryLayout = (function layoutFactory() {
   }
 
   function getKeepouts(item, componentOBB, d) {
-    const compId = (componentOBB && typeof componentOBB === "object") ? ownGet(componentOBB, "id") : "component";
+    const obbId = (componentOBB && typeof componentOBB === "object") ? ownGet(componentOBB, "id") : "component";
+    const compId = obbId !== undefined ? obbId : "component";
     const plRaw = (item && typeof item === "object") ? ownGet(item, "placement") : undefined;
     const pl = isPlainObj(plRaw) ? plRaw : null;
     const plKoRaw = pl ? ownGet(pl, "keepouts") : undefined;
@@ -1130,7 +1150,7 @@ const FoundryLayout = (function layoutFactory() {
     const itemKeepouts = (plKeepouts && plKeepouts.length > 0)
       ? plKeepouts
       : (ownKeepouts && ownKeepouts.length > 0 ? ownKeepouts : (plKeepouts || ownKeepouts || []));
-    return getKeepoutsFromSnap(itemKeepouts, componentOBB);
+    return getKeepoutsFromSnap(itemKeepouts, componentOBB, obbId);
   }
 
   function board(p, d) {
@@ -1350,22 +1370,22 @@ const FoundryLayout = (function layoutFactory() {
     if (!isPlainObj(p)) throw Error("Invalid project definition.");
     const clonePartOnce = (rawItem) => {
       if (!isPlainObj(rawItem)) throw Error("Invalid part entry: expected a plain object.");
-      const out = {};
-      let partId = "part";
-      for (const k of Object.keys(rawItem)) {
-        if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+      const idVal = ownGet(rawItem, "id");
+      if (typeof idVal !== "string" || idVal.trim().length === 0) {
+        throw Error("Invalid part id: expected non-empty string.");
+      }
+      const partId = idVal;
+      const out = { id: partId };
+      for (const k of _getOwnNames(rawItem)) {
+        if (k === "id" || k === "__proto__" || k === "constructor" || k === "prototype") continue;
         const val = rawItem[k];
-        if (k === "id") {
-          if (typeof val !== "string" || val.trim().length === 0) throw Error("Invalid part id: expected non-empty string.");
-          partId = val;
-          out.id = val;
-        } else if (k === "keepouts") {
+        if (k === "keepouts") {
           if (val !== undefined) out.keepouts = snapshotKeepoutsArray(val, partId);
         } else if (k === "placement") {
           if (val !== undefined && !isPlainObj(val)) throw Error(partId + ": invalid placement: expected a plain object.");
           if (val !== undefined) {
             const plOut = {};
-            for (const pk of Object.keys(val)) {
+            for (const pk of _getOwnNames(val)) {
               if (pk === "__proto__" || pk === "constructor" || pk === "prototype") continue;
               const pv = val[pk];
               if (pk === "keepouts") {
@@ -1391,15 +1411,12 @@ const FoundryLayout = (function layoutFactory() {
           out[k] = safeClone(val);
         }
       }
-      if (typeof out.id !== "string" || out.id.trim().length === 0) {
-        throw Error("Invalid part id: expected non-empty string.");
-      }
       return out;
     };
 
     const result = {};
     let hasParts = false;
-    for (const key of Object.keys(p)) {
+    for (const key of _getOwnNames(p)) {
       if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
       const val = p[key];
       if (key === "layoutSettings") {

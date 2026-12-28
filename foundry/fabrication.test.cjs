@@ -4019,7 +4019,7 @@ test('PR #73 R12 falsification: EnclosureMesh.audit shifted volume, Slicer.slice
     assert.strictEqual(EnclosureMesh.auditTopology(thinTet).watertight, true, `R12 Item 4: convex thin tet s=${s} apexZ=${apexZ} must pass`);
   }
 
-  // Clean 22-triangle positive-volume C-jaw manifold mesh where ONLY triangles [0,1] touch at vertex A when dz=0
+  // Clean 22-triangle positive-volume C-jaw manifold mesh: at dz=0, D/E lie inside tri 0 (tris 1,4,5,13,14,15 touch tri 0); at dz=1e-3, 0 intersections.
   const rotPt = (p, rx, ry, rz) => {
     const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
     let [x, y, z] = p;
@@ -4261,7 +4261,7 @@ test('PR #73 R14 falsification: 16*EPSILON*cScale tolerances, shifted thin tets,
   }
 
   // 3. Disjoint shared===0 arch-cap coplanar overlap (200/200 rotated at off=1e9 caught; 40/40 clean dz=1e-3 pass; tiny-gap dz=5e-8 at origin passes)
-  // Build watertight C-arch single shell where stem stays 0.5 mm tall (so all edges >= 0.5 >> qKey=1e-5) and only the disjoint cantilever tip drops to z = 2 + dz.
+  // Build watertight C-arch single shell (stem 0.5 mm tall so all edges >= 0.5 >> qKey=1e-5): at dz=0, cantilever faces/edges meet floor tris 72/73; at dz=1e-3, 0 intersections.
   const makeDisjointArchCap = (dz) => {
     const xs = [-2, 0, 2, 10], ys = [0, 1, 5, 6], zs = [0, 2, 2.5, 4.5];
     const nx = xs.length - 1, ny = ys.length - 1, nz = zs.length - 1;
@@ -4410,6 +4410,282 @@ test('PR #73 R14 falsification: 16*EPSILON*cScale tolerances, shifted thin tets,
     delete Array.prototype[0];
   }
 });
+
+test('PR #73 R15 falsification: single-read snapshotTris/pre-allocation caps, skinny shared===2 fold-overs, shared===1 5e-8, analyzeManifoldMesh parity, stl degenerate normal, clearDiskRadius honest messages, zero AGENTS.md leaks, overhang overflow/Z-shift, and sliceMesh small volume/safeStr', () => {
+  const Slicer = require('./slicer.js');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const baseMech = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+  const pRef = { ...FoundryCore.defaults(), parts: [], mechanical: baseMech };
+  const gRef = EnclosureMesh.build(pRef);
+
+  const makeBox = (x, y, z, w, l, h) => [
+    [[x, y, z], [x, y + l, z], [x + w, y + l, z]], [[x, y, z], [x + w, y + l, z], [x + w, y, z]],
+    [[x, y, z + h], [x + w, y, z + h], [x + w, y + l, z + h]], [[x, y, z + h], [x + w, y + l, z + h], [x, y + l, z + h]],
+    [[x, y, z], [x + w, y, z], [x + w, y, z + h]], [[x, y, z], [x + w, y, z + h], [x, y, z + h]],
+    [[x, y + l, z], [x, y + l, z + h], [x + w, y + l, z + h]], [[x, y + l, z], [x + w, y + l, z + h], [x + w, y + l, z]],
+    [[x, y, z], [x, y, z + h], [x, y + l, z + h]], [[x, y, z], [x, y + l, z + h], [x, y + l, z]],
+    [[x + w, y, z], [x + w, y + l, z], [x + w, y + l, z + h]], [[x + w, y, z], [x + w, y + l, z + h], [x + w, y, z + h]]
+  ];
+  const rotPt = (p, rx, ry, rz) => {
+    const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
+    let [x, y, z] = p;
+    [y, z] = [y * cx - z * sx, y * sx + z * cx];
+    [x, z] = [x * cy + z * sy, -x * sy + z * cy];
+    [x, y] = [x * cz - y * sz, x * sz + y * cz];
+    return [x, y, z];
+  };
+  const xform = (tris, rx, ry, rz, off) => tris.map(t => t.map(p => {
+    const r = rotPt(p, rx, ry, rz);
+    return [r[0] + off, r[1] + off * 0.7, r[2] - off * 0.4];
+  }));
+
+  // 1. Pre-allocation DoS guard (< 10 ms) for new Array(5e6) across audit/stl/auditTopology/sliceMesh/auditOverhangs/analyzeManifoldMesh/auditHumanFit/auditAll
+  const hugeSparse = new Array(5e6);
+  const t0 = performance.now();
+  assert.throws(() => EnclosureMesh.audit(hugeSparse), /maximum allowed limit/i);
+  assert.throws(() => EnclosureMesh.stl(hugeSparse), /maximum allowed limit/i);
+  assert.throws(() => EnclosureMesh.auditTopology(hugeSparse), /maximum allowed limit/i);
+  assert.throws(() => Slicer.sliceMesh(hugeSparse), /maximum allowed limit/i);
+  assert.throws(() => Slicer.auditOverhangs(hugeSparse), /maximum allowed limit/i);
+  assert.strictEqual(Slicer.analyzeManifoldMesh(hugeSparse).ok, false);
+  const repHugeLid = Slicer.auditHumanFit({ ...pRef, mechanical: { ...baseMech, buttonAperture: 6 } }, null, { assemblyState: 'closed' }, { lid: { tris: hugeSparse } });
+  assert.strictEqual(repHugeLid.pass, false);
+  assert.throws(() => Slicer.auditAll(pRef, { base: { tris: hugeSparse }, lid: gRef.lid }, null), /maximum allowed limit/i);
+  assert.ok(performance.now() - t0 < 50, `R15 pre-allocation guard took too long: ${(performance.now() - t0).toFixed(1)} ms`);
+
+  // 2. Single-read getter-flip defense on tris[i] (pierced cube / |coord|<=1e6 bypass) & auditAll ignoring opts.meshes
+  const cleanCube = makeBox(0, 0, 0, 10, 10, 10);
+  const readsTopo = new Array(cleanCube.length).fill(0);
+  const flipperTopo = cleanCube.map((tri, i) => tri);
+  Object.defineProperty(flipperTopo, 0, {
+    enumerable: true,
+    get() {
+      readsTopo[0]++;
+      return readsTopo[0] === 1 ? cleanCube[0] : [[0, 0, 0], [0, 1e9, 0], [1e9, 1e9, 0]];
+    }
+  });
+  assert.strictEqual(EnclosureMesh.auditTopology(flipperTopo).watertight, true);
+  assert.strictEqual(readsTopo[0], 1, 'auditTopology must read tris[0] exactly once');
+
+  const readsMan = new Array(cleanCube.length).fill(0);
+  const flipperMan = cleanCube.slice();
+  Object.defineProperty(flipperMan, 0, {
+    enumerable: true,
+    get() {
+      readsMan[0]++;
+      return readsMan[0] === 1 ? cleanCube[0] : [[0, 0, 0], [0, 1e9, 0], [1e9, 1e9, 0]];
+    }
+  });
+  assert.strictEqual(Slicer.analyzeManifoldMesh(flipperMan).ok, true);
+  assert.strictEqual(readsMan[0], 1, 'analyzeManifoldMesh must read tris[0] exactly once');
+
+  // lid.tris single read in auditHumanFit & auditAll ignoring opts.meshes
+  const pBtnPerf = {
+    ...FoundryCore.defaults(),
+    mechanical: baseMech,
+    parts: [{ id: 'b1', type: 'button', pin: 18, placement: { inside: true, x: 0, z: 0, y: 0, h: 5, actuatorPath: { diameter: 6 } } }]
+  };
+  const gBtnPerf = EnclosureMesh.build(pBtnPerf);
+  let lidReadCount = 0;
+  const lidGetterTris = gBtnPerf.lid.tris.slice();
+  const origTri0 = gBtnPerf.lid.tris[0];
+  Object.defineProperty(lidGetterTris, 0, {
+    enumerable: true,
+    get() {
+      lidReadCount++;
+      return lidReadCount === 1 ? origTri0 : [[0, 0, 0], [2e6, 0, 0], [0, 2e6, 0]];
+    }
+  });
+  const fitGetter = Slicer.auditHumanFit(pBtnPerf, null, { assemblyState: 'closed' }, { lid: { tris: lidGetterTris } });
+  assert.strictEqual(fitGetter.pass, true, 'auditHumanFit must use single-read lid snapshot');
+  assert.strictEqual(lidReadCount, 1, 'auditHumanFit must read lid.tris[0] at most once');
+  let optsMeshesRead = 0;
+  const optsNoReadMeshes = { assemblyState: 'closed' };
+  Object.defineProperty(optsNoReadMeshes, 'meshes', { enumerable: true, get() { optsMeshesRead++; throw new Error('opts.meshes must not be read in auditAll'); } });
+  const allGetter = Slicer.auditAll(pBtnPerf, { base: gBtnPerf.base, lid: gBtnPerf.lid }, null, optsNoReadMeshes);
+  assert.strictEqual(allGetter.pass, true);
+  assert.strictEqual(optsMeshesRead, 0, 'auditAll must not read opts.meshes');
+
+  // 3. shared===2 skinny fold-overs foldPos(h=0.05) & foldDoubleSkinny(0.05,0.05) caught 100/100 at off=1e7..1e10 + thin tets pass 100/100
+  const makeFoldPos = (h) => [
+    [[0, 0, 0], [10, 0, 0], [5, h, 0]],
+    [[10, 0, 0], [0, 0, 0], [5, 10, 0]],
+    [[0, 0, 0], [5, h, 0], [5, 5, 5]],
+    [[5, h, 0], [10, 0, 0], [5, 5, 5]],
+    [[10, 0, 0], [5, 10, 0], [5, 5, 5]],
+    [[5, 10, 0], [0, 0, 0], [5, 5, 5]]
+  ];
+  const makeFoldDoubleSkinny = (h1, h2) => {
+    const u = [0, 0, 0], v = [10, 0, 0], w1 = [5, h1, 0], w2 = [4, h2, 0], P = [5, 5, 5], M = [5, -5, 5];
+    return [
+      [u, v, w1],
+      [v, u, w2],
+      [u, w1, M], [w1, P, M], [P, u, M],
+      [w1, v, P],
+      [v, w2, P],
+      [w2, u, P]
+    ];
+  };
+  const makeThinTet = (s, apexZ) => [
+    [[0, 0, 0], [0, s, 0], [s, 0, 0]],
+    [[0, 0, 0], [s, 0, 0], [0.3 * s, 0.3 * s, apexZ]],
+    [[s, 0, 0], [0, s, 0], [0.3 * s, 0.3 * s, apexZ]],
+    [[0, s, 0], [0, 0, 0], [0.3 * s, 0.3 * s, apexZ]]
+  ];
+  const offs = [1e7, 1e8, 1e9, 1e10];
+  for (let i = 0; i < 100; i++) {
+    const off = offs[i % offs.length];
+    const rx = 0.17 * i + 0.3, ry = 0.23 * i + 0.5, rz = 0.31 * i + 0.7;
+    const fp = xform(makeFoldPos(0.05), rx, ry, rz, off);
+    assert.throws(() => EnclosureMesh.auditTopology(fp), /Self-intersecting/i, `foldPos(0.05) i=${i} off=${off}`);
+    assert.strictEqual(Slicer.analyzeManifoldMesh(fp).reason, 'self_intersection', `Slicer foldPos(0.05) i=${i} off=${off}`);
+    const fd = xform(makeFoldDoubleSkinny(0.05, 0.05), rx, ry, rz, off);
+    assert.throws(() => EnclosureMesh.auditTopology(fd), /Self-intersecting/i, `foldDoubleSkinny i=${i} off=${off}`);
+    assert.strictEqual(Slicer.analyzeManifoldMesh(fd).reason, 'self_intersection', `Slicer foldDoubleSkinny i=${i} off=${off}`);
+  }
+  const tetCases = [[1e8, 1e-5], [1e9, 1e-4], [1e10, 1e-3]];
+  for (let i = 0; i < 100; i++) {
+    const [s, az] = tetCases[i % tetCases.length];
+    const tt = xform(makeThinTet(s, az), 0.13 * i, 0.29 * i, 0.41 * i, 0);
+    assert.strictEqual(EnclosureMesh.auditTopology(tt).watertight, true, `thinTet s=${s} az=${az} i=${i}`);
+    assert.strictEqual(Slicer.analyzeManifoldMesh(tt).ok, true, `Slicer thinTet s=${s} az=${az} i=${i}`);
+  }
+
+  // 4. shared===1 buildCleanSh1(5e-8) passes at origin; analyzeManifoldMesh parity (off=1e9 pass, off=1e16 rejected, degenerate 1e-9)
+  const buildCleanSh1 = (dz) => {
+    const A = [0, 0, 0], B = [10, 0, 0], C = [0, 10, 0], D = [2, 6, dz], E = [6, 2, dz];
+    const P1 = [-6, 8, 4], P2 = [8, -6, 4], B1 = [-6, 8, -4], B2 = [8, -6, -4];
+    const Q_lo = [1, 1, -8], Q_hi = [1, 1, 8], BL = [-8, -8, -4], BU = [-8, -8, 4];
+    return [
+      [A, B, C], [A, D, E], [A, C, B1], [A, B1, P1], [A, P1, D], [A, E, P2], [A, P2, B2], [A, B2, B],
+      [Q_lo, C, B], [Q_lo, B1, C], [Q_lo, BL, B1], [Q_lo, B2, BL], [Q_lo, B, B2],
+      [Q_hi, D, P1], [Q_hi, E, D], [Q_hi, P2, E], [Q_hi, BU, P2], [Q_hi, P1, BU],
+      [P1, B1, BL], [P1, BL, BU], [BU, BL, B2], [BU, B2, P2]
+    ];
+  };
+  assert.strictEqual(EnclosureMesh.auditTopology(buildCleanSh1(5e-8)).watertight, true, 'R15: auditTopology buildCleanSh1(5e-8) at origin must pass');
+  assert.strictEqual(Slicer.analyzeManifoldMesh(buildCleanSh1(5e-8)).ok, true, 'R15: analyzeManifoldMesh buildCleanSh1(5e-8) at origin must pass');
+  assert.throws(() => EnclosureMesh.auditTopology(buildCleanSh1(0)), /Self-intersecting/i);
+  assert.strictEqual(Slicer.analyzeManifoldMesh(buildCleanSh1(0)).reason, 'self_intersection');
+  const cube1e9 = xform(cleanCube, 0, 0, 0, 1e9);
+  assert.strictEqual(Slicer.analyzeManifoldMesh(cube1e9).ok, true, 'R15: analyzeManifoldMesh must pass off=1e9');
+  assert.strictEqual(EnclosureMesh.auditTopology(cube1e9).watertight, true, 'R15: auditTopology must pass off=1e9');
+  const cube1e16 = xform(cleanCube, 0, 0, 0, 1e16);
+  assert.throws(() => EnclosureMesh.auditTopology(cube1e16), /precision/i, 'R15: auditTopology must reject off=1e16');
+  assert.strictEqual(Slicer.analyzeManifoldMesh(cube1e16).ok, false, 'R15: analyzeManifoldMesh must reject off=1e16');
+  const tinyAreaTet = makeThinTet(2e-5, 1e-6); // cross len = 4e-10 <= 1e-9 while vertices stay 2*eps apart
+  assert.throws(() => EnclosureMesh.auditTopology(tinyAreaTet), /Degenerate/i);
+  assert.strictEqual(Slicer.analyzeManifoldMesh(tinyAreaTet).reason, 'degenerate_triangle');
+
+  // 5. EnclosureMesh.stl rejects sparse/proto/non-finite and emits [0,0,0] (never NaN) on degenerate faces
+  const spTri = new Array(2);
+  Array.prototype[0] = [[0, 0, 0], [1, 0, 0], [0, 1, 0]];
+  try {
+    assert.throws(() => EnclosureMesh.stl(spTri), /sparse|Malformed/i);
+  } finally {
+    delete Array.prototype[0];
+  }
+  assert.throws(() => EnclosureMesh.stl([[[NaN, 0, 0], [1, 0, 0], [0, 1, 0]]]), /Non-finite/i);
+  const degenBuf = EnclosureMesh.stl([[[0, 0, 0], [1, 0, 0], [2, 0, 0]]]);
+  const dv = new DataView(degenBuf);
+  assert.strictEqual(dv.getFloat32(84, true), 0);
+  assert.strictEqual(dv.getFloat32(88, true), 0);
+  assert.strictEqual(dv.getFloat32(92, true), 0);
+
+  // 6. clearDiskRadius honest undersized diagnostic (never 'remains solid') & zero AGENTS.md leaks
+  const build16GonLid = (w, l, wl, cx, cy, dia) => {
+    const N = 16, r = dia / 2;
+    const tris = [];
+    const ring = Array.from({ length: N }, (_, i) => {
+      const a = (i / N) * 2 * Math.PI;
+      return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+    });
+    const outer = Array.from({ length: N }, (_, i) => {
+      const a = (i / N) * 2 * Math.PI, dx = Math.cos(a), dy = Math.sin(a);
+      let s = Infinity;
+      if (dx > 1e-12) s = Math.min(s, (w - cx) / dx);
+      if (dx < -1e-12) s = Math.min(s, (0 - cx) / dx);
+      if (dy > 1e-12) s = Math.min(s, (l - cy) / dy);
+      if (dy < -1e-12) s = Math.min(s, (0 - cy) / dy);
+      return [cx + dx * s, cy + dy * s];
+    });
+    const corners = [[0, 0], [w, 0], [w, l], [0, l]];
+    const allPts = [
+      ...outer.map((p, idx) => ({ p, idx, ang: Math.atan2(p[1] - cy, p[0] - cx), isRingRay: true })),
+      ...corners.map(p => ({ p, idx: -1, ang: Math.atan2(p[1] - cy, p[0] - cx), isRingRay: false }))
+    ].sort((u, v) => u.ang - v.ang);
+    const boundary = [], outIdxOfRing = new Array(N);
+    for (let k = 0; k < allPts.length; k++) {
+      boundary.push(allPts[k].p);
+      if (allPts[k].isRingRay) outIdxOfRing[allPts[k].idx] = k;
+    }
+    const M = boundary.length;
+    for (let i = 0; i < N; i++) {
+      const r0 = ring[i], r1 = ring[(i + 1) % N];
+      let cur = outIdxOfRing[i], target = outIdxOfRing[(i + 1) % N];
+      while (cur !== target) {
+        const nxt = (cur + 1) % M;
+        const o0 = boundary[cur], o1 = boundary[nxt];
+        tris.push([[r0[0], r0[1], wl], [o0[0], o0[1], wl], [o1[0], o1[1], wl]]);
+        tris.push([[r0[0], r0[1], 0], [o1[0], o1[1], 0], [o0[0], o0[1], 0]]);
+        tris.push([[o0[0], o0[1], 0], [o1[0], o1[1], 0], [o1[0], o1[1], wl]]);
+        tris.push([[o0[0], o0[1], 0], [o1[0], o1[1], wl], [o0[0], o0[1], wl]]);
+        cur = nxt;
+      }
+      const oT = boundary[target];
+      tris.push([[r0[0], r0[1], wl], [oT[0], oT[1], wl], [r1[0], r1[1], wl]]);
+      tris.push([[r0[0], r0[1], 0], [r1[0], r1[1], 0], [oT[0], oT[1], 0]]);
+      tris.push([[r0[0], r0[1], 0], [r0[0], r0[1], wl], [r1[0], r1[1], wl]]);
+      tris.push([[r0[0], r0[1], 0], [r1[0], r1[1], wl], [r1[0], r1[1], 0]]);
+    }
+    return tris;
+  };
+  const pSmallHole = {
+    ...FoundryCore.defaults(),
+    mechanical: baseMech,
+    parts: [{ id: 'b1', type: 'button', pin: 18, placement: { inside: true, x: 0, z: 0, y: 0, h: 5, actuatorPath: { diameter: 4.0 } } }]
+  };
+  const small16Lid = build16GonLid(44, 68, 2, 22, 34, 4.0);
+  const repSmall16 = Slicer.auditHumanFit(pSmallHole, null, { assemblyState: 'closed' }, { lid: { tris: small16Lid } });
+  assert.strictEqual(repSmall16.pass, false);
+  assert.strictEqual(repSmall16.checks.fingerReach.status, 'mesh_lacks_aperture');
+  assert.match(repSmall16.checks.fingerReach.message, /undersized or obstructed/i);
+  assert.doesNotMatch(repSmall16.checks.fingerReach.message, /remains solid/i);
+  assert.doesNotMatch(repSmall16.findings.join(' '), /remains solid/i);
+
+  const pDecl6Hole5 = {
+    ...FoundryCore.defaults(),
+    mechanical: baseMech,
+    parts: [{ id: 'b1', type: 'button', pin: 18, placement: { inside: true, x: 0, z: 0, y: 0, h: 5, actuatorPath: { diameter: 6.0 } } }]
+  };
+  const rep5vs6 = Slicer.auditHumanFit(pDecl6Hole5, null, { assemblyState: 'closed' }, { lid: { tris: build16GonLid(44, 68, 2, 22, 34, 5.0) } });
+  assert.strictEqual(rep5vs6.pass, false);
+  assert.strictEqual(rep5vs6.checks.fingerReach.status, 'mesh_lacks_aperture');
+  assert.match(rep5vs6.checks.fingerReach.message, /undersized or obstructed/i);
+  assert.doesNotMatch(rep5vs6.checks.fingerReach.message, /remains solid/i);
+
+  // Zero AGENTS.md strings in slicer.js, fabrication.js, and sensor-node.json
+  for (const rel of ['slicer.js', 'fabrication.js', 'examples/sensor-node.json']) {
+    const content = fs.readFileSync(path.join(__dirname, rel), 'utf8');
+    assert.ok(!content.includes('AGENTS.md'), `R15: ${rel} must not contain AGENTS.md`);
+  }
+
+  // 7. auditOverhangs overflow & negative-Z bridge shift; sliceMesh 0.04x0.04x1 volume & safeStr on Symbol/null-proto layerHeight
+  assert.throws(() => Slicer.auditOverhangs([[[0, 0, 0], [1e200, 0, 0], [0, 1e200, 0]]]), /overflow|non-finite/i);
+  assert.throws(() => Slicer.auditOverhangs([[[0, 0, 0], [1e308, 0, 0], [0, 1e308, 0]]]), /overflow|non-finite/i);
+  const negZBridge = makeBox(0, 0, -5, 30, 10, 1); // zMin=-5, bottom face on z=-5 (zLevel=0)
+  const negZTop = makeBox(0, 0, -2, 30, 10, 1);    // zLevel = 3 > 0.1!
+  const negZRes = Slicer.auditOverhangs([...negZBridge, ...negZTop], { maxBridgeSpan: 20 });
+  assert.strictEqual(negZRes.pass, false, 'R15: negative-Z overhang elevated above zMin must fail');
+
+  const smallBar = makeBox(0, 0, 0, 0.04, 0.04, 1);
+  const smallSlice = Slicer.sliceMesh(smallBar, { layerHeight: 0.2 });
+  assert.ok(Math.abs(smallSlice.totalSlicedVolume - 0.0016) < 2e-4, `R15: expected ~0.0016 mm^3, got ${smallSlice.totalSlicedVolume}`);
+  assert.throws(() => Slicer.sliceMesh(cleanCube, { layerHeight: Symbol('lh') }), /Invalid layerHeight/);
+  assert.throws(() => Slicer.sliceMesh(cleanCube, { layerHeight: Object.create(null) }), /Invalid layerHeight/);
+});
+
 
 
 

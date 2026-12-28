@@ -377,6 +377,15 @@
       this.bin = bin;
       this.options = options;
       this.visitedNodes = new Set();
+      this.warnings = [];
+      this._warnSet = new Set();
+    }
+
+    _addWarning(msg) {
+      if (!this._warnSet.has(msg)) {
+        this._warnSet.add(msg);
+        this.warnings.push(msg);
+      }
     }
 
     _accessBuffer(accessorId, expectedType, maxCount) {
@@ -508,7 +517,17 @@
 
       const mat = this.doc.materials[matIndex];
       const pbr = mat.pbrMetallicRoughness || {};
+      if (
+        pbr.baseColorTexture ||
+        pbr.metallicRoughnessTexture ||
+        mat.normalTexture ||
+        mat.occlusionTexture ||
+        mat.emissiveTexture
+      ) {
+        this._addWarning('Embedded glTF textures are ignored by the untextured studio shader.');
+      }
       const bc = pbr.baseColorFactor ?? [1, 1, 1, 1];
+      const clamp01 = v => isFiniteNumber(v) ? Math.max(0, Math.min(1, v)) : 1;
       const metalness = isFiniteNumber(pbr.metallicFactor) ? Math.max(0, Math.min(1, pbr.metallicFactor)) : 1.0;
       const roughness = isFiniteNumber(pbr.roughnessFactor) ? Math.max(0.08, Math.min(1, pbr.roughnessFactor)) : 1.0;
 
@@ -526,7 +545,7 @@
       return {
         name: sanitizeString(mat.name || `material-${matIndex}`),
         color: rgbToHex(bc.slice(0, 3)),
-        baseColorFactor: [bc[0], bc[1], bc[2], bc[3] ?? 1],
+        baseColorFactor: [clamp01(bc[0]), clamp01(bc[1]), clamp01(bc[2]), clamp01(bc[3] ?? 1)],
         metalness,
         roughness,
         emission,
@@ -547,8 +566,23 @@
       }
 
       const primitiveRecords = [];
+      const distinctMaterialIndices = new Set();
       let totalTriangles = 0;
       let totalVertices = 0;
+
+      if (Array.isArray(this.doc.images) && this.doc.images.length > 0) {
+        this._addWarning('Embedded glTF textures/images are ignored by the untextured studio shader.');
+        for (const img of this.doc.images) {
+          if (img && typeof img.bufferView === 'number' && this.bin && this.doc.bufferViews?.[img.bufferView]) {
+            const bv = this.doc.bufferViews[img.bufferView];
+            const bvOffset = bv.byteOffset || 0;
+            const bvLen = bv.byteLength || 0;
+            if (bvOffset >= 0 && bvLen >= 0 && bvOffset + bvLen <= this.bin.byteLength) {
+              ImageValidator.inspectImage(this.bin, bvOffset, bvLen);
+            }
+          }
+        }
+      }
 
       const traverse = (nodeIndex, parentWorldMatrix, depth) => {
         if (depth > MAX_NODE_DEPTH) {
@@ -689,6 +723,7 @@
             }
 
             const material = this._extractMaterial(prim.material);
+            distinctMaterialIndices.add(prim.material === undefined || prim.material === null ? -1 : prim.material);
 
             primitiveRecords.push({
               positions: worldPositions,
@@ -792,6 +827,9 @@
 
       // Primary material from the first primitive
       const primaryMat = primitiveRecords[0].material;
+      if (primitiveRecords.length > 1 && distinctMaterialIndices.size > 1) {
+        this._addWarning('Multi-material composite GLB uses primitive 0 material across assembled geometry.');
+      }
 
       const sanitizeExtrasValue = (val, depth = 0) => {
         if (depth > 4) return undefined;
@@ -843,7 +881,8 @@
           primitiveCount: primitiveRecords.length,
           totalVertices,
           totalTriangles
-        }
+        },
+        warnings: this.warnings.slice()
       };
 
       if (rawZephyrExtras) {

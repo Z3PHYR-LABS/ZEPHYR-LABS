@@ -35,7 +35,10 @@ const FoundryCore = (function makeFoundry() {
   const _getOwnDesc = Object.getOwnPropertyDescriptor;
   const _getOwnNames = Object.getOwnPropertyNames;
   const _getOwnSyms = Object.getOwnPropertySymbols;
+  const _keys = Object.keys;
   const _hasOwn = Object.prototype.hasOwnProperty;
+  const _objProto = Object.prototype;
+  const _ObjCtor = Object;
   const _objToStr = Object.prototype.toString;
   const _fnToStr = Function.prototype.toString;
   const _isArray = Array.isArray;
@@ -159,17 +162,13 @@ const FoundryCore = (function makeFoundry() {
   const _ctorCanHijackSpecies = (C) => {
     if (C === null || (typeof C !== 'object' && typeof C !== 'function')) return false;
     if (typeof C === 'function') return true;
-    let cur = C, depth = 0;
-    while (cur !== null) {
-      if (++depth > 32) return true;
-      if (_symSpecies !== null && _getOwnDesc(cur, _symSpecies) !== undefined) return true;
-      cur = _getProto(cur);
-    }
+    if (_clonedPlainProto === null) return true;
+    const cProto = _getProto(C);
+    if (cProto !== null && cProto !== _objProto) return true;
+    if (_symSpecies !== null && (_getOwnDesc(C, _symSpecies) !== undefined || (cProto === _objProto && _getOwnDesc(_objProto, _symSpecies) !== undefined))) return true;
     if (_getOwnSyms(C).length > 0) return true;
-    if (_clonedPlainProto !== null) {
-      if (!_isBoundedCloneable(C)) return true;
-      try { _sc(C); } catch { return true; }
-    }
+    if (!_isBoundedCloneable(C)) return true;
+    try { _sc(C); } catch { return true; }
     return false;
   };
 
@@ -195,6 +194,7 @@ const FoundryCore = (function makeFoundry() {
       if (_promiseThen !== null) {
         const cDesc = _getOwnDesc(v, 'constructor');
         if (cDesc && (!('value' in cDesc) || _ctorCanHijackSpecies(cDesc.value))) return true;
+        if (!cDesc && _getProto(v) === _objProto && _symSpecies !== null && _getOwnDesc(_ObjCtor, _symSpecies) !== undefined) return true;
         try {
           const p = _reflectApply(_promiseThen, v, [_noop, _noop]);
           if (p && typeof p.catch === 'function') p.catch(_noop);
@@ -281,7 +281,8 @@ const FoundryCore = (function makeFoundry() {
 
   // Note: In pure browser JS without node:util.types, ECMAScript provides no non-invasive predicate to distinguish
   // an arbitrary Proxy or iterator/generator carrying any clone-throwing child (Proxy, functions, getters, >256 keys)
-  // from a plain object, and a port-deleted null-prototype Node MessageChannel has no internal slots.
+  // from a plain object, a port-deleted null-prototype Node MessageChannel has no internal slots, and pure-browser
+  // mode rejects own function-valued constructor properties (never present in JSON) to prevent Promise species spoofing.
   const isPlainObj = v => {
     if (v === null || typeof v !== 'object') return false;
     try {
@@ -397,7 +398,7 @@ const FoundryCore = (function makeFoundry() {
     }
     active.add(val);
     let maxChildH = 0;
-    for (const key of Object.keys(val)) {
+    for (const key of _keys(val)) {
       const ch = assertPlainJsonValues(val[key], path + '.' + key, depth + 1, maxDepth, active, visited);
       if (ch + 1 > maxChildH) maxChildH = ch + 1;
     }
@@ -450,7 +451,7 @@ const FoundryCore = (function makeFoundry() {
       active.add(val);
       const out = {};
       let maxChildH = 0;
-      for (const key of Object.keys(val)) {
+      for (const key of _keys(val)) {
         const childVal = val[key];
         const ch = walk(childVal, path + '.' + key, depth + 1);
         if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
@@ -499,7 +500,7 @@ const FoundryCore = (function makeFoundry() {
       active.add(node);
       const out = {};
       let maxChildH = 0;
-      for (const key of Object.keys(node)) {
+      for (const key of _keys(node)) {
         if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
         const child = cloneRec(node[key], d + 1);
         out[key] = child.value;
@@ -516,7 +517,7 @@ const FoundryCore = (function makeFoundry() {
   function migrate(p) {
     if (!isPlainObj(p)) return defaults();
     const rawSnap = {};
-    for (const key of Object.keys(p)) {
+    for (const key of _keys(p)) {
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
       rawSnap[key] = p[key];
     }
@@ -1028,7 +1029,7 @@ const FoundryCore = (function makeFoundry() {
       const x = _reflectApply(_hasOwn, partsSnapRaw, [pi]) ? partsSnapRaw[pi] : undefined;
       const xType = isPlainObj(x) ? ownGet(x, 'type') : undefined;
       const xId = isPlainObj(x) ? ownGet(x, 'id') : undefined;
-      if (!isPlainObj(x) || !_reflectApply(_hasOwn, types, [xType]) || typeof xId !== "string" || !/^[a-z][a-z0-9_]{0,23}$/.test(xId) || ids.has(xId)) {
+      if (!isPlainObj(x) || typeof xType !== "string" || !_reflectApply(_hasOwn, types, [xType]) || typeof xId !== "string" || !/^[a-z][a-z0-9_]{0,23}$/.test(xId) || ids.has(xId)) {
         errors.push("Invalid or duplicate component ID in parts.");
         continue;
       }

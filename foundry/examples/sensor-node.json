@@ -71,7 +71,7 @@
       "id": "user_button",
       "type": "button",
       "pin": 19,
-      "description": "Momentary tactile pushbutton for node calibration (lid-off bench commissioning access only; no physical external actuation certified per AGENTS.md)",
+      "description": "Momentary tactile pushbutton for node calibration (lid-off bench commissioning access only; external actuation unverified)",
       "placement": {
         "inside": true,
         "x": 10,
@@ -92,7 +92,7 @@
     "recommendedLayerHeight": 0.2,
     "recommendedNozzle": 0.4,
     "humanFitVerified": "lid_off_service_only",
-    "externalActuationDisclaimer": "No physical external button actuation certified under unperforated lid per AGENTS.md; accessible for bench commissioning with lid removed.",
+    "externalActuationDisclaimer": "No physical external button actuation certified under unperforated lid (lid-off service access only; external actuation unverified).",
     "slicerVerified": true,
     "firmwareVerified": true
   }

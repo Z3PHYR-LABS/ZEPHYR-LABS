@@ -1,6 +1,6 @@
 const EnclosureMesh=(function makeEnclosure(){
  let _utilTypes=null;if(typeof require==="function"){try{_utilTypes=require("node:util").types;}catch{}}
- const _reflectApply=Reflect.apply,_TypeError=TypeError,_getProto=Object.getPrototypeOf,_getOwnDesc=Object.getOwnPropertyDescriptor,_getOwnNames=Object.getOwnPropertyNames,_getOwnSyms=Object.getOwnPropertySymbols,_hasOwn=Object.prototype.hasOwnProperty,_objToStr=Object.prototype.toString,_fnToStr=Function.prototype.toString,_isArray=Array.isArray,_isView=ArrayBuffer.isView;
+ const _reflectApply=Reflect.apply,_TypeError=TypeError,_getProto=Object.getPrototypeOf,_getOwnDesc=Object.getOwnPropertyDescriptor,_getOwnNames=Object.getOwnPropertyNames,_getOwnSyms=Object.getOwnPropertySymbols,_hasOwn=Object.prototype.hasOwnProperty,_objProto=Object.prototype,_ObjCtor=Object,_objToStr=Object.prototype.toString,_fnToStr=Function.prototype.toString,_isArray=Array.isArray,_isView=ArrayBuffer.isView;
  const _sc=typeof structuredClone==="function"?structuredClone:null,_clonedPlainProto=_sc?_getProto(_sc({})):null,_isError=typeof Error.isError==="function"?Error.isError:null,_subtle=typeof crypto==="object"&&crypto!==null?crypto.subtle:null,_promiseThen=typeof Promise==="function"&&Promise.prototype?Promise.prototype.then:null,_symSpecies=typeof Symbol==="function"?Symbol.species:null,_MessagePort=typeof MessagePort==="function"?MessagePort:null,_wasmModExports=(typeof WebAssembly==="object"&&WebAssembly!==null&&typeof WebAssembly.Module==="function"&&typeof WebAssembly.Module.exports==="function")?WebAssembly.Module.exports:null,_wasmModCtor=_wasmModExports?WebAssembly.Module:null,_inspectSym=Symbol.for("nodejs.util.inspect.custom");
  const _webIdlGetters=[],_platformGetters=[],_jsBuiltinGetters=[],_addG=(arr,C,k)=>{if(typeof C==="function"&&C.prototype){const d=_getOwnDesc(C.prototype,k);if(d&&typeof d.get==="function")arr.push(d.get);}};
  if(typeof Event==="function")_addG(_webIdlGetters,Event,"type");if(typeof AbortController==="function")_addG(_webIdlGetters,AbortController,"signal");if(typeof AbortSignal==="function")_addG(_webIdlGetters,AbortSignal,"aborted");if(typeof TextEncoder==="function")_addG(_webIdlGetters,TextEncoder,"encoding");if(typeof TextDecoder==="function")_addG(_webIdlGetters,TextDecoder,"encoding");if(typeof CompressionStream==="function")_addG(_webIdlGetters,CompressionStream,"readable");if(typeof DecompressionStream==="function")_addG(_webIdlGetters,DecompressionStream,"readable");if(typeof TextEncoderStream==="function")_addG(_webIdlGetters,TextEncoderStream,"encoding");if(typeof TextDecoderStream==="function")_addG(_webIdlGetters,TextDecoderStream,"encoding");if(typeof ByteLengthQueuingStrategy==="function")_addG(_webIdlGetters,ByteLengthQueuingStrategy,"highWaterMark");if(typeof CountQueuingStrategy==="function")_addG(_webIdlGetters,CountQueuingStrategy,"highWaterMark");
@@ -15,13 +15,14 @@ const EnclosureMesh=(function makeEnclosure(){
  if(_promiseThen!==null){try{_reflectApply(_promiseThen,{},[_noop,_noop]);}catch(e){_nonPromisePlainMsg=e&&e.message;}try{_reflectApply(_promiseThen,Object.create(null),[_noop,_noop]);}catch(e){_nonPromiseNullMsg=e&&e.message;}}
  const _MessagePortProto=_MessagePort?_MessagePort.prototype:null,_mpBrandGetter=_MessagePortProto?((_getOwnDesc(_MessagePortProto,"onmessage")||{}).get||null):null,_isMessagePortVal=x=>{if(x===null||typeof x!=="object")return false;if(_reflectApply(_objToStr,x,[])==="[object MessagePort]")return true;if(_MessagePortProto&&_getProto(x)===_MessagePortProto)return true;if(_mpBrandGetter){try{_reflectApply(_mpBrandGetter,x,[]);return true;}catch{}}return false;};
  const _isMessageChannelLike=v=>{if(!_MessagePort||!_reflectApply(_hasOwn,v,["port1"])||!_reflectApply(_hasOwn,v,["port2"]))return false;const d1=_getOwnDesc(v,"port1"),d2=_getOwnDesc(v,"port2");return Boolean(d1&&"value" in d1&&d2&&"value" in d2&&_isMessagePortVal(d1.value)&&_isMessagePortVal(d2.value));};
- const _ctorCanHijackSpecies=C=>{if(C===null||(typeof C!=="object"&&typeof C!=="function"))return false;if(typeof C==="function")return true;let cur=C,depth=0;while(cur!==null){if(++depth>32)return true;if(_symSpecies!==null&&_getOwnDesc(cur,_symSpecies)!==undefined)return true;cur=_getProto(cur);}if(_getOwnSyms(C).length>0)return true;if(_clonedPlainProto!==null){if(!_isBoundedCloneable(C))return true;try{_sc(C);}catch{return true;}}return false;};
- const _hasCapturedSlot=v=>{if(_isError!==null&&_isError(v))return true;if(_isMessageChannelLike(v))return true;if(_wasmModExports!==null){try{_reflectApply(_wasmModExports,_wasmModCtor,[v]);return true;}catch{}}for(let i=0;i<_platformGetters.length;i++){try{_reflectApply(_platformGetters[i],v,[]);return true;}catch{}}for(let i=0;i<_platformMethods.length;i++){try{_reflectApply(_platformMethods[i][0],v,_platformMethods[i][1]);return true;}catch{}}if(!_utilTypes){for(let i=0;i<_jsBuiltinGetters.length;i++){try{_reflectApply(_jsBuiltinGetters[i],v,[]);return true;}catch{}}for(let i=0;i<_jsBuiltinMethods.length;i++){try{_reflectApply(_jsBuiltinMethods[i][0],v,_jsBuiltinMethods[i][1]);return true;}catch{}}if(_promiseThen!==null){const cDesc=_getOwnDesc(v,"constructor");if(cDesc&&(!("value" in cDesc)||_ctorCanHijackSpecies(cDesc.value)))return true;try{const p=_reflectApply(_promiseThen,v,[_noop,_noop]);if(p&&typeof p.catch==="function")p.catch(_noop);return true;}catch(e){if(!(e instanceof _TypeError)||(cDesc&&"value" in cDesc&&_nonPromisePlainMsg!==null&&e&&e.message!==_nonPromisePlainMsg&&e.message!==_nonPromiseNullMsg))return true;}}}return false;};
+ const _ctorCanHijackSpecies=C=>{if(C===null||(typeof C!=="object"&&typeof C!=="function"))return false;if(typeof C==="function")return true;if(_clonedPlainProto===null)return true;const cProto=_getProto(C);if(cProto!==null&&cProto!==_objProto)return true;if(_symSpecies!==null&&(_getOwnDesc(C,_symSpecies)!==undefined||(cProto===_objProto&&_getOwnDesc(_objProto,_symSpecies)!==undefined)))return true;if(_getOwnSyms(C).length>0)return true;if(!_isBoundedCloneable(C))return true;try{_sc(C);}catch{return true;}return false;};
+ const _hasCapturedSlot=v=>{if(_isError!==null&&_isError(v))return true;if(_isMessageChannelLike(v))return true;if(_wasmModExports!==null){try{_reflectApply(_wasmModExports,_wasmModCtor,[v]);return true;}catch{}}for(let i=0;i<_platformGetters.length;i++){try{_reflectApply(_platformGetters[i],v,[]);return true;}catch{}}for(let i=0;i<_platformMethods.length;i++){try{_reflectApply(_platformMethods[i][0],v,_platformMethods[i][1]);return true;}catch{}}if(!_utilTypes){for(let i=0;i<_jsBuiltinGetters.length;i++){try{_reflectApply(_jsBuiltinGetters[i],v,[]);return true;}catch{}}for(let i=0;i<_jsBuiltinMethods.length;i++){try{_reflectApply(_jsBuiltinMethods[i][0],v,_jsBuiltinMethods[i][1]);return true;}catch{}}if(_promiseThen!==null){const cDesc=_getOwnDesc(v,"constructor");if(cDesc&&(!("value" in cDesc)||_ctorCanHijackSpecies(cDesc.value)))return true;if(!cDesc&&_getProto(v)===_objProto&&_symSpecies!==null&&_getOwnDesc(_ObjCtor,_symSpecies)!==undefined)return true;try{const p=_reflectApply(_promiseThen,v,[_noop,_noop]);if(p&&typeof p.catch==="function")p.catch(_noop);return true;}catch(e){if(!(e instanceof _TypeError)||(cDesc&&"value" in cDesc&&_nonPromisePlainMsg!==null&&e&&e.message!==_nonPromisePlainMsg&&e&&e.message!==_nonPromiseNullMsg))return true;}}}return false;};
  const _isPlainProto=proto=>{if(proto===null||proto===Object.prototype)return true;if(_getProto(proto)!==null)return false;const hopDesc=_getOwnDesc(proto,"hasOwnProperty"),ctorDesc=_getOwnDesc(proto,"constructor");if(!hopDesc||hopDesc.enumerable||typeof hopDesc.value!=="function")return false;if(!ctorDesc||ctorDesc.enumerable||typeof ctorDesc.value!=="function")return false;const ctor=ctorDesc.value,pDesc=_getOwnDesc(ctor,"prototype");if(!pDesc||pDesc.value!==proto||pDesc.writable||pDesc.enumerable||pDesc.configurable)return false;if(ctor.name!=="Object"||typeof ctor.getOwnPropertyDescriptor!=="function")return false;if(!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr,ctor,[])))return false;if(!/^function hasOwnProperty\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr,hopDesc.value,[])))return false;if(!/^function getOwnPropertyDescriptor\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr,ctor.getOwnPropertyDescriptor,[])))return false;return true;};
  const _isBoundedCloneable=root=>{const stack=[root],seen=new Set();let budget=256;while(stack.length>0){const cur=stack.pop();if(seen.has(cur))continue;if(--budget<0)return false;seen.add(cur);if(cur!==root){if(_getOwnSyms(cur).length>0)return false;if(!_isArray(cur)&&!_isPlainProto(_getProto(cur)))return false;}if(_isArray(cur)){const len=cur.length;if(len>256)return false;const names=_getOwnNames(cur);if(names.length<len+1||names.length>257)return false;for(let i=0;i<len;i++){const d=_getOwnDesc(cur,i);if(!d||!("value" in d))return false;const val=d.value;if(val!==null){const t=typeof val;if(t==="function"||t==="symbol")return false;if(t==="object"){if(_isView(val))return false;stack.push(val);}}}continue;}const ownNames=_getOwnNames(cur);if(ownNames.length>256)return false;for(let i=0;i<ownNames.length;i++){const d=_getOwnDesc(cur,ownNames[i]);if(!d||!("value" in d))return false;const val=d.value;if(val!==null){const t=typeof val;if(t==="function"||t==="symbol")return false;if(t==="object"){if(_isView(val))return false;stack.push(val);}}}}return true;};
  // Note: In pure browser JS without node:util.types, ECMAScript provides no non-invasive predicate to distinguish
  // an arbitrary Proxy or iterator/generator carrying any clone-throwing child (Proxy, functions, getters, >256 keys)
- // from a plain object, and a port-deleted null-prototype Node MessageChannel has no internal slots.
+ // from a plain object, a port-deleted null-prototype Node MessageChannel has no internal slots, and pure-browser
+ // mode rejects own function-valued constructor properties (never present in JSON) to prevent Promise species spoofing.
  const isPlainObj=v=>{if(v===null||typeof v!=="object")return false;try{if(_isArray(v)||_isView(v))return false;if(_getOwnSyms(v).length>0)return false;if(_reflectApply(_objToStr,v,[])!=="[object Object]")return false;if(!_isPlainProto(_getProto(v)))return false;if(_subtle!==null&&v===_subtle)return false;if(_utilTypes){if((typeof _utilTypes.isProxy==="function"&&_utilTypes.isProxy(v))||(typeof _utilTypes.isDate==="function"&&_utilTypes.isDate(v))||(typeof _utilTypes.isRegExp==="function"&&_utilTypes.isRegExp(v))||(typeof _utilTypes.isMap==="function"&&_utilTypes.isMap(v))||(typeof _utilTypes.isSet==="function"&&_utilTypes.isSet(v))||(typeof _utilTypes.isWeakMap==="function"&&_utilTypes.isWeakMap(v))||(typeof _utilTypes.isWeakSet==="function"&&_utilTypes.isWeakSet(v))||(typeof _utilTypes.isPromise==="function"&&_utilTypes.isPromise(v))||(typeof _utilTypes.isAnyArrayBuffer==="function"&&_utilTypes.isAnyArrayBuffer(v))||(typeof _utilTypes.isDataView==="function"&&_utilTypes.isDataView(v))||(typeof _utilTypes.isBoxedPrimitive==="function"&&_utilTypes.isBoxedPrimitive(v))||(typeof _utilTypes.isNativeError==="function"&&_utilTypes.isNativeError(v))||(typeof _utilTypes.isGeneratorObject==="function"&&_utilTypes.isGeneratorObject(v))||(typeof _utilTypes.isModuleNamespaceObject==="function"&&_utilTypes.isModuleNamespaceObject(v))||(typeof _utilTypes.isArgumentsObject==="function"&&_utilTypes.isArgumentsObject(v))||(typeof _utilTypes.isExternal==="function"&&_utilTypes.isExternal(v))||(typeof _utilTypes.isMapIterator==="function"&&_utilTypes.isMapIterator(v))||(typeof _utilTypes.isSetIterator==="function"&&_utilTypes.isSetIterator(v))||(typeof _utilTypes.isCryptoKey==="function"&&_utilTypes.isCryptoKey(v))||(typeof _utilTypes.isKeyObject==="function"&&_utilTypes.isKeyObject(v)))return false;}if(_isMessageChannelLike(v))return false;for(let i=0;i<_webIdlGetters.length;i++){try{_reflectApply(_webIdlGetters[i],v,[]);return false;}catch{}}if(_clonedPlainProto!==null&&_isBoundedCloneable(v)){try{const cloned=_sc(v);return _getProto(cloned)===_clonedPlainProto;}catch{const ownNames=_getOwnNames(v);let childThrew=false;for(let i=0;i<ownNames.length;i++){const d=_getOwnDesc(v,ownNames[i]);if(!d||!("value" in d))continue;try{_sc(d.value);}catch{childThrew=true;break;}}if(!childThrew)return false;}}if(_hasCapturedSlot(v))return false;return true;}catch{return false;}};
  const safeStr=v=>{try{return String(v);}catch{try{return _reflectApply(_objToStr,v,[]);}catch{return "[unstringifiable]";}}};
  const settingsFromMech=mechRaw=>{if(!isPlainObj(mechRaw))return {port:true,portWidth:12,portHeight:8,portBottom:4,portOffset:0,fit:.35};const out={port:true,portWidth:12,portHeight:8,portBottom:4,portOffset:0,fit:.35};for(const k of ["port","portWidth","portHeight","portBottom","portOffset","fit"]){if(_reflectApply(_hasOwn,mechRaw,[k]))out[k]=mechRaw[k];}return out;};
@@ -115,12 +116,14 @@ const EnclosureMesh=(function makeEnclosure(){
  });
  return {d,base,lid,buttonApertures};}
  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],sub=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
- function audit(tris){if(!_isArray(tris))throw Error("Malformed triangle array");const edges=new Map();let volume=0,area=0,ref=null;const bounds=[[Infinity,Infinity,Infinity],[-Infinity,-Infinity,-Infinity]];
+ const MAX_TRIANGLES=200000;
+ function snapshotTris(tris,maxTris=MAX_TRIANGLES){if(!_isArray(tris))throw Error("Malformed triangle array");const len=tris.length;if(!Number.isInteger(len)||len<0||len>maxTris)throw Error("Triangle count "+len+" exceeds maximum allowed limit of "+maxTris);const snap=[];for(let i=0;i<len;i++){if(!_reflectApply(_hasOwn,tris,[i]))throw Error("Malformed or sparse triangle at index "+i);const tri=tris[i];if(!_isArray(tri)||tri.length<3||!_reflectApply(_hasOwn,tri,[0])||!_reflectApply(_hasOwn,tri,[1])||!_reflectApply(_hasOwn,tri,[2]))throw Error("Non-finite coordinate in triangle "+i);const sTri=new Array(3);for(let vi=0;vi<3;vi++){const p=tri[vi];if(!_isArray(p)||p.length<3||!_reflectApply(_hasOwn,p,[0])||!_reflectApply(_hasOwn,p,[1])||!_reflectApply(_hasOwn,p,[2]))throw Error("Non-finite coordinate in triangle "+i);const x=p[0],y=p[1],z=p[2];if(typeof x!=="number"||!Number.isFinite(x)||typeof y!=="number"||!Number.isFinite(y)||typeof z!=="number"||!Number.isFinite(z))throw Error("Non-finite coordinate in triangle "+i);sTri[vi]=[x,y,z];}snap.push(sTri);}return snap;}
+ function audit(tris){const snap=snapshotTris(tris);const edges=new Map();let volume=0,area=0,ref=snap.length>0?snap[0][0]:null;const bounds=[[Infinity,Infinity,Infinity],[-Infinity,-Infinity,-Infinity]];
  const key=p=>p.join(",");
- for(let i=0;i<tris.length;i++){if(!_reflectApply(_hasOwn,tris,[i]))throw Error("Malformed or sparse triangle at index "+i);const tri=tris[i];if(!_isArray(tri)||tri.length<3||!_reflectApply(_hasOwn,tri,[0])||!_reflectApply(_hasOwn,tri,[1])||!_reflectApply(_hasOwn,tri,[2]))throw Error("Malformed or sparse triangle at index "+i);const snap=new Array(3);for(let vi=0;vi<3;vi++){const p=tri[vi];if(!_isArray(p)||p.length<3||!_reflectApply(_hasOwn,p,[0])||!_reflectApply(_hasOwn,p,[1])||!_reflectApply(_hasOwn,p,[2]))throw Error("Malformed or sparse vertex in triangle "+i);const x=p[0],y=p[1],z=p[2];if(typeof x!=="number"||!Number.isFinite(x)||typeof y!=="number"||!Number.isFinite(y)||typeof z!=="number"||!Number.isFinite(z))throw Error("Non-finite coordinate in triangle "+i);snap[vi]=[x,y,z];}const [a,b,c]=snap;if(ref===null)ref=a;const n=cross(sub(b,a),sub(c,a));const len=Math.hypot(...n);if(!(len>0))throw Error("Degenerate triangle");area+=len/2;volume+=dot(sub(a,ref),cross(sub(b,ref),sub(c,ref)))/6;for(const p of snap)for(let k=0;k<3;k++){bounds[0][k]=Math.min(bounds[0][k],p[k]);bounds[1][k]=Math.max(bounds[1][k],p[k]);}
+ for(let i=0;i<snap.length;i++){const [a,b,c]=snap[i];const n=cross(sub(b,a),sub(c,a));const len=Math.hypot(...n);if(!(len>0))throw Error("Degenerate triangle");area+=len/2;volume+=dot(sub(a,ref),cross(sub(b,ref),sub(c,ref)))/6;for(const p of snap[i])for(let k=0;k<3;k++){bounds[0][k]=Math.min(bounds[0][k],p[k]);bounds[1][k]=Math.max(bounds[1][k],p[k]);}
  for(const [u,v] of [[a,b],[b,c],[c,a]]){const U=key(u),V=key(v),edge=U<V?U+"|"+V:V+"|"+U,old=edges.get(edge)||[0,0];old[0]++;old[1]+=U<V?1:-1;edges.set(edge,old);}}
- return {watertight:[...edges.values()].every(([count,dir])=>count===2&&dir===0)&&Number.isFinite(area)&&Number.isFinite(volume)&&volume>0,volume,area,bounds,triangles:tris.length};}
- function stl(tris,name="ZephyrFoundry"){const out=new ArrayBuffer(84+50*tris.length),v=new DataView(out),bytes=new Uint8Array(out);for(let i=0;i<Math.min(name.length,80);i++)bytes[i]=name.charCodeAt(i)&127;v.setUint32(80,tris.length,true);let offset=84;for(const [a,b,c] of tris){let n=cross(sub(b,a),sub(c,a));const len=Math.hypot(...n);n=n.map(x=>x/len);for(const x of [...n,...a,...b,...c]){v.setFloat32(offset,x,true);offset+=4}v.setUint16(offset,0,true);offset+=2;}return out;}
+ return {watertight:[...edges.values()].every(([count,dir])=>count===2&&dir===0)&&Number.isFinite(area)&&Number.isFinite(volume)&&volume>0,volume,area,bounds,triangles:snap.length};}
+ function stl(tris,name="ZephyrFoundry"){const snap=snapshotTris(tris);const out=new ArrayBuffer(84+50*snap.length),v=new DataView(out),bytes=new Uint8Array(out);for(let i=0;i<Math.min(name.length,80);i++)bytes[i]=name.charCodeAt(i)&127;v.setUint32(80,snap.length,true);let offset=84;for(const [a,b,c] of snap){let n=cross(sub(b,a),sub(c,a));const len=Math.hypot(...n);n=(len>0&&Number.isFinite(len))?[n[0]/len,n[1]/len,n[2]/len]:[0,0,0];for(const x of [...n,...a,...b,...c]){v.setFloat32(offset,x,true);offset+=4}v.setUint16(offset,0,true);offset+=2;}return out;}
  function scad(model){const {d,base,lid}=model;const block=([p,s])=>"  translate("+JSON.stringify(p)+") cube("+JSON.stringify(s)+");";return "// Zephyr Foundry enclosure, millimeters. Verify connector and board fit before printing.\nw="+d.w+"; l="+d.l+"; h="+d.h+";\nmodule base(){union(){\n"+base.boxes.map(block).join("\n")+"\n}}\nmodule lid(){union(){\n"+lid.boxes.map(block).join("\n")+"\n}}\nbase(); translate([w+8,0,0]) lid();\n";}
   function parseSTL(input) {
     let tris = [];
@@ -130,7 +133,7 @@ const EnclosureMesh=(function makeEnclosure(){
       let buf;
       if (input instanceof ArrayBuffer) {
         buf = input;
-      } else if (ArrayBuffer.isView(input)) {
+      } else if (_isView(input)) {
         buf = input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength);
       } else {
         throw Error('Invalid STL input: expected ArrayBuffer, Uint8Array, Buffer, or string');
@@ -212,25 +215,47 @@ const EnclosureMesh=(function makeEnclosure(){
   }
 
   function auditTopology(tris) {
-    if (!_isArray(tris)) throw Error('Malformed triangle array');
+    const snap = snapshotTris(tris);
+    const triCount = snap.length;
     const eps = 1e-5;
-    const qKey = p => `${Math.round(p[0] / eps)},${Math.round(p[1] / eps)},${Math.round(p[2] / eps)}`;
+    const ref = triCount > 0 ? snap[0][0] : [0, 0, 0];
+    const bounds = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+    let maxAbs = 0;
+    for (let i = 0; i < triCount; i++) {
+      const tri = snap[i];
+      for (let vi = 0; vi < 3; vi++) {
+        const p = tri[vi];
+        for (let k = 0; k < 3; k++) {
+          const val = p[k];
+          if (val < bounds[0][k]) bounds[0][k] = val;
+          if (val > bounds[1][k]) bounds[1][k] = val;
+          const av = Math.abs(val);
+          if (av > maxAbs) maxAbs = av;
+        }
+      }
+    }
+    if (triCount > 0) {
+      const span = Math.max(bounds[1][0] - bounds[0][0], bounds[1][1] - bounds[0][1], bounds[1][2] - bounds[0][2]);
+      if (!Number.isFinite(span) || !Number.isFinite(span / eps) || (maxAbs * Number.EPSILON > Math.max(1e-3, 1e-3 * span))) {
+        throw Error('Invalid mesh: vertex coordinates exceed topology quantization precision.');
+      }
+    }
+    const qKey = p => `${Math.round((p[0] - ref[0]) / eps)},${Math.round((p[1] - ref[1]) / eps)},${Math.round((p[2] - ref[2]) / eps)}`;
     const edges = new Map();
     const vertMap = new Map();
     const vertTris = [];
-    const triVerts = new Array(tris.length);
-    const triNormals = new Array(tris.length);
-    const triPlaneD = new Float64Array(tris.length);
-    const triAxes = new Array(tris.length);
-    const triMinX = new Float64Array(tris.length);
-    const triMaxX = new Float64Array(tris.length);
-    const triMinY = new Float64Array(tris.length);
-    const triMaxY = new Float64Array(tris.length);
-    const triMinZ = new Float64Array(tris.length);
-    const triMaxZ = new Float64Array(tris.length);
+    const triVerts = new Array(triCount);
+    const triNormals = new Array(triCount);
+    const triPlaneD = new Float64Array(triCount);
+    const triAxes = new Array(triCount);
+    const triMinX = new Float64Array(triCount);
+    const triMaxX = new Float64Array(triCount);
+    const triMinY = new Float64Array(triCount);
+    const triMaxY = new Float64Array(triCount);
+    const triMinZ = new Float64Array(triCount);
+    const triMaxZ = new Float64Array(triCount);
     let volume = 0;
     let area = 0;
-    const bounds = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
     let degenerateFaces = 0;
 
     const getVid = (k) => {
@@ -348,25 +373,28 @@ const EnclosureMesh=(function makeEnclosure(){
       const cScale = pairCoordScale(t1, t2);
       const satSepTol = Math.max(1e-8, 16 * Number.EPSILON * cScale);
       if (shared === 2) {
-        const dotN = n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2];
-        if (Math.abs(Math.abs(dotN) - 1) > 1e-6) return false;
-        const opp2 = 3 - s2a - s2b, w2 = t2[opp2], u = t1[s1a];
-        const a2x = w2[0] - u[0], a2y = w2[1] - u[1], a2z = w2[2] - u[2];
-        const distW2 = Math.abs(n1[0] * a2x + n1[1] * a2y + n1[2] * a2z);
-        const edgeScale = Math.hypot(a2x, a2y, a2z);
-        if (distW2 > Math.max(1e-9, 1e-14 * edgeScale, 16 * Number.EPSILON * cScale)) return false;
-        const opp1 = 3 - s1a - s1b, v = t1[s1b], w1 = t1[opp1];
+        const opp1 = 3 - s1a - s1b, opp2 = 3 - s2a - s2b;
+        const u = t1[s1a], v = t1[s1b], w1 = t1[opp1], w2 = t2[opp2];
         const ex = v[0] - u[0], ey = v[1] - u[1], ez = v[2] - u[2];
         const a1x = w1[0] - u[0], a1y = w1[1] - u[1], a1z = w1[2] - u[2];
+        const a2x = w2[0] - u[0], a2y = w2[1] - u[1], a2z = w2[2] - u[2];
         const c1x = ey * a1z - ez * a1y, c1y = ez * a1x - ex * a1z, c1z = ex * a1y - ey * a1x;
         const c2x = ey * a2z - ez * a2y, c2y = ez * a2x - ex * a2z, c2z = ex * a2y - ey * a2x;
         const c1Len = Math.hypot(c1x, c1y, c1z);
         const c2Len = Math.hypot(c2x, c2y, c2z);
-        return (
-          Number.isFinite(c1Len) && c1Len > 0 &&
-          Number.isFinite(c2Len) && c2Len > 0 &&
-          ((c1x / c1Len) * (c2x / c2Len) + (c1y / c1Len) * (c2y / c2Len) + (c1z / c1Len) * (c2z / c2Len)) > 1e-6
-        );
+        if (!(Number.isFinite(c1Len) && c1Len > 0 && Number.isFinite(c2Len) && c2Len > 0)) return false;
+        const dotN = n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2];
+        if (Math.abs(Math.abs(dotN) - 1) > 1e-6) return false;
+        const eLen = Math.hypot(ex, ey, ez);
+        const useT1 = c1Len >= c2Len;
+        const refN = useT1 ? n1 : n2;
+        const ox = useT1 ? a2x : a1x, oy = useT1 ? a2y : a1y, oz = useT1 ? a2z : a1z;
+        const refCross = useT1 ? c1Len : c2Len;
+        const distOpp = Math.abs(refN[0] * ox + refN[1] * oy + refN[2] * oz);
+        const oppScale = Math.hypot(ox, oy, oz);
+        const aspect = Math.min(256, Math.max(1, (eLen * oppScale) / refCross));
+        if (distOpp > Math.max(1e-9, 1e-14 * oppScale, 16 * aspect * Number.EPSILON * cScale)) return false;
+        return ((c1x / c1Len) * (c2x / c2Len) + (c1y / c1Len) * (c2y / c2Len) + (c1z / c1Len) * (c2z / c2Len)) > 1e-6;
       }
       if (shared === 1) {
         const o1a = (s1a + 1) % 3, o1b = (s1a + 2) % 3, o2a = (s2a + 1) % 3, o2b = (s2a + 2) % 3;
@@ -375,9 +403,13 @@ const EnclosureMesh=(function makeEnclosure(){
           const refPt = t1[s1a];
           const p0x = t2[o2a][0] - refPt[0], p0y = t2[o2a][1] - refPt[1], p0z = t2[o2a][2] - refPt[2];
           const p1x = t2[o2b][0] - refPt[0], p1y = t2[o2b][1] - refPt[1], p1z = t2[o2b][2] - refPt[2];
-          const d10 = Math.abs(n1[0] * p0x + n1[1] * p0y + n1[2] * p0z);
-          const d11 = Math.abs(n1[0] * p1x + n1[1] * p1y + n1[2] * p1z);
+          const s10 = n1[0] * p0x + n1[1] * p0y + n1[2] * p0z;
+          const s11 = n1[0] * p1x + n1[1] * p1y + n1[2] * p1z;
           const pairScale = Math.max(Math.hypot(p0x, p0y, p0z), Math.hypot(p1x, p1y, p1z));
+          const sepTol = Math.max(1e-9, 1e-14 * pairScale, 16 * Number.EPSILON * cScale);
+          if ((s10 > sepTol && s11 > sepTol) || (s10 < -sepTol && s11 < -sepTol)) return false;
+          const d10 = Math.abs(s10);
+          const d11 = Math.abs(s11);
           const copTol = Math.max(1e-7, 1e-12 * pairScale, 16 * Number.EPSILON * cScale);
           if (d10 <= copTol && d11 <= copTol) return trisOverlap2D(t1, t2, ax1[0], ax1[1], satSepTol);
         }
@@ -409,33 +441,8 @@ const EnclosureMesh=(function makeEnclosure(){
       return false;
     };
 
-    let ref = null;
-    for (let i = 0; i < tris.length; i++) {
-      if (!_reflectApply(_hasOwn, tris, [i])) {
-        throw Error('Non-finite coordinate in triangle ' + i);
-      }
-      const tri = tris[i];
-      if (!_isArray(tri) || tri.length < 3 || !_reflectApply(_hasOwn, tri, [0]) || !_reflectApply(_hasOwn, tri, [1]) || !_reflectApply(_hasOwn, tri, [2])) {
-        throw Error('Non-finite coordinate in triangle ' + i);
-      }
-      const snap = new Array(3);
-      for (let vi = 0; vi < 3; vi++) {
-        const p = tri[vi];
-        if (!_isArray(p) || p.length < 3 || !_reflectApply(_hasOwn, p, [0]) || !_reflectApply(_hasOwn, p, [1]) || !_reflectApply(_hasOwn, p, [2])) {
-          throw Error('Non-finite coordinate in triangle ' + i);
-        }
-        const x = p[0], y = p[1], z = p[2];
-        if (typeof x !== 'number' || !Number.isFinite(x) || typeof y !== 'number' || !Number.isFinite(y) || typeof z !== 'number' || !Number.isFinite(z)) {
-          throw Error('Non-finite coordinate in triangle ' + i);
-        }
-        snap[vi] = [x, y, z];
-        for (let k = 0; k < 3; k++) {
-          bounds[0][k] = Math.min(bounds[0][k], snap[vi][k]);
-          bounds[1][k] = Math.max(bounds[1][k], snap[vi][k]);
-        }
-      }
-      const [a, b, c] = snap;
-      if (ref === null) ref = a;
+    for (let i = 0; i < triCount; i++) {
+      const [a, b, c] = snap[i];
 
       const ab = sub(b, a);
       const ac = sub(c, a);
@@ -517,8 +524,8 @@ const EnclosureMesh=(function makeEnclosure(){
     }
 
     // O(|T|) single edge-connected shell, per-vertex star-fan connectivity & 3D BVH self-intersection check
-    if (tris.length > 0) {
-      const triAdj = Array.from({ length: tris.length }, () => []);
+    if (triCount > 0) {
+      const triAdj = Array.from({ length: triCount }, () => []);
       const vertFanAdj = Array.from({ length: vertTris.length }, () => new Map());
       const addFanLink = (vid, tA, tB) => {
         let arr = vertFanAdj[vid].get(tA);
@@ -534,7 +541,7 @@ const EnclosureMesh=(function makeEnclosure(){
         addFanLink(rec.v, rec.t1, rec.t0);
       }
 
-      const visited = new Uint8Array(tris.length);
+      const visited = new Uint8Array(triCount);
       const queue = [0];
       visited[0] = 1;
       let qHead = 0;
@@ -549,8 +556,8 @@ const EnclosureMesh=(function makeEnclosure(){
           }
         }
       }
-      if (queue.length !== tris.length) {
-        throw Error('Disconnected mesh shells detected: visited ' + queue.length + ' of ' + tris.length + ' triangles');
+      if (queue.length !== triCount) {
+        throw Error('Disconnected mesh shells detected: visited ' + queue.length + ' of ' + triCount + ' triangles');
       }
 
       for (let vid = 0; vid < vertTris.length; vid++) {
@@ -573,16 +580,16 @@ const EnclosureMesh=(function makeEnclosure(){
           }
         }
         if (seenFan.size !== inc.length) {
-          throw Error('Non-manifold pinch vertex detected at vertex index ' + vid);
+          throw Error('Non-manifold pinch vertex detected at vertex ' + vid);
         }
       }
 
       // 3D AABB BVH self-intersection check
-      const triCx = new Float64Array(tris.length);
-      const triCy = new Float64Array(tris.length);
-      const triCz = new Float64Array(tris.length);
-      const bvhIdx = new Int32Array(tris.length);
-      for (let i = 0; i < tris.length; i++) {
+      const triCx = new Float64Array(triCount);
+      const triCy = new Float64Array(triCount);
+      const triCz = new Float64Array(triCount);
+      const bvhIdx = new Int32Array(triCount);
+      for (let i = 0; i < triCount; i++) {
         triCx[i] = 0.5 * (triMinX[i] + triMaxX[i]);
         triCy[i] = 0.5 * (triMinY[i] + triMaxY[i]);
         triCz[i] = 0.5 * (triMinZ[i] + triMaxZ[i]);
@@ -634,7 +641,7 @@ const EnclosureMesh=(function makeEnclosure(){
         bvhNodes[nid].right = ri;
         return nid;
       };
-      const rootIdx = buildNode(0, tris.length);
+      const rootIdx = buildNode(0, triCount);
       const meshScale = Math.max(
         1,
         Math.abs(bounds[0][0]), Math.abs(bounds[1][0]),
@@ -648,7 +655,7 @@ const EnclosureMesh=(function makeEnclosure(){
         if (triMaxX[i] + aabbEps < triMinX[j] || triMaxX[j] + aabbEps < triMinX[i]) return false;
         if (triMaxY[i] + aabbEps < triMinY[j] || triMaxY[j] + aabbEps < triMinY[i]) return false;
         if (triMaxZ[i] + aabbEps < triMinZ[j] || triMaxZ[j] + aabbEps < triMinZ[i]) return false;
-        return trisSelfX(tris[i], triVerts[i], triNormals[i], triPlaneD[i], triAxes[i], tris[j], triVerts[j], triNormals[j], triPlaneD[j], triAxes[j]);
+        return trisSelfX(snap[i], triVerts[i], triNormals[i], triPlaneD[i], triAxes[i], snap[j], triVerts[j], triNormals[j], triPlaneD[j], triAxes[j]);
       };
       const sA = [rootIdx], sB = [rootIdx];
       while (sA.length > 0) {
@@ -694,7 +701,7 @@ const EnclosureMesh=(function makeEnclosure(){
       volume,
       area,
       bounds,
-      triangles: tris.length,
+      triangles: triCount,
       vertices: vertMap.size,
       openEdges,
       nonManifoldEdges,

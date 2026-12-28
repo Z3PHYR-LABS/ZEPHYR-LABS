@@ -395,7 +395,7 @@
           const snapCh = scene.story.chapters && scene.story.chapters[cam.activeChapterIndex];
           objectProgress = snapCh ? snapCh.progress : 0;
         }
-      } else if (reducedMotion) {
+      } else if (reducedMotion && !(options && options.respectProgress === true)) {
         objectProgress = 0;
       }
       const effDist = cam.effectiveDistance || cam.distance;
@@ -742,7 +742,7 @@
           const snapCh = scene.story.chapters && scene.story.chapters[cam.activeChapterIndex];
           objectProgress = snapCh ? snapCh.progress : 0;
         }
-      } else if (reducedMotion) {
+      } else if (reducedMotion && !(options && options.respectProgress === true)) {
         objectProgress = 0;
       }
       const effDist = cam.effectiveDistance || cam.distance;

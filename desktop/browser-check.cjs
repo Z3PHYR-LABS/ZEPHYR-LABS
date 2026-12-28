@@ -1200,7 +1200,9 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     }
     console.log('UX-R7-003 Foundry & Dimension color-scheme & input/select :focus-visible check passed');
 
-    // PR #73 R14: Dimension prefers-reduced-motion: reduce freezes auto-advance while preserving manual scrubbing
+    // PR #73 R14/R15: Dimension prefers-reduced-motion: reduce, canvas SHA-256, UX/a11y, corrupted autosave, and Foundry empty-input guard
+    const crypto = require('node:crypto');
+    const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
     const rmCtx = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
     try {
       const rmPage = await rmCtx.newPage();
@@ -1208,24 +1210,91 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       attachStrictListeners(rmPage, rmDiag);
       await rmPage.goto(base + '/dimension/index.html', { waitUntil: 'networkidle' });
       assert.equal(await rmPage.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), true);
-      assert.equal(await rmPage.locator('#play').textContent(), 'Play', 'R14: Dimension #play must start paused ("Play") under prefers-reduced-motion: reduce');
-      await rmPage.evaluate(() => new Promise(res => {
-        let count = 0;
-        const step = () => { if (++count >= 6) res(); else requestAnimationFrame(step); };
-        requestAnimationFrame(step);
-      }));
-      assert.equal(await rmPage.locator('#timeline').inputValue(), '0', 'R14: Dimension #timeline must remain at 0 under prefers-reduced-motion: reduce');
-      assert.equal(await rmPage.locator('#position').textContent(), '0.00 s', 'R14: Dimension #position must remain at 0.00 s under prefers-reduced-motion: reduce');
+      assert.equal(await rmPage.locator('#play').textContent(), 'Play', 'R15: Dimension #play must start paused ("Play")');
+      assert.equal(await rmPage.locator('#play').getAttribute('aria-pressed'), 'false', 'R15: #play aria-pressed must start false');
+      const rafWait = (n) => rmPage.evaluate(cnt => new Promise(res => {
+        let i = 0; const step = () => { if (++i >= cnt) res(); else requestAnimationFrame(step); }; requestAnimationFrame(step);
+      }), n);
+      await rafWait(3);
+      const hashInit = sha256(await rmPage.locator('#view').screenshot());
+      await rafWait(6);
+      assert.equal(await rmPage.locator('#timeline').inputValue(), '0', 'R15: #timeline must remain at 0');
+      assert.equal(await rmPage.locator('#position').textContent(), '0.00 s', 'R15: #position must remain at 0.00 s');
+      const hashAfterWait = sha256(await rmPage.locator('#view').screenshot());
+      assert.equal(hashAfterWait, hashInit, 'R15: canvas PNG hash must stay identical over 6 rAFs under prefers-reduced-motion: reduce');
+
+      // Clicking #play must keep paused + aria-pressed="false" + status notice + identical canvas
+      await rmPage.locator('#play').click();
+      await rafWait(4);
+      assert.equal(await rmPage.locator('#play').textContent(), 'Play', 'R15: clicking #play under reducedMotion must keep Play');
+      assert.equal(await rmPage.locator('#play').getAttribute('aria-pressed'), 'false', 'R15: clicking #play under reducedMotion must keep aria-pressed="false"');
+      assert.match(await rmPage.locator('#status').textContent(), /prefers-reduced-motion/i, 'R15: clicking #play must display reduced-motion notice');
+      assert.equal(sha256(await rmPage.locator('#view').screenshot()), hashInit, 'R15: canvas must remain frozen after clicking #play');
+
+      // Scrubbing #timeline to 500 genuinely changes WebGL canvas screenshot hash
       await rmPage.locator('#timeline').fill('500');
       await rmPage.locator('#timeline').dispatchEvent('input');
-      await rmPage.evaluate(() => new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res))));
-      assert.equal(await rmPage.locator('#timeline').inputValue(), '500', 'R14: manual #timeline scrub must update #timeline under prefers-reduced-motion: reduce');
-      assert.ok(parseFloat(await rmPage.locator('#position').textContent()) > 2.5, 'R14: manual #timeline scrub must update #position under prefers-reduced-motion: reduce');
+      await rafWait(3);
+      assert.equal(await rmPage.locator('#timeline').inputValue(), '500');
+      assert.ok(parseFloat(await rmPage.locator('#position').textContent()) > 2.5);
+      const hashScrub500 = sha256(await rmPage.locator('#view').screenshot());
+      assert.notEqual(hashScrub500, hashInit, 'R15: manual #timeline scrub to 500 must update WebGL canvas render under reducedMotion');
+
+      // Clicking .key-dot at tick 1000 updates canvas & timeline
+      await rmPage.locator('.key-dot[aria-label$="key 1000"]').first().click();
+      await rafWait(3);
+      assert.equal(await rmPage.locator('#timeline').inputValue(), '1000');
+      const hashDot1000 = sha256(await rmPage.locator('#view').screenshot());
+      assert.notEqual(hashDot1000, hashInit, 'R15: clicking .key-dot 1000 must update WebGL canvas render under reducedMotion');
+
+      // No-op field() edit keeps #undo disabled (skip empty pushHistory)
+      assert.equal(await rmPage.locator('#undo').isDisabled(), true, 'R15: #undo starts disabled');
+      const scaleInput = rmPage.locator('#inspector input[aria-label="Scale"], #inspector input[aria-label="Scale X"]').first();
+      const origScaleVal = await scaleInput.inputValue();
+      await scaleInput.fill(origScaleVal);
+      await scaleInput.dispatchEvent('change');
+      assert.equal(await rmPage.locator('#undo').isDisabled(), true, 'R15: no-op field() edit must keep #undo disabled');
+
+      // Dimension remove '×' button target size >= 24x24 CSS px
+      const rmBtnBox = await rmPage.locator('.object button[aria-label^="Remove "]').first().boundingBox();
+      assert.ok(rmBtnBox && rmBtnBox.width >= 24 && rmBtnBox.height >= 24, `R15: remove button must be >= 24x24 px (${JSON.stringify(rmBtnBox)})`);
+
+      // Switching #mode to 'scroll' then clicking #undo hides #story-preview
+      await rmPage.locator('#mode').selectOption('scroll');
+      await rafWait(2);
+      assert.equal(await rmPage.locator('#story-preview').evaluate(el => el.classList.contains('hidden')), false);
+      await rmPage.locator('#undo').click();
+      await rafWait(2);
+      assert.equal(await rmPage.locator('#story-preview').evaluate(el => el.classList.contains('hidden')), true, 'R15: #story-preview must hide after undoing scroll mode');
+
       assertCleanPageDiagnostics(rmDiag);
     } finally {
       await rmCtx.close();
     }
-    console.log('R14 Dimension prefers-reduced-motion: reduce check passed');
+
+    // Corrupted autosave draft displays recovery status in Dimension
+    const recCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    try {
+      const recPage = await recCtx.newPage();
+      const recDiag = { pageErrors: [], consoleErrors: [], httpErrors: [], requestFailures: [] };
+      attachStrictListeners(recPage, recDiag);
+      await recPage.addInitScript(() => {
+        try { localStorage.setItem('zephyr.dimension.autosave.v1', '{broken-json'); } catch {}
+      });
+      await recPage.goto(base + '/dimension/index.html', { waitUntil: 'networkidle' });
+      assert.match(await recPage.locator('#status').textContent(), /recovered.*autosave/i, 'R15: Dimension must announce corrupted autosave recovery');
+      assertCleanPageDiagnostics(recDiag);
+    } finally {
+      await recCtx.close();
+    }
+
+    // Foundry clearing #dim-wall to '' restores previous valid value instead of coercing to 0
+    await page.goto(base + '/foundry/index.html', { waitUntil: 'networkidle' });
+    const origWall = await page.locator('#dim-wall').inputValue();
+    await page.locator('#dim-wall').fill('');
+    await page.locator('#dim-wall').dispatchEvent('change');
+    assert.equal(await page.locator('#dim-wall').inputValue(), origWall, 'R15: clearing #dim-wall must restore previous valid value');
+    console.log('R14/R15 Dimension reduced-motion/canvas/UX & Foundry empty-input checks passed');
 
     assertCleanPageDiagnostics(diagnostics);
     await page.close();

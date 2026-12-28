@@ -471,7 +471,7 @@ test('Falsification: closed assembly with unperforated lid rejects external butt
   assert.equal(fit.pass, false, 'Closed assembly without modeled button aperture must fail human fit audit');
   assert.equal(fit.checks.fingerReach.pass, false);
   assert.equal(fit.checks.fingerReach.status, 'unverified_lid_off_only');
-  assert.ok(fit.findings.some(f => f.includes('unperforated lid') && f.includes('AGENTS.md')));
+  assert.ok(fit.findings.some(f => f.includes('unperforated lid') && f.includes('external actuation unverified')));
 });
 
 test('Falsification: actuator metadata alone without manufactured aperture in lid mesh must fail external actuation verification', () => {
@@ -486,7 +486,7 @@ test('Falsification: actuator metadata alone without manufactured aperture in li
   assert.equal(fit.pass, false, 'Metadata alone without pierced mesh must fail human fit audit');
   assert.equal(fit.checks.fingerReach.pass, false);
   assert.equal(fit.checks.fingerReach.status, 'mesh_lacks_aperture');
-  assert.ok(fit.findings.some(f => f.includes('manufactured lid mesh contains no through-aperture') && f.includes('AGENTS.md')));
+  assert.ok(fit.findings.some(f => f.includes('manufactured lid mesh contains no through-aperture') && f.includes('external actuation unverified')));
 
   // auditAll must also fail closed
   const auditAllRes = Slicer.auditAll(projectWithMeta, solidMeshes, layoutReport, { assemblyState: 'closed' });
