@@ -811,9 +811,9 @@ test('PR #73 R26 falsification: entity decoding, <img/src>, foreign self-closing
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><template/></svg><style>body{color:#000;}</style>')).pass, false);
   assert.equal(DimensionExport.auditAccessibility('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>T</title></head><body><a href="#main" class="SKIP-LINK">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>').pass, false);
 
-  // 3. @starting-style, combined sibling @media, html/UA bg default, opacity:0, 20-hop var(), dynamic footnote, strict selectors
+  // 3. @starting-style, combined sibling @media (each passes individually, pair fails), html/UA bg default, opacity:0, 20-hop var(), dynamic footnote, strict selectors
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}@starting-style{body{color:#000;}}')).pass, false);
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}@media (min-width:1px){footer{background:#fff;}}@media (min-width:1px){footer{color:#fff;}}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}@media (min-width:1px){footer{background:#fff;color:#000;}}@media (min-width:1px){footer{color:#fff;}}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('html{background:#000;}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}h1{opacity:0;}')).pass, false);
   let c20 = ':root{--v0:#000;';
@@ -838,4 +838,100 @@ test('PR #73 R26 falsification: entity decoding, <img/src>, foreign self-closing
   assert.throws(() => DimensionExport.exportHTML({ ...sc, objects: [{ ...sc.objects[0], id: 'constructor' }] }), /object ID/i);
   assert.match(DimensionExport.exportLaunchSite(sc), /onDirectCancelJump/);
   assert.match(DimensionExport.exportLaunchSite(sc), /getScrollY\(\) <= 2/);
+});
+
+test('PR #73 R27 falsification: strict CSP allowlist, quote-aware CSS url/image-set, isExternalUrl/refresh/srcdoc, HTML5 foreign content, surrogate NCRs/blank titles, opacity/var/sci-notation, pairwise @media, forgiving :is(), surrogate-before-BIDI, validateExportScene/options single-read, story :focus, and studio hardening', () => {
+  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+
+  // 1. Strict offline allowlist CSP
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'none'; img-src data: blob:")).pass, true);
+  for (const badCsp of [
+    "default-src evil.example",
+    "default-src *.evil.com",
+    "default-src 'none'; script-src data:",
+    "default-src 'none'; script-src blob:",
+    "default-src 'none'; connect-src wss:",
+    "default-src 'none'; connect-src ftp:",
+    "default-src 'none'; report-uri /r",
+    "default-src 'none'\x07",
+    "default-src 'none', default-src 'self'",
+    "default-src 'none'; default-src 'self'",
+    "default-src 'none' 'self'",
+    "default-src 'none'; upgrade-insecure-requests foo"
+  ]) {
+    assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', badCsp)).pass, false, `Bad CSP must fail: ${badCsp}`);
+  }
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<meta http-equiv="Content-Security-Policy" content="script-src \'unsafe-inline\'">')).pass, false);
+
+  // 2. Quote-aware checkCssExternalUrls + recursive image-set / -webkit-image-set
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}body::after{content:"url(\'";}')).violations.some(v => v.rule === 'offline-zero-external'), false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:image-set(url(//evil.example/a.png) 1x);color:#fff;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:-webkit-image-set(url(//evil.example/a.png) 1x);color:#fff;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:image-set(")" url(//evil.example/a.png) 1x);color:#fff;}')).pass, false);
+
+  // 3. Complete isExternalUrl + archive/codebase/cite/longdesc/refresh/srcdoc (depth > 4)
+  for (const badTag of [
+    '<a href="ws://evil.example/s">x</a>',
+    '<a href="wss://evil.example/s">x</a>',
+    '<a href="ftp://evil.example/f">x</a>',
+    '<a href="filesystem:local">x</a>',
+    '<a href="javascript:alert(1)">x</a>',
+    '<a href="data:text/html,hi">x</a>',
+    '<img src="/\\evil.example/x.png">',
+    '<img src="\\/evil.example/x.png">',
+    '<img src="\x01//evil.example/x.png">',
+    '<meta http-equiv="refresh" content="0; //evil.example">',
+    '<meta http-equiv="refresh" content="0, //evil.example">',
+    '<a cite="//evil.example">c</a>',
+    '<img longdesc="//evil.example">',
+    '<object codebase="//evil.example" archive="a,//evil.example/b.jar"></object>',
+    '<iframe srcdoc="<img src=\'//evil.example/x.png\'>"></iframe>'
+  ]) {
+    assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', badTag)).pass, false, `Bad URL must fail: ${badTag}`);
+  }
+  const deepSrcdoc = '<iframe srcdoc="<iframe srcdoc=&quot;<iframe srcdoc=\'<iframe srcdoc=&amp;quot;<iframe srcdoc=ok></iframe>&amp;quot;></iframe>\'></iframe>&quot;></iframe>"></iframe>';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', deepSrcdoc)).pass, false);
+
+  // 4. HTML5 foreign content (<svg>/<math>)
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><style/></svg><style>body{color:#000;}</style>')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><title/></svg><style>body{color:#000;}</style>')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><textarea/></svg><style>body{color:#000;}</style>')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<math><style/></math><style>body{color:#000;}</style>')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><style></svg><img src="//evil.example/x.png"></style>')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><xmp></svg><img src="//evil.example/x.png"></xmp>')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><p><style>body{color:#000;}</style>')).pass, false);
+
+  // 5. Surrogate NCRs & blank title entities/chars
+  for (const blankT of ['&#xD800;', '&lrm;&rlm;&nobreak;&invisibletimes;', '\u2800', '\u115f']) {
+    assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', blankT)).pass, false, `Blank title must fail: ${JSON.stringify(blankT)}`);
+  }
+
+  // 6. Opacity (html, sci-notation, 0.01, var()), pairwise @media, forgiving :is() vs strict :not()
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}h1{opacity:0e0;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}h1{opacity:0.01;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(':root{--op:0;}body{background:#000;color:#fff;}h1{opacity:var(--op);}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('html{opacity:0;}body{background:#000;color:#fff;}')).pass, false);
+  // Pairwise @media: 3rd @media does not mask 1+2 clash; light vs dark do not cross-merge
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}@media (min-width:1px){footer{background:#fff;color:#000;}}@media (min-width:2px){footer{color:#fff;}}@media (min-width:3px){footer{color:#000;}}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}@media (prefers-color-scheme:light){footer{background:#fff;color:#000;}}@media (prefers-color-scheme:dark){footer{color:#fff;}}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}:is(#nope, body){color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}:is(invalid!, body){color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}:not(invalid!, body){color:#000;}')).pass, true);
+
+  // 7. Surrogate-before-BIDI, validateExportScene delete empty name/desc, exportLaunchSite single-read options.specs, runtime guards, story :focus
+  assert.equal(DimensionExport.escapeHTML('\uD800\u200B\uDC00'), '');
+  assert.equal(DimensionStory.escapeHTML('\uD800\u200B\uDC00'), '');
+  assert.equal(DimensionCore.migrate({ ...DimensionCore.defaults(), name: '\uD800\u200B\uDC00' }).name, undefined);
+  const sc = DimensionCore.loadProductLaunch();
+  const vsEmpty = DimensionExport.validateExportScene({ ...sc, name: ' \u200b ', description: '\uD800\u200B\uDC00' });
+  assert.equal(vsEmpty.name, undefined);
+  assert.equal(vsEmpty.description, undefined);
+  let specReads = 0;
+  const opts = {};
+  Object.defineProperty(opts, 'specs', { enumerable: true, get() { specReads++; return [{ label: 'K', value: 'V' }]; } });
+  const ls = DimensionExport.exportLaunchSite(sc, opts);
+  assert.equal(specReads, 1, 'exportLaunchSite must snapshot options.specs once');
+  assert.match(ls, /onKeydownCancelJump[\s\S]*?cancelPendingJump\(true\)/);
+  assert.match(ls, /Number\.isFinite\(mainEl\.offsetHeight\)/);
+  assert.match(DimensionStory.buildStoryCSS(sc.story), /\.story-card:focus,\.story-card:focus-visible\{opacity:1!important;/);
 });

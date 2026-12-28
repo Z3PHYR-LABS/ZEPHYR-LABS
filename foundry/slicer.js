@@ -1403,8 +1403,9 @@
       };
       const ldexpSafe = (x, exp) => {
         if (x === 0) return 0;
-        if (exp > 1024) return Infinity;
-        if (exp < -1130) return 0;
+        const effExp = Math.log2(Math.abs(x)) + exp;
+        if (effExp > 1024.5) return x > 0 ? Infinity : -Infinity;
+        if (effExp < -1076) return 0;
         let r = x, e = exp;
         while (e > 1020) { r *= Math.pow(2, 1020); e -= 1020; }
         while (e < -1020) { r *= Math.pow(2, -1020); e += 1020; }
@@ -1420,7 +1421,7 @@
       const sRef = use1 ? sr1 : sr2;
       const sOpp = use1 ? (b1x * a2x + b1y * a2y + b1z * a2z) : (b2x * a1x + b2y * a1y + b2z * a1z);
       const hOpp = (use1 ? c2Len : c1Len) / eLen;
-      return (sRef > 0 ? sOpp : -sOpp) > Math.max(1e-12, 1e-6 * hOpp);
+      return (sRef > 0 ? sOpp : -sOpp) > (hOpp > 0 ? 1e-6 * hOpp : 1e-12);
     }
 
     if (sharedCount === 1) {

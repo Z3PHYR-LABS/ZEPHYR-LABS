@@ -5337,6 +5337,36 @@ test('PR #73 R26 falsification: O(N) line-1 N=2000 inline facets (<25ms), traili
   assert.throws(() => EnclosureMesh.parseSTL(bs), /Invalid binary STL|Triangle count/i);
 });
 
+test('PR #73 R27 falsification: parseAsciiSTL mismatched facet immediately before valid inline facet, ldexpSafe effExp precision, and tiny-scale shared-edge fold-over', () => {
+  const cube = [
+    [[0,0,0],[0,10,0],[10,10,0]], [[0,0,0],[10,10,0],[10,0,0]], [[0,0,10],[10,0,10],[10,10,10]], [[0,0,10],[10,10,10],[0,10,10]],
+    [[0,0,0],[10,0,0],[10,0,10]], [[0,0,0],[10,0,10],[0,0,10]], [[0,10,0],[0,10,10],[10,10,10]], [[0,10,0],[10,10,10],[10,10,0]],
+    [[0,0,0],[0,0,10],[0,10,10]], [[0,0,0],[0,10,10],[0,10,0]], [[10,0,0],[10,10,0],[10,10,10]], [[10,0,0],[10,10,10],[10,0,10]]
+  ];
+  const fLine = t => `facet normal 0 0 1 outer loop ${t.map(p => `vertex ${p.join(' ')}`).join(' ')} endloop endfacet`;
+
+  // 1. Mismatched 'facet' immediately before valid inline facet on line 1 (must parse T0, not skip it)
+  const tricky = 'solid facet ' + fLine(cube[0]) + '\n' + cube.slice(1).map(fLine).join('\n') + '\nendsolid ok\n';
+  assert.strictEqual(EnclosureMesh.parseSTL(tricky).watertight, true);
+
+  // 2. Tiny-scale (1e-13) shared-edge coplanar fold caught via relative (hOpp > 0 ? 1e-6 * hOpp : 1e-12)
+  const s = 1e-13;
+  const p0 = [0, 0, 0], p1 = [10 * s, 0, 0], p2 = [5 * s, 10 * s, 0], p3 = [5 * s, 1 * s, 0], p4 = [5 * s, 5 * s, 1e-17];
+  const tinyFold = [[p0, p1, p3], [p1, p4, p3], [p4, p0, p3], [p0, p2, p1], [p1, p2, p4], [p2, p0, p4]];
+  const resTiny = (() => { try { return EnclosureMesh.auditTopology(tinyFold); } catch (e) { return e; } })();
+  assert.ok(resTiny instanceof Error && /self-intersect|degenerate/i.test(resTiny.message), 'tiny-scale fold must be rejected');
+
+  // 3. Direct check of ldexpSafe boundary semantics in source parity (both files contain identical effExp guard)
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const meshSrc = fs.readFileSync(path.join(__dirname, 'enclosure-mesh.js'), 'utf8');
+  const slicerSrc = fs.readFileSync(path.join(__dirname, 'slicer.js'), 'utf8');
+  assert.ok(meshSrc.includes('const effExp = Math.log2(Math.abs(x)) + exp;'));
+  assert.ok(slicerSrc.includes('const effExp = Math.log2(Math.abs(x)) + exp;'));
+  assert.ok(meshSrc.includes('(hOpp > 0 ? 1e-6 * hOpp : 1e-12)'));
+  assert.ok(slicerSrc.includes('(hOpp > 0 ? 1e-6 * hOpp : 1e-12)'));
+});
+
 
 
 

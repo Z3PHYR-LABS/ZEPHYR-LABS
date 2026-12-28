@@ -38,6 +38,7 @@ const PRODUCT_ASSETS = {
     'style.css',
     'LICENSE',
     'spatial.html',
+    'spatial.css',
     'spatial.js',
     'spatial-renderer.js',
     'spatial-core.js',

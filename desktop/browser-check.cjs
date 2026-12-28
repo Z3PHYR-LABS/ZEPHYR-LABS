@@ -265,9 +265,11 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     );
     assert.deepEqual(cspMap['default-src'], ["'self'"], 'spatial.html CSP default-src must be self');
     assert.deepEqual(cspMap['script-src'], ["'self'"], 'spatial.html CSP script-src must be self only (no unsafe-inline or unsafe-eval)');
+    assert.deepEqual(cspMap['style-src'], ["'self'"], 'spatial.html CSP style-src must be self only (no unsafe-inline)');
     assert.deepEqual(cspMap['connect-src'], ["'none'"], 'spatial.html CSP connect-src must be none');
     assert.deepEqual(cspMap['object-src'], ["'none'"], 'spatial.html CSP object-src must be none');
     assert(!spatialCsp.includes("'unsafe-eval'"), 'spatial.html CSP must never include unsafe-eval');
+    assert(!spatialCsp.includes("'unsafe-inline'"), 'spatial.html CSP must never include unsafe-inline');
 
     const desktopDir = path.join(root, 'desktop');
     const mainSrc = await fs.readFile(path.join(desktopDir, 'main.cjs'), 'utf8');

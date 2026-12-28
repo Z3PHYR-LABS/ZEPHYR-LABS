@@ -270,17 +270,16 @@ const DimensionFactory=(function makeDimension(){
     }
     const stripRe = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/gu;
     const cleanText = (s, maxU) => {
-      const cleaned = s.replace(stripRe, '');
       let out = '';
-      for (let i = 0; i < cleaned.length; i++) {
-        const c = cleaned.charCodeAt(i);
+      for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
         if (c >= 0xd800 && c <= 0xdbff) {
-          const nx = cleaned.charCodeAt(i + 1);
-          if (nx >= 0xdc00 && nx <= 0xdfff) { out += cleaned[i] + cleaned[i + 1]; i++; }
+          const nx = s.charCodeAt(i + 1);
+          if (nx >= 0xdc00 && nx <= 0xdfff) { out += s[i] + s[i + 1]; i++; }
         } else if (c >= 0xdc00 && c <= 0xdfff) continue;
-        else out += cleaned[i];
+        else out += s[i];
       }
-      const tr = out.trim();
+      const tr = out.replace(stripRe, '').trim();
       if (tr.length <= maxU) return tr;
       const hi = tr.charCodeAt(maxU - 1);
       const lo = tr.charCodeAt(maxU);

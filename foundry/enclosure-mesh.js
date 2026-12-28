@@ -527,12 +527,13 @@ const EnclosureMesh=(function makeEnclosure(){
         let i = startPos;
         let count = 0;
         let endAfterValid = startPos;
+        let lastTokStart = startPos;
         const rd = () => {
           while (i < endPos && isWs(src.charCodeAt(i))) i++;
-          if (i >= endPos) return null;
-          const ts = i;
+          if (i >= endPos) { lastTokStart = endPos; return null; }
+          lastTokStart = i;
           while (i < endPos && !isWs(src.charCodeAt(i))) i++;
-          return src.slice(ts, i);
+          return src.slice(lastTokStart, i);
         };
         const kw = (expected) => { const t = rd(); return t !== null && t.toLowerCase() === expected; };
         const n3 = () => {
@@ -543,14 +544,14 @@ const EnclosureMesh=(function makeEnclosure(){
           while (i < endPos && isWs(src.charCodeAt(i))) i++;
           if (i >= endPos) return { count, endAfterValid, failPos: i };
           if (!kw('facet') || !kw('normal') || !n3() || !kw('outer') || !kw('loop')) {
-            return { count, endAfterValid, failPos: i };
+            return { count, endAfterValid, failPos: lastTokStart };
           }
           let vOk = true;
           for (let v = 0; v < 3; v++) {
             if (!kw('vertex') || !n3()) { vOk = false; break; }
           }
           if (!vOk || !kw('endloop') || !kw('endfacet')) {
-            return { count, endAfterValid, failPos: i };
+            return { count, endAfterValid, failPos: lastTokStart };
           }
           count++;
           endAfterValid = i;
@@ -993,8 +994,9 @@ const EnclosureMesh=(function makeEnclosure(){
         };
         const ldexpSafe = (x, exp) => {
           if (x === 0) return 0;
-          if (exp > 1024) return Infinity;
-          if (exp < -1130) return 0;
+          const effExp = Math.log2(Math.abs(x)) + exp;
+          if (effExp > 1024.5) return x > 0 ? Infinity : -Infinity;
+          if (effExp < -1076) return 0;
           let r = x, e = exp;
           while (e > 1020) { r *= Math.pow(2, 1020); e -= 1020; }
           while (e < -1020) { r *= Math.pow(2, -1020); e += 1020; }
@@ -1010,7 +1012,7 @@ const EnclosureMesh=(function makeEnclosure(){
         const sRef = use1 ? sr1 : sr2;
         const sOpp = use1 ? (b1x * a2x + b1y * a2y + b1z * a2z) : (b2x * a1x + b2y * a1y + b2z * a1z);
         const hOpp = (use1 ? c2Len : c1Len) / eLen;
-        return (sRef > 0 ? sOpp : -sOpp) > Math.max(1e-12, 1e-6 * hOpp);
+        return (sRef > 0 ? sOpp : -sOpp) > (hOpp > 0 ? 1e-6 * hOpp : 1e-12);
       }
       if (shared === 1) {
         const o1a = (s1a + 1) % 3, o1b = (s1a + 2) % 3, o2a = (s2a + 1) % 3, o2b = (s2a + 2) % 3;
