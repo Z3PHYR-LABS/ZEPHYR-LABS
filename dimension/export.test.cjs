@@ -528,11 +528,11 @@ test('PR #73 R18 falsification: data-scroll expanding <main>, uniform Launch Sit
   const sScroll = { ...DimensionCore.defaults(), mode: 'scroll' };
   for (const [label, html] of [['exportHTML', DimensionExport.exportHTML(sScroll)], ['exportESMHTML', DimensionExport.exportESMHTML(sScroll)]]) {
     assert.match(html, /main\[data-scroll="true"\]\s*\{\s*height:\s*auto;\s*min-height:\s*240vh;\s*\}/, `R18 ${label}: main[data-scroll] expanding rule`);
-    assert.match(html, /<main id="main" role="main" data-scroll="true">/, `R18 ${label}: data-scroll attr on <main>`);
+    assert.match(html, /<main id="main" role="main" tabindex="-1" data-scroll="true">/, `R18 ${label}: data-scroll attr on <main>`);
   }
   const lsHtml = DimensionExport.exportLaunchSite(DimensionCore.loadProductLaunch());
   assert.match(lsHtml, /main\[data-scroll="true"\]\s*\{\s*height:\s*auto;\s*min-height:\s*280vh;\s*\}/);
-  assert.match(lsHtml, /<main role="main" id="main" data-scroll="true">/);
+  assert.match(lsHtml, /<main role="main" id="main" tabindex="-1" data-scroll="true">/);
   assert.match(lsHtml, /\.stage-btn\s*\{[^}]*transition:\s*color \.2s,\s*background-color \.2s,\s*border-color \.2s;/);
   assert.match(lsHtml, /\.stage-btn\.active,\s*\.stage-btn\[aria-current="step"\]/);
   assert.match(lsHtml, /function syncStageButtons\(activeIdx\)/);
@@ -865,9 +865,16 @@ test('PR #73 R27 falsification: strict CSP allowlist, quote-aware CSS url/image-
 
   // 2. Quote-aware checkCssExternalUrls + recursive image-set / -webkit-image-set
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}body::after{content:"url(\'";}')).violations.some(v => v.rule === 'offline-zero-external'), false);
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:image-set(url(//evil.example/a.png) 1x);color:#fff;}')).pass, false);
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:-webkit-image-set(url(//evil.example/a.png) 1x);color:#fff;}')).pass, false);
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:image-set(")" url(//evil.example/a.png) 1x);color:#fff;}')).pass, false);
+  for (const cssImg of [
+    'body{background:image-set(url(//evil.example/a.png) 1x);color:#fff;}',
+    'body{background:-webkit-image-set(url(//evil.example/a.png) 1x);color:#fff;}',
+    'body{background:-moz-image-set(url(//evil.example/a.png) 1x);color:#fff;}',
+    'body{background:src("//evil.example/a.png");color:#fff;}',
+    'body{background:image-set(")" url(//evil.example/a.png) 1x);color:#fff;}'
+  ]) {
+    const res = DimensionExport.auditAccessibility(mkDoc(cssImg));
+    assert.ok(res.violations.some(v => v.rule === 'offline-zero-external'), `Must flag offline-zero-external: ${cssImg}`);
+  }
 
   // 3. Complete isExternalUrl + archive/codebase/cite/longdesc/refresh/srcdoc (depth > 4)
   for (const badTag of [
@@ -911,8 +918,8 @@ test('PR #73 R27 falsification: strict CSP allowlist, quote-aware CSS url/image-
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}h1{opacity:0.01;}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc(':root{--op:0;}body{background:#000;color:#fff;}h1{opacity:var(--op);}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('html{opacity:0;}body{background:#000;color:#fff;}')).pass, false);
-  // Pairwise @media: 3rd @media does not mask 1+2 clash; light vs dark do not cross-merge
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}@media (min-width:1px){footer{background:#fff;color:#000;}}@media (min-width:2px){footer{color:#fff;}}@media (min-width:3px){footer{color:#000;}}')).pass, false);
+  // Pairwise @media: G1+G3 passes, G2+G3 passes, each alone passes; only G1+G2 fails
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}@media (min-width:1px){footer{background:#fff;color:#000;}}@media (min-width:2px){footer{color:#fff;}}@media (min-width:3px){footer{background:#000;color:#fff;}}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}@media (prefers-color-scheme:light){footer{background:#fff;color:#000;}}@media (prefers-color-scheme:dark){footer{color:#fff;}}')).pass, true);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}:is(#nope, body){color:#000;}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}:is(invalid!, body){color:#000;}')).pass, false);
@@ -932,6 +939,99 @@ test('PR #73 R27 falsification: strict CSP allowlist, quote-aware CSS url/image-
   const ls = DimensionExport.exportLaunchSite(sc, opts);
   assert.equal(specReads, 1, 'exportLaunchSite must snapshot options.specs once');
   assert.match(ls, /onKeydownCancelJump[\s\S]*?cancelPendingJump\(true\)/);
-  assert.match(ls, /Number\.isFinite\(mainEl\.offsetHeight\)/);
+  assert.match(ls, /Number\.isFinite\(rawMainSpan\)/);
   assert.match(DimensionStory.buildStoryCSS(sc.story), /\.story-card:focus,\.story-card:focus-visible\{opacity:1!important;/);
+});
+
+test('PR #73 R28 falsification: exact HTML5 foreign content & noscript, allowlist URLs & sinks, strict CSP hash lengths & base-uri/form-action, forgiving :is()/:where(), 5-group/3-way @media cliques & 20x10 perf, composited opacity, entities/CSS4, non-string title opt, single offsetHeight read, cancelPendingJump onScroll, main tabindex=-1, and 50k dup-attr speed', () => {
+  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+
+  // 1. Foreign content & noscript
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<noscript><img src="//evil.example/n.png"></noscript>')).violations.some(v => v.rule === 'offline-zero-external'), true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><style>/*<img src="//evil.example/s.png">*/</style></svg>')).violations.some(v => v.rule === 'offline-zero-external'), true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><style><![CDATA[/*<img src="//evil.example/s.png">*/]]></style></svg>')).violations.some(v => v.rule === 'offline-zero-external'), false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<math><annotation-xml><style>body{color:#000;}</style></annotation-xml></math>')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<math><annotation-xml encoding="text/html"><img src="//evil.example/m.png"></annotation-xml></math>')).violations.some(v => v.rule === 'offline-zero-external'), true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><font color="red"><style>body{color:#000;}</style></svg>')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<math><mtext><img src="//evil.example/mt.png"></mtext></math>')).violations.some(v => v.rule === 'offline-zero-external'), true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><svg></svg><title>Hi</title></svg>')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>T</title></head><body><a href="#main" class="skip-link">S</a><svg><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></svg></body></html>').pass, false);
+
+  // 2. Allowlist URLs, active data:, applet/meta-link
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<img src="data:image/png;base64,AA==" alt="">')).pass, true);
+  for (const badTag of [
+    '<a href="mailto:a@b.invalid">m</a>',
+    '<a href="tel:1234">t</a>',
+    '<a href="vbscript:msgbox(1)">v</a>',
+    '<a href="gopher://evil.example">g</a>',
+    '<img src="data:image/svg+xml,<svg/>" alt="">',
+    '<a href="data:image/png;base64,AA==">a</a>',
+    '<applet code="//evil.example/A.class"></applet>',
+    '<meta http-equiv="link" content="<//evil.example/x.css>; rel=stylesheet">'
+  ]) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', badTag)).violations.some(v => v.rule === 'offline-zero-external'), `Must block: ${badTag}`);
+  }
+
+  // 3. Strict CSP hash lengths & base-uri/form-action requirement for non-'none' default-src
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'self'")).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'self'; base-uri 'none'; form-action 'none'")).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'none'; script-src 'sha256-abc'")).pass, false);
+  const validSha256 = "'sha256-" + 'A'.repeat(42) + "A='";
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', `default-src 'none'; script-src ${validSha256}`)).pass, true);
+
+  // 4. Forgiving :is()/:where() inside :not()
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}:not(:is()) body{color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}:not(:where()) body{color:#000;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}:not(:is(123)) body{color:#000;}')).pass, false);
+
+  // 5. Multiplicative & backdrop-composited opacity
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}main{opacity:0.2;}h1{opacity:0.2;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#ffffff;color:#000000;}main{background:#000000;color:#ffffff;opacity:0.5;}')).pass, false);
+
+  // 6. Entities, CSS escape surrogate, BLANK_TITLE_RE, CSS4 mixed units & negative channel
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', '&it;&ic;&af;')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', '\ufe0f\u{1d159}\u{1d173}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:rgb(0 0% 0);color:#fff;}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:rgb(-10,0,0);color:#fff;}')).pass, true);
+
+  // 7. Maximal compatible @media cliques (3-way) & 20x10 benign @media performance
+  const m3 = 'body{background:#000;color:#fff;}'
+    + '@media (min-width:100px){footer{background:#fff;color:#000;}}'
+    + '@media (min-width:200px){footer{background:#000;color:#000;}}'
+    + '@media (min-width:300px){footer{color:#fff;}}'
+    + '@media (max-width:50px){footer{color:#fff;}}'
+    + '@media (width >= 400px){footer{background:#fff;color:#fff;}}';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(m3)).pass, false);
+  const benign20 = 'body{background:#000;color:#fff;}' + Array.from({ length: 20 }, (_, i) => `@media (min-width:${i + 1}px){` + 'footer{color:#fff;}'.repeat(10) + '}').join('');
+  const tb20 = performance.now();
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(benign20)).pass, true);
+  assert.ok(performance.now() - tb20 < 200, `20x10 @media took ${performance.now() - tb20}ms`);
+
+  // 8. Non-string option title safe, main tabindex="-1", single offsetHeight read, cancelPendingJump calls onScroll()
+  const sc = DimensionCore.loadProductLaunch();
+  assert.doesNotThrow(() => DimensionExport.exportHTML(sc, { title: { toString: 'not-a-fn' } }));
+  assert.doesNotThrow(() => DimensionExport.exportLaunchSite(sc, { title: { toString: 'not-a-fn' } }));
+  assert.match(DimensionExport.exportHTML(sc), /<main id="main" role="main" tabindex="-1"/);
+  assert.match(DimensionExport.exportLaunchSite(sc), /<main role="main" id="main" tabindex="-1"/);
+  assert.match(DimensionExport.exportLaunchSite(sc), /cancelPendingJump[\s\S]*?onScroll\(\);/);
+  const vm = require('node:vm');
+  const lsSrc = DimensionExport.exportLaunchSite(sc);
+  const mOff = lsSrc.match(/function getScrollMetrics\(\) \{[\s\S]*?\n\}/);
+  assert.ok(mOff, 'getScrollMetrics must exist');
+  let offReads = 0;
+  const sand = {
+    getInnerH: () => 800,
+    getScrollY: () => 0,
+    mainEl: { getBoundingClientRect: () => ({ top: 0 }), get offsetHeight() { offReads++; return 2400; } },
+    window: { innerHeight: 800 },
+    document: { documentElement: { scrollHeight: 2400 } }
+  };
+  vm.runInNewContext(mOff[0] + '; getScrollMetrics();', sand);
+  assert.equal(offReads, 1, 'getScrollMetrics must read mainEl.offsetHeight at most once');
+
+  // 9. 50k duplicate-attribute HTML scan finishes fast
+  const dupAttr = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>T</title></head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas><div ' + 'data-x="12345" '.repeat(50000) + '></div></main></body></html>';
+  const td = performance.now();
+  DimensionExport.auditAccessibility(dupAttr);
+  assert.ok(performance.now() - td < 150, `50k dup-attr took ${performance.now() - td}ms`);
 });

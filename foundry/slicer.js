@@ -1414,13 +1414,14 @@
       const dp = exactDetPow2();
       const cDec = decompF64(cRLen);
       const distOpp = (!dp || !cDec) ? 0 : ldexpSafe(dp.mant / Number(cDec.m), dp.exp2 - cDec.e);
+      const hOpp = (use1 ? c2Len : c1Len) / eLen;
+      const distFloor = hOpp > 0 ? Math.min(1e-12, 1e-8 * hOpp) : 1e-12;
       const distTol = Number.isFinite(refBarySum)
-        ? Math.max(1e-12, 1.5 * Math.sqrt(3) * 0.5 * cScale * Number.EPSILON * refBarySum)
+        ? Math.max(distFloor, 1.5 * Math.sqrt(3) * 0.5 * cScale * Number.EPSILON * refBarySum)
         : Infinity;
       if (distOpp > distTol) return false;
       const sRef = use1 ? sr1 : sr2;
       const sOpp = use1 ? (b1x * a2x + b1y * a2y + b1z * a2z) : (b2x * a1x + b2y * a1y + b2z * a1z);
-      const hOpp = (use1 ? c2Len : c1Len) / eLen;
       return (sRef > 0 ? sOpp : -sOpp) > (hOpp > 0 ? 1e-6 * hOpp : 1e-12);
     }
 

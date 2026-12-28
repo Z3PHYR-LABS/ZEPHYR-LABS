@@ -19,3 +19,4 @@ input::placeholder,textarea::placeholder{color:#bcb3cd;opacity:1}
 .hidden{display:none !important}
 .skip-link{position:fixed;top:-60px;left:12px;z-index:1000;background:#5eead4;color:#10101d;padding:8px 14px;font-weight:700;font-size:13px;border-radius:6px;text-decoration:none}
 .skip-link:focus{top:10px;outline:3px solid #f2eefc;outline-offset:2px}
+#status.error{color:#ff8a80;font-weight:600}

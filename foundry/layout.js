@@ -1487,74 +1487,78 @@ const FoundryLayout = (function layoutFactory() {
       // Evaluate 4 orthogonal yaw angles: 0, 90, 180, 270
       const angles = [0, 90, 180, 270];
 
-      for (const yaw of angles) {
-        const turn = yaw === 90 || yaw === 270;
-        const w = turn ? q.l : q.w;
-        const l = turn ? q.w : q.l;
-        const y = d.gap;
+      const upperY = d.boardLift + d.boardHeight + d.gap;
+      const yPlanes = (upperY > d.gap + 1e-6 && upperY < d.top) ? [d.gap, upperY] : [d.gap];
 
-        // Skip if component exceeds usable interior height
-        if (y + q.h + d.gap > d.top + 1e-8) continue;
+      for (const y of yPlanes) {
+        for (const yaw of angles) {
+          const turn = yaw === 90 || yaw === 270;
+          const w = turn ? q.l : q.w;
+          const l = turn ? q.w : q.l;
 
-        const minX = -d.w / 2 + w / 2 + d.gap;
-        const maxX = d.w / 2 - w / 2 - d.gap;
-        const minZ = -d.l / 2 + l / 2 + d.gap;
-        const maxZ = d.l / 2 - l / 2 - d.gap;
+          // Skip if component exceeds usable interior height
+          if (y + q.h + d.gap > d.top + 1e-8) continue;
 
-        // Search 1 mm grid
-        for (let z = minZ; z <= maxZ + 1e-8; z += 1) {
-          for (let x = minX; x <= maxX + 1e-8; x += 1) {
-            const candidateOBB = obb(
-              item.id,
-              [x, y + q.h / 2, z],
-              [q.w / 2, q.h / 2, q.l / 2],
-              [0, yaw, 0],
-              { type: item.type }
-            );
+          const minX = -d.w / 2 + w / 2 + d.gap;
+          const maxX = d.w / 2 - w / 2 - d.gap;
+          const minZ = -d.l / 2 + l / 2 + d.gap;
+          const maxZ = d.l / 2 - l / 2 - d.gap;
 
-            // 1. Lid locating lip check
-            const lip = checkLidLocatingLip(candidateOBB, d);
-            if (lip.interferes) continue;
+          // Search 1 mm grid
+          for (let z = minZ; z <= maxZ + 1e-8; z += 1) {
+            for (let x = minX; x <= maxX + 1e-8; x += 1) {
+              const candidateOBB = obb(
+                item.id,
+                [x, y + q.h / 2, z],
+                [q.w / 2, q.h / 2, q.l / 2],
+                [0, yaw, 0],
+                { type: item.type }
+              );
 
-            // 2. Collision with placed solid bodies
-            const solidCollision = placedBoxes.some(placed => {
-              const s = separation(placed, candidateOBB);
-              return s.overlap || s.distance + 1e-8 < d.gap;
-            });
-            if (solidCollision) continue;
+              // 1. Lid locating lip check
+              const lip = checkLidLocatingLip(candidateOBB, d);
+              if (lip.interferes) continue;
 
-            // 3. Keepouts evaluation
-            const itemKeepouts = getKeepouts({ ...item, placement: { ...q, x, z, y, rotation: [0, yaw, 0] } }, candidateOBB, d);
+              // 2. Collision with placed solid bodies
+              const solidCollision = placedBoxes.some(placed => {
+                const s = separation(placed, candidateOBB);
+                return s.overlap || s.distance + 1e-8 < d.gap;
+              });
+              if (solidCollision) continue;
 
-            // Candidate must not violate existing keep-outs
-            const violatesPlacedKeepouts = placedKeepouts.some(ko => {
-              const s = separation(ko, candidateOBB);
-              return s.overlap;
-            });
-            if (violatesPlacedKeepouts) continue;
+              // 3. Keepouts evaluation
+              const itemKeepouts = getKeepouts({ ...item, placement: { ...q, x, z, y, rotation: [0, yaw, 0] } }, candidateOBB, d);
 
-            // Candidate's own keep-outs must not violate placed boxes or walls
-            let candidateKeepoutsValid = true;
-            for (const ko of itemKeepouts) {
-              const hitsSolid = placedBoxes.some(b => separation(ko, b).overlap);
-              if (hitsSolid) {
-                candidateKeepoutsValid = false;
-                break;
-              }
-              if (ko.metadata?.type === "plug") {
-                const aperture = checkPlugWallAperture(ko, d, result);
-                if (!aperture.valid) {
+              // Candidate must not violate existing keep-outs
+              const violatesPlacedKeepouts = placedKeepouts.some(ko => {
+                const s = separation(ko, candidateOBB);
+                return s.overlap;
+              });
+              if (violatesPlacedKeepouts) continue;
+
+              // Candidate's own keep-outs must not violate placed boxes or walls
+              let candidateKeepoutsValid = true;
+              for (const ko of itemKeepouts) {
+                const hitsSolid = placedBoxes.some(b => separation(ko, b).overlap);
+                if (hitsSolid) {
                   candidateKeepoutsValid = false;
                   break;
                 }
+                if (ko.metadata?.type === "plug") {
+                  const aperture = checkPlugWallAperture(ko, d, result);
+                  if (!aperture.valid) {
+                    candidateKeepoutsValid = false;
+                    break;
+                  }
+                }
               }
-            }
-            if (!candidateKeepoutsValid) continue;
+              if (!candidateKeepoutsValid) continue;
 
-            // Preference score: distance from center (compactness)
-            const score = x * x + z * z;
-            if (!best || score < best.score - 1e-8) {
-              best = { x, z, y, yaw, turn, score, b: candidateOBB, keepouts: itemKeepouts };
+              // Preference score: floor plane preferred, then distance from center
+              const score = (y > d.gap + 1e-6 ? 1e6 : 0) + x * x + z * z;
+              if (!best || score < best.score - 1e-8) {
+                best = { x, z, y, yaw, turn, score, b: candidateOBB, keepouts: itemKeepouts };
+              }
             }
           }
         }

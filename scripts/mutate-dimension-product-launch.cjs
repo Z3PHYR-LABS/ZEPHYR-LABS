@@ -87,8 +87,8 @@ const mutants = [
     name: 'Mutant 8: Remove role="main" landmark from exportLaunchSite',
     target: 'export',
     mutate: (src) => src.replace(
-      '`  <main role="main" id="main"${isScroll ? \' data-scroll="true"\' : \'\'}>`,',
-      '`  <main id="main"${isScroll ? \' data-scroll="true"\' : \'\'}>`,'
+      '`  <main role="main" id="main" tabindex="-1"${isScroll ? \' data-scroll="true"\' : \'\'}>`,',
+      '`  <main id="main" tabindex="-1"${isScroll ? \' data-scroll="true"\' : \'\'}>`,'
     )
   },
   {

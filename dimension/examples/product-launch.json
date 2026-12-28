@@ -8,7 +8,7 @@
   "background": "#0a0b14",
   "camera": {
     "yaw": 0.45,
-    "pitch": 0.28,
+    "pitch": -0.28,
     "distance": 9.5
   },
   "objects": [
@@ -136,7 +136,7 @@
         "description": "Next-generation offline parametric environmental telemetry in a precision-engineered enclosure.",
         "camera": {
           "yaw": 0.45,
-          "pitch": 0.28,
+          "pitch": -0.28,
           "distance": 9.0,
           "target": [0, 0, 0],
           "fov": 45
@@ -150,7 +150,7 @@
         "description": "Exploded inspection revealing ESP32 MCU, BME280 microclimate sensor, and snap-fit enclosure prototype (unrated).",
         "camera": {
           "yaw": 1.25,
-          "pitch": 0.42,
+          "pitch": -0.42,
           "distance": 11.5,
           "target": [0, 0, 0],
           "fov": 50
@@ -164,7 +164,7 @@
         "description": "Calibrated 4.0 mm atmospheric aperture and tactile wake interface delivering microampere sleep consumption.",
         "camera": {
           "yaw": 2.1,
-          "pitch": 0.2,
+          "pitch": -0.2,
           "distance": 7.2,
           "target": [0.6, 0.2, 0],
           "fov": 40
@@ -178,7 +178,7 @@
         "description": "100% offline edge computation with local SQLite storage, Zero-PII compliance, and instant pairing.",
         "camera": {
           "yaw": 3.14,
-          "pitch": 0.35,
+          "pitch": -0.35,
           "distance": 8.5,
           "target": [0, 0, 0],
           "fov": 45

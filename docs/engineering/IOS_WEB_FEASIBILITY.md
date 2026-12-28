@@ -14,7 +14,7 @@ Under Zephyr Labs' strict **zero-cost** and **zero-account** policy, native iOS/
 | Product | iPhone / iPad Offline Web Status | Notes & Boundaries |
 |---|---|---|
 | **Zephyr Foundry** (`./foundry/index.html`) | **Supported (Offline PWA)** | Parametric ESP32/MCU electronics, ERC, OBB layout, CSG, and Blob exports (STL/3MF/SCAD/Python/KiCad/GLB/INO/BOM) run locally without network. Large CSG meshes are constrained by iOS WebGL2/RAM limits. |
-| **Zephyr Dimension** (`./dimension/index.html`) | **Supported (Offline PWA)** | WebGL2 PBR glTF 2.0 scene studio, quaternion/cubic curves, scroll story, and XSS-safe offline HTML/ESM export run locally. Complex scenes are bounded by iOS GPU memory limits. |
+| **Zephyr Dimension** (`./dimension/index.html`) | **Supported (Offline PWA)** | WebGL PBR glTF 2.0 scene studio, quaternion/cubic curves, scroll story, and XSS-safe offline HTML/ESM export run locally. Complex scenes are bounded by iOS GPU memory limits. |
 | **Zephyr Reality** (`./reality/index.html`, `./reality/spatial.html`) | **Supported (Offline PWA)** | 2D & 3D numerical physics workbench, eval-free SI AST, and verification labs run offline. Touch orbit/drag supported via `touch-action: none`. |
 | **MotionScope Report Studio** (`./motionscope/report.html`) | **Viewer Supported Offline; Live Capture Unsupported on iOS** | Demo data, JSON trace import, timeline scrubbing, A/B comparison, and CSV/NDJSON/ZIP exports work offline. **Live MV3 tab recording is unavailable on iOS/iPadOS** because iOS Safari Web Extensions require a paid Apple Developer membership and a native Xcode wrapper app. |
 

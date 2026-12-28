@@ -268,6 +268,8 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert.deepEqual(cspMap['style-src'], ["'self'"], 'spatial.html CSP style-src must be self only (no unsafe-inline)');
     assert.deepEqual(cspMap['connect-src'], ["'none'"], 'spatial.html CSP connect-src must be none');
     assert.deepEqual(cspMap['object-src'], ["'none'"], 'spatial.html CSP object-src must be none');
+    assert.deepEqual(cspMap['base-uri'], ["'none'"], 'spatial.html CSP base-uri must be none');
+    assert.deepEqual(cspMap['form-action'], ["'none'"], 'spatial.html CSP form-action must be none');
     assert(!spatialCsp.includes("'unsafe-eval'"), 'spatial.html CSP must never include unsafe-eval');
     assert(!spatialCsp.includes("'unsafe-inline'"), 'spatial.html CSP must never include unsafe-inline');
 
