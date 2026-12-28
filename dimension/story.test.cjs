@@ -1510,6 +1510,21 @@ test('PR #73 R21 falsification: strict integer bounds in updateChapterCopy/captu
   assert.strictEqual(cards[0].attrs['aria-current'], 'step');
 });
 
+test('PR #73 R22 falsification: Array camera/mobileCamera rejected, Symbol index throws RangeError, reducedMotion pitch clamped, and expanded invisibles rejected', () => {
+  const sArrCam = DimensionStory.defaultStory(); sArrCam.chapters[0].camera = [];
+  assert.throws(() => DimensionStory.validateStory(sArrCam), /camera object/i);
+  const sArrMob = DimensionStory.defaultStory(); sArrMob.chapters[0].mobileCamera = [];
+  assert.throws(() => DimensionStory.validateStory(sArrMob), /mobileCamera must be an object/i);
+  assert.throws(() => DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), Symbol('x'), { title: 'Hi' }), RangeError);
+  assert.throws(() => DimensionStory.captureChapterCamera(DimensionStory.defaultStory(), Symbol('x'), { yaw: 0, pitch: 0, distance: 8 }), RangeError);
+  const sPitch = DimensionStory.defaultStory(); sPitch.chapters[0].camera.pitch = 1.5;
+  assert.strictEqual(DimensionStory.sampleCamera(sPitch, 0, { reducedMotion: true }).pitch, 1.45);
+  for (const ch of ['\u00ad', '\u034f', '\u180e', '\u2061', '\ufff9', '\uffff']) {
+    const s = DimensionStory.defaultStory(); s.chapters[0].title = 'X' + ch + 'Y';
+    assert.throws(() => DimensionStory.validateStory(s), /control characters/i);
+  }
+});
+
 
 
 

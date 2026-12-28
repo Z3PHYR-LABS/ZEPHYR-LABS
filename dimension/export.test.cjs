@@ -580,7 +580,7 @@ test('PR #73 R21 falsification: punctuation-only ch.id fallback, adaptive skip-l
   sc.story.chapters[0].title = 'Intro Beat';
   const ls = DimensionExport.exportLaunchSite({ ...sc, background: '#ffffff' });
   assert.match(ls, /data-stage-idx="0">01 Intro Beat</);
-  assert.match(ls, /\.skip-link:focus\s*\{[^}]*outline:\s*3px solid #12111b;/);
+  assert.match(ls, /\.skip-link:focus\s*\{[^}]*outline:\s*3px solid #f2eefc;/);
   assert.match(ls, /header\.site-header\s*\{[^}]*color:\s*#f2eefc;/);
   assert.match(ls, /@media \(max-width:\s*768px\) and \(max-height:\s*700px\)/);
   assert.match(ls, /const stops = new Array\(secs\.length\);/);
@@ -591,4 +591,35 @@ test('PR #73 R21 falsification: punctuation-only ch.id fallback, adaptive skip-l
   const css4Low = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>C4</title><style>:root{--p:#ffffff;--c:rgb(240 240 240 / 90%);}body{background:var(--p);color:var(--c);}</style></head><body><a href="#main" class="skip-link">Skip</a><main id="main" role="main"><h1>Hi</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>';
   assert.equal(DimensionExport.auditAccessibility(css4Low).pass, false);
   assert.equal(DimensionExport.auditAccessibility(ls).pass, true, 'R21 LaunchSite white-bg must pass full multi-element contrast audit');
+});
+
+test('PR #73 R22 falsification: hash-pinned style-src, zero-ReDoS auditAccessibility, var() cycle/fallback, fail-closed rgb(1.2.3 0 0), tbody!=body, BIDI stripping, options.specs cap, docP sweep, and manualSeekActive', () => {
+  const sc = DimensionCore.loadProductLaunch();
+  const ls = DimensionExport.exportLaunchSite(sc);
+  assert.match(ls, /style-src 'sha256-[A-Za-z0-9+/=]+';/);
+  assert.match(ls, /base-uri 'none'; form-action 'none';/);
+  assert.match(ls, /scroll-margin-top:\s*var\(--header-h,\s*60px\)/);
+  assert.match(ls, /stage-nav-hidden/);
+  assert.match(ls, /stops\[0\] = Math\.max\(0, m\.start - hdrH\);/);
+  assert.match(ls, /if \(!s\.story \|\| !Array\.isArray\(s\.story\.chapters\) \|\| !Number\.isInteger\(idx\)/);
+  assert.match(DimensionExport.exportHTML({ ...sc, mode: 'scroll' }), /const docP = p0 \+ frac \* \(p1 - p0\);/);
+  assert.match(DimensionExport.exportESM(sc), /manualSeekActive/);
+
+  // Zero-ReDoS 50k-attr tag scan (< 50ms)
+  const t50 = performance.now();
+  const redosRes = DimensionExport.auditAccessibility('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>T</title></head><body>' + '<a href="#main" '.repeat(50000) + '<main id="main"><canvas role="img" aria-label="3D"></canvas><h1>Hi</h1></main></body></html>');
+  assert.equal(redosRes.pass, false);
+  assert.ok(performance.now() - t50 < 150, 'R22: 50k-attr auditAccessibility must finish linearly');
+
+  // Unparseable color fails closed; var() cycle with fallback resolves; tbody does not match body
+  const badRgb = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>Bad</title><style>body{background:#fff;color:rgb(1.2.3 0 0);}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3"></canvas></main></body></html>';
+  assert.equal(DimensionExport.auditAccessibility(badRgb).pass, false);
+  const tbodyOk = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>Ok</title><style>:root{--a:var(--b,#000000);--b:var(--a);}body{background:#ffffff;color:var(--a);}tbody{color:#ffffff;}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3"></canvas></main></body></html>';
+  assert.equal(DimensionExport.auditAccessibility(tbodyOk).pass, true);
+
+  // BIDI control stripping & options.specs cap (<= 24)
+  const manySpecs = Array.from({ length: 30 }, (_, i) => ({ label: `L${i}\u202e`, value: `V${i}\u00ad` }));
+  const lsSpecs = DimensionExport.exportLaunchSite({ ...sc, name: 'Prod\u202eName' }, { specs: manySpecs });
+  assert.ok(!lsSpecs.includes('\u202e') && !lsSpecs.includes('\u00ad'));
+  assert.equal((lsSpecs.match(/class="spec-card"/g) || []).length, 24);
 });

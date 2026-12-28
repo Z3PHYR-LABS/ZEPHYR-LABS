@@ -232,7 +232,7 @@ const EnclosureMesh=(function makeEnclosure(){
           if (!isWsByte(b)) allWs = false;
         }
         if (nlPos >= 0) {
-          const wsAfter = skipWsBytes(nlPos + 1, 65536);
+          const wsAfter = skipWsBytes(nlPos + 1, 131072);
           if (wsAfter.capped) return false;
           const p = wsAfter.p;
           if (p >= bytes.length) return true;
@@ -247,11 +247,18 @@ const EnclosureMesh=(function makeEnclosure(){
               e++;
             }
             if (sawNl) {
+              const wsEnd = Math.min(bytes.length, e + 4096);
+              while (e < wsEnd && isWsByte(bytes[e])) e++;
               const tailLim = Math.min(bytes.length, e + 256);
               while (e < tailLim) {
                 if (isBadRawCtrl(bytes, e, tailLim)) return false;
                 e++;
               }
+            } else if (bytes.length > MAX_ASCII_STL_BYTES) {
+              const midLim = Math.min(bytes.length, endLim + 256);
+              for (let k = endLim; k < midLim; k++) if (isBadRawCtrl(bytes, k, midLim)) return false;
+              const endStart = Math.max(endLim, bytes.length - 256);
+              for (let k = endStart; k < bytes.length; k++) if (isBadRawCtrl(bytes, k, bytes.length)) return false;
             }
             return true;
           }
@@ -490,11 +497,16 @@ const EnclosureMesh=(function makeEnclosure(){
         const ch = checkCharAt(k);
         if (!isWs(ch)) { hasNonWsAfter = true; break; }
       }
-      if (hasNonWsAfter) {
-        pos = nlIdx + 1;
+      const inlineStart = findInlineFacetStart(text, pos, nlIdx);
+      if (!hasNonWsAfter) {
+        pos = inlineStart >= 0 ? inlineStart : n;
       } else {
-        const found = findInlineFacetStart(text, pos, nlIdx);
-        pos = found >= 0 ? found : n;
+        let a = nlIdx + 1;
+        while (a < n && isWs(text.charCodeAt(a))) a++;
+        let b = a;
+        while (b < n && !isWs(text.charCodeAt(b))) b++;
+        const firstAfter = text.slice(a, b).toLowerCase();
+        pos = (inlineStart >= 0 && firstAfter !== 'facet' && firstAfter !== 'endsolid') ? inlineStart : nlIdx + 1;
       }
     } else {
       const found = findInlineFacetStart(text, pos, n);
@@ -769,7 +781,7 @@ const EnclosureMesh=(function makeEnclosure(){
         const oppScale = Math.hypot(aOx, aOy, aOz);
         const hRatio = Math.min(c1Len, c2Len) / Math.max(c1Len, c2Len);
         const parFactor = (Math.abs(aOx * eHx + aOy * eHy + aOz * eHz) + Math.abs(aRx * eHx + aRy * eHy + aRz * eHz) * hRatio) / eLen;
-        if (distOpp > Math.max(1e-9, 1e-14 * oppScale, 4 * (1 + parFactor) * Number.EPSILON * cScale)) return false;
+        if (distOpp > Math.max(1e-12, 1e-14 * oppScale, 4 * (1 + parFactor) * Number.EPSILON * cScale)) return false;
         const bRx = nRy * eHz - nRz * eHy, bRy = nRz * eHx - nRx * eHz, bRz = nRx * eHy - nRy * eHx;
         const sRef = bRx * aRx + bRy * aRy + bRz * aRz;
         const sOpp = bRx * aOx + bRy * aOy + bRz * aOz;

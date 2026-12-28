@@ -2730,7 +2730,13 @@
                       continue;
                     }
                     const f = layoutFindingsRaw[i];
-                    const fMsg = (f && typeof f === 'object') ? ownGet(f, 'message') : undefined;
+                    if (f === null || f === undefined) {
+                      layoutCorrupt = true;
+                      totalFindingsCount++;
+                      if (extractedFindings.length < 500) extractedFindings.push('Corrupt layout interference finding entry.');
+                      continue;
+                    }
+                    const fMsg = (typeof f === 'object') ? ownGet(f, 'message') : undefined;
                     const txt = safeStr(fMsg !== undefined ? fMsg : f).trim();
                     if (txt.length > 0) {
                       totalFindingsCount++;
@@ -2746,11 +2752,16 @@
                 layoutCorrupt = true;
                 const keys = _getOwnNames(layoutFindingsRaw);
                 let scanned = 0;
-                for (let ki = 0; ki < keys.length && scanned < 100000; ki++) {
+                const maxScan = 500000;
+                for (let ki = 0; ki < keys.length; ki++) {
+                  if (scanned >= maxScan) {
+                    totalFindingsCount += (keys.length - ki);
+                    break;
+                  }
                   const key = keys[ki];
                   if (key === 'length') continue;
                   const idxNum = Number(key);
-                  if (!Number.isInteger(idxNum) || idxNum < 0 || String(idxNum) !== key) continue;
+                  if (!Number.isInteger(idxNum) || idxNum < 0 || idxNum >= rawFindingsLen || idxNum >= 4294967295 || String(idxNum) !== key) continue;
                   scanned++;
                   try {
                     if (!_reflectApply(_propIsEnum, layoutFindingsRaw, [key])) {
@@ -2759,7 +2770,12 @@
                       continue;
                     }
                     const f = layoutFindingsRaw[idxNum];
-                    const fMsg = (f && typeof f === 'object') ? ownGet(f, 'message') : undefined;
+                    if (f === null || f === undefined) {
+                      totalFindingsCount++;
+                      if (extractedFindings.length < 500) extractedFindings.push('Corrupt layout interference finding entry.');
+                      continue;
+                    }
+                    const fMsg = (typeof f === 'object') ? ownGet(f, 'message') : undefined;
                     const txt = safeStr(fMsg !== undefined ? fMsg : f).trim();
                     if (txt.length > 0) {
                       totalFindingsCount++;

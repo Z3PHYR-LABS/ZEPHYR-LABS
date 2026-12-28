@@ -1185,7 +1185,7 @@ for (const badVal of [NaN, Infinity, -Infinity]) {
   assert.strictEqual(ImageValidator.inspectImage(new DataView(sofLess.buffer, sofLess.byteOffset, sofLess.byteLength), 0, sofLess.byteLength), null);
   // 2. 50k-space data URI rejects in < 50ms (zero ReDoS)
   const t50k = performance.now();
-  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: 'data:image/png;base64' + ' '.repeat(50000) + '!' }] }), baseBin)), /missing comma separator/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: 'data:image/png;base64' + ' '.repeat(50000) + '!' }] }), baseBin)), /header exceeds|missing comma/i);
   assert.ok(performance.now() - t50k < 50, 'R21: 50k-space data URI must finish in < 50ms');
   // 3. Leading/trailing C0/CRLF/NBSP/BOM on header rejected even for valid image
   const pngUri = `data:image/png;base64,${validPng.toString('base64')}`;
@@ -1209,5 +1209,31 @@ for (const badVal of [NaN, Infinity, -Infinity]) {
   assert.throws(() => parseGLB(createGLB(makeDoc({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }], materials: [{ extensions: { KHR_materials_transmission: {} } }] }), baseBin)), /Unsupported material extension/i);
 }
 
-console.log('Passed all 37 Dimension glTF 2.0 falsification checks cleanly.');
+// Check 38 (PR #73 R22): empty images:[{}], prim.material:null, KHR_materials_unlit:null, prim.extensions/targets, normalized float, sparse accessor, bad node index, 256-byte data: header cap
+{
+  const GLTFParser = require('./gltf.js').GLTFParser;
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const makeDoc = (extra) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: baseBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }],
+    ...extra
+  });
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{}] }), baseBin)), /missing bufferView or uri/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: null }] }] }), baseBin)), /Invalid material index/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }], materials: [{ extensions: { KHR_materials_unlit: null } }] }), baseBin)), /Invalid material extension object/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, extensions: { KHR_draco_mesh_compression: {} } }] }] }), baseBin)), /Unsupported primitive extension/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, targets: [{}] }] }] }), baseBin)), /Morph targets/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', normalized: true }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }] }), baseBin)), /Normalized accessor/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', sparse: {} }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }] }), baseBin)), /Sparse accessors/i);
+  assert.throws(() => new GLTFParser(makeDoc({ scenes: [{ nodes: [99] }] }), new DataView(baseBin.buffer, baseBin.byteOffset, baseBin.byteLength)).flatten(), /Invalid node index/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: 'data:image/png;' + ' '.repeat(260) + 'base64,AAAA' }] }), baseBin)), /header exceeds 256/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ nodes: [{ mesh: null }] }), baseBin)), /Invalid mesh index/i);
+}
+
+console.log('Passed all 38 Dimension glTF 2.0 falsification checks cleanly.');
 

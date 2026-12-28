@@ -46,8 +46,12 @@ function createDimensionExport() {
   /**
    * HTML Entity encoder protecting against attribute and text-node XSS injection.
    */
+  const BIDI_CTRL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff]/g;
+
   function escapeHTML(str) {
     return String(str || '')
+      .replace(BIDI_CTRL_RE, '')
+      .replace(/[\u2028\u2029]/g, ' ')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
@@ -168,9 +172,12 @@ function createDimensionExport() {
     return bytesToBase64(digest);
   }
 
-  function buildScriptCSP(scriptCode) {
+  function buildScriptCSP(scriptCode, styleCode) {
     const normalized = String(scriptCode).replace(/\r\n?/g, '\n');
-    return `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${sha256Base64(normalized)}'; img-src data: blob:; connect-src 'none'; object-src 'none';`;
+    const styleDirective = styleCode !== undefined
+      ? `style-src 'sha256-${sha256Base64(String(styleCode).replace(/\r\n?/g, '\n'))}';`
+      : `style-src 'unsafe-inline';`;
+    return `default-src 'none'; ${styleDirective} script-src 'sha256-${sha256Base64(normalized)}'; img-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';`;
   }
 
   function isSafeHexColor(value) {
@@ -267,13 +274,16 @@ function createDimensionExport() {
     if (!isSafeHexColor(validated.background)) {
       throw new Error(`Invalid or unsafe background color: ${validated.background}`);
     }
-    if (typeof scene.name === 'string') validated.name = scene.name;
-    if (typeof scene.description === 'string') validated.description = scene.description;
+    if (typeof scene.name === 'string') validated.name = scene.name.replace(BIDI_CTRL_RE, '').slice(0, 160);
+    if (typeof scene.description === 'string') validated.description = scene.description.replace(BIDI_CTRL_RE, '').slice(0, 400);
     if (Array.isArray(scene.specs)) {
       validated.specs = scene.specs
         .slice(0, 24)
         .filter(item => item && typeof item === 'object' && typeof item.label === 'string' && typeof item.value === 'string')
-        .map(item => ({ label: item.label.slice(0, 80), value: item.value.slice(0, 160) }));
+        .map(item => ({
+          label: item.label.replace(BIDI_CTRL_RE, '').slice(0, 80),
+          value: item.value.replace(BIDI_CTRL_RE, '').slice(0, 160)
+        }));
     }
 
     // Verify no XSS in object identifiers or properties
@@ -377,56 +387,60 @@ function createDimensionExport() {
       `  let currentT = 0;`,
       `  let running = true;`,
       `  let animId = null;`,
-      `  function getSectionMappedProgress(fallbackMax) {`,
-      `    const lin = Math.max(0, Math.min(1, window.scrollY / Math.max(1, fallbackMax)));`,
+      `  function getSectionState(fallbackMax) {`,
+      `    const y = window.scrollY;`,
+      `    const maxAbs = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);`,
+      `    const lin = maxAbs > 0 ? Math.max(0, Math.min(1, y / maxAbs)) : Math.max(0, Math.min(1, y / Math.max(1, fallbackMax)));`,
       `    const chs = s.story && Array.isArray(s.story.chapters) ? s.story.chapters : null;`,
       `    const secs = document.querySelectorAll('.story-chapter-section');`,
-      `    if (!chs || chs.length < 2 || secs.length !== chs.length || typeof secs[0].getBoundingClientRect !== 'function') return lin;`,
+      `    if (!chs || chs.length < 2 || secs.length !== chs.length || typeof secs[0].getBoundingClientRect !== 'function') return { t: lin, activeIdx: undefined };`,
       `    const r0 = secs[0].getBoundingClientRect();`,
-      `    if (!r0 || !(r0.height > 0)) return lin;`,
-      `    const maxAbs = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);`,
-      `    const stops = new Array(secs.length);`,
-      `    stops[0] = 0;`,
-      `    for (let k = 1; k < secs.length; k++) {`,
-      `      const rawTop = window.scrollY + secs[k].getBoundingClientRect().top;`,
-      `      stops[k] = Math.max(stops[k - 1], Math.min(maxAbs, rawTop));`,
+      `    if (!r0 || !(r0.height > 0)) return { t: lin, activeIdx: undefined };`,
+      `    const rLast = secs[secs.length - 1].getBoundingClientRect();`,
+      `    const docTop0 = y + r0.top;`,
+      `    const docBotLast = y + rLast.bottom;`,
+      `    const p0 = docTop0 + Math.min(40, r0.height * 0.5);`,
+      `    const p1 = Math.max(p0, docBotLast - Math.min(40, rLast.height * 0.5));`,
+      `    const frac = maxAbs > 0 ? Math.max(0, Math.min(1, y / maxAbs)) : 0;`,
+      `    const docP = p0 + frac * (p1 - p0);`,
+      `    let activeIdx;`,
+      `    if (y <= 1) activeIdx = 0;`,
+      `    else if (maxAbs > 0 && y >= maxAbs - 1) activeIdx = secs.length - 1;`,
+      `    else {`,
+      `      for (let si = 0; si < secs.length; si++) {`,
+      `        const sr = secs[si].getBoundingClientRect();`,
+      `        if (y + sr.top <= docP && y + sr.bottom > docP) { activeIdx = si; break; }`,
+      `      }`,
+      `      if (activeIdx === undefined) activeIdx = docP < docTop0 ? 0 : (docP >= docBotLast ? secs.length - 1 : 0);`,
       `    }`,
-      `    const y = window.scrollY;`,
-      `    if (y <= stops[0]) return chs[0].progress;`,
-      `    if (y >= stops[stops.length - 1]) return chs[chs.length - 1].progress;`,
-      `    for (let k = 0; k < stops.length - 1; k++) {`,
-      `      if (y <= stops[k + 1]) {`,
-      `        const span = stops[k + 1] - stops[k];`,
-      `        const u = span <= 0 ? 1 : (y - stops[k]) / span;`,
-      `        return chs[k].progress + (chs[k + 1].progress - chs[k].progress) * u;`,
+      `    const anchors = new Array(secs.length);`,
+      `    anchors[0] = p0;`,
+      `    for (let k = 1; k < secs.length - 1; k++) {`,
+      `      anchors[k] = Math.max(anchors[k - 1], Math.min(p1, y + secs[k].getBoundingClientRect().top));`,
+      `    }`,
+      `    anchors[secs.length - 1] = p1;`,
+      `    let t = chs[chs.length - 1].progress;`,
+      `    if (docP <= anchors[0]) t = chs[0].progress;`,
+      `    else if (docP < anchors[anchors.length - 1]) {`,
+      `      for (let k = 0; k < anchors.length - 1; k++) {`,
+      `        if (docP <= anchors[k + 1]) {`,
+      `          const span = anchors[k + 1] - anchors[k];`,
+      `          const u = span <= 0 ? 1 : (docP - anchors[k]) / span;`,
+      `          t = chs[k].progress + (chs[k + 1].progress - chs[k].progress) * u;`,
+      `          break;`,
+      `        }`,
       `      }`,
       `    }`,
-      `    return chs[chs.length - 1].progress;`,
-      `  }`,
-      `  function resolveSectionIdx() {`,
-      `    const chs = s.story && Array.isArray(s.story.chapters) ? s.story.chapters : null;`,
-      `    const secs = document.querySelectorAll('.story-chapter-section');`,
-      `    if (!chs || !secs.length || secs.length !== chs.length || typeof secs[0].getBoundingClientRect !== 'function') return undefined;`,
-      `    const r0 = secs[0].getBoundingClientRect();`,
-      `    if (!r0 || !(r0.height > 0)) return undefined;`,
-      `    const probeY = 40;`,
-      `    for (let si = 0; si < secs.length; si++) {`,
-      `      const sr = secs[si].getBoundingClientRect();`,
-      `      if (sr.top <= probeY && sr.bottom > probeY) return si;`,
-      `    }`,
-      `    if (r0.top > probeY) return 0;`,
-      `    if (secs[secs.length - 1].getBoundingClientRect().bottom <= probeY) return secs.length - 1;`,
-      `    return undefined;`,
+      `    return { t, activeIdx };`,
       `  }`,
       `  function tick(now) {`,
       `    if (!running) return;`,
       `    const reduced = isReduced();`,
       `    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);`,
-      `    const t = s.mode === 'scroll'`,
-      `      ? getSectionMappedProgress(max)`,
-      `      : (reduced ? 0 : ((now - start) / 1000 / s.duration) % 1);`,
+      `    const st = s.mode === 'scroll' ? getSectionState(max) : null;`,
+      `    const t = st ? st.t : (reduced ? 0 : ((now - start) / 1000 / s.duration) % 1);`,
       `    currentT = t;`,
-      `    const activeIdx = s.mode === 'scroll' ? resolveSectionIdx() : undefined;`,
+      `    const activeIdx = st ? st.activeIdx : undefined;`,
       `    draw(s, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
       `    if (s.mode === 'scroll' && typeof DimensionStory !== 'undefined' && s.story) {`,
       `      DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced });`,
@@ -441,25 +455,28 @@ function createDimensionExport() {
       `    if (s.mode === 'scroll') {`,
       `      const reduced = isReduced();`,
       `      const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);`,
-      `      const t = getSectionMappedProgress(max);`,
+      `      const st = getSectionState(max);`,
+      `      const t = st.t;`,
       `      currentT = t;`,
-      `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: resolveSectionIdx() });`,
+      `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: st.activeIdx });`,
       `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
-      `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced });`,
+      `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced, activeChapterIndex: st.activeIdx });`,
       `      }`,
       `    }`,
       `  }`,
       `  function onResize() {`,
       `    const reduced = isReduced();`,
       `    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);`,
-      `    const t = s.mode === 'scroll' ? getSectionMappedProgress(max) : (reduced ? 0 : currentT);`,
-      `    currentT = t;`,
       `    if (s.mode === 'scroll') {`,
-      `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: resolveSectionIdx() });`,
+      `      const st = getSectionState(max);`,
+      `      const t = st.t;`,
+      `      currentT = t;`,
+      `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: st.activeIdx });`,
       `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
-      `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced });`,
+      `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced, activeChapterIndex: st.activeIdx });`,
       `      }`,
       `    } else {`,
+      `      const t = (reduced ? 0 : currentT);`,
       `      draw(s, t, { reducedMotion: reduced });`,
       `    }`,
       `  }`,
@@ -514,16 +531,7 @@ function createDimensionExport() {
     ].join('\n').replace(/\r\n?/g, '\n');
 
     const bodyTextColor = pickAccessibleBodyText(s.background);
-    const csp = buildScriptCSP(scriptBody);
-    const html = [
-      '<!doctype html>',
-      '<html lang="en">',
-      '<head>',
-      '  <meta charset="utf-8">',
-      '  <meta name="viewport" content="width=device-width, initial-scale=1">',
-      `  <meta http-equiv="Content-Security-Policy" content="${csp}">`,
-      `  <title>${title}</title>`,
-      '  <style>',
+    const styleBody = [
       `    body { margin: 0; background: ${s.background}; color: ${bodyTextColor}; font: 16px system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }`,
       '    .skip-link { position: absolute; top: -50px; left: 16px; background: #5eead4; color: #10101d; padding: 10px 16px; font-weight: 700; border-radius: 6px; z-index: 1000; text-decoration: none; transition: top .2s ease; }',
       `    .skip-link:focus { top: 16px; outline: 3px solid ${bodyTextColor}; outline-offset: 2px; }`,
@@ -536,8 +544,18 @@ function createDimensionExport() {
       '    @media (prefers-reduced-motion: reduce) {',
       '      .story-card, .skip-link { transition: none !important; }',
       '    }',
-      `    ${storyCSS}`,
-      '  </style>',
+      `    ${storyCSS}`
+    ].join('\n').replace(/\r\n?/g, '\n');
+    const csp = buildScriptCSP(scriptBody, styleBody);
+    const html = [
+      '<!doctype html>',
+      '<html lang="en">',
+      '<head>',
+      '  <meta charset="utf-8">',
+      '  <meta name="viewport" content="width=device-width, initial-scale=1">',
+      `  <meta http-equiv="Content-Security-Policy" content="${csp}">`,
+      `  <title>${title}</title>`,
+      `  <style>${styleBody}</style>`,
       '</head>',
       '<body>',
       '  <a href="#main" class="skip-link">Skip to 3D scene</a>',
@@ -597,25 +615,38 @@ function createDimensionExport() {
       '  let animId = null;',
       '  let startTime = performance.now();',
       '  let isDestroyed = false;',
+      '  let manualSeekActive = false;',
       '',
       '  function getEsmSectionProgress(overlay, fallbackMax) {',
       '    const scY = typeof window !== "undefined" ? window.scrollY : 0;',
-      '    const lin = Math.max(0, Math.min(1, scY / Math.max(1, fallbackMax)));',
+      '    const maxAbs = Math.max(0, fallbackMax);',
+      '    const lin = maxAbs > 0 ? Math.max(0, Math.min(1, scY / maxAbs)) : 0;',
       '    const chs = s.story && Array.isArray(s.story.chapters) ? s.story.chapters : null;',
       '    const secs = (overlay && typeof overlay.querySelectorAll === "function") ? overlay.querySelectorAll(".story-chapter-section") : [];',
       '    if (!chs || chs.length < 2 || secs.length !== chs.length || typeof secs[0].getBoundingClientRect !== "function") return { progress: lin, activeIdx: undefined };',
       '    const r0 = secs[0].getBoundingClientRect();',
       '    if (!r0 || !(r0.height > 0)) return { progress: lin, activeIdx: undefined };',
-      '    const stops = new Array(secs.length); stops[0] = 0;',
-      '    for (let k = 1; k < secs.length; k++) { stops[k] = Math.max(stops[k - 1], Math.min(fallbackMax, scY + secs[k].getBoundingClientRect().top)); }',
-      '    let mapped = chs[chs.length - 1].progress;',
-      '    if (scY <= stops[0]) mapped = chs[0].progress;',
-      '    else if (scY < stops[stops.length - 1]) {',
-      '      for (let k = 0; k < stops.length - 1; k++) { if (scY <= stops[k + 1]) { const sp = stops[k + 1] - stops[k]; mapped = chs[k].progress + (chs[k + 1].progress - chs[k].progress) * (sp <= 0 ? 1 : (scY - stops[k]) / sp); break; } }',
+      '    const rLast = secs[secs.length - 1].getBoundingClientRect();',
+      '    const docTop0 = scY + r0.top;',
+      '    const docBotLast = scY + rLast.bottom;',
+      '    const p0 = docTop0 + Math.min(40, r0.height * 0.5);',
+      '    const p1 = Math.max(p0, docBotLast - Math.min(40, rLast.height * 0.5));',
+      '    const docP = p0 + lin * (p1 - p0);',
+      '    let activeIdx;',
+      '    if (scY <= 1) activeIdx = 0;',
+      '    else if (maxAbs > 0 && scY >= maxAbs - 1) activeIdx = secs.length - 1;',
+      '    else {',
+      '      for (let si = 0; si < secs.length; si++) { const sr = secs[si].getBoundingClientRect(); if (scY + sr.top <= docP && scY + sr.bottom > docP) { activeIdx = si; break; } }',
+      '      if (activeIdx === undefined) activeIdx = docP < docTop0 ? 0 : (docP >= docBotLast ? secs.length - 1 : 0);',
       '    }',
-      '    const probeY = 40; let activeIdx = undefined;',
-      '    for (let si = 0; si < secs.length; si++) { const sr = secs[si].getBoundingClientRect(); if (sr.top <= probeY && sr.bottom > probeY) { activeIdx = si; break; } }',
-      '    if (activeIdx === undefined) { if (r0.top > probeY) activeIdx = 0; else if (secs[secs.length - 1].getBoundingClientRect().bottom <= probeY) activeIdx = secs.length - 1; }',
+      '    const anchors = new Array(secs.length); anchors[0] = p0;',
+      '    for (let k = 1; k < secs.length - 1; k++) { anchors[k] = Math.max(anchors[k - 1], Math.min(p1, scY + secs[k].getBoundingClientRect().top)); }',
+      '    anchors[secs.length - 1] = p1;',
+      '    let mapped = chs[chs.length - 1].progress;',
+      '    if (docP <= anchors[0]) mapped = chs[0].progress;',
+      '    else if (docP < anchors[anchors.length - 1]) {',
+      '      for (let k = 0; k < anchors.length - 1; k++) { if (docP <= anchors[k + 1]) { const sp = anchors[k + 1] - anchors[k]; mapped = chs[k].progress + (chs[k + 1].progress - chs[k].progress) * (sp <= 0 ? 1 : (docP - anchors[k]) / sp); break; } }',
+      '    }',
       '    return { progress: mapped, activeIdx };',
       '  }',
       '',
@@ -636,7 +667,7 @@ function createDimensionExport() {
       '    if (typeof options.onFrame === "function") options.onFrame(progress);',
       '    if (s.mode === "scroll") {',
       '      if (overlay && typeof DimensionStory !== "undefined" && s.story) {',
-      '        DimensionStory.syncStoryDOM(overlay, s.story, progress, { reducedMotion });',
+      '        DimensionStory.syncStoryDOM(overlay, s.story, progress, { reducedMotion, activeChapterIndex: esmActiveIdx });',
       '      }',
       '    }',
       '    if (s.mode !== "scroll" && !reducedMotion) {',
@@ -648,6 +679,7 @@ function createDimensionExport() {
       '',
       '  function handleScroll() {',
       '    if (isDestroyed || s.mode !== "scroll") return;',
+      '    manualSeekActive = false;',
       '    const reducedMotion = getReduced();',
       '    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);',
       '    const overlay = options.storyOverlay || document.querySelector(".story-overlay");',
@@ -655,7 +687,7 @@ function createDimensionExport() {
       '    progress = res.progress;',
       '    draw(s, progress, { reducedMotion, activeChapterIndex: res.activeIdx });',
       '    if (overlay && typeof DimensionStory !== "undefined" && s.story) {',
-      '      DimensionStory.syncStoryDOM(overlay, s.story, progress, { reducedMotion });',
+      '      DimensionStory.syncStoryDOM(overlay, s.story, progress, { reducedMotion, activeChapterIndex: res.activeIdx });',
       '    }',
       '    if (typeof options.onFrame === "function") options.onFrame(progress);',
       '  }',
@@ -663,7 +695,14 @@ function createDimensionExport() {
       '  function handleResize() {',
       '    if (isDestroyed) return;',
       '    const reducedMotion = getReduced();',
-      '    if (s.mode === "scroll" && typeof document !== "undefined" && document.documentElement) {',
+      '    if (s.mode === "scroll" && manualSeekActive) {',
+      '      const seekIdx = (typeof DimensionStory !== "undefined" && s.story) ? DimensionStory.sampleCamera(s.story, progress, { reducedMotion }).activeChapterIndex : undefined;',
+      '      draw(s, progress, { reducedMotion, activeChapterIndex: seekIdx });',
+      '      const overlay = options.storyOverlay || (typeof document !== "undefined" ? document.querySelector(".story-overlay") : null);',
+      '      if (overlay && typeof DimensionStory !== "undefined" && s.story) {',
+      '        DimensionStory.syncStoryDOM(overlay, s.story, progress, { reducedMotion, activeChapterIndex: seekIdx });',
+      '      }',
+      '    } else if (s.mode === "scroll" && typeof document !== "undefined" && document.documentElement) {',
       '      handleScroll();',
       '    } else {',
       '      draw(s, progress, { reducedMotion });',
@@ -715,6 +754,7 @@ function createDimensionExport() {
       '      if (animId) { cancelAnimationFrame(animId); animId = null; }',
       '    },',
       '    seek(t) {',
+      '      manualSeekActive = true;',
       '      progress = Math.max(0, Math.min(1, Number(t) || 0));',
       '      const reducedMotion = getReduced();',
       '      const seekIdx = (s.mode === "scroll" && typeof DimensionStory !== "undefined" && s.story) ? DimensionStory.sampleCamera(s.story, progress, { reducedMotion }).activeChapterIndex : undefined;',
@@ -798,16 +838,7 @@ function createDimensionExport() {
     ].join('\n').replace(/\r\n?/g, '\n');
 
     const bodyTextColorEsm = pickAccessibleBodyText(s.background);
-    const csp = buildScriptCSP(runner);
-    const html = [
-      '<!doctype html>',
-      '<html lang="en">',
-      '<head>',
-      '  <meta charset="utf-8">',
-      '  <meta name="viewport" content="width=device-width, initial-scale=1">',
-      `  <meta http-equiv="Content-Security-Policy" content="${csp}">`,
-      `  <title>${title}</title>`,
-      '  <style>',
+    const styleBodyEsm = [
       `    body { margin: 0; background: ${s.background}; color: ${bodyTextColorEsm}; font: 16px system-ui, -apple-system, sans-serif; }`,
       '    .skip-link { position: absolute; top: -50px; left: 16px; background: #5eead4; color: #10101d; padding: 10px 16px; font-weight: 700; border-radius: 6px; z-index: 1000; text-decoration: none; transition: top .2s ease; }',
       `    .skip-link:focus { top: 16px; outline: 3px solid ${bodyTextColorEsm}; outline-offset: 2px; }`,
@@ -818,8 +849,18 @@ function createDimensionExport() {
       '    canvas:focus-visible { outline: 2px solid #5eead4; outline-offset: -2px; }',
       '    p.footnote { position: fixed; bottom: 12px; left: 16px; font-size: 12px; color: #e6e0f5; background: rgba(16, 16, 29, 0.92); padding: 4px 10px; border-radius: 4px; z-index: 10; margin: 0; backdrop-filter: blur(4px); }',
       '    @media (prefers-reduced-motion: reduce) { .story-card, .skip-link { transition: none !important; } }',
-      `    ${storyCSS}`,
-      '  </style>',
+      `    ${storyCSS}`
+    ].join('\n').replace(/\r\n?/g, '\n');
+    const csp = buildScriptCSP(runner, styleBodyEsm);
+    const html = [
+      '<!doctype html>',
+      '<html lang="en">',
+      '<head>',
+      '  <meta charset="utf-8">',
+      '  <meta name="viewport" content="width=device-width, initial-scale=1">',
+      `  <meta http-equiv="Content-Security-Policy" content="${csp}">`,
+      `  <title>${title}</title>`,
+      `  <style>${styleBodyEsm}</style>`,
       '</head>',
       '<body>',
       '  <a href="#main" class="skip-link">Skip to 3D scene</a>',
@@ -842,18 +883,85 @@ function createDimensionExport() {
    * Audits semantic landmarks, headings, canvas name/role, skip links, and color contrast.
    */
   function auditAccessibility(htmlString) {
+    const findTags = (src, tagName) => {
+      const out = [];
+      const lower = src.toLowerCase();
+      const needle = '<' + tagName.toLowerCase();
+      let pos = 0;
+      while (pos < src.length) {
+        const start = lower.indexOf(needle, pos);
+        if (start < 0) break;
+        const after = lower.charCodeAt(start + needle.length);
+        if (after !== 62 && after !== 47 && after !== 32 && after !== 9 && after !== 10 && after !== 13 && after !== 12) {
+          pos = start + needle.length;
+          continue;
+        }
+        let end = start + needle.length;
+        let quote = 0;
+        while (end < src.length) {
+          const ch = src.charCodeAt(end);
+          if (quote) { if (ch === quote) quote = 0; }
+          else if (ch === 34 || ch === 39) quote = ch;
+          else if (ch === 62) break;
+          end++;
+        }
+        if (end < src.length) {
+          out.push(src.slice(start, end + 1));
+          pos = end + 1;
+        } else break;
+      }
+      return out;
+    };
+    const getAttr = (tag, name) => {
+      const lower = tag.toLowerCase();
+      const key = name.toLowerCase();
+      let i = 1;
+      while (i < tag.length && tag.charCodeAt(i) > 32 && tag.charCodeAt(i) !== 62 && tag.charCodeAt(i) !== 47) i++;
+      while (i < tag.length) {
+        while (i < tag.length && tag.charCodeAt(i) <= 32) i++;
+        if (i >= tag.length || tag.charCodeAt(i) === 62 || tag.charCodeAt(i) === 47) break;
+        const ks = i;
+        while (i < tag.length && tag.charCodeAt(i) > 32 && tag.charCodeAt(i) !== 61 && tag.charCodeAt(i) !== 62 && tag.charCodeAt(i) !== 47) i++;
+        const attrName = lower.slice(ks, i);
+        while (i < tag.length && tag.charCodeAt(i) <= 32) i++;
+        let val = '';
+        if (i < tag.length && tag.charCodeAt(i) === 61) {
+          i++;
+          while (i < tag.length && tag.charCodeAt(i) <= 32) i++;
+          if (i < tag.length && (tag.charCodeAt(i) === 34 || tag.charCodeAt(i) === 39)) {
+            const q = tag.charCodeAt(i++);
+            const vs = i;
+            while (i < tag.length && tag.charCodeAt(i) !== q) i++;
+            val = tag.slice(vs, i);
+            if (i < tag.length) i++;
+          } else {
+            const vs = i;
+            while (i < tag.length && tag.charCodeAt(i) > 32 && tag.charCodeAt(i) !== 62) i++;
+            val = tag.slice(vs, i);
+          }
+        }
+        if (attrName === key) return val;
+      }
+      return null;
+    };
+
     const findings = [];
 
     // 1. DOCTYPE and HTML lang
     if (!/<!doctype\s+html>/i.test(htmlString)) {
       findings.push({ rule: 'document-doctype', message: 'Missing <!doctype html>' });
     }
-    if (!/<html[^>]*lang=["'][a-z]{2}(-[a-z0-9]+)?["']/i.test(htmlString)) {
+    const hasLang = findTags(htmlString, 'html').some(t => {
+      const lv = getAttr(t, 'lang');
+      return typeof lv === 'string' && /^[a-z]{2}(-[a-z0-9]+)?$/i.test(lv.trim());
+    });
+    if (!hasLang) {
       findings.push({ rule: 'html-has-lang', message: 'Missing valid lang attribute on <html>' });
     }
 
     // 2. Viewport and Title
-    if (!/<meta[^>]*name=["']viewport["']/i.test(htmlString)) {
+    const metaTags = findTags(htmlString, 'meta');
+    if (!metaTags.some(t => (getAttr(t, 'name') || '').toLowerCase() === 'viewport')) {
       findings.push({ rule: 'viewport-meta', message: 'Missing viewport meta tag' });
     }
     const titleMatch = htmlString.match(/<title>([^<]*)<\/title>/i);
@@ -862,27 +970,30 @@ function createDimensionExport() {
     }
 
     // 3. Skip link
-    if (!/<a[^>]*href=["']#main["'][^>]*class=["'][^"']*skip-link/i.test(htmlString)) {
+    const hasSkipLink = findTags(htmlString, 'a').some(t => getAttr(t, 'href') === '#main' && /\bskip-link\b/i.test(getAttr(t, 'class') || ''));
+    if (!hasSkipLink) {
       findings.push({ rule: 'bypass-skip-link', message: 'Missing keyboard skip-link to #main' });
     }
 
     // 4. Landmarks
-    if (!/<main[^>]*id=["']main["'][^>]*role=["']main["']/i.test(htmlString) && !/<main[^>]*id=["']main["']/i.test(htmlString)) {
+    const hasMain = findTags(htmlString, 'main').some(t => getAttr(t, 'id') === 'main');
+    if (!hasMain) {
       findings.push({ rule: 'landmark-main', message: 'Missing main landmark with id="main"' });
     }
 
     // 5. Canvas accessible name and role
-    if (!/<canvas[^>]*role=["']img["'][^>]*aria-label=/i.test(htmlString)) {
+    const hasCanvas = findTags(htmlString, 'canvas').some(t => (getAttr(t, 'role') || '').toLowerCase() === 'img' && typeof getAttr(t, 'aria-label') === 'string' && getAttr(t, 'aria-label').trim().length > 0);
+    if (!hasCanvas) {
       findings.push({ rule: 'canvas-accessible-name', message: 'Canvas must have role="img" and non-empty aria-label' });
     }
 
     // 6. Heading hierarchy
-    if (!/<h1/i.test(htmlString)) {
+    if (findTags(htmlString, 'h1').length === 0) {
       findings.push({ rule: 'heading-order-h1', message: 'Document must contain at least one <h1>' });
     }
 
     // 7. CSP presence
-    if (!/<meta[^>]*http-equiv=["']Content-Security-Policy["']/i.test(htmlString)) {
+    if (!metaTags.some(t => (getAttr(t, 'http-equiv') || '').toLowerCase() === 'content-security-policy')) {
       findings.push({ rule: 'security-csp', message: 'Missing Content-Security-Policy meta tag' });
     }
 
@@ -891,104 +1002,239 @@ function createDimensionExport() {
       findings.push({ rule: 'offline-zero-external', message: 'Document contains prohibited external http(s) URLs' });
     }
 
-    // 9. WCAG 2.1 AA body color contrast (>= 4.5:1)
-    const styleMatch = htmlString.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
-    if (styleMatch) {
-      const css = styleMatch[1];
+    // 9. WCAG 2.1 AA multi-selector contrast audit (linear CSS scan, cascade merge, cycle-safe var() with fallbacks, CSS Color 4)
+    let cssAll = '';
+    let sPos = 0;
+    const hLow = htmlString.toLowerCase();
+    while (sPos < htmlString.length) {
+      const openIdx = hLow.indexOf('<style', sPos);
+      if (openIdx < 0) break;
+      const gtIdx = htmlString.indexOf('>', openIdx);
+      if (gtIdx < 0) break;
+      const closeIdx = hLow.indexOf('</style', gtIdx);
+      if (closeIdx < 0) break;
+      cssAll += '\n' + htmlString.slice(gtIdx + 1, closeIdx);
+      sPos = closeIdx + 8;
+    }
+    if (cssAll.length > 0) {
+      const cssNoComments = cssAll.replace(/\/\*[\s\S]*?\*\//g, '');
       const vars = Object.create(null);
-      const rootMatch = css.match(/:root\s*\{([^}]*)\}/i);
-      if (rootMatch) {
-        const varRe = /(--[a-z0-9-]+)\s*:\s*([^;]+)/gi;
-        let vm;
-        while ((vm = varRe.exec(rootMatch[1])) !== null) {
-          vars[vm[1].toLowerCase()] = vm[2].trim();
+      const ruleMap = new Map();
+      const normSel = sel => sel.replace(/\s+/g, ' ').trim().toLowerCase();
+      const parseDecls = (bodyStr) => {
+        const out = Object.create(null);
+        const parts = bodyStr.split(';');
+        for (const p of parts) {
+          const ci = p.indexOf(':');
+          if (ci < 0) continue;
+          const k = p.slice(0, ci).trim().toLowerCase();
+          const v = p.slice(ci + 1).replace(/\s*!important\s*$/i, '').trim();
+          if (k) out[k] = v;
         }
-      }
-      const resolveRaw = (raw, hops = 0) => {
-        if (!raw || hops > 4) return null;
-        let val = raw.trim();
-        const varUse = val.match(/^var\(\s*(--[a-z0-9-]+)\s*\)$/i);
-        if (varUse && vars[varUse[1].toLowerCase()]) {
-          return resolveRaw(vars[varUse[1].toLowerCase()], hops + 1);
-        }
-        return val;
+        return out;
       };
-      const resolveColor = (raw) => {
+      const scanCssRules = (src) => {
+        let i = 0;
+        while (i < src.length) {
+          const ob = src.indexOf('{', i);
+          if (ob < 0) break;
+          const header = src.slice(i, ob).trim();
+          let depth = 1, j = ob + 1;
+          while (j < src.length && depth > 0) {
+            const ch = src.charCodeAt(j++);
+            if (ch === 123) depth++;
+            else if (ch === 125) depth--;
+          }
+          const inner = src.slice(ob + 1, depth === 0 ? j - 1 : j);
+          i = j;
+          if (!header || header.startsWith('@')) continue;
+          const decls = parseDecls(inner);
+          for (const rawSel of header.split(',')) {
+            const key = normSel(rawSel);
+            if (!key) continue;
+            if (key === ':root') {
+              for (const [pk, pv] of Object.entries(decls)) {
+                if (pk.startsWith('--')) vars[pk] = pv;
+              }
+            } else {
+              let target = ruleMap.get(key);
+              if (!target) { target = Object.create(null); ruleMap.set(key, target); }
+              Object.assign(target, decls);
+            }
+          }
+        }
+      };
+      scanCssRules(cssNoComments);
+
+      const parseVarCall = (val) => {
+        if (!/^var\(/i.test(val)) return null;
+        let depth = 0, commaIdx = -1;
+        for (let k = 3; k < val.length; k++) {
+          const ch = val.charCodeAt(k);
+          if (ch === 40) depth++;
+          else if (ch === 41) {
+            depth--;
+            if (depth === 0) {
+              if (k !== val.length - 1) return null;
+              const inner = val.slice(4, k);
+              return commaIdx >= 0
+                ? { name: val.slice(4, commaIdx).trim().toLowerCase(), fallback: val.slice(commaIdx + 1, k).trim() }
+                : { name: inner.trim().toLowerCase(), fallback: null };
+            }
+          } else if (ch === 44 && depth === 1 && commaIdx < 0) {
+            commaIdx = k;
+          }
+        }
+        return null;
+      };
+      const resolveRaw = (raw, seen = new Set(), hops = 0) => {
+        if (!raw || hops > 16) return null;
+        const val = raw.trim();
+        const vc = parseVarCall(val);
+        if (!vc) return val;
+        if (seen.has(vc.name)) return vc.fallback !== null ? resolveRaw(vc.fallback, seen, hops + 1) : null;
+        const nextSeen = new Set(seen);
+        nextSeen.add(vc.name);
+        if (Object.prototype.hasOwnProperty.call(vars, vc.name) && vars[vc.name]) {
+          const res = resolveRaw(vars[vc.name], nextSeen, hops + 1);
+          if (res !== null) return res;
+        }
+        return vc.fallback !== null ? resolveRaw(vc.fallback, seen, hops + 1) : null;
+      };
+      const strictNumRe = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+      const parseChannel = (tok, allowNone) => {
+        if (allowNone && tok === 'none') return 0;
+        if (tok.endsWith('%')) {
+          const numStr = tok.slice(0, -1);
+          if (!strictNumRe.test(numStr)) return null;
+          const n = Number(numStr);
+          return Number.isFinite(n) ? Math.max(0, Math.min(255, (n / 100) * 255)) : null;
+        }
+        if (!strictNumRe.test(tok)) return null;
+        const n = Number(tok);
+        return Number.isFinite(n) ? Math.max(0, Math.min(255, n)) : null;
+      };
+      const parseAlpha = (tok, allowNone) => {
+        if (allowNone && tok === 'none') return 0;
+        const signedRe = /^[-+]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+        if (tok.endsWith('%')) {
+          const numStr = tok.slice(0, -1);
+          if (!signedRe.test(numStr)) return null;
+          const n = Number(numStr);
+          return Number.isFinite(n) ? Math.max(0, Math.min(1, n / 100)) : null;
+        }
+        if (!signedRe.test(tok)) return null;
+        const n = Number(tok);
+        return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : null;
+      };
+      const parseCssColor = (raw) => {
         const val = resolveRaw(raw);
-        return (val && parseCssHexColor(val)) ? val : null;
-      };
-      const blendRgbOver = (fgRaw, baseHex) => {
-        const val = resolveRaw(fgRaw);
-        if (!val) return baseHex;
-        const base = parseCssHexColor(baseHex || '#10101d') || [16, 16, 29];
-        const commaM = val.match(/^rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+%?))?\s*\)$/i);
-        const spaceM = !commaM && val.match(/^rgba?\(\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)(?:\s*\/\s*([0-9.]+%?))?\s*\)$/i);
-        const m = commaM || spaceM;
-        if (m) {
-          let a = 1;
-          if (m[4] !== undefined) a = m[4].endsWith('%') ? Number(m[4].slice(0, -1)) / 100 : Number(m[4]);
-          a = Math.max(0, Math.min(1, Number.isFinite(a) ? a : 1));
-          const r = Math.round(Math.max(0, Math.min(255, Number(m[1]))) * a + base[0] * (1 - a));
-          const g = Math.round(Math.max(0, Math.min(255, Number(m[2]))) * a + base[1] * (1 - a));
-          const b = Math.round(Math.max(0, Math.min(255, Number(m[3]))) * a + base[2] * (1 - a));
-          return '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
+        if (!val) return null;
+        const low = val.toLowerCase();
+        if (low === 'transparent') return [0, 0, 0, 0];
+        if (low === 'white') return [255, 255, 255, 1];
+        if (low === 'black') return [0, 0, 0, 1];
+        const hm = low.match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+        if (hm) {
+          let h = hm[1];
+          if (h.length <= 4) h = h.split('').map(c => c + c).join('');
+          const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+          const a = h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1;
+          return [r, g, b, a];
         }
-        return resolveColor(val) || baseHex;
+        const fnM = low.match(/^rgba?\(([^()]*)\)$/);
+        if (fnM) {
+          const inner = fnM[1].trim();
+          if (inner.includes(',')) {
+            const parts = inner.split(',').map(x => x.trim());
+            if (parts.length !== 3 && parts.length !== 4) return null;
+            const r = parseChannel(parts[0], false), g = parseChannel(parts[1], false), b = parseChannel(parts[2], false);
+            const a = parts.length === 4 ? parseAlpha(parts[3], false) : 1;
+            if (r === null || g === null || b === null || a === null) return null;
+            return [r, g, b, a];
+          }
+          const slashParts = inner.split('/');
+          if (slashParts.length > 2) return null;
+          const rgbToks = slashParts[0].trim().split(/\s+/);
+          if (rgbToks.length !== 3) return null;
+          const r = parseChannel(rgbToks[0], true), g = parseChannel(rgbToks[1], true), b = parseChannel(rgbToks[2], true);
+          const a = slashParts.length === 2 ? parseAlpha(slashParts[1].trim(), true) : 1;
+          if (r === null || g === null || b === null || a === null) return null;
+          return [r, g, b, a];
+        }
+        return null;
       };
-      const getBlock = (selRe) => {
-        const m = css.match(selRe);
-        return m ? m[1] : null;
+      const compositeOver = (fgRgba, bgRgb) => {
+        const a = fgRgba[3];
+        return [
+          Math.round(fgRgba[0] * a + bgRgb[0] * (1 - a)),
+          Math.round(fgRgba[1] * a + bgRgb[1] * (1 - a)),
+          Math.round(fgRgba[2] * a + bgRgb[2] * (1 - a))
+        ];
       };
-      const getProp = (block, propRe) => block ? (block.match(propRe)?.[1] || null) : null;
-      const bodyBlock = getBlock(/body\s*\{([^}]*)\}/i);
-      const bodyBgHex = resolveColor(getProp(bodyBlock, /background(?:-color)?\s*:\s*([^;]+)/i)) || '#10101d';
-      const bodyFgHex = blendRgbOver(getProp(bodyBlock, /(?:^|;)\s*color\s*:\s*([^;]+)/i), bodyBgHex);
-      const checkPair = (fgHex, bgHex, label, minRatio) => {
-        if (!fgHex || !bgHex) return;
-        const ratio = contrastRatio(bgHex, fgHex);
+      const toHex = rgb => '#' + rgb.map(x => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0')).join('');
+      const getBgRaw = decls => decls ? (decls['background-color'] !== undefined ? decls['background-color'] : (decls.background !== undefined ? decls.background : null)) : null;
+      const resolveBgRgb = (sel, parentRgb) => {
+        const decls = ruleMap.get(sel);
+        const raw = getBgRaw(decls);
+        if (raw === null) return { rgb: parentRgb, valid: true };
+        const parsed = parseCssColor(raw);
+        if (!parsed) {
+          findings.push({ rule: 'color-contrast', message: `Unparseable background color "${raw}" on ${sel}` });
+          return { rgb: null, valid: false };
+        }
+        return { rgb: compositeOver(parsed, parentRgb), valid: true };
+      };
+      const checkSel = (sel, bgRgb, label, minRatio, ownBg = false) => {
+        const decls = ruleMap.get(sel);
+        if (!decls) return;
+        let effBg = bgRgb;
+        if (ownBg) {
+          const br = resolveBgRgb(sel, bgRgb);
+          if (!br.valid) return;
+          effBg = br.rgb;
+        }
+        if (decls.color === undefined || !effBg) return;
+        const fgParsed = parseCssColor(decls.color);
+        if (!fgParsed) {
+          findings.push({ rule: 'color-contrast', message: `Unparseable foreground color "${decls.color}" on ${label}` });
+          return;
+        }
+        const fgRgb = compositeOver(fgParsed, effBg);
+        const ratio = contrastRatio(toHex(effBg), toHex(fgRgb));
         if (ratio !== null && ratio < minRatio) {
           findings.push({
             rule: 'color-contrast',
-            message: `${label} text ${fgHex} on ${bgHex} has contrast ${ratio.toFixed(2)}:1 (requires >= ${minRatio}:1)`
+            message: `${label} text ${toHex(fgRgb)} on ${toHex(effBg)} has contrast ${ratio.toFixed(2)}:1 (requires >= ${minRatio}:1)`
           });
         }
       };
-      if (bodyBlock && getProp(bodyBlock, /(?:^|;)\s*color\s*:\s*([^;]+)/i) && getProp(bodyBlock, /background(?:-color)?\s*:\s*([^;]+)/i)) {
-        checkPair(bodyFgHex, bodyBgHex, 'Body', 4.5);
-      }
-      const auditEl = (selRe, bgBlockRe, parentBgHex, label, minRatio, ownBg = false) => {
-        const fgBlock = getBlock(selRe);
-        if (!fgBlock) return;
-        const bgBlock = ownBg ? fgBlock : (bgBlockRe ? getBlock(bgBlockRe) : null);
-        const effBg = bgBlock ? blendRgbOver(getProp(bgBlock, /background(?:-color)?\s*:\s*([^;]+)/i), parentBgHex) : parentBgHex;
-        const fgRaw = getProp(fgBlock, /(?:^|;)\s*color\s*:\s*([^;]+)/i);
-        if (!fgRaw) return;
-        checkPair(blendRgbOver(fgRaw, effBg), effBg, label, minRatio);
-      };
-      auditEl(/p\.footnote\s*\{([^}]*)\}/i, null, bodyBgHex, 'p.footnote', 4.5, true);
-      const heroBlock = getBlock(/\.hero-banner\s*\{([^}]*)\}/i);
-      const heroBgHex = heroBlock ? blendRgbOver(getProp(heroBlock, /background(?:-color)?\s*:\s*([^;]+)/i), bodyBgHex) : bodyBgHex;
-      auditEl(/\.hero-banner\s+h1\s*\{([^}]*)\}/i, null, heroBgHex, 'hero h1', 3.0, false);
-      auditEl(/\.hero-banner\s+p\s*\{([^}]*)\}/i, null, heroBgHex, 'hero p', 4.5, false);
-      const cardBlock = getBlock(/\.story-card\s*\{([^}]*)\}/i);
-      const cardBgHex = cardBlock ? blendRgbOver(getProp(cardBlock, /background(?:-color)?\s*:\s*([^;]+)/i), bodyBgHex) : bodyBgHex;
-      auditEl(/\.story-card\s+h2\s*\{([^}]*)\}/i, null, cardBgHex, 'story-card h2', 3.0, false);
-      auditEl(/\.story-card\s+p\s*\{([^}]*)\}/i, null, cardBgHex, 'story-card p', 4.5, false);
-      auditEl(/\.story-badge\s*\{([^}]*)\}/i, null, cardBgHex, 'story-badge', 4.5, false);
-      const hdrBlock = getBlock(/header\.site-header\s*\{([^}]*)\}/i);
-      const hdrBgHex = hdrBlock ? blendRgbOver(getProp(hdrBlock, /background(?:-color)?\s*:\s*([^;]+)/i), bodyBgHex) : bodyBgHex;
-      auditEl(/header\s+\.brand\s*\{([^}]*)\}/i, null, hdrBgHex, 'header .brand', 4.5, false);
-      auditEl(/header\s+nav\s+a\s*\{([^}]*)\}/i, null, hdrBgHex, 'header nav a', 4.5, false);
-      const navBlock = getBlock(/\.stage-nav\s*\{([^}]*)\}/i);
-      const navBgHex = navBlock ? blendRgbOver(getProp(navBlock, /background(?:-color)?\s*:\s*([^;]+)/i), bodyBgHex) : bodyBgHex;
-      auditEl(/\.stage-btn\s*\{([^}]*)\}/i, null, navBgHex, '.stage-btn', 4.5, false);
-      const specsBlock = getBlock(/\.specs-section\s*\{([^}]*)\}/i);
-      const specsBgHex = specsBlock ? blendRgbOver(getProp(specsBlock, /background(?:-color)?\s*:\s*([^;]+)/i), bodyBgHex) : bodyBgHex;
-      const specCardBlock = getBlock(/\.spec-card\s*\{([^}]*)\}/i);
-      const specCardBgHex = specCardBlock ? blendRgbOver(getProp(specCardBlock, /background(?:-color)?\s*:\s*([^;]+)/i), specsBgHex) : specsBgHex;
-      auditEl(/\.spec-card\s+\.label\s*\{([^}]*)\}/i, null, specCardBgHex, '.spec-card .label', 4.5, false);
-      auditEl(/\.spec-card\s+\.val\s*\{([^}]*)\}/i, null, specCardBgHex, '.spec-card .val', 4.5, false);
-      auditEl(/footer\s*\{([^}]*)\}/i, null, bodyBgHex, 'footer', 4.5, true);
+
+      const bodyBgRes = resolveBgRgb('body', [255, 255, 255]);
+      const bodyRgb = bodyBgRes.valid ? bodyBgRes.rgb : null;
+      if (bodyRgb) checkSel('body', bodyRgb, 'Body', 4.5, false);
+      const baseRgb = bodyRgb || [16, 16, 29];
+      checkSel('p.footnote', baseRgb, 'p.footnote', 4.5, true);
+      const heroRgb = resolveBgRgb('.hero-banner', baseRgb).rgb || baseRgb;
+      checkSel('.hero-banner h1', heroRgb, 'hero h1', 3.0, false);
+      checkSel('.hero-banner p', heroRgb, 'hero p', 4.5, false);
+      const cardRgb = resolveBgRgb('.story-card', baseRgb).rgb || baseRgb;
+      checkSel('.story-card', baseRgb, '.story-card', 4.5, true);
+      checkSel('.story-card h2', cardRgb, 'story-card h2', 3.0, false);
+      checkSel('.story-card p', cardRgb, 'story-card p', 4.5, false);
+      checkSel('.story-badge', cardRgb, 'story-badge', 4.5, false);
+      const hdrRgb = resolveBgRgb('header.site-header', baseRgb).rgb || baseRgb;
+      checkSel('header .brand', hdrRgb, 'header .brand', 4.5, false);
+      checkSel('header .badge', hdrRgb, 'header .badge', 4.5, true);
+      checkSel('header nav a', hdrRgb, 'header nav a', 4.5, false);
+      const navRgb = resolveBgRgb('.stage-nav', baseRgb).rgb || baseRgb;
+      checkSel('.stage-btn', navRgb, '.stage-btn', 4.5, false);
+      checkSel('.stage-btn.active', navRgb, '.stage-btn.active', 4.5, true);
+      const specsRgb = resolveBgRgb('.specs-section', baseRgb).rgb || baseRgb;
+      const specCardRgb = resolveBgRgb('.spec-card', specsRgb).rgb || specsRgb;
+      checkSel('.spec-card .label', specCardRgb, '.spec-card .label', 4.5, false);
+      checkSel('.spec-card .val', specCardRgb, '.spec-card .val', 4.5, false);
+      checkSel('footer', baseRgb, 'footer', 4.5, true);
     }
 
     return {
@@ -1050,7 +1296,13 @@ function createDimensionExport() {
       ? options.specs
       : (Array.isArray(s.specs) ? s.specs : null);
     const derivedSpecs = rawSpecs && rawSpecs.length > 0
-      ? rawSpecs.filter(item => item && typeof item.label === 'string' && typeof item.value === 'string')
+      ? rawSpecs
+          .slice(0, 24)
+          .filter(item => item && typeof item === 'object' && typeof item.label === 'string' && typeof item.value === 'string')
+          .map(item => ({
+            label: item.label.replace(BIDI_CTRL_RE, '').slice(0, 80),
+            value: item.value.replace(BIDI_CTRL_RE, '').slice(0, 160)
+          }))
       : [
           { label: 'Scene Objects', value: `${s.objects.length} ${s.objects.length === 1 ? 'component' : 'components'}` },
           { label: 'Playback Mode', value: isScroll ? 'Scroll-driven story' : 'Time loop' },
@@ -1082,7 +1334,8 @@ function createDimensionExport() {
       `  const hdr = document.querySelector('header.site-header');`,
       `  const hero = document.querySelector('.hero-banner');`,
       `  const hdrH = hdr ? Math.ceil(hdr.getBoundingClientRect().height) : 60;`,
-      `  const heroClear = hero ? Math.ceil(hero.offsetTop + hero.offsetHeight + 12) : 160;`,
+      `  const gap = window.innerHeight <= 620 ? 6 : 12;`,
+      `  const heroClear = hero ? Math.ceil(hero.offsetTop + hero.offsetHeight + gap) : 160;`,
       `  document.documentElement.style.setProperty('--header-h', hdrH + 'px');`,
       `  document.documentElement.style.setProperty('--hero-clear', heroClear + 'px');`,
       `}`,
@@ -1103,7 +1356,7 @@ function createDimensionExport() {
       `  const hdrH = hdr ? Math.ceil(hdr.getBoundingClientRect().height) : 60;`,
       `  const maxAbs = m.start + m.max;`,
       `  const stops = new Array(secs.length);`,
-      `  stops[0] = m.start;`,
+      `  stops[0] = Math.max(0, m.start - hdrH);`,
       `  for (let k = 1; k < secs.length; k++) {`,
       `    const rawTop = window.scrollY + secs[k].getBoundingClientRect().top - hdrH;`,
       `    stops[k] = Math.max(stops[k - 1], Math.min(maxAbs, rawTop));`,
@@ -1128,6 +1381,15 @@ function createDimensionExport() {
       `  let animId = null;`,
       `  let currentStage = 0;`,
       `  let lastProgress = 0;`,
+      `  function syncStageNavVisibility() {`,
+      `    const navEl = document.querySelector('.stage-nav');`,
+      `    const specsEl = document.getElementById('specs');`,
+      `    if (!navEl || !specsEl || typeof specsEl.getBoundingClientRect !== 'function') return;`,
+      `    const hide = specsEl.getBoundingClientRect().top < window.innerHeight - 60;`,
+      `    navEl.classList.toggle('stage-nav-hidden', hide);`,
+      `    if (hide) navEl.setAttribute('aria-hidden', 'true');`,
+      `    else navEl.removeAttribute('aria-hidden');`,
+      `  }`,
       `  function resolveActiveStage(p, forcedIdx) {`,
       `    if (typeof forcedIdx === 'number') return forcedIdx;`,
       `    const chs = s.story && Array.isArray(s.story.chapters) ? s.story.chapters : null;`,
@@ -1184,6 +1446,7 @@ function createDimensionExport() {
       `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
       `      }`,
       `      syncStageButtons(activeIdx);`,
+      `      syncStageNavVisibility();`,
       `    } else {`,
       `      draw(s, t, { reducedMotion: reduced });`,
       `    }`,
@@ -1204,6 +1467,7 @@ function createDimensionExport() {
       `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
       `      }`,
       `      syncStageButtons(activeIdx);`,
+      `      syncStageNavVisibility();`,
       `    }`,
       `  }`,
       `  function onResize() {`,
@@ -1217,6 +1481,7 @@ function createDimensionExport() {
       `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
       `      }`,
       `      syncStageButtons(activeIdx);`,
+      `      syncStageNavVisibility();`,
       `    } else {`,
       `      draw(s, t, { reducedMotion: reduced });`,
       `    }`,
@@ -1239,7 +1504,7 @@ function createDimensionExport() {
       `  syncLayoutVars();`,
       `  if (rmMq && typeof rmMq.addEventListener === 'function') rmMq.addEventListener('change', onReducedChange);`,
       `  function jumpToStage(idx) {`,
-      `    if (!s.story || !s.story.chapters || !s.story.chapters[idx]) return;`,
+      `    if (!s.story || !Array.isArray(s.story.chapters) || !Number.isInteger(idx) || idx < 0 || idx >= s.story.chapters.length) return;`,
       `    const reduced = isReduced();`,
       `    const ch = s.story.chapters[idx];`,
       `    currentStage = idx;`,
@@ -1256,6 +1521,7 @@ function createDimensionExport() {
       `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, ch.progress, { reducedMotion: reduced, activeChapterIndex: idx });`,
       `      }`,
       `      syncStageButtons(idx);`,
+      `      syncStageNavVisibility();`,
       `    } else {`,
       `      running = false;`,
       `      if (animId) { cancelAnimationFrame(animId); animId = null; }`,
@@ -1313,19 +1579,11 @@ function createDimensionExport() {
     ].join('\n').replace(/\r\n?/g, '\n');
 
     const bodyTextColorLs = pickAccessibleBodyText(s.background);
-    const csp = buildScriptCSP(scriptBody);
-    const html = [
-      '<!doctype html><html lang="en">',
-      '<head>',
-      '  <meta charset="utf-8">',
-      '  <meta name="viewport" content="width=device-width, initial-scale=1">',
-      `  <meta http-equiv="Content-Security-Policy" content="${csp}">`,
-      `  <title>${title}</title>`,
-      '  <style>',
+    const styleBodyLs = [
       `    :root { color-scheme: dark; --bg: ${s.background}; --text: #f2eefc; --body-text: ${bodyTextColorLs}; --accent: #5eead4; --card-bg: rgba(16, 16, 29, 0.85); --border: rgba(94, 234, 212, 0.2); }`,
       '    body { margin: 0; background: var(--bg); color: var(--body-text); font: 16px/1.6 system-ui, -apple-system, sans-serif; overflow-x: hidden; }',
       '    .skip-link { position: absolute; top: -50px; left: 16px; background: var(--accent); color: #10101d; padding: 10px 16px; font-weight: 700; border-radius: 6px; z-index: 1000; text-decoration: none; transition: top .2s ease; }',
-      `    .skip-link:focus { top: 16px; outline: 3px solid ${bodyTextColorLs}; outline-offset: 2px; }`,
+      '    .skip-link:focus { top: 16px; outline: 3px solid #f2eefc; outline-offset: 2px; }',
       '    header.site-header { position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 14px 24px; background: rgba(10, 11, 20, 0.85); color: #f2eefc; backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); box-sizing: border-box; max-width: 100%; }',
       '    header .brand { font-size: 14px; font-weight: 800; letter-spacing: 0.1em; color: var(--accent); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }',
       '    header .badge { font-size: 11px; padding: 3px 8px; background: rgba(94, 234, 212, 0.15); border: 1px solid var(--border); border-radius: 999px; text-transform: uppercase; color: var(--accent); }',
@@ -1340,19 +1598,20 @@ function createDimensionExport() {
       '    .hero-banner { position: absolute; top: 16px; left: 32px; right: 32px; z-index: 20; max-width: 680px; pointer-events: none; background: rgba(16, 16, 29, 0.90); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; backdrop-filter: blur(8px); box-sizing: border-box; overflow-wrap: anywhere; word-break: break-word; }',
       '    .hero-banner h1 { margin: 0 0 6px 0; font-size: clamp(22px, 2.4vw, 30px); font-weight: 900; line-height: 1.15; letter-spacing: -0.02em; color: #ffffff; }',
       '    .hero-banner p { margin: 0; font-size: 14px; color: #d1c7e8; line-height: 1.4; }',
-      '    .stage-nav { position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; background: var(--card-bg); padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); box-shadow: 0 8px 32px rgba(0,0,0,0.6); backdrop-filter: blur(8px); width: max-content; max-width: calc(100vw - 24px); overflow-x: auto; justify-content: flex-start; box-sizing: border-box; }',
+      '    .stage-nav { position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; background: var(--card-bg); padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); box-shadow: 0 8px 32px rgba(0,0,0,0.6); backdrop-filter: blur(8px); width: max-content; max-width: calc(100vw - 24px); overflow-x: auto; justify-content: flex-start; box-sizing: border-box; transition: opacity .2s ease, visibility .2s ease; }',
+      '    .stage-nav.stage-nav-hidden { opacity: 0; visibility: hidden; pointer-events: none; }',
       '    .stage-btn { flex: 0 0 auto; white-space: nowrap; background: transparent; border: 1px solid transparent; color: #bcb3cd; font-size: 12px; font-weight: 700; padding: 6px 14px; border-radius: 999px; cursor: pointer; transition: color .2s, background-color .2s, border-color .2s; }',
       '    .stage-btn:hover { color: #ffffff; background: rgba(255,255,255,0.08); }',
       '    .stage-btn.active, .stage-btn[aria-current="step"] { color: #ffffff; background: rgba(94, 234, 212, 0.16); border-color: var(--accent); }',
       '    .stage-btn:focus-visible { outline: 2px solid var(--accent); }',
-      '    .specs-section { position: relative; z-index: 20; background: rgba(10, 11, 20, 0.95); padding: 64px 32px; border-top: 1px solid var(--border); margin-top: -1px; color: #f2eefc; }',
+      '    .specs-section { position: relative; z-index: 20; background: rgba(10, 11, 20, 0.95); padding: 64px 32px; border-top: 1px solid var(--border); margin-top: -1px; color: #f2eefc; scroll-margin-top: var(--header-h, 60px); }',
       '    .specs-container { max-width: 1000px; margin: 0 auto; }',
       '    .specs-section h2 { font-size: 24px; font-weight: 800; color: #ffffff; margin-top: 0; margin-bottom: 24px; letter-spacing: -0.01em; }',
       '    .specs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; }',
       '    .spec-card { background: rgba(22, 24, 38, 0.8); padding: 18px 20px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.08); box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }',
       '    .spec-card .label { font-size: 12px; text-transform: uppercase; color: #9a90b3; letter-spacing: 0.05em; font-weight: 700; }',
       '    .spec-card .val { font-size: 16px; font-weight: 700; color: #ffffff; margin-top: 6px; }',
-      '    footer { padding: 32px; text-align: center; font-size: 13px; color: #887e9c; background: #07080e; border-top: 1px solid rgba(255,255,255,0.05); }',
+      '    footer { padding: 32px 32px 116px; text-align: center; font-size: 13px; color: #887e9c; background: #07080e; border-top: 1px solid rgba(255,255,255,0.05); }',
       '    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }',
       `    ${storyCSS}`,
       '    main[data-scroll="true"] { height: auto; min-height: 280vh; }',
@@ -1360,9 +1619,19 @@ function createDimensionExport() {
       '    .story-overlay { margin-top: calc(-100vh + var(--header-h, 60px)); padding-bottom: 0; }',
       '    .story-chapter-section { height: auto; min-height: calc(100vh - var(--header-h, 60px)); padding: 24px 2rem 112px; }',
       '    .story-chapter-section:first-child { padding-top: var(--hero-clear, 160px); padding-bottom: 104px; align-items: flex-start; }',
-      '    @media (max-width: 768px) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 10px; left: 14px; right: 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 4px; } .hero-banner p { font-size: 13px; line-height: 1.35; } .stage-nav { bottom: 16px; padding: 4px 8px; } .story-chapter-section { padding: 16px 14px 104px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 140px); padding-bottom: 104px; align-items: flex-start; } .story-card { padding: 0.95rem 1.15rem; } .story-card h2 { font-size: 1.15rem; margin-bottom: 6px; } .story-card p { font-size: 0.88rem; line-height: 1.42; } }',
+      '    @media (max-width: 768px) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 10px; left: 14px; right: 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 4px; } .hero-banner p { font-size: 13px; line-height: 1.35; } .stage-nav { bottom: 16px; padding: 4px 8px; } .story-chapter-section { padding: 16px 14px 104px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 140px); padding-bottom: 104px; align-items: flex-start; } .story-card { padding: 0.95rem 1.15rem; } .story-card h2 { font-size: 1.15rem; margin-bottom: 6px; } .story-card p { font-size: 0.88rem; line-height: 1.42; } footer { padding: 20px 16px 84px; } }',
       '    @media (max-width: 768px) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } .hero-banner { top: 6px; padding: 8px 12px; } .hero-banner h1 { font-size: 17px; line-height: 1.15; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 12px 12px 72px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 110px); padding-bottom: 72px; } .story-card { padding: 0.7rem 0.95rem; } .story-badge { font-size: 10px; margin-bottom: 3px; } .story-card h2 { font-size: 1.02rem; margin-bottom: 4px; } .story-card p { font-size: 0.80rem; line-height: 1.32; } }',
-      '  </style>',
+      '    @media (max-width: 360px) and (max-height: 620px) { .hero-banner { padding: 6px 10px; } .hero-banner h1 { font-size: 15px; line-height: 1.12; } .hero-banner p { font-size: 11px; line-height: 1.2; } .story-card { padding: 0.55rem 0.8rem; } .story-card h2 { font-size: 0.94rem; margin-bottom: 2px; } .story-card p { font-size: 0.74rem; line-height: 1.24; } .stage-nav { bottom: 8px; padding: 3px 6px; } .stage-btn { padding: 4px 10px; font-size: 11px; } }'
+    ].join('\n').replace(/\r\n?/g, '\n');
+    const csp = buildScriptCSP(scriptBody, styleBodyLs);
+    const html = [
+      '<!doctype html><html lang="en">',
+      '<head>',
+      '  <meta charset="utf-8">',
+      '  <meta name="viewport" content="width=device-width, initial-scale=1">',
+      `  <meta http-equiv="Content-Security-Policy" content="${csp}">`,
+      `  <title>${title}</title>`,
+      `  <style>${styleBodyLs}</style>`,
       '</head>',
       '<body>',
       '  <a href="#main" class="skip-link">Skip to 3D scene</a>',

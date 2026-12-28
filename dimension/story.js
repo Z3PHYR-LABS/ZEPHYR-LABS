@@ -94,8 +94,8 @@ function createDimensionStory() {
       throw new Error(`Chapter ${ch.id} ${field} must not be empty.`);
     }
     const ctrlRe = allowNewlines
-      ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/
-      : /[\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/;
+      ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff]/
+      : /[\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff]/;
     if (ctrlRe.test(val)) {
       throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
     }
@@ -159,7 +159,7 @@ function createDimensionStory() {
       validateChapterText(ch, 'label', 80, false, false);
       validateChapterText(ch, 'description', 300, false, true);
 
-      if (!ch.camera || typeof ch.camera !== 'object') {
+      if (!ch.camera || typeof ch.camera !== 'object' || Array.isArray(ch.camera)) {
         throw new Error(`Chapter ${ch.id} is missing a valid camera object.`);
       }
       if (!isFiniteNum(ch.camera.yaw, -6.29, 6.29)) {
@@ -180,7 +180,7 @@ function createDimensionStory() {
         }
       }
       if (ch.mobileCamera !== undefined) {
-        if (!ch.mobileCamera || typeof ch.mobileCamera !== 'object') {
+        if (!ch.mobileCamera || typeof ch.mobileCamera !== 'object' || Array.isArray(ch.mobileCamera)) {
           throw new Error(`Chapter ${ch.id} mobileCamera must be an object.`);
         }
         if (!isFiniteNum(ch.mobileCamera.yaw, -6.29, 6.29)) {
@@ -396,7 +396,7 @@ function createDimensionStory() {
       const snapCh = chapters[activeChapterIndex];
       const snapCam = (width < height && snapCh.mobileCamera) ? snapCh.mobileCamera : snapCh.camera;
       yaw = snapCam.yaw;
-      pitch = snapCam.pitch;
+      pitch = Math.max(-1.45, Math.min(1.45, snapCam.pitch));
       distance = snapCam.distance;
       fov = snapCam.fov || 45.0;
       target = snapCam.target ? snapCam.target.slice() : [0, 0, 0];
@@ -498,15 +498,36 @@ function createDimensionStory() {
       if (sections && sections.length === chapters.length && typeof sections[0].getBoundingClientRect === 'function') {
         const firstR = sections[0].getBoundingClientRect();
         if (firstR && firstR.height > 0) {
-          const probeY = 40;
-          let matched = -1;
-          for (let si = 0; si < sections.length; si++) {
-            const sr = sections[si].getBoundingClientRect();
-            if (sr.top <= probeY && sr.bottom > probeY) { matched = si; break; }
+          if (typeof window !== 'undefined' && typeof document !== 'undefined' && document.documentElement && sections.length >= 2) {
+            const y = window.scrollY;
+            const maxAbs = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+            const rLast = sections[sections.length - 1].getBoundingClientRect();
+            const docTop0 = y + firstR.top;
+            const docBotLast = y + rLast.bottom;
+            const p0 = docTop0 + Math.min(40, firstR.height * 0.5);
+            const p1 = Math.max(p0, docBotLast - Math.min(40, rLast.height * 0.5));
+            const frac = maxAbs > 0 ? Math.max(0, Math.min(1, y / maxAbs)) : 0;
+            const docP = p0 + frac * (p1 - p0);
+            if (y <= 1) activeIndex = 0;
+            else if (maxAbs > 0 && y >= maxAbs - 1) activeIndex = sections.length - 1;
+            else {
+              for (let si = 0; si < sections.length; si++) {
+                const sr = sections[si].getBoundingClientRect();
+                if (y + sr.top <= docP && y + sr.bottom > docP) { activeIndex = si; break; }
+              }
+              if (activeIndex === undefined) activeIndex = docP < docTop0 ? 0 : (docP >= docBotLast ? sections.length - 1 : 0);
+            }
+          } else {
+            const probeY = 40;
+            let matched = -1;
+            for (let si = 0; si < sections.length; si++) {
+              const sr = sections[si].getBoundingClientRect();
+              if (sr.top <= probeY && sr.bottom > probeY) { matched = si; break; }
+            }
+            if (matched >= 0) activeIndex = matched;
+            else if (firstR.top > probeY) activeIndex = 0;
+            else if (sections[sections.length - 1].getBoundingClientRect().bottom <= probeY) activeIndex = sections.length - 1;
           }
-          if (matched >= 0) activeIndex = matched;
-          else if (firstR.top > probeY) activeIndex = 0;
-          else if (sections[sections.length - 1].getBoundingClientRect().bottom <= probeY) activeIndex = sections.length - 1;
         }
       }
       if (activeIndex === undefined) {
@@ -664,7 +685,7 @@ function createDimensionStory() {
     }
     const next = safeClone(story || defaultStory());
     if (!Array.isArray(next.chapters) || !Number.isInteger(index) || index < 0 || index >= next.chapters.length) {
-      throw new RangeError(`Chapter index ${index} is out of range [0, ${Array.isArray(next.chapters) ? Math.max(0, next.chapters.length - 1) : 0}].`);
+      throw new RangeError(`Chapter index ${String(index)} is out of range [0, ${Array.isArray(next.chapters) ? Math.max(0, next.chapters.length - 1) : 0}].`);
     }
     const ch = next.chapters[index];
     if (copy.eyebrow !== undefined) {
@@ -700,7 +721,7 @@ function createDimensionStory() {
   function captureChapterCamera(story, index, camera, options = {}) {
     const next = safeClone(story || defaultStory());
     if (!Array.isArray(next.chapters) || !Number.isInteger(index) || index < 0 || index >= next.chapters.length) {
-      throw new RangeError(`Chapter index ${index} is out of range [0, ${Array.isArray(next.chapters) ? Math.max(0, next.chapters.length - 1) : 0}].`);
+      throw new RangeError(`Chapter index ${String(index)} is out of range [0, ${Array.isArray(next.chapters) ? Math.max(0, next.chapters.length - 1) : 0}].`);
     }
     const ch = next.chapters[index];
     const waypoint = clampCameraWaypoint(camera, ch.camera);

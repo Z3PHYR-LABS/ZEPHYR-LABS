@@ -1553,20 +1553,24 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     } finally {
       await nuNpCtx.close();
     }
-    // R21: #import rejects invalid background/duration/shape & #story-title-input Enter restores persisted title
+    // R21/R22: #import rejects invalid schema/bg/dur/shape/dup-id (race-free wait) & #story-title-input Enter restores persisted title with honest status
     const r21ImpCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     try {
       const ip = await r21ImpCtx.newPage();
       await ip.goto(base + '/dimension/index.html', { waitUntil: 'networkidle' });
+      const baseObj = DimCoreMod.defaults().objects[0];
       for (const [lbl, patch] of [
+        ['bad schema', { schema: 2 }],
         ['bad bg', { background: 'red' }],
         ['bad dur', { duration: 999 }],
-        ['bad shape', { objects: [{ ...DimCoreMod.defaults().objects[0], shape: 'teapot' }] }]
+        ['bad shape', { objects: [{ ...baseObj, shape: 'teapot' }] }],
+        ['dup id', { objects: [{ ...baseObj, id: 'dup' }, { ...baseObj, id: 'dup' }] }]
       ]) {
+        await ip.evaluate(() => { document.getElementById('status').textContent = ''; });
         const json = JSON.stringify({ ...DimCoreMod.defaults(), ...patch });
         await ip.locator('#import').setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(json, 'utf8') });
-        await ip.waitForTimeout(80);
-        assert.match(await ip.locator('#status').textContent(), /Invalid/i, `R21 #import ${lbl}`);
+        await ip.waitForFunction(() => /Invalid|Duplicate/i.test(document.getElementById('status')?.textContent || ''), { timeout: 5000 });
+        assert.match(await ip.locator('#status').textContent(), /Invalid|Duplicate/i, `R21/R22 #import ${lbl}`);
       }
       await ip.locator('#mode').selectOption('scroll');
       const origTitle = await ip.locator('#story-title-input').inputValue();
@@ -1574,10 +1578,33 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       await ip.locator('#story-title-input').dispatchEvent('input');
       assert.equal(await ip.locator('#story-title-input').getAttribute('aria-invalid'), 'true');
       await ip.locator('#story-title-input').press('Enter');
-      await ip.locator('#story-title-input').dispatchEvent('change');
-      assert.equal(await ip.locator('#story-title-input').inputValue(), origTitle, 'R21: Enter on blank title must restore persisted value');
+      assert.equal(await ip.locator('#story-title-input').inputValue(), origTitle, 'R21/R22: Enter on blank title must restore persisted value');
+      assert.match(await ip.locator('#status').textContent(), /restored/i, 'R22: Enter on blank title must report restored status');
     } finally {
       await r21ImpCtx.close();
+    }
+    // R22: 320x568 extreme mobile clearance + LaunchSite #specs hides .stage-nav + zero CSP errors under hash-pinned style-src
+    const tinyCtx = await browser.newContext({ viewport: { width: 320, height: 568 }, reducedMotion: 'reduce' });
+    try {
+      const tp = await tinyCtx.newPage();
+      const cspErrs = [];
+      tp.on('console', m => { if (m.type() === 'error' && /content security policy|csp/i.test(m.text())) cspErrs.push(m.text()); });
+      tp.on('pageerror', e => cspErrs.push(e.message));
+      await tp.setContent(DimExpMod.exportLaunchSite(seScene), { waitUntil: 'load' });
+      await tp.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const tm = await tp.evaluate(() => ({
+        sw: document.documentElement.scrollWidth,
+        heroB: document.querySelector('.hero-banner').getBoundingClientRect().bottom,
+        cardT: document.querySelectorAll('.story-card')[0].getBoundingClientRect().top
+      }));
+      assert.ok(tm.sw <= 320, `R22 320x568: scrollWidth=${tm.sw}`);
+      assert.ok(tm.cardT >= tm.heroB - 1, `R22 320x568: card1 clears hero (${JSON.stringify(tm)})`);
+      await tp.evaluate(() => { document.getElementById('specs').scrollIntoView(); window.dispatchEvent(new Event('scroll')); });
+      await tp.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      assert.equal(await tp.locator('.stage-nav').getAttribute('aria-hidden'), 'true', 'R22: .stage-nav must hide when #specs enters viewport');
+      assert.deepEqual(cspErrs, [], `R22: zero CSP/page errors under hash-pinned style-src: ${JSON.stringify(cspErrs)}`);
+    } finally {
+      await tinyCtx.close();
     }
 
     // R18/R19: exportHTML & exportESMHTML 8-chapter long-description at 1280x720 and 390x844

@@ -5136,6 +5136,39 @@ test('PR #73 R21 falsification: zero-regex 200k-digit STL token < 50ms, 33MB ASC
   assert.ok(performance.now() - ts < 25, 'R21: 1e9 sparse findings must fast-fail');
 });
 
+test('PR #73 R22 falsification: slicer 100001 findings + REAL_COLLISION at [100000] + null/undefined corrupt entries, 66KB wsAfter ASCII STL, and binary tail after >65KB endsolid', () => {
+  const Slicer = require('./slicer.js');
+  const proj = FoundryCore.defaults();
+
+  // 1. 100000 blanks + REAL_COLLISION at index 100000
+  const f100k1 = new Array(100001).fill('   ');
+  f100k1[100000] = 'REAL_COLLISION_100K';
+  const r100k = Slicer.auditHumanFit(proj, { pass: false, findings: f100k1 }, { assemblyState: 'open' });
+  assert.strictEqual(r100k.pass, false);
+  assert.ok(r100k.findings.includes('REAL_COLLISION_100K'), 'R22: must find REAL_COLLISION at index 100000');
+
+  // 2. null/undefined entries fail closed without pushing literal "null"/"undefined"
+  const rNull = Slicer.auditHumanFit(proj, { pass: true, findings: [null, undefined] }, { assemblyState: 'open' });
+  assert.strictEqual(rNull.pass, false);
+  assert.ok(!rNull.findings.includes('null') && !rNull.findings.includes('undefined'));
+
+  // 3. 100001 dense real findings reports exact count
+  const fAllReal = Array.from({ length: 100001 }, (_, i) => `h-${i}`);
+  assert.strictEqual(Slicer.auditHumanFit(proj, { pass: false, findings: fAllReal }, { assemblyState: 'open' }).checks.layoutInterference.findingsCount, 100001);
+
+  // 4. 66KB post-nl whitespace ASCII STL accepted into parser & 33MB binary tail after >65KB endsolid rejected as binary mismatch
+  const cube = [
+    [[0,0,0],[0,10,0],[10,10,0]], [[0,0,0],[10,10,0],[10,0,0]], [[0,0,10],[10,0,10],[10,10,10]], [[0,0,10],[10,10,10],[0,10,10]],
+    [[0,0,0],[10,0,0],[10,0,10]], [[0,0,0],[10,0,10],[0,0,10]], [[0,10,0],[0,10,10],[10,10,10]], [[0,10,0],[10,10,10],[10,10,0]],
+    [[0,0,0],[0,0,10],[0,10,10]], [[0,0,0],[0,10,10],[0,10,0]], [[10,0,0],[10,10,0],[10,10,10]], [[10,0,0],[10,10,10],[10,0,10]]
+  ];
+  const body = cube.map(tri => `facet normal 0 0 1\nouter loop\n${tri.map(p => `vertex ${p.join(' ')}`).join('\n')}\nendloop\nendfacet`).join('\n');
+  assert.strictEqual(EnclosureMesh.parseSTL(Buffer.from('solid ok\n' + ' '.repeat(66000) + body + '\nendsolid ok\n', 'utf8')).watertight, true);
+  const binTail = Buffer.alloc(33 * 1024 * 1024, 0);
+  binTail.write('solid a\nendsolid ' + 'x'.repeat(70000), 0, 'utf8');
+  assert.throws(() => EnclosureMesh.parseSTL(binTail), /Invalid binary STL|Triangle count/i);
+});
+
 
 
 

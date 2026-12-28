@@ -1,4 +1,4 @@
-# Zephyr Dimension · 0.5
+# Zephyr Dimension · 0.6.0
 
 An offline WebGL scene editor for creating simple interactive web experiences. Add procedural cubes, spheres and toruses, edit position/rotation keyframes, scale, color and easing, Undo/Redo edits, author scroll-story chapters, Load Launch Scene, Export Launch Site, Export standalone ESM, orbit the camera, preview the timeline, save/import JSON, and export a standalone HTML page with time-loop or scroll-controlled animation. No external runtime libraries or API keys. Export respects reduced-motion preferences.
 

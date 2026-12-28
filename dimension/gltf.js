@@ -480,11 +480,18 @@
       }
     }
 
-    _accessBuffer(accessorId, expectedType, maxCount) {
-      const a = this.doc.accessors?.[accessorId];
-      if (!a) throw new Error(`Accessor ${accessorId} not found.`);
-      const v = this.doc.bufferViews?.[a.bufferView];
-      if (!v) throw new Error(`BufferView ${a.bufferView} not found for accessor ${accessorId}.`);
+    _accessBuffer(accessorId, expectedType, maxCount, allowNormalized = false) {
+      if (!Number.isInteger(accessorId) || accessorId < 0 || !Array.isArray(this.doc.accessors) || accessorId >= this.doc.accessors.length) {
+        throw new Error(`Accessor ${accessorId} not found.`);
+      }
+      const a = this.doc.accessors[accessorId];
+      if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Error(`Accessor ${accessorId} not found.`);
+      if (a.sparse !== undefined) throw new Error('Sparse accessors are not supported.');
+      if (!Number.isInteger(a.bufferView) || a.bufferView < 0 || !Array.isArray(this.doc.bufferViews) || a.bufferView >= this.doc.bufferViews.length) {
+        throw new Error(`BufferView ${a.bufferView} not found for accessor ${accessorId}.`);
+      }
+      const v = this.doc.bufferViews[a.bufferView];
+      if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`BufferView ${a.bufferView} not found for accessor ${accessorId}.`);
       if (v.buffer !== 0) {
         throw new Error('Invalid bufferView: GLB bufferView must reference buffer 0.');
       }
@@ -518,6 +525,9 @@
       if (!compSize) {
         throw new Error(`Unsupported component type: ${a.componentType}.`);
       }
+      if (a.normalized === true && (!allowNormalized || a.componentType === 5126 || a.componentType === 5125)) {
+        throw new Error('Normalized accessor is not supported for this attribute or component type.');
+      }
 
       const bvOffset = v.byteOffset ?? 0;
       const accOffset = a.byteOffset ?? 0;
@@ -543,7 +553,11 @@
         throw new Error('Binary buffer data missing for accessor lookup.');
       }
 
-      if (bvOffset + bvLength > this.bin.byteLength) {
+      const maxBufBytes = (Array.isArray(this.doc.buffers) && this.doc.buffers[0] && Number.isInteger(this.doc.buffers[0].byteLength))
+        ? Math.min(this.bin.byteLength, this.doc.buffers[0].byteLength)
+        : this.bin.byteLength;
+
+      if (bvOffset + bvLength > maxBufBytes) {
         throw new Error('BufferView exceeds binary buffer bounds.');
       }
 
@@ -553,7 +567,7 @@
       }
 
       const maxByteNeeded = baseOffset + (count > 0 ? (count - 1) * stride + numComp * compSize : 0);
-      if (maxByteNeeded > this.bin.byteLength) {
+      if (maxByteNeeded > maxBufBytes) {
         throw new Error('Accessor read exceeds binary buffer bounds.');
       }
 
@@ -627,6 +641,10 @@
         for (const extKey of Object.keys(mat.extensions)) {
           if (!SUPPORTED_REQUIRED_EXTENSIONS.has(extKey)) {
             throw new Error(`Unsupported material extension: ${extKey}.`);
+          }
+          const extVal = mat.extensions[extKey];
+          if (!extVal || typeof extVal !== 'object' || Array.isArray(extVal)) {
+            throw new Error(`Invalid material extension object: ${extKey}.`);
           }
         }
       }
@@ -796,6 +814,9 @@
           if (!img || typeof img !== 'object' || Array.isArray(img)) {
             throw new Error('Invalid glTF image entry: expected object.');
           }
+          if (img.bufferView === undefined && img.uri === undefined) {
+            throw new Error('Invalid glTF image entry: missing bufferView or uri.');
+          }
           const declFam = img.mimeType !== undefined ? (() => {
             if (typeof img.mimeType !== 'string' || !ALLOWED_IMG_MIMES.has(img.mimeType.toLowerCase())) {
               throw new Error('Unsupported image mimeType: only PNG and JPEG are permitted.');
@@ -819,10 +840,13 @@
             }
             const bvOffset = bv.byteOffset === undefined ? 0 : bv.byteOffset;
             const bvLen = bv.byteLength;
+            const maxImgBytes = (Array.isArray(this.doc.buffers) && this.doc.buffers[0] && Number.isInteger(this.doc.buffers[0].byteLength))
+              ? Math.min(this.bin.byteLength, this.doc.buffers[0].byteLength)
+              : this.bin.byteLength;
             if (
               !Number.isInteger(bvOffset) || bvOffset < 0 ||
               !Number.isInteger(bvLen) || bvLen < 0 ||
-              bvOffset + bvLen > this.bin.byteLength
+              bvOffset + bvLen > maxImgBytes
             ) {
               throw new Error('Invalid or out-of-bounds image bufferView.');
             }
@@ -864,6 +888,9 @@
               };
               const commaIdx = img.uri.indexOf(',');
               const rawHeader = commaIdx >= 0 ? img.uri.slice(0, commaIdx) : img.uri;
+              if (rawHeader.length > 256) {
+                throw new Error('Invalid embedded image data URI: header exceeds 256 byte limit.');
+              }
               if (/[\x00-\x1f\x7f-\x9f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/.test(rawHeader)) {
                 throw new Error('Only embedded raster image data: URIs are permitted in offline GLB.');
               }
@@ -1004,8 +1031,13 @@
         }
 
         this.visitedNodes.add(nodeIndex);
-        const node = this.doc.nodes?.[nodeIndex];
-        if (!node) return;
+        if (!Number.isInteger(nodeIndex) || nodeIndex < 0 || !Array.isArray(this.doc.nodes) || nodeIndex >= this.doc.nodes.length) {
+          throw new Error(`Invalid node index: ${nodeIndex}.`);
+        }
+        const node = this.doc.nodes[nodeIndex];
+        if (!node || typeof node !== 'object' || Array.isArray(node)) {
+          throw new Error(`Invalid node entry at index ${nodeIndex}.`);
+        }
 
         let localMatrix;
         if (node.matrix !== undefined) {
@@ -1025,20 +1057,35 @@
           worldMatrix[8] * (worldMatrix[1] * worldMatrix[6] - worldMatrix[5] * worldMatrix[2]);
         const mirrored = detWorld < 0;
 
-        if (node.mesh !== undefined && node.mesh !== null) {
+        if (node.mesh !== undefined) {
           if (!Number.isInteger(node.mesh) || node.mesh < 0 || !Array.isArray(this.doc.meshes) || node.mesh >= this.doc.meshes.length || !this.doc.meshes[node.mesh] || typeof this.doc.meshes[node.mesh] !== 'object' || Array.isArray(this.doc.meshes[node.mesh])) {
             throw new Error(`Invalid mesh index: ${node.mesh}.`);
           }
           const mesh = this.doc.meshes[node.mesh];
-          const primitives = mesh.primitives || [];
+          if (!isDenseArr(mesh.primitives, p => p && typeof p === 'object' && !Array.isArray(p))) {
+            throw new Error(`Invalid mesh primitives at mesh ${node.mesh}.`);
+          }
+          const primitives = mesh.primitives;
 
           for (const prim of primitives) {
+            if (prim.extensions !== undefined && (!prim.extensions || typeof prim.extensions !== 'object' || Array.isArray(prim.extensions) || Object.keys(prim.extensions).length > 0)) {
+              throw new Error('Unsupported primitive extension.');
+            }
+            if (prim.targets !== undefined && (!Array.isArray(prim.targets) || prim.targets.length > 0)) {
+              throw new Error('Morph targets are not supported.');
+            }
+            if (!prim.attributes || typeof prim.attributes !== 'object' || Array.isArray(prim.attributes)) {
+              throw new Error('Primitive missing valid attributes object.');
+            }
+            if (prim.material === null) {
+              throw new Error('Invalid material index: null.');
+            }
             const mode = prim.mode ?? 4; // 4 = TRIANGLES
             if (mode !== 4) {
               throw new Error(`Unsupported primitive mode: ${mode}. Only TRIANGLES (4) supported.`);
             }
 
-            const posAccessor = prim.attributes?.POSITION;
+            const posAccessor = prim.attributes.POSITION;
             if (posAccessor === undefined) {
               throw new Error('Primitive missing required POSITION attribute.');
             }
