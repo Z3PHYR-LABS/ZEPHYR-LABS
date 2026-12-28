@@ -39,3 +39,73 @@ console.log("Passed",(function r15Checks(){
   assert.match(html,/onResize\(\)[\s\S]*?\(reduced \? 0 : currentT\)/,"R15: export.js onResize must preserve currentT");
   return 5;
 })(),"R15 glTF & export checks");
+
+console.log("Passed",(function r16Checks(){
+  const assert=require("node:assert/strict");
+  const GLTF=require("./gltf.js");
+  const Exp=require("./export.js");
+  const Core=require("./core.js");
+  const makeGLB=(json,extraBin=Buffer.alloc(0))=>{
+    const bytes=Buffer.from(JSON.stringify(json),"utf8"),padLen=Math.ceil(bytes.length/4)*4;
+    const baseBin=Buffer.alloc(44);
+    [0,0,0,2,0,0,0,2,0].forEach((v,i)=>baseBin.writeFloatLE(v,i*4));
+    [0,1,2].forEach((v,i)=>baseBin.writeUInt16LE(v,36+i*2));
+    const bin=Buffer.concat([baseBin,extraBin]);
+    const binPad=Math.ceil(bin.length/4)*4,binPadded=Buffer.concat([bin,Buffer.alloc(binPad-bin.length)]);
+    const out=Buffer.alloc(12+8+padLen+8+binPad);
+    out.writeUInt32LE(0x46546c67,0);out.writeUInt32LE(2,4);out.writeUInt32LE(out.length,8);
+    out.writeUInt32LE(padLen,12);out.writeUInt32LE(0x4e4f534a,16);out.fill(32,20,20+padLen);bytes.copy(out,20);
+    const at=20+padLen;out.writeUInt32LE(binPad,at);out.writeUInt32LE(0x004e4942,at+4);binPadded.copy(out,at+8);
+    return out.buffer.slice(out.byteOffset,out.byteOffset+out.byteLength);
+  };
+  const baseDoc=(extra={})=>({
+    asset:{version:"2.0"},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],
+    meshes:[{primitives:[{attributes:{POSITION:0},indices:1,material:0}]}],
+    buffers:[{byteLength:44}],bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:6}],
+    accessors:[{bufferView:0,componentType:5126,count:3,type:"VEC3"},{bufferView:1,componentType:5123,count:3,type:"SCALAR"}],
+    materials:[{pbrMetallicRoughness:{baseColorFactor:["bad",-1,0.5,2],baseColorTexture:{index:0}},emissiveFactor:["bad",-1,0]}],
+    ...extra
+  });
+  const makePNG=(w,h,ihdrLen=13)=>{const b=Buffer.alloc(24);b.writeUInt32BE(0x89504e47,0);b.writeUInt32BE(0x0d0a1a0a,4);b.writeUInt32BE(ihdrLen,8);b.writeUInt32BE(0x49484452,12);b.writeUInt32BE(w,16);b.writeUInt32BE(h,20);return b;};
+  const makeJPEG=(w,h,sof=0xc0)=>Buffer.from([0xff,0xd8,0xff,sof,0x00,0x11,0x08,(h>>8)&255,h&255,(w>>8)&255,w&255,0x03,0x01,0x11,0x00,0x02,0x11,0x01,0x03,0x11,0x01,0xff,0xd9]);
+
+  // Material sanitization & 1 deduplicated warning
+  const png1=makePNG(16,16);
+  const resSan=GLTF.parseGLB(makeGLB(baseDoc({
+    buffers:[{byteLength:44+png1.length}],
+    bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:6},{buffer:0,byteOffset:44,byteLength:png1.length}],
+    images:[{bufferView:2},{bufferView:2}]
+  }),png1));
+  assert.deepEqual(resSan.submeshes[0].material.baseColorFactor,[1,0,0.5,1]);
+  assert.equal(resSan.submeshes[0].material.emission,0);
+  assert.equal(resSan.warnings.filter(w=>/textures\/images/i.test(w)).length,1,"R16: material & images warnings must dedup to 1");
+
+  // 2000-image cap, OOB/float bufferView, data URI 4096x4096, 0x0 PNG/JPEG, bad IHDR, SOF5 4096x4096
+  assert.throws(()=>GLTF.parseGLB(makeGLB(baseDoc({images:Array.from({length:2000},()=>({}))}))),/exceeds limit of 256/i);
+  assert.throws(()=>GLTF.parseGLB(makeGLB(baseDoc({images:[{bufferView:99}]}))),/out-of-bounds|Invalid/i);
+  assert.throws(()=>GLTF.parseGLB(makeGLB(baseDoc({images:[{bufferView:1.5}]}))),/out-of-bounds|Invalid/i);
+  const bigPngUri="data:image/png;base64,"+makePNG(4096,4096).toString("base64");
+  assert.throws(()=>GLTF.parseGLB(makeGLB(baseDoc({images:[{uri:bigPngUri}]}))),/4096x4096/i);
+  for(const [label,buf] of [["0x0 PNG",makePNG(0,16)],["bad IHDR len",makePNG(16,16,99)],["0x0 JPEG",makeJPEG(0,16)],["SOF5 4096x4096",makeJPEG(4096,4096,0xc5)]]){
+    assert.throws(()=>GLTF.parseGLB(makeGLB(baseDoc({
+      buffers:[{byteLength:44+buf.length}],
+      bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:6},{buffer:0,byteOffset:44,byteLength:buf.length}],
+      images:[{bufferView:2}]
+    }),buf)),/Invalid|4096x4096/i,`R16: ${label} must throw`);
+  }
+
+  // export.js checks
+  const withStory={...Core.defaults(),mode:"time",story:require("./story.js").defaultStory(Core.defaults())};
+  const hTime=Exp.exportHTML(withStory);
+  assert.doesNotMatch(hTime,/"chapters":/,"R16: exportHTML time mode must omit story payload");
+  assert.match(hTime,/addEventListener\('change', onReducedChange\)/,"R16: exportHTML must listen for dynamic reduced-motion changes");
+  const eTime=Exp.exportESM(withStory);
+  assert.doesNotMatch(eTime,/"chapters":/,"R16: exportESM time mode must omit story payload");
+  assert.match(eTime,/addEventListener\("change", handleReducedChange\)/,"R16: exportESM must listen for dynamic reduced-motion changes");
+  const eh=Exp.exportESMHTML(withStory);
+  assert.match(eh,/\.story-card,\s*\.skip-link\s*\{\s*transition:\s*none\s*!important;\s*\}/,"R16: exportESMHTML must disable .skip-link transition under prefers-reduced-motion");
+  const ls=Exp.exportLaunchSite(Core.loadProductLaunch());
+  assert.match(ls,/header nav a\s*\{[^}]*min-height:\s*24px/,"R16: exportLaunchSite header nav a must have min-height: 24px");
+  assert.match(ls,/addEventListener\('change', onReducedChange\)/,"R16: exportLaunchSite must listen for dynamic reduced-motion changes");
+  return 12;
+})(),"R16 glTF & export checks");

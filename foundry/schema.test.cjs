@@ -1816,7 +1816,16 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   const pValidNonEnum = Core.defaults();
   Object.defineProperty(pValidNonEnum, 'mechanical', { value: mechNonEnum, enumerable: false });
   const packedNE = Layout.pack(pValidNonEnum);
-  assert.strictEqual(packedNE.project.mechanical.fit, 0.9, 'R15 30f: pack() must preserve non-enumerable own mechanical properties');
+  assert.strictEqual(packedNE.project.mechanical, undefined, 'R16 30f: pack() must ignore non-enumerable own mechanical');
+  Object.defineProperty(pValidNonEnum, 'wall', { value: 0.5, enumerable: false });
+  assert.ok(Core.inspect(pValidNonEnum).errors.some(e => /wall/i.test(e)), 'R16 30f: Core.inspect ignores non-enumerable wall');
+  const Slicer = require('./slicer.js');
+  assert.strictEqual(Slicer.auditWallThickness(pValidNonEnum).pass, true, 'R16 30f: Slicer.auditWallThickness ignores non-enumerable wall (uses default 2.0)');
+  const staleYawProj = { ...Core.defaults(), boardWidth: 28, boardLength: 52, clearance: 14, height: 26, layoutSettings: { enableBoardKeepouts: false }, parts: [{ id: 'b1', type: 'button', pin: 18, placement: { inside: true, x: 0, z: 0, y: 0, w: 6, l: 6, h: 5, yaw: 45 } }] };
+  const packedYaw = Layout.pack(staleYawProj);
+  assert.strictEqual(packedYaw.unplaced.length, 0, 'R16: stale-yaw button must be placed');
+  const b1Packed = packedYaw.project.parts.find(x => x.id === 'b1');
+  assert.ok(b1Packed && !('yaw' in b1Packed.placement), 'R16: pack() must delete stale placement.yaw when writing rotation');
 
   // 30g. Uncaptured builtins: ArrayBuffer.isView=() => false in parseSTL, Object.keys=() => [] in core.parseImport & layout.pack
   const origIsView = ArrayBuffer.isView;
@@ -1876,7 +1885,68 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   }
 }
 
-console.log('Passed 30 schema falsification checks.');
+// 31. PR #73 R16 falsification: Object.prototype.constructor getter/Proxy/EvilPromise triggers 0 hits in pure-browser VM across all 5 Foundry files (sc=false & sc=true)
+{
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const foundryFiles = ['core.js', 'layout.js', 'enclosure-mesh.js', 'slicer.js', 'app.js'];
+  for (const useSC of [false, true]) {
+    for (const file of foundryFiles) {
+      const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
+      const ctxObj = {
+        console, Math, Number, String, Boolean, Array, Object, Function, Symbol, RegExp, Date, Error, TypeError,
+        Promise, Map, Set, WeakMap, WeakSet, JSON, Reflect, Proxy, ArrayBuffer, DataView,
+        Float32Array, Float64Array, Int32Array, Uint8Array, Uint16Array, Uint32Array,
+        structuredClone: useSC ? globalThis.structuredClone : undefined,
+        require: undefined,
+        document: { getElementById: () => ({ append() {}, replaceChildren() {}, setAttribute() {}, addEventListener() {}, dataset: {}, classList: { toggle() {} }, style: { setProperty() {} }, querySelector: () => null }) },
+        localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+        window: { addEventListener() {} }
+      };
+      ctxObj.globalThis = ctxObj;
+      const ctx = vm.createContext(ctxObj);
+      let instrumented;
+      if (file === 'app.js') {
+        instrumented = `${src.slice(0, src.indexOf('const undoStack='))};globalThis.__testIsPlain=isPlainObj;`;
+      } else {
+        const lastRet = src.lastIndexOf('return {');
+        instrumented = `${src.slice(0, lastRet)}globalThis.__testIsPlain=isPlainObj;${src.slice(lastRet)}`;
+      }
+      vm.runInContext(instrumented, ctx);
+      const fn = ctx.__testIsPlain;
+      let ctorHits = 0;
+      const realmProto = vm.runInContext('Object.getPrototypeOf({})', ctx);
+      const origDesc = Object.getOwnPropertyDescriptor(realmProto, 'constructor');
+      Object.defineProperty(realmProto, 'constructor', {
+        configurable: true,
+        get() { ctorHits++; return ctx.Promise; }
+      });
+      const targetPlain = vm.runInContext('({})', ctx);
+      const targetSlot = useSC ? vm.runInContext('({ f: () => 1 })', ctx) : targetPlain;
+      try {
+        assert.strictEqual(fn(targetSlot), false, `R16 31 (${file}, sc=${useSC}): mutated Object.prototype.constructor getter must reject`);
+        if (useSC) fn(targetPlain);
+        assert.strictEqual(ctorHits, 0, `R16 31 (${file}, sc=${useSC}): Object.prototype.constructor getter must have 0 hits`);
+      } finally {
+        Object.defineProperty(realmProto, 'constructor', origDesc);
+      }
+      // Proxy on Object.prototype.constructor
+      let proxyHits = 0;
+      const proxyCtor = new ctx.Proxy({}, { get() { proxyHits++; return undefined; }, getOwnPropertyDescriptor() { proxyHits++; return undefined; } });
+      Object.defineProperty(realmProto, 'constructor', { configurable: true, value: proxyCtor, writable: true });
+      try {
+        assert.strictEqual(fn(targetSlot), false, `R16 31 (${file}, sc=${useSC}): Proxy Object.prototype.constructor must reject`);
+        if (useSC) fn(targetPlain);
+        assert.strictEqual(proxyHits, 0, `R16 31 (${file}, sc=${useSC}): Proxy Object.prototype.constructor traps must have 0 hits`);
+      } finally {
+        Object.defineProperty(realmProto, 'constructor', origDesc);
+      }
+    }
+  }
+}
+
+console.log('Passed 31 schema falsification checks.');
 
 
 

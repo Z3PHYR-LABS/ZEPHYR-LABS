@@ -1259,6 +1259,30 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const rmBtnBox = await rmPage.locator('.object button[aria-label^="Remove "]').first().boundingBox();
       assert.ok(rmBtnBox && rmBtnBox.width >= 24 && rmBtnBox.height >= 24, `R15: remove button must be >= 24x24 px (${JSON.stringify(rmBtnBox)})`);
 
+      // R16: material range sliders show real initial values & measure >= 24px height
+      const metalSlider = rmPage.locator('#inspector input[aria-label="Metalness"]');
+      const roughSlider = rmPage.locator('#inspector input[aria-label="Roughness"]');
+      const metalBox = await metalSlider.boundingBox();
+      assert.ok(metalBox && metalBox.height >= 24, `R16: Metalness range slider must be >= 24px tall (${JSON.stringify(metalBox)})`);
+      assert.ok(Number(await roughSlider.inputValue()) >= 0.08, 'R16: Roughness slider must reflect >= 0.08 initial value');
+
+      // R16: export buttons vertical gap
+      const eb1 = await rmPage.locator('#export-launch').boundingBox();
+      const eb2 = await rmPage.locator('#export-esm').boundingBox();
+      if (eb1 && eb2) {
+        assert.ok(eb2.y >= eb1.y + eb1.height + 6 || eb1.y >= eb2.y + eb2.height + 6, `R16: export buttons must have vertical gap (${JSON.stringify({ eb1, eb2 })})`);
+      }
+
+      // R16: empty #duration restores value; no-op #duration/#mode/easing keep #undo disabled
+      const origDur = await rmPage.locator('#duration').inputValue();
+      await rmPage.locator('#duration').fill('');
+      await rmPage.locator('#duration').dispatchEvent('change');
+      assert.equal(await rmPage.locator('#duration').inputValue(), origDur, 'R16: empty #duration must restore value');
+      await rmPage.locator('#duration').dispatchEvent('change');
+      await rmPage.locator('#mode').dispatchEvent('change');
+      await rmPage.locator('#inspector select').first().dispatchEvent('change');
+      assert.equal(await rmPage.locator('#undo').isDisabled(), true, 'R16: no-op #duration/#mode/easing must keep #undo disabled');
+
       // Switching #mode to 'scroll' then clicking #undo hides #story-preview
       await rmPage.locator('#mode').selectOption('scroll');
       await rafWait(2);
@@ -1267,34 +1291,44 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       await rafWait(2);
       assert.equal(await rmPage.locator('#story-preview').evaluate(el => el.classList.contains('hidden')), true, 'R15: #story-preview must hide after undoing scroll mode');
 
+      // R16: deleting an object keeps focus on remaining object button (or #add), never document.body
+      await rmPage.locator('.object button[aria-label^="Remove "]').first().click();
+      await rafWait(2);
+      const activeTag = await rmPage.evaluate(() => document.activeElement && document.activeElement.tagName);
+      assert.equal(activeTag, 'BUTTON', `R16: focus after deleting object must land on a BUTTON, got ${activeTag}`);
+
       assertCleanPageDiagnostics(rmDiag);
     } finally {
       await rmCtx.close();
     }
 
-    // Corrupted autosave draft displays recovery status in Dimension
-    const recCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-    try {
-      const recPage = await recCtx.newPage();
-      const recDiag = { pageErrors: [], consoleErrors: [], httpErrors: [], requestFailures: [] };
-      attachStrictListeners(recPage, recDiag);
-      await recPage.addInitScript(() => {
-        try { localStorage.setItem('zephyr.dimension.autosave.v1', '{broken-json'); } catch {}
-      });
-      await recPage.goto(base + '/dimension/index.html', { waitUntil: 'networkidle' });
-      assert.match(await recPage.locator('#status').textContent(), /recovered.*autosave/i, 'R15: Dimension must announce corrupted autosave recovery');
-      assertCleanPageDiagnostics(recDiag);
-    } finally {
-      await recCtx.close();
+    // Corrupted autosave drafts ('{broken-json', 'null', '{"objects":"oops"}') display recovery status in Dimension
+    for (const badDraft of ['{broken-json', 'null', '{"objects":"oops"}']) {
+      const recCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      try {
+        const recPage = await recCtx.newPage();
+        const recDiag = { pageErrors: [], consoleErrors: [], httpErrors: [], requestFailures: [] };
+        attachStrictListeners(recPage, recDiag);
+        await recPage.addInitScript((val) => {
+          try { localStorage.setItem('zephyr.dimension.autosave.v1', val); } catch {}
+        }, badDraft);
+        await recPage.goto(base + '/dimension/index.html', { waitUntil: 'networkidle' });
+        assert.match(await recPage.locator('#status').textContent(), /recovered.*autosave/i, `R16: Dimension must recover from draft ${badDraft}`);
+        assertCleanPageDiagnostics(recDiag);
+      } finally {
+        await recCtx.close();
+      }
     }
 
-    // Foundry clearing #dim-wall to '' restores previous valid value instead of coercing to 0
+    // Foundry clearing #dim-wall to '' restores previous valid value instead of coercing to 0 + range slider height >= 24px
     await page.goto(base + '/foundry/index.html', { waitUntil: 'networkidle' });
     const origWall = await page.locator('#dim-wall').inputValue();
     await page.locator('#dim-wall').fill('');
     await page.locator('#dim-wall').dispatchEvent('change');
     assert.equal(await page.locator('#dim-wall').inputValue(), origWall, 'R15: clearing #dim-wall must restore previous valid value');
-    console.log('R14/R15 Dimension reduced-motion/canvas/UX & Foundry empty-input checks passed');
+    const fSliderBox = await page.locator('.assembly-controls input[type="range"]').first().boundingBox();
+    assert.ok(fSliderBox && fSliderBox.height >= 24, `R16: Foundry assembly range slider must be >= 24px tall (${JSON.stringify(fSliderBox)})`);
+    console.log('R14/R15/R16 Dimension reduced-motion/canvas/UX & Foundry empty-input/slider checks passed');
 
     assertCleanPageDiagnostics(diagnostics);
     await page.close();

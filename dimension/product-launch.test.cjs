@@ -183,7 +183,8 @@ test('ProductLaunch: exportLaunchSite enforces WCAG 2.1 SC 2.3.3 Reduced Motion'
   const html = DimensionExport.exportLaunchSite(scene);
 
   assert(/@media\s*\(prefers-reduced-motion:\s*reduce\)/.test(html), 'Exported CSS must include prefers-reduced-motion media query');
-  assert(html.includes("const reduced = (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);"), 'Exported script must evaluate matchMedia prefers-reduced-motion');
+  assert(html.includes("const isReduced = () => Boolean(rmMq ? rmMq.matches : (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches));"), 'Exported script must evaluate dynamic matchMedia prefers-reduced-motion');
+  assert(html.includes("rmMq.addEventListener('change', onReducedChange)"), 'Exported script must subscribe to reduced-motion changes');
   assert(html.includes('reducedMotion: reduced'), 'Must propagate reduced motion flag to renderer');
 });
 

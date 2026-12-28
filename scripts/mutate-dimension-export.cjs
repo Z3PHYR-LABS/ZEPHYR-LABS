@@ -80,8 +80,8 @@ const mutants = [
   {
     name: 'Mutant 10: Disable WCAG reduced-motion check in exportHTML',
     mutate: (src) => src.replace(
-      "const reduced = (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);",
-      "const reduced = false;"
+      "const isReduced = () => Boolean(rmMq ? rmMq.matches : (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches));",
+      "const isReduced = () => false;"
     )
   },
   {

@@ -158,8 +158,9 @@ test('DimensionExport: WCAG 2.1 SC 2.3.3 reduced motion in exported script', () 
   };
   const html = DimensionExport.exportHTML(scene);
 
-  // Verify reduced-motion media query detection and reducedMotion parameter passing
-  assert.ok(html.includes("const reduced = (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);"), 'Exported script must evaluate matchMedia reduced motion');
+  // Verify live dynamic reduced-motion media query detection, change listener, and reducedMotion parameter passing
+  assert.ok(html.includes("const isReduced = () => Boolean(rmMq ? rmMq.matches : (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches));"), 'Exported script must evaluate dynamic matchMedia reduced motion');
+  assert.ok(html.includes("rmMq.addEventListener('change', onReducedChange)"), 'Exported script must subscribe to reduced-motion changes');
   assert.ok(html.includes('draw(s, t, { reducedMotion: reduced })'), 'Exported script must pass reducedMotion flag to draw()');
   assert.ok(html.includes('syncStoryDOM(document.querySelector(\'.story-overlay\'), s.story, t, { reducedMotion: reduced })'), 'syncStoryDOM must receive reducedMotion');
   assert.ok(html.includes('@media (prefers-reduced-motion: reduce)'), 'CSS must include reduced-motion media query');

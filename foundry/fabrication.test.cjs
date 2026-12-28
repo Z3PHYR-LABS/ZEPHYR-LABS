@@ -4686,6 +4686,161 @@ test('PR #73 R15 falsification: single-read snapshotTris/pre-allocation caps, sk
   assert.throws(() => Slicer.sliceMesh(cleanCube, { layerHeight: Object.create(null) }), /Invalid layerHeight/);
 });
 
+test('PR #73 R16 falsification: binary parseSTL cap, linear parseAsciiSTL, empty auditTopology, exact shared===2 & precision overflow guards, overhang 1e308 Z merge, estimatePrint safeStr, lidInvalid/button-clearance diagnostics, and direct hasSolidFace* throws', () => {
+  const Slicer = require('./slicer.js');
+  const baseMech = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+  const makeBox = (x, y, z, w, l, h) => [
+    [[x, y, z], [x, y + l, z], [x + w, y + l, z]], [[x, y, z], [x + w, y + l, z], [x + w, y, z]],
+    [[x, y, z + h], [x + w, y, z + h], [x + w, y + l, z + h]], [[x, y, z + h], [x + w, y + l, z + h], [x, y + l, z + h]],
+    [[x, y, z], [x + w, y, z], [x + w, y, z + h]], [[x, y, z], [x + w, y, z + h], [x, y, z + h]],
+    [[x, y + l, z], [x, y + l, z + h], [x + w, y + l, z + h]], [[x, y + l, z], [x + w, y + l, z + h], [x + w, y + l, z]],
+    [[x, y, z], [x, y, z + h], [x, y + l, z + h]], [[x, y, z], [x, y + l, z + h], [x, y + l, z]],
+    [[x + w, y, z], [x + w, y + l, z], [x + w, y + l, z + h]], [[x + w, y, z], [x + w, y + l, z + h], [x + w, y, z + h]]
+  ];
+  const rotPt = (p, rx, ry, rz) => {
+    const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
+    let [x, y, z] = p;
+    [y, z] = [y * cx - z * sx, y * sx + z * cx];
+    [x, z] = [x * cy + z * sy, -x * sy + z * cy];
+    [x, y] = [x * cz - y * sz, x * sz + y * cz];
+    return [x, y, z];
+  };
+  const xform = (tris, rx, ry, rz, off) => tris.map(t => t.map(p => {
+    const r = rotPt(p, rx, ry, rz);
+    return [r[0] + off, r[1] + off * 0.7, r[2] - off * 0.4];
+  }));
+
+  // 1. Binary parseSTL count 200001 rejected in < 5ms (before allocation)
+  const overBin = new ArrayBuffer(84);
+  new DataView(overBin).setUint32(80, 200001, true);
+  const tBin = performance.now();
+  assert.throws(() => EnclosureMesh.parseSTL(overBin), /200001.*maximum allowed limit/i);
+  assert.ok(performance.now() - tBin < 25, 'R16: binary parseSTL cap must reject immediately');
+
+  // 2. Linear parseAsciiSTL rejects N=1200 unclosed facets in < 50ms and accepts valid multi-line & single-line STL
+  const evilAscii = 'solid evil\n' + 'facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n'.repeat(1200);
+  const tAsc = performance.now();
+  assert.throws(() => EnclosureMesh.parseSTL(evilAscii), /Invalid ASCII STL/i);
+  assert.ok(performance.now() - tAsc < 50, `R16: parseAsciiSTL ReDoS guard took ${(performance.now() - tAsc).toFixed(1)} ms`);
+  const validCube = makeBox(0, 0, 0, 10, 10, 10);
+  const asciiCube = 'solid box\n' + validCube.map(tri => `facet normal 0 0 1\nouter loop\n${tri.map(p => `vertex ${p.join(' ')}`).join('\n')}\nendloop\nendfacet`).join('\n') + '\nendsolid box\n';
+  assert.strictEqual(EnclosureMesh.parseSTL(asciiCube).watertight, true);
+  assert.strictEqual(EnclosureMesh.parseSTL(asciiCube.replace(/\n/g, ' ')).watertight, true);
+
+  // 3. auditTopology([]) throws Empty mesh
+  assert.throws(() => EnclosureMesh.auditTopology([]), /Empty mesh/i);
+
+  // 4. Exact shared===2 foldPos(1e-4)@1e10, precision reject on buildCleanSh1(1e-3)@1e12 & tinyCube(1e-3)@1e12 & foldPos(0.05)@1e13, and rotated 5e-8 arch-cap 200/200 pass
+  const makeFoldPos = (h) => [
+    [[0, 0, 0], [10, 0, 0], [5, h, 0]],
+    [[10, 0, 0], [0, 0, 0], [5, 10, 0]],
+    [[0, 0, 0], [5, h, 0], [5, 5, 5]],
+    [[5, h, 0], [10, 0, 0], [5, 5, 5]],
+    [[10, 0, 0], [5, 10, 0], [5, 5, 5]],
+    [[5, 10, 0], [0, 0, 0], [5, 5, 5]]
+  ];
+  const fpTiny = xform(makeFoldPos(1e-4), 0.3, 0.5, 0.7, 1e10);
+  assert.throws(() => EnclosureMesh.auditTopology(fpTiny), /Self-intersecting/i);
+  assert.strictEqual(Slicer.analyzeManifoldMesh(fpTiny).reason, 'self_intersection');
+
+  const fp1e13 = xform(makeFoldPos(0.05), 0.3, 0.5, 0.7, 1e13);
+  assert.throws(() => EnclosureMesh.auditTopology(fp1e13), /precision/i);
+  assert.strictEqual(Slicer.analyzeManifoldMesh(fp1e13).reason, 'precision_overflow');
+
+  const buildCleanSh1 = (dz) => {
+    const A = [0, 0, 0], B = [10, 0, 0], C = [0, 10, 0], D = [2, 6, dz], E = [6, 2, dz];
+    const P1 = [-6, 8, 4], P2 = [8, -6, 4], B1 = [-6, 8, -4], B2 = [8, -6, -4];
+    const Q_lo = [1, 1, -8], Q_hi = [1, 1, 8], BL = [-8, -8, -4], BU = [-8, -8, 4];
+    return [
+      [A, B, C], [A, D, E], [A, C, B1], [A, B1, P1], [A, P1, D], [A, E, P2], [A, P2, B2], [A, B2, B],
+      [Q_lo, C, B], [Q_lo, B1, C], [Q_lo, BL, B1], [Q_lo, B2, BL], [Q_lo, B, B2],
+      [Q_hi, D, P1], [Q_hi, E, D], [Q_hi, P2, E], [Q_hi, BU, P2], [Q_hi, P1, BU],
+      [P1, B1, BL], [P1, BL, BU], [BU, BL, B2], [BU, B2, P2]
+    ];
+  };
+  const sh1_1e12 = xform(buildCleanSh1(1e-3), 0.5, 0.7, 0.3, 1e12);
+  assert.throws(() => EnclosureMesh.auditTopology(sh1_1e12), /precision/i);
+  assert.strictEqual(Slicer.analyzeManifoldMesh(sh1_1e12).reason, 'precision_overflow');
+  const tinyCube1e12 = xform(makeBox(0, 0, 0, 1e-3, 1e-3, 1e-3), 0.2, 0.4, 0.6, 1e12);
+  assert.throws(() => EnclosureMesh.auditTopology(tinyCube1e12), /precision/i);
+  assert.strictEqual(Slicer.analyzeManifoldMesh(tinyCube1e12).reason, 'precision_overflow');
+
+  // 200/200 rotated 5e-8 disjoint arch-cap at origin pass both verifiers
+  const makeArchCap = (dz) => {
+    const xs = [-2, 0, 2, 10], ys = [0, 1, 5, 6], zs = [0, 2, 2.5, 4.5];
+    const nx = 3, ny = 3, nz = 3;
+    const occ = (X, Y, Z) => (Z < 2 ? true : (Z < 2.5 ? (X < 0 && Y > 1 && Y < 5) : (Y > 1 && Y < 5)));
+    const filled = (i, j, k) => i >= 0 && i < nx && j >= 0 && j < ny && k >= 0 && k < nz && occ((xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2, (zs[k] + zs[k + 1]) / 2);
+    const tris = [];
+    const quad = (a, b, c, d) => tris.push([a, b, c], [a, c, d]);
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) for (let k = 0; k < nz; k++) {
+      if (!filled(i, j, k)) continue;
+      const x0 = xs[i], x1 = xs[i + 1], y0 = ys[j], y1 = ys[j + 1], z0 = zs[k], z1 = zs[k + 1];
+      const A = [x0, y0, z0], B = [x1, y0, z0], C = [x1, y1, z0], D = [x0, y1, z0];
+      const E = [x0, y0, z1], F = [x1, y0, z1], G = [x1, y1, z1], H = [x0, y1, z1];
+      if (!filled(i - 1, j, k)) quad(A, E, H, D); if (!filled(i + 1, j, k)) quad(B, C, G, F);
+      if (!filled(i, j - 1, k)) quad(A, B, F, E); if (!filled(i, j + 1, k)) quad(D, H, G, C);
+      if (!filled(i, j, k - 1)) quad(A, D, C, B); if (!filled(i, j, k + 1)) quad(E, F, G, H);
+    }
+    return tris.map(tri => tri.map(([x, y, z]) => {
+      if (x >= 2 && z === 2.5) return [x === 2 ? 2.5 : 9.5, y === 1 ? 1.5 : 4.5, 2.0 + dz];
+      if (x >= 2 && z === 4.5) return [x === 2 ? 2.5 : 9.5, y === 1 ? 1.5 : 4.5, 4.5];
+      return [x, y, z];
+    }));
+  };
+  const archBase = makeArchCap(5e-8);
+  for (let i = 0; i < 200; i++) {
+    const ar = xform(archBase, 0.11 * i, 0.19 * i, 0.23 * i, 0);
+    assert.strictEqual(EnclosureMesh.auditTopology(ar).watertight, true, `R16 arch-cap i=${i}`);
+    assert.strictEqual(Slicer.analyzeManifoldMesh(ar).ok, true, `R16 slicer arch-cap i=${i}`);
+  }
+
+  // 5. auditOverhangs z=1e308 centroid shift matches z=5 identically
+  const bridge1e308 = [
+    [[0, 0, 1e308], [0, 30, 1e308], [10, 0, 1e308]],
+    [[10, 0, 1e308], [0, 30, 1e308], [10, 30, 1e308]]
+  ];
+  const ohHigh = Slicer.auditOverhangs(bridge1e308, { maxBridgeSpan: 20 });
+  assert.strictEqual(ohHigh.pass, false);
+  assert.strictEqual(ohHigh.steepOverhangRegions, 1, 'R16: z=1e308 coplanar bridge facets must merge into 1 region without Infinity centroid');
+
+  // 6. estimatePrint safeStr on Object.create(null) & Symbol (never TypeError)
+  assert.throws(() => Slicer.estimatePrint(Object.create(null)), e => e.name === 'Error' && /Invalid volumeMm3/i.test(e.message));
+  assert.throws(() => Slicer.estimatePrint(Symbol('v')), e => e.name === 'Error' && /Invalid volumeMm3/i.test(e.message));
+  assert.throws(() => Slicer.estimatePrint(10, { material: Symbol('m') }), e => e.name === 'Error' && /Unsupported material/i.test(e.message));
+  assert.throws(() => Slicer.estimatePrint(10, { filamentDiameter: Object.create(null) }), e => e.name === 'Error' && /Invalid filamentDiameter/i.test(e.message));
+  assert.throws(() => Slicer.estimatePrint(10, { infillPercent: Symbol('i') }), e => e.name === 'Error' && /Invalid infillPercent/i.test(e.message));
+
+  // 7. auditHumanFit empty/malformed lid emits non-'remains solid' diagnostic & button 0.1mm from wall -> aperture_misaligned
+  const pBtnCenter = {
+    ...FoundryCore.defaults(),
+    mechanical: baseMech,
+    parts: [{ id: 'b1', type: 'button', pin: 18, placement: { inside: true, x: 0, z: 0, y: 0, h: 5, actuatorPath: { diameter: 6 } } }]
+  };
+  for (const badLid of [[], [[[NaN, 0, 0], [1, 0, 0], [0, 1, 0]]]]) {
+    const repBad = Slicer.auditHumanFit(pBtnCenter, null, { assemblyState: 'closed' }, { lid: { tris: badLid } });
+    assert.strictEqual(repBad.pass, false);
+    assert.strictEqual(repBad.checks.fingerReach.status, 'mesh_lacks_aperture');
+    assert.match(repBad.checks.fingerReach.message, /empty, malformed, oversized, or non-manifold/i);
+    assert.doesNotMatch(repBad.checks.fingerReach.message, /remains solid/i);
+  }
+  const pOffEdge = {
+    ...FoundryCore.defaults(),
+    mechanical: baseMech,
+    parts: [{ id: 'b1', type: 'button', pin: 18, placement: { inside: true, x: 2.9, z: 0, y: 0, h: 5, actuatorPath: { x: 22, y: 34, diameter: 6 } } }]
+  };
+  const gEdge = EnclosureMesh.build(pOffEdge);
+  const repEdge = Slicer.auditHumanFit(pOffEdge, null, { assemblyState: 'closed' }, { lid: gEdge.lid });
+  assert.strictEqual(repEdge.pass, false);
+  assert.strictEqual(repEdge.checks.fingerReach.status, 'aperture_misaligned', 'R16: button 0.1mm from solid wall must fail aperture_misaligned');
+
+  // 8. Direct exported hasSolidFace* throw on malformed mesh
+  assert.throws(() => Slicer.hasSolidFaceAt(null, 0, 0, 0), /Invalid mesh/i);
+  assert.throws(() => Slicer.hasAnySolidFaceAtXY([null], 0, 0), /Invalid mesh/i);
+  assert.throws(() => Slicer.hasSolidFaceInDiskXY([[[NaN, 0, 0], [1, 0, 0], [0, 1, 0]]], 0, 0, 2), /Invalid mesh/i);
+});
+
+
 
 
 

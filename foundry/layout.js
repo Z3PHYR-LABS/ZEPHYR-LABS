@@ -14,6 +14,7 @@ const FoundryLayout = (function layoutFactory() {
   const _getOwnSyms = Object.getOwnPropertySymbols;
   const _keys = Object.keys;
   const _hasOwn = Object.prototype.hasOwnProperty;
+  const _propIsEnum = Object.prototype.propertyIsEnumerable;
   const _objProto = Object.prototype;
   const _ObjCtor = Object;
   const _objToStr = Object.prototype.toString;
@@ -113,7 +114,7 @@ const FoundryLayout = (function layoutFactory() {
   _addM(_jsBuiltinMethods, Symbol.prototype, "valueOf", []);
 
   const _noop = () => {};
-  const ownGet = (o, k) => (o != null && _reflectApply(_hasOwn, o, [k]) ? o[k] : undefined);
+  const ownGet = (o, k) => (o != null && _reflectApply(_propIsEnum, o, [k]) ? o[k] : undefined);
   let _nonPromisePlainMsg = null;
   let _nonPromiseNullMsg = null;
   if (_promiseThen !== null) {
@@ -171,7 +172,17 @@ const FoundryLayout = (function layoutFactory() {
       if (_promiseThen !== null) {
         const cDesc = _getOwnDesc(v, "constructor");
         if (cDesc && (!("value" in cDesc) || _ctorCanHijackSpecies(cDesc.value))) return true;
-        if (!cDesc && _getProto(v) === _objProto && _symSpecies !== null && _getOwnDesc(_ObjCtor, _symSpecies) !== undefined) return true;
+        const vProto = _getProto(v);
+        if (!cDesc && vProto !== null) {
+          const protoCtorDesc = _getOwnDesc(vProto, "constructor");
+          if (!protoCtorDesc || !("value" in protoCtorDesc) || typeof protoCtorDesc.value !== "function") return true;
+          if (vProto === _objProto) {
+            if (protoCtorDesc.value !== _ObjCtor) return true;
+          } else {
+            if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, protoCtorDesc.value, []))) return true;
+          }
+          if (_symSpecies !== null && _getOwnDesc(protoCtorDesc.value, _symSpecies) !== undefined) return true;
+        }
         try {
           const p = _reflectApply(_promiseThen, v, [_noop, _noop]);
           if (p && typeof p.catch === "function") p.catch(_noop);
@@ -343,9 +354,9 @@ const FoundryLayout = (function layoutFactory() {
     if (!isPlainObj(ko)) return null;
     const out = {};
     for (const k of ["id", "type"]) {
-      if (_reflectApply(_hasOwn, ko, [k])) out[k] = ko[k];
+      if (_reflectApply(_propIsEnum, ko, [k])) out[k] = ko[k];
     }
-    if (_reflectApply(_hasOwn, ko, ["size"])) {
+    if (_reflectApply(_propIsEnum, ko, ["size"])) {
       const sv = ko.size;
       if (sv !== undefined) {
         const vec = _readFiniteVec3(sv, true);
@@ -354,7 +365,7 @@ const FoundryLayout = (function layoutFactory() {
       }
     }
     for (const fk of ["offset", "rotation", "direction"]) {
-      if (_reflectApply(_hasOwn, ko, [fk])) {
+      if (_reflectApply(_propIsEnum, ko, [fk])) {
         const fv = ko[fk];
         if (fv !== undefined) {
           const vec = _readFiniteVec3(fv, false);
@@ -426,7 +437,7 @@ const FoundryLayout = (function layoutFactory() {
       active.add(node);
       const out = {};
       let maxChildH = 0;
-      for (const key of _getOwnNames(node)) {
+      for (const key of _keys(node)) {
         if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
         const child = cloneRec(node[key], d + 1);
         out[key] = child.value;
@@ -454,14 +465,14 @@ const FoundryLayout = (function layoutFactory() {
     };
     if (ls) {
       for (const k of ["gap", "boardHeight", "boardLift", "lipDepth", "lipWidth", "enableBoardKeepouts", "enableRfKeepout", "enableThermalKeepout"]) {
-        if (_reflectApply(_hasOwn, ls, [k])) out[k] = ls[k];
+        if (_reflectApply(_propIsEnum, ls, [k])) out[k] = ls[k];
       }
     }
     return out;
   };
 
   const settings = p => {
-    const lsRaw = (p && typeof p === "object" && _reflectApply(_hasOwn, p, ["layoutSettings"])) ? p.layoutSettings : undefined;
+    const lsRaw = (p && typeof p === "object" && _reflectApply(_propIsEnum, p, ["layoutSettings"])) ? p.layoutSettings : undefined;
     return settingsFromLs(lsRaw);
   };
 
@@ -477,14 +488,14 @@ const FoundryLayout = (function layoutFactory() {
     };
     if (m) {
       for (const k of ["port", "portWidth", "portHeight", "portBottom", "portOffset", "fit"]) {
-        if (_reflectApply(_hasOwn, m, [k])) out[k] = m[k];
+        if (_reflectApply(_propIsEnum, m, [k])) out[k] = m[k];
       }
     }
     return out;
   };
 
   const mechanicalSettings = p => {
-    const mRaw = (p && typeof p === "object" && _reflectApply(_hasOwn, p, ["mechanical"])) ? p.mechanical : undefined;
+    const mRaw = (p && typeof p === "object" && _reflectApply(_propIsEnum, p, ["mechanical"])) ? p.mechanical : undefined;
     return mechanicalSettingsFromMech(mRaw);
   };
 
@@ -507,14 +518,14 @@ const FoundryLayout = (function layoutFactory() {
     if (plRaw !== undefined) {
       plSnap = {};
       for (const k of ["inside", "x", "y", "z", "w", "l", "h", "turn", "yaw"]) {
-        if (_reflectApply(_hasOwn, plRaw, [k])) {
+        if (_reflectApply(_propIsEnum, plRaw, [k])) {
           plSnap[k] = plRaw[k];
         }
       }
-      if (_reflectApply(_hasOwn, plSnap, ["yaw"]) && plSnap.yaw !== undefined && (typeof plSnap.yaw !== "number" || !Number.isFinite(plSnap.yaw))) {
+      if (_reflectApply(_propIsEnum, plSnap, ["yaw"]) && plSnap.yaw !== undefined && (typeof plSnap.yaw !== "number" || !Number.isFinite(plSnap.yaw))) {
         throw Error(id + ": invalid placement.yaw: expected finite number.");
       }
-      if (_reflectApply(_hasOwn, plRaw, ["rotation"])) {
+      if (_reflectApply(_propIsEnum, plRaw, ["rotation"])) {
         const rotRaw = plRaw.rotation;
         if (rotRaw !== undefined) {
           const rotVec = _readFiniteVec3(rotRaw, false);
@@ -522,7 +533,7 @@ const FoundryLayout = (function layoutFactory() {
           plSnap.rotation = rotVec;
         }
       }
-      if (_reflectApply(_hasOwn, plRaw, ["keepouts"])) {
+      if (_reflectApply(_propIsEnum, plRaw, ["keepouts"])) {
         plSnap.keepouts = snapshotKeepoutsArray(plRaw.keepouts, id + ".placement");
       }
     }
@@ -538,9 +549,9 @@ const FoundryLayout = (function layoutFactory() {
     const keepouts = (plKeepouts && plKeepouts.length > 0)
       ? plKeepouts
       : (ownKeepouts && ownKeepouts.length > 0 ? ownKeepouts : (plKeepouts || []));
-    const hasRot = _reflectApply(_hasOwn, pl, ["rotation"]);
+    const hasRot = _reflectApply(_propIsEnum, pl, ["rotation"]);
     const plRot = hasRot ? pl.rotation : undefined;
-    const hasYaw = _reflectApply(_hasOwn, pl, ["yaw"]);
+    const hasYaw = _reflectApply(_propIsEnum, pl, ["yaw"]);
     const plYaw = hasYaw ? pl.yaw : undefined;
     const plTurn = ownGet(pl, "turn");
     const rotVec = hasRot && plRot !== undefined ? _readFiniteVec3(plRot, false) : null;
@@ -562,7 +573,7 @@ const FoundryLayout = (function layoutFactory() {
       turn: false
     };
     for (const k of ["inside", "x", "z", "y", "w", "l", "h", "turn", "yaw"]) {
-      if (_reflectApply(_hasOwn, pl, [k])) out[k] = pl[k];
+      if (_reflectApply(_propIsEnum, pl, [k])) out[k] = pl[k];
     }
     if (hasRot && plRot !== undefined && !rotVec) {
       out.rotation = plRot;
@@ -574,27 +585,27 @@ const FoundryLayout = (function layoutFactory() {
   };
 
   const get = x => {
-    const plRaw = (x && typeof x === "object" && _reflectApply(_hasOwn, x, ["placement"])) ? x.placement : undefined;
+    const plRaw = (x && typeof x === "object" && _reflectApply(_propIsEnum, x, ["placement"])) ? x.placement : undefined;
     return getFromPlacement(x, plRaw);
   };
 
   function readBoundsAndMech(p) {
     if (!isPlainObj(p)) throw Error("Invalid project definition.");
-    const lsRaw = _reflectApply(_hasOwn, p, ["layoutSettings"]) ? p.layoutSettings : undefined;
+    const lsRaw = _reflectApply(_propIsEnum, p, ["layoutSettings"]) ? p.layoutSettings : undefined;
     if (lsRaw !== undefined && !isPlainObj(lsRaw)) {
       throw Error("Invalid layoutSettings: expected a plain object.");
     }
-    const mechRaw = _reflectApply(_hasOwn, p, ["mechanical"]) ? p.mechanical : undefined;
+    const mechRaw = _reflectApply(_propIsEnum, p, ["mechanical"]) ? p.mechanical : undefined;
     if (mechRaw !== undefined && !isPlainObj(mechRaw)) {
       throw Error("Invalid mechanical: expected a plain object.");
     }
     const s = settingsFromLs(lsRaw);
     const mech = mechanicalSettingsFromMech(mechRaw);
-    const wall = _reflectApply(_hasOwn, p, ["wall"]) ? p.wall : undefined;
-    const bw = _reflectApply(_hasOwn, p, ["boardWidth"]) ? p.boardWidth : undefined;
-    const bl = _reflectApply(_hasOwn, p, ["boardLength"]) ? p.boardLength : undefined;
-    const cl = _reflectApply(_hasOwn, p, ["clearance"]) ? p.clearance : undefined;
-    const ht = _reflectApply(_hasOwn, p, ["height"]) ? p.height : undefined;
+    const wall = _reflectApply(_propIsEnum, p, ["wall"]) ? p.wall : undefined;
+    const bw = _reflectApply(_propIsEnum, p, ["boardWidth"]) ? p.boardWidth : undefined;
+    const bl = _reflectApply(_propIsEnum, p, ["boardLength"]) ? p.boardLength : undefined;
+    const cl = _reflectApply(_propIsEnum, p, ["clearance"]) ? p.clearance : undefined;
+    const ht = _reflectApply(_propIsEnum, p, ["height"]) ? p.height : undefined;
     if (!finite(wall, 1.2, 5)) {
       throw Error("Invalid board envelope, interior or clearance.");
     }
@@ -803,7 +814,7 @@ const FoundryLayout = (function layoutFactory() {
     ) {
       throw Error(partId + ": invalid placement dimensions.");
     }
-    if (_reflectApply(_hasOwn, v, ["yaw"]) && v.yaw !== undefined && (typeof v.yaw !== "number" || !Number.isFinite(v.yaw))) {
+    if (_reflectApply(_propIsEnum, v, ["yaw"]) && v.yaw !== undefined && (typeof v.yaw !== "number" || !Number.isFinite(v.yaw))) {
       throw Error(partId + ": invalid placement.yaw: expected finite number.");
     }
     const rot = _readFiniteVec3(v.rotation, false);
@@ -1376,7 +1387,7 @@ const FoundryLayout = (function layoutFactory() {
       }
       const partId = idVal;
       const out = { id: partId };
-      for (const k of _getOwnNames(rawItem)) {
+      for (const k of _keys(rawItem)) {
         if (k === "id" || k === "__proto__" || k === "constructor" || k === "prototype") continue;
         const val = rawItem[k];
         if (k === "keepouts") {
@@ -1385,7 +1396,7 @@ const FoundryLayout = (function layoutFactory() {
           if (val !== undefined && !isPlainObj(val)) throw Error(partId + ": invalid placement: expected a plain object.");
           if (val !== undefined) {
             const plOut = {};
-            for (const pk of _getOwnNames(val)) {
+            for (const pk of _keys(val)) {
               if (pk === "__proto__" || pk === "constructor" || pk === "prototype") continue;
               const pv = val[pk];
               if (pk === "keepouts") {
@@ -1416,7 +1427,7 @@ const FoundryLayout = (function layoutFactory() {
 
     const result = {};
     let hasParts = false;
-    for (const key of _getOwnNames(p)) {
+    for (const key of _keys(p)) {
       if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
       const val = p[key];
       if (key === "layoutSettings") {
@@ -1549,8 +1560,9 @@ const FoundryLayout = (function layoutFactory() {
           y: best.y,
           turn: best.turn,
           rotation: [0, best.yaw, 0],
-          keepouts: (_isArray(q.keepouts) && q.keepouts.length > 0) ? q.keepouts : (_reflectApply(_hasOwn, item, ["keepouts"]) && _isArray(item.keepouts) ? item.keepouts : [])
+          keepouts: (_isArray(q.keepouts) && q.keepouts.length > 0) ? q.keepouts : (_reflectApply(_propIsEnum, item, ["keepouts"]) && _isArray(item.keepouts) ? item.keepouts : [])
         };
+        delete item.placement.yaw;
         placedBoxes.push(best.b);
         placedKeepouts.push(...best.keepouts);
       } else {

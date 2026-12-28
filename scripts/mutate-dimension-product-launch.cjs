@@ -112,10 +112,10 @@ const mutants = [
     name: 'Mutant 11: Disable prefers-reduced-motion check in exportLaunchSite script',
     target: 'export',
     mutate: (src) => {
-      const targetStr = "const reduced = (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);";
+      const targetStr = "const isReduced = () => Boolean(rmMq ? rmMq.matches : (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches));";
       const idx = src.lastIndexOf(targetStr);
       if (idx === -1) throw new Error("Could not find reduced-motion check in exportLaunchSite");
-      return src.substring(0, idx) + "const reduced = false; /* reduced motion disabled */" + src.substring(idx + targetStr.length);
+      return src.substring(0, idx) + "const isReduced = () => false; /* reduced motion disabled */" + src.substring(idx + targetStr.length);
     }
   },
   {

@@ -581,31 +581,39 @@ test('Parametric CAD export aperture parity: declared aperture propagates to Ope
 test('Falsification: offset aperture preserves identical access path covering button across all manufacturing formats (STL, 3MF, OpenSCAD, CadQuery)', () => {
   const baseProject = JSON.parse(fs.readFileSync(SENSOR_NODE_PATH, 'utf8'));
   const proj = JSON.parse(JSON.stringify(baseProject));
-  // User button center in enclosure coordinates is (32, 30)
+  // User button center in enclosure coordinates is (32, 30); offset (+1, +1) -> (33, 31) spans [30..36] x [28..34], preserving a 4.0mm clear finger disk around (32, 30)
   proj.mechanical = proj.mechanical || {};
-  proj.mechanical.buttonApertures = [{ id: 'user_button', diameter: 6, x: 34.5, y: 32.5 }];
+  proj.mechanical.buttonApertures = [{ id: 'user_button', diameter: 6, x: 33.0, y: 31.0 }];
 
   const meshes = EnclosureMesh.build(proj);
   const layout = Layout.inspect(proj);
   const allRes = Slicer.auditAll(proj, meshes, layout, { assemblyState: 'closed' });
 
   // Access path verification
-  assert.equal(allRes.pass, true, 'Offset aperture covering button must pass auditAll');
+  assert.equal(allRes.pass, true, 'Offset aperture covering button with >=4.0mm finger disk must pass auditAll');
   assert.equal(allRes.humanFit.checks.fingerReach.status, 'aperture_verified');
 
   // Independently parse float32 STL: button at (32, 30) must be open (not solid)
   const stlLidTris = meshes.lid.tris;
   assert.equal(Slicer.auditHumanFit.hasSolidFaceAt(stlLidTris, 32, 30, 0), false, 'Button at (32, 30) must be open in STL mesh');
 
-  // OpenSCAD export must cut identical cube footprint [31.50, 37.50] x [29.50, 35.50]
+  // OpenSCAD export must cut identical cube footprint [30.00, 36.00] x [28.00, 34.00]
   const scad = Fab.exportOpenSCAD(proj);
-  assert.ok(scad.includes('translate([31.50, 29.50, -1])'), 'OpenSCAD must place cube cutout at (31.50, 29.50) covering button (32, 30)');
+  assert.ok(scad.includes('translate([30.00, 28.00, -1])'), 'OpenSCAD must place cube cutout at (30.00, 28.00) covering button (32, 30)');
   assert.ok(scad.includes('cube([6.00, 6.00'), 'OpenSCAD must use identical 6.00x6.00mm footprint');
 
-  // CadQuery export must cut identical box footprint [31.50, 37.50] x [29.50, 35.50]
+  // CadQuery export must cut identical box footprint [30.00, 36.00] x [28.00, 34.00]
   const pyCode = Fab.exportCadQuery(proj);
-  assert.ok(pyCode.includes('origin=(31.50, 29.50, -1)'), 'CadQuery must place box cutout at (31.50, 29.50) covering button (32, 30)');
+  assert.ok(pyCode.includes('origin=(30.00, 28.00, -1)'), 'CadQuery must place box cutout at (30.00, 28.00) covering button (32, 30)');
   assert.ok(pyCode.includes('.box(6.00, 6.00'), 'CadQuery must use identical 6.00x6.00mm footprint');
+
+  // SCI-009: offset (34.5, 32.5) leaves only 0.5mm from button center (32, 30) to solid lid wall -> must fail aperture_misaligned
+  const projTight = JSON.parse(JSON.stringify(baseProject));
+  projTight.mechanical = projTight.mechanical || {};
+  projTight.mechanical.buttonApertures = [{ id: 'user_button', diameter: 6, x: 34.5, y: 32.5 }];
+  const tightRes = Slicer.auditAll(projTight, EnclosureMesh.build(projTight), layout, { assemblyState: 'closed' });
+  assert.equal(tightRes.pass, false, 'Tight offset aperture (0.5mm from button center) must fail SCI-009 finger clearance disk');
+  assert.equal(tightRes.humanFit.checks.fingerReach.status, 'aperture_misaligned');
 
   // Falsification: aperture offset so far that it DOES NOT cover button (x: 37, y: 32.5 -> span [34..40], strictly inside inner cavity [3.8501..40.1499], button at 32 is covered)
   const projFar = JSON.parse(JSON.stringify(baseProject));

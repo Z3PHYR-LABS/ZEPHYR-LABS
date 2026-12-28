@@ -385,7 +385,7 @@
             ? !!globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches
             : false));
       let objectProgress = progress;
-      if (scene.story && storyEngine) {
+      if (scene.mode === 'scroll' && scene.story && storyEngine) {
         cam = storyEngine.sampleCamera(scene.story, progress, {
           viewportWidth: w,
           viewportHeight: h,
@@ -732,7 +732,7 @@
             ? !!globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches
             : false));
       let objectProgress = progress;
-      if (scene.story && storyEngine) {
+      if (scene.mode === 'scroll' && scene.story && storyEngine) {
         cam = storyEngine.sampleCamera(scene.story, progress, {
           viewportWidth: w,
           viewportHeight: h,

@@ -37,6 +37,7 @@ const FoundryCore = (function makeFoundry() {
   const _getOwnSyms = Object.getOwnPropertySymbols;
   const _keys = Object.keys;
   const _hasOwn = Object.prototype.hasOwnProperty;
+  const _propIsEnum = Object.prototype.propertyIsEnumerable;
   const _objProto = Object.prototype;
   const _ObjCtor = Object;
   const _objToStr = Object.prototype.toString;
@@ -136,7 +137,7 @@ const FoundryCore = (function makeFoundry() {
   _addM(_jsBuiltinMethods, Symbol.prototype, 'valueOf', []);
 
   const _noop = () => {};
-  const ownGet = (o, k) => (o != null && _reflectApply(_hasOwn, o, [k]) ? o[k] : undefined);
+  const ownGet = (o, k) => (o != null && _reflectApply(_propIsEnum, o, [k]) ? o[k] : undefined);
   let _nonPromisePlainMsg = null;
   let _nonPromiseNullMsg = null;
   if (_promiseThen !== null) {
@@ -194,7 +195,17 @@ const FoundryCore = (function makeFoundry() {
       if (_promiseThen !== null) {
         const cDesc = _getOwnDesc(v, 'constructor');
         if (cDesc && (!('value' in cDesc) || _ctorCanHijackSpecies(cDesc.value))) return true;
-        if (!cDesc && _getProto(v) === _objProto && _symSpecies !== null && _getOwnDesc(_ObjCtor, _symSpecies) !== undefined) return true;
+        const vProto = _getProto(v);
+        if (!cDesc && vProto !== null) {
+          const protoCtorDesc = _getOwnDesc(vProto, 'constructor');
+          if (!protoCtorDesc || !('value' in protoCtorDesc) || typeof protoCtorDesc.value !== 'function') return true;
+          if (vProto === _objProto) {
+            if (protoCtorDesc.value !== _ObjCtor) return true;
+          } else {
+            if (!/^function Object\(\)\s*\{\s*\[native code\]\s*\}$/.test(_reflectApply(_fnToStr, protoCtorDesc.value, []))) return true;
+          }
+          if (_symSpecies !== null && _getOwnDesc(protoCtorDesc.value, _symSpecies) !== undefined) return true;
+        }
         try {
           const p = _reflectApply(_promiseThen, v, [_noop, _noop]);
           if (p && typeof p.catch === 'function') p.catch(_noop);
@@ -566,25 +577,25 @@ const FoundryCore = (function makeFoundry() {
       throw Error("Invalid project file: expected a JSON object.");
     }
     const clean = clonePlainJsonValues(raw);
-    const partsVal = _reflectApply(_hasOwn, clean, ['parts']) ? clean.parts : undefined;
+    const partsVal = _reflectApply(_propIsEnum, clean, ['parts']) ? clean.parts : undefined;
     if (!_isArray(partsVal)) {
       throw Error("Invalid project file: missing or non-array 'parts' field.");
     }
-    const boardVal = _reflectApply(_hasOwn, clean, ['board']) ? clean.board : undefined;
+    const boardVal = _reflectApply(_propIsEnum, clean, ['board']) ? clean.board : undefined;
     if (typeof boardVal !== 'string' || boardVal.trim().length === 0) {
       throw Error("Invalid project file: missing or invalid 'board' identifier.");
     }
     for (const k of ["boardWidth", "boardLength", "clearance", "wall", "height"]) {
-      const dv = _reflectApply(_hasOwn, clean, [k]) ? clean[k] : undefined;
+      const dv = _reflectApply(_propIsEnum, clean, [k]) ? clean[k] : undefined;
       if (typeof dv !== "number" || !Number.isFinite(dv)) {
         throw Error("Invalid project file: missing or non-numeric enclosure dimension '" + k + "'.");
       }
     }
-    const calVal = _reflectApply(_hasOwn, clean, ['caliperScale']) ? clean.caliperScale : undefined;
+    const calVal = _reflectApply(_propIsEnum, clean, ['caliperScale']) ? clean.caliperScale : undefined;
     if (calVal !== undefined && !isPlainObj(calVal)) {
       throw Error("Invalid project file: 'caliperScale' must be an object with finite x, y, z factors within [0.8, 1.2].");
     }
-    const mechVal = _reflectApply(_hasOwn, clean, ['mechanical']) ? clean.mechanical : undefined;
+    const mechVal = _reflectApply(_propIsEnum, clean, ['mechanical']) ? clean.mechanical : undefined;
     if (mechVal !== undefined && !isPlainObj(mechVal)) {
       throw Error("Invalid project file: 'mechanical' must be a plain object.");
     }
@@ -592,7 +603,7 @@ const FoundryCore = (function makeFoundry() {
     if (mechBas !== undefined && mechBas !== null && !_isArray(mechBas)) {
       throw Error("Invalid project file: 'mechanical.buttonApertures' must be an array.");
     }
-    const lsVal = _reflectApply(_hasOwn, clean, ['layoutSettings']) ? clean.layoutSettings : undefined;
+    const lsVal = _reflectApply(_propIsEnum, clean, ['layoutSettings']) ? clean.layoutSettings : undefined;
     if (lsVal !== undefined && !isPlainObj(lsVal)) {
       throw Error("Invalid project file: 'layoutSettings' must be a plain object.");
     }
@@ -614,12 +625,12 @@ const FoundryCore = (function makeFoundry() {
     if (!isPlainObj(p)) {
       return { errors: ["Invalid project payload: must be a plain object."], warnings: [] };
     }
-    const schemaVal = _reflectApply(_hasOwn, p, ['schema']) ? p.schema : undefined;
-    const boardVal = _reflectApply(_hasOwn, p, ['board']) ? p.board : undefined;
-    const partsVal = _reflectApply(_hasOwn, p, ['parts']) ? p.parts : undefined;
-    const calVal = _reflectApply(_hasOwn, p, ['caliperScale']) ? p.caliperScale : undefined;
-    const lsVal = _reflectApply(_hasOwn, p, ['layoutSettings']) ? p.layoutSettings : undefined;
-    const mechVal = _reflectApply(_hasOwn, p, ['mechanical']) ? p.mechanical : undefined;
+    const schemaVal = _reflectApply(_propIsEnum, p, ['schema']) ? p.schema : undefined;
+    const boardVal = _reflectApply(_propIsEnum, p, ['board']) ? p.board : undefined;
+    const partsVal = _reflectApply(_propIsEnum, p, ['parts']) ? p.parts : undefined;
+    const calVal = _reflectApply(_propIsEnum, p, ['caliperScale']) ? p.caliperScale : undefined;
+    const lsVal = _reflectApply(_propIsEnum, p, ['layoutSettings']) ? p.layoutSettings : undefined;
+    const mechVal = _reflectApply(_propIsEnum, p, ['mechanical']) ? p.mechanical : undefined;
 
     if (schemaVal !== 1) {
       errors.push("Unsupported schema version " + safeStr(schemaVal) + " (expected schema 1).");
@@ -642,7 +653,7 @@ const FoundryCore = (function makeFoundry() {
     const dimVals = {};
     let dimsOkForLayout = true;
     for (const [k, min, max] of dimRanges) {
-      const v = _reflectApply(_hasOwn, p, [k]) ? p[k] : undefined;
+      const v = _reflectApply(_propIsEnum, p, [k]) ? p[k] : undefined;
       dimVals[k] = v;
       if (typeof v !== "number" || !Number.isFinite(v) || v < min || v > max) {
         errors.push("Invalid " + k + ": expected finite number between " + min + " and " + max + " mm.");
@@ -655,7 +666,7 @@ const FoundryCore = (function makeFoundry() {
         errors.push("Invalid caliperScale: expected an object with finite x, y, z factors within [0.8, 1.2].");
       } else {
         for (const axis of ['x', 'y', 'z']) {
-          const sv = _reflectApply(_hasOwn, calVal, [axis]) ? calVal[axis] : undefined;
+          const sv = _reflectApply(_propIsEnum, calVal, [axis]) ? calVal[axis] : undefined;
           if (sv !== undefined && (typeof sv !== 'number' || !Number.isFinite(sv) || sv < 0.8 || sv > 1.2)) {
             errors.push("Invalid caliperScale." + axis + ": expected finite number between 0.8 and 1.2.");
           }
@@ -705,7 +716,7 @@ const FoundryCore = (function makeFoundry() {
       if (typeof ap === 'number' || !isPlainObj(ap)) return ap;
       const out = {};
       for (const k of ['id', 'diameter', 'width', 'x', 'y']) {
-        if (_reflectApply(_hasOwn, ap, [k])) out[k] = ap[k];
+        if (_reflectApply(_propIsEnum, ap, [k])) out[k] = ap[k];
       }
       return out;
     };
@@ -720,20 +731,20 @@ const FoundryCore = (function makeFoundry() {
       }
       const pOut = {};
       for (const k of ['id', 'type', 'pin', 'resistance', 'address', 'externalPull', 'keepouts']) {
-        if (_reflectApply(_hasOwn, x, [k])) pOut[k] = x[k];
+        if (_reflectApply(_propIsEnum, x, [k])) pOut[k] = x[k];
       }
-      if (_reflectApply(_hasOwn, x, ['placement'])) {
+      if (_reflectApply(_propIsEnum, x, ['placement'])) {
         const rawPl = x.placement;
         if (!isPlainObj(rawPl)) {
           pOut.placement = rawPl;
         } else {
           const plOut = {};
           for (const pk of ['inside', 'turn', 'w', 'l', 'h', 'x', 'y', 'z', 'rotation', 'yaw', 'keepouts']) {
-            if (_reflectApply(_hasOwn, rawPl, [pk])) plOut[pk] = rawPl[pk];
+            if (_reflectApply(_propIsEnum, rawPl, [pk])) plOut[pk] = rawPl[pk];
           }
           if (ownGet(pOut, 'type') === 'button' && ownGet(plOut, 'inside')) {
-            if (_reflectApply(_hasOwn, rawPl, ['actuatorPath'])) plOut.actuatorPath = snapApRaw(rawPl.actuatorPath);
-            if (_reflectApply(_hasOwn, rawPl, ['aperture'])) plOut.aperture = snapApRaw(rawPl.aperture);
+            if (_reflectApply(_propIsEnum, rawPl, ['actuatorPath'])) plOut.actuatorPath = snapApRaw(rawPl.actuatorPath);
+            if (_reflectApply(_propIsEnum, rawPl, ['aperture'])) plOut.aperture = snapApRaw(rawPl.aperture);
           }
           pOut.placement = plOut;
         }
@@ -745,12 +756,12 @@ const FoundryCore = (function makeFoundry() {
     if (mechVal !== undefined && mechanicalPlainOk) {
       mechSnap = {};
       for (const k of ['port', 'portWidth', 'portHeight', 'portBottom', 'portOffset', 'fit']) {
-        if (_reflectApply(_hasOwn, mechVal, [k])) mechSnap[k] = mechVal[k];
+        if (_reflectApply(_propIsEnum, mechVal, [k])) mechSnap[k] = mechVal[k];
       }
-      if (_reflectApply(_hasOwn, mechVal, ['buttonAperture'])) {
+      if (_reflectApply(_propIsEnum, mechVal, ['buttonAperture'])) {
         mechSnap.buttonAperture = snapApRaw(mechVal.buttonAperture);
       }
-      if (_reflectApply(_hasOwn, mechVal, ['buttonApertures'])) {
+      if (_reflectApply(_propIsEnum, mechVal, ['buttonApertures'])) {
         const bas = mechVal.buttonApertures;
         if (!_isArray(bas)) {
           mechSnap.buttonApertures = bas;
@@ -791,7 +802,7 @@ const FoundryCore = (function makeFoundry() {
       const m = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 0, fit: 0.35 };
       if (mechSnap !== undefined && mechanicalPlainOk) {
         for (const k of ['port', 'portWidth', 'portHeight', 'portBottom', 'portOffset', 'fit']) {
-          if (_reflectApply(_hasOwn, mechSnap, [k])) m[k] = mechSnap[k];
+          if (_reflectApply(_propIsEnum, mechSnap, [k])) m[k] = mechSnap[k];
         }
       }
       const eps = 1e-4;

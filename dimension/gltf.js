@@ -237,10 +237,15 @@
           view.getUint32(offset + 4, false) === 0x0d0a1a0a) {
         if (length < 24) throw new Error('Truncated PNG image buffer.');
         // IHDR chunk length is at offset+8 (4 bytes), type at offset+12 (0x49484452)
+        const ihdrLen = view.getUint32(offset + 8, false);
+        if (ihdrLen !== 13) throw new Error('Invalid PNG IHDR chunk length.');
         const chunkType = view.getUint32(offset + 12, false);
         if (chunkType !== 0x49484452) throw new Error('Invalid PNG IHDR chunk.');
         const width = view.getUint32(offset + 16, false);
         const height = view.getUint32(offset + 20, false);
+        if (width === 0 || height === 0) {
+          throw new Error('Invalid PNG image dimensions (width and height must be > 0).');
+        }
         if (width > MAX_TEXTURE_DIMENSION || height > MAX_TEXTURE_DIMENSION) {
           throw new Error(`Texture dimensions ${width}x${height} exceed limit of ${MAX_TEXTURE_DIMENSION}.`);
         }
@@ -265,11 +270,14 @@
           if (cur + 2 > end) break;
           const segmentLen = view.getUint16(cur, false);
           if (segmentLen < 2) break;
-          // SOF0..SOF3 (0xC0..0xC3): validate dimensions if header bytes are in bounds
-          if (marker >= 0xc0 && marker <= 0xc3) {
+          // All valid JPEG SOF markers (C0..C3, C5..C7, C9..CB, CD..CF)
+          if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
             if (segmentLen < 7 || cur + 7 > end) break;
             const height = view.getUint16(cur + 3, false);
             const width = view.getUint16(cur + 5, false);
+            if (width === 0 || height === 0) {
+              throw new Error('Invalid JPEG image dimensions (width and height must be > 0).');
+            }
             if (width > MAX_TEXTURE_DIMENSION || height > MAX_TEXTURE_DIMENSION) {
               throw new Error(`Texture dimensions ${width}x${height} exceed limit of ${MAX_TEXTURE_DIMENSION}.`);
             }
@@ -524,18 +532,17 @@
         mat.occlusionTexture ||
         mat.emissiveTexture
       ) {
-        this._addWarning('Embedded glTF textures are ignored by the untextured studio shader.');
+        this._addWarning('Embedded glTF textures/images are ignored by the untextured studio shader.');
       }
-      const bc = pbr.baseColorFactor ?? [1, 1, 1, 1];
-      const clamp01 = v => isFiniteNumber(v) ? Math.max(0, Math.min(1, v)) : 1;
+      const rawBc = Array.isArray(pbr.baseColorFactor) ? pbr.baseColorFactor : [1, 1, 1, 1];
+      const clamp01 = (v, fb = 1) => isFiniteNumber(v) ? Math.max(0, Math.min(1, v)) : fb;
+      const safeBcf = [clamp01(rawBc[0], 1), clamp01(rawBc[1], 1), clamp01(rawBc[2], 1), clamp01(rawBc[3], 1)];
       const metalness = isFiniteNumber(pbr.metallicFactor) ? Math.max(0, Math.min(1, pbr.metallicFactor)) : 1.0;
       const roughness = isFiniteNumber(pbr.roughnessFactor) ? Math.max(0.08, Math.min(1, pbr.roughnessFactor)) : 1.0;
 
-      const emissiveFactor = mat.emissiveFactor ?? [0, 0, 0];
-      let emission = 0;
-      if (Array.isArray(emissiveFactor) && emissiveFactor.length >= 3) {
-        emission = Math.min(3, Math.max(0, Math.hypot(emissiveFactor[0], emissiveFactor[1], emissiveFactor[2])));
-      }
+      const rawEf = Array.isArray(mat.emissiveFactor) ? mat.emissiveFactor : [0, 0, 0];
+      const ef0 = clamp01(rawEf[0], 0), ef1 = clamp01(rawEf[1], 0), ef2 = clamp01(rawEf[2], 0);
+      let emission = Math.min(3, Math.max(0, Math.hypot(ef0, ef1, ef2)));
 
       const unlit = !!(mat.extensions?.KHR_materials_unlit);
       if (unlit) {
@@ -544,8 +551,8 @@
 
       return {
         name: sanitizeString(mat.name || `material-${matIndex}`),
-        color: rgbToHex(bc.slice(0, 3)),
-        baseColorFactor: [clamp01(bc[0]), clamp01(bc[1]), clamp01(bc[2]), clamp01(bc[3] ?? 1)],
+        color: rgbToHex(safeBcf.slice(0, 3)),
+        baseColorFactor: safeBcf,
         metalness,
         roughness,
         emission,
@@ -570,15 +577,60 @@
       let totalTriangles = 0;
       let totalVertices = 0;
 
+      const MAX_IMAGES = 256;
       if (Array.isArray(this.doc.images) && this.doc.images.length > 0) {
+        if (this.doc.images.length > MAX_IMAGES) {
+          throw new Error(`Image count ${this.doc.images.length} exceeds limit of ${MAX_IMAGES}.`);
+        }
         this._addWarning('Embedded glTF textures/images are ignored by the untextured studio shader.');
+        const validatedImageBvs = new Set();
         for (const img of this.doc.images) {
-          if (img && typeof img.bufferView === 'number' && this.bin && this.doc.bufferViews?.[img.bufferView]) {
+          if (!img || typeof img !== 'object') continue;
+          if (img.bufferView !== undefined) {
+            if (
+              !Number.isInteger(img.bufferView) ||
+              img.bufferView < 0 ||
+              !this.bin ||
+              !Array.isArray(this.doc.bufferViews) ||
+              !this.doc.bufferViews[img.bufferView]
+            ) {
+              throw new Error('Invalid or out-of-bounds image bufferView.');
+            }
             const bv = this.doc.bufferViews[img.bufferView];
-            const bvOffset = bv.byteOffset || 0;
-            const bvLen = bv.byteLength || 0;
-            if (bvOffset >= 0 && bvLen >= 0 && bvOffset + bvLen <= this.bin.byteLength) {
+            const bvOffset = bv.byteOffset === undefined ? 0 : bv.byteOffset;
+            const bvLen = bv.byteLength;
+            if (
+              !Number.isInteger(bvOffset) || bvOffset < 0 ||
+              !Number.isInteger(bvLen) || bvLen < 0 ||
+              bvOffset + bvLen > this.bin.byteLength
+            ) {
+              throw new Error('Invalid or out-of-bounds image bufferView.');
+            }
+            if (!validatedImageBvs.has(img.bufferView)) {
+              validatedImageBvs.add(img.bufferView);
               ImageValidator.inspectImage(this.bin, bvOffset, bvLen);
+            }
+          } else if (typeof img.uri === 'string' && /^data:image\/(png|jpeg|jpg);base64,/i.test(img.uri)) {
+            if (img.uri.length > 16 * 1024 * 1024) {
+              throw new Error('Embedded image data URI exceeds 16 MB limit.');
+            }
+            const commaIdx = img.uri.indexOf(',');
+            const b64Head = img.uri.slice(commaIdx + 1, commaIdx + 1 + 65536).replace(/\s+/g, '');
+            const alignedLen = b64Head.length - (b64Head.length % 4);
+            if (alignedLen > 0) {
+              let bytes;
+              if (typeof Buffer === 'function') {
+                const b = Buffer.from(b64Head.slice(0, alignedLen), 'base64');
+                bytes = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+              } else if (typeof atob === 'function') {
+                const binStr = atob(b64Head.slice(0, alignedLen));
+                bytes = new Uint8Array(binStr.length);
+                for (let k = 0; k < binStr.length; k++) bytes[k] = binStr.charCodeAt(k);
+              }
+              if (bytes && bytes.byteLength > 0) {
+                const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+                ImageValidator.inspectImage(dv, 0, dv.byteLength);
+              }
             }
           }
         }
