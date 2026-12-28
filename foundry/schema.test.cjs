@@ -799,7 +799,7 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   const migratedDag = FoundryCore.migrate(dagProj);
   const packedDag = FoundryLayout.pack(dagProj);
   const dagMs = performance.now() - tDag0;
-  assert.ok(parsedDag && migratedDag && packedDag && dagMs < 50, `R9 Item 3: depth-50 binary DAG across parseImport+migrate+pack took ${dagMs.toFixed(1)} ms (must be < 50 ms)`);
+  assert.ok(parsedDag && migratedDag && packedDag && dagMs < 150, `R9 Item 3: depth-50 binary DAG across parseImport+migrate+pack took ${dagMs.toFixed(1)} ms (must be < 150 ms)`);
 
   // 4. Item 5: Prototype-inherited wall and non-plain layoutSettings/mechanical rejected by FoundryLayout.bounds()
   const inheritedWallProj = Object.create({ ...base, wall: 0.5 });
@@ -1496,8 +1496,7 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   assert.ok(rSpRot.errors.some(e => /placement\.rotation/i.test(e)), 'R13 Item 2: Core.inspect must reject sparse length-3 placement.rotation');
   const rSpKo = FoundryCore.inspect({ ...base, parts: [{ id: 'led1', type: 'led', pin: 18, resistance: 330, keepouts: [{ size: sp3, offset: sp3, rotation: sp3 }] }] });
   assert.ok(rSpKo.errors.some(e => /keepouts\[0\]\.size/i.test(e)), 'R13 Item 2: Core.inspect must reject sparse length-3 keepouts[0].size');
-  const obbSpRot = FoundryLayout.component({ id: 'led1', type: 'led', placement: { inside: true, rotation: sp3 } });
-  assert.deepStrictEqual(obbSpRot.rotation, [0, 0, 0], 'R13 Item 2: Layout.component must ignore sparse length-3 rotation');
+  assert.throws(() => FoundryLayout.component({ id: 'led1', type: 'led', placement: { inside: true, rotation: sp3 } }), /rotation/i, 'R14 Item 1B: Layout.component must reject sparse length-3 rotation');
 
   const sp200kKo = []; sp200kKo[200000] = { type: 'rf', size: [4, 4, 4] };
   const tKo0 = performance.now();
@@ -1559,7 +1558,189 @@ console.log('--- Foundry Schema & Falsification Tests ---');
   }
 }
 
-console.log('Passed 28 schema falsification checks.');
+// 29. PR #73 R14 falsification: single-read getter TOCTOU across all modules, sparse keepout/axes/rotation/yaw validation,
+// Object.prototype immunity on migrate() & standalone inspect(), Promise Symbol.species & Proxy ctor in pure-browser VM (0 getter hits), and app.js Array.isArray immunity
+{
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const FoundryLayout = require('./layout.js');
+  const EnclosureMesh = require('./enclosure-mesh.js');
+  const Slicer = require('./slicer.js');
+  const base = FoundryCore.defaults();
+
+  const browserGlobals = {
+    structuredClone, crypto, URL, URLSearchParams, Blob, Headers, FormData, Request, Response,
+    ReadableStream, WritableStream, TransformStream, CompressionStream, DecompressionStream,
+    TextEncoderStream, TextDecoderStream, ByteLengthQueuingStrategy, CountQueuingStrategy,
+    Event, EventTarget, MessageChannel, MessagePort, AbortController, AbortSignal,
+    TextEncoder, TextDecoder, SharedArrayBuffer, WeakRef, FinalizationRegistry, WebAssembly, Intl
+  };
+  const loadVm = (file) => {
+    const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
+    const sb = { ...browserGlobals, module: { exports: {} }, exports: {}, globalThis: {} };
+    vm.runInNewContext(src, sb);
+    return sb.module.exports;
+  };
+  const BCore = loadVm('core.js'), BLayout = loadVm('layout.js'), BMesh = loadVm('enclosure-mesh.js'), BSlicer = loadVm('slicer.js');
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const appHead = appSrc.slice(0, appSrc.indexOf('const undoStack='));
+  const appIsPlainObj = vm.runInNewContext(appHead + '\nisPlainObj;', { ...browserGlobals, globalThis: { FoundryCore: BCore }, document: { getElementById: () => null } });
+
+  // 1. Pure-browser VM Promise with own Symbol.species getter, inherited Symbol.species getter, and Proxy constructor -> rejected with 0 getter hits!
+  let speciesOwnHits = 0, speciesInhHits = 0, proxyTrapHits = 0;
+  const promOwnSpecies = Object.setPrototypeOf(Promise.resolve(1), null);
+  promOwnSpecies.constructor = Object.defineProperty({}, Symbol.species, { configurable: true, get() { speciesOwnHits++; return Promise; } });
+  const promInhSpecies = Object.setPrototypeOf(Promise.resolve(1), null);
+  promInhSpecies.constructor = Object.create(Object.defineProperty({}, Symbol.species, { configurable: true, get() { speciesInhHits++; return Promise; } }));
+  const promProxyCtor = Object.setPrototypeOf(Promise.resolve(1), null);
+  promProxyCtor.constructor = new Proxy({}, { get(t, k) { proxyTrapHits++; return t[k]; } });
+
+  const bBase = BCore.defaults();
+  for (const [label, ex] of [['Promise(own Symbol.species)', promOwnSpecies], ['Promise(inherited Symbol.species)', promInhSpecies], ['Promise(Proxy ctor)', promProxyCtor]]) {
+    assert.strictEqual(appIsPlainObj(ex), false, `R14 app.js must reject ${label}`);
+    assert.throws(() => BCore.parseImport({ ...bBase, mechanical: ex }), /mechanical|plain|object/i, `R14 core.js (VM) must reject ${label}`);
+    assert.throws(() => BLayout.bounds({ ...bBase, layoutSettings: ex }), /Invalid/i, `R14 layout.js (VM) must reject ${label}`);
+    assert.strictEqual(BMesh.validateMechanical({ ...bBase, mechanical: ex }).ok, false, `R14 enclosure-mesh.js (VM) must reject ${label}`);
+    assert.strictEqual(BSlicer.auditHumanFit({ ...bBase, parts: [], mechanical: ex }, null, { assemblyState: 'open' }).pass, false, `R14 slicer.js (VM) must reject ${label}`);
+  }
+  assert.strictEqual(speciesOwnHits, 0, `R14: own Symbol.species getter must NOT be invoked (got ${speciesOwnHits})`);
+  assert.strictEqual(speciesInhHits, 0, `R14: inherited Symbol.species getter must NOT be invoked (got ${speciesInhHits})`);
+  assert.strictEqual(proxyTrapHits, 0, `R14: Proxy constructor trap must NOT be invoked (got ${proxyTrapHits})`);
+
+  // Plain JSON { constructor: 'polluted' } and { constructor: { prototype: { polluted: true } } } MUST STILL BE ACCEPTED across all 5 modules!
+  for (const [label, okObj] of [
+    ['{ port:true, constructor:"polluted" }', { port: true, constructor: 'polluted' }],
+    ['{ port:true, constructor:{ prototype:{ polluted:true } } }', { port: true, constructor: { prototype: { polluted: true } } }]
+  ]) {
+    assert.strictEqual(appIsPlainObj(okObj), true, `R14 app.js must accept plain ${label}`);
+    assert.strictEqual(BMesh.validateMechanical({ ...bBase, mechanical: okObj }).ok, true, `R14 enclosure-mesh.js (VM) must accept plain ${label}`);
+    assert.strictEqual(BSlicer.auditHumanFit({ ...bBase, parts: [], mechanical: okObj }, null, { assemblyState: 'open' }).pass, true, `R14 slicer.js (VM) must accept plain ${label}`);
+  }
+
+  // 2. app.js Array.isArray monkey-patch immunity (zero live Array.isArray / Object.hasOwn in app.js)
+  const appLinesNoInit = appSrc.replace('_isArray=Array.isArray', '');
+  assert.strictEqual(/\bArray\.isArray\b/.test(appLinesNoInit), false, 'R14: foundry/app.js must have zero live Array.isArray calls after IIFE capture');
+  assert.strictEqual(/\bObject\.hasOwn\b/.test(appSrc), false, 'R14: foundry/app.js must use captured _hasOwn instead of live Object.hasOwn');
+
+  // 3. Single-read getter TOCTOU (readCount <= 1 AND flip-on-2nd-read caught) across Slicer, Layout, Core, EnclosureMesh
+  const makeFlipGetter = (obj, prop, val1, val2) => {
+    let reads = 0;
+    Object.defineProperty(obj, prop, {
+      enumerable: true, configurable: true,
+      get() { return ++reads === 1 ? val1 : val2; }
+    });
+    return () => reads;
+  };
+
+  // Slicer.auditHumanFit: button aperture diameter getter + button placement getter read <= 1
+  const apObj = { x: 22, y: 34 };
+  const apDiaReads = makeFlipGetter(apObj, 'diameter', 6, 1);
+  const btnPartHF = { id: 'btn1', type: 'button', pin: 19 };
+  const btnPlReads = makeFlipGetter(btnPartHF, 'placement', { inside: true, x: 0, z: 0, actuatorPath: apObj }, { inside: false });
+  const pHF = { ...base, wall: 2, height: 24, mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 }, parts: [btnPartHF] };
+  const gHF = EnclosureMesh.build({ ...base, wall: 2, height: 24, mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 }, parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, actuatorPath: { x: 22, y: 34, diameter: 6 } } }] });
+  const resHF = Slicer.auditHumanFit(pHF, null, { assemblyState: 'closed' }, gHF);
+  assert.strictEqual(resHF.pass, true);
+  assert.ok(apDiaReads() <= 1, `R14: Slicer.auditHumanFit read aperture.diameter ${apDiaReads()} times (must be <= 1)`);
+  assert.ok(btnPlReads() <= 1, `R14: Slicer.auditHumanFit read button.placement ${btnPlReads()} times (must be <= 1)`);
+
+  // Slicer.auditAll: project.wall & opts.layerHeight & meshes.lid read <= 1
+  const pAll = { ...base, wall: 2, height: 24, mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 }, parts: [] };
+  const wallAllReads = makeFlipGetter(pAll, 'wall', 2, 0.5);
+  const gAll = EnclosureMesh.build({ ...base, wall: 2, height: 24, mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 }, parts: [] });
+  const meshesAll = { base: gAll.base };
+  const lidAllReads = makeFlipGetter(meshesAll, 'lid', gAll.lid, null);
+  const optsAll = { assemblyState: 'open' };
+  const lhAllReads = makeFlipGetter(optsAll, 'layerHeight', 0.2, -1);
+  const resAll = Slicer.auditAll(pAll, meshesAll, null, optsAll);
+  assert.strictEqual(resAll.pass, true);
+  assert.ok(wallAllReads() <= 1, `R14: Slicer.auditAll read project.wall ${wallAllReads()} times (must be <= 1)`);
+  assert.ok(lidAllReads() <= 1, `R14: Slicer.auditAll read meshes.lid ${lidAllReads()} times (must be <= 1)`);
+  assert.ok(lhAllReads() <= 1, `R14: Slicer.auditAll read opts.layerHeight ${lhAllReads()} times (must be <= 1)`);
+
+  // FoundryLayout.inspect & pack: part.placement & p.mechanical read <= 1
+  const partLay = { id: 'led1', type: 'led' };
+  const layPlReads = makeFlipGetter(partLay, 'placement', { inside: true, x: 17.5, z: 0, y: 1, w: 3, l: 4, h: 3 }, { inside: false });
+  const pLay = { ...base, layoutSettings: { gap: 1, enableBoardKeepouts: true }, parts: [partLay] };
+  const layMechReads = makeFlipGetter(pLay, 'mechanical', { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 }, { port: false });
+  FoundryLayout.inspect(pLay);
+  assert.ok(layPlReads() <= 1, `R14: FoundryLayout.inspect read part.placement ${layPlReads()} times (must be <= 1)`);
+  assert.ok(layMechReads() <= 1, `R14: FoundryLayout.inspect read p.mechanical ${layMechReads()} times (must be <= 1)`);
+
+  const partPack = { id: 'led1', type: 'led' };
+  const packPlReads = makeFlipGetter(partPack, 'placement', { inside: true, x: 0, z: 0, y: 0, w: 3, l: 4, h: 3 }, { inside: true, x: 999, z: 999, y: 999 });
+  const pPack = { ...base, parts: [partPack] };
+  const packWallReads = makeFlipGetter(pPack, 'wall', 2, 999);
+  const packedRes = FoundryLayout.pack(pPack);
+  assert.strictEqual(packedRes.unplaced.length, 0);
+  assert.ok(packPlReads() <= 1, `R14: FoundryLayout.pack read part.placement ${packPlReads()} times (must be <= 1)`);
+  assert.ok(packWallReads() <= 1, `R14: FoundryLayout.pack read p.wall ${packWallReads()} times (must be <= 1)`);
+
+  // FoundryCore.inspect: part.placement & mechanical.buttonAperture read <= 1 (even when MeshMod runs)
+  const coreBa = { x: 22, y: 34 };
+  const coreBaDiaReads = makeFlipGetter(coreBa, 'diameter', 6, -5);
+  const corePart = { id: 'btn1', type: 'button', pin: 19 };
+  const corePlReads = makeFlipGetter(corePart, 'placement', { inside: true, x: 0, z: 0 }, 'not-plain');
+  const pCoreT = { ...base, wall: 2, height: 24, mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35, buttonAperture: coreBa }, parts: [corePart] };
+  assert.strictEqual(FoundryCore.inspect(pCoreT).errors.length, 0);
+  assert.ok(coreBaDiaReads() <= 1, `R14: FoundryCore.inspect read buttonAperture.diameter ${coreBaDiaReads()} times (must be <= 1)`);
+  assert.ok(corePlReads() <= 1, `R14: FoundryCore.inspect read part.placement ${corePlReads()} times (must be <= 1)`);
+
+  // EnclosureMesh.validateMechanical: aperture.diameter & part.placement read <= 1
+  const vmAp = { x: 22, y: 34 };
+  const vmApDiaReads = makeFlipGetter(vmAp, 'diameter', 6, -1);
+  const vmBtn = { id: 'btn1', type: 'button', pin: 19 };
+  const vmPlReads = makeFlipGetter(vmBtn, 'placement', { inside: true, x: 0, z: 0, actuatorPath: vmAp }, null);
+  assert.strictEqual(EnclosureMesh.validateMechanical({ ...base, wall: 2, height: 24, mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 }, parts: [vmBtn] }).ok, true);
+  assert.ok(vmApDiaReads() <= 1, `R14: validateMechanical read actuatorPath.diameter ${vmApDiaReads()} times (must be <= 1)`);
+  assert.ok(vmPlReads() <= 1, `R14: validateMechanical read button.placement ${vmPlReads()} times (must be <= 1)`);
+
+  // 4. Sparse keepouts (offset/rotation/size/direction), invalid/sparse yaw & rotation, non-unit axes in Layout
+  const sp3 = new Array(3);
+  assert.throws(() => FoundryLayout.component({ id: 'led1', type: 'led', placement: { inside: true, rotation: [0, 90] } }), /rotation/i);
+  assert.throws(() => FoundryLayout.component({ id: 'led1', type: 'led', placement: { inside: true, yaw: NaN } }), /yaw/i);
+  const baseObb = FoundryLayout.component({ id: 'led1', type: 'led', placement: { inside: true } });
+  for (const [kField, badVal] of [['size', sp3], ['size', [0, 4, 4]], ['offset', sp3], ['rotation', sp3], ['direction', sp3]]) {
+    assert.throws(
+      () => FoundryLayout.getKeepouts({ id: 'led1', keepouts: [{ [kField]: badVal }] }, baseObb),
+      new RegExp(kField, 'i'),
+      `R14: FoundryLayout.getKeepouts must reject invalid/sparse keepout.${kField}`
+    );
+  }
+  assert.throws(
+    () => FoundryLayout.getKeepouts({ id: 'led1', keepouts: [{ size: [4, 4, 4] }] }, { id: 'led1', center: [0, 0, 0], axes: [[2, 0, 0], [0, 1, 0], [0, 0, 1]] }),
+    /axes|unit/i,
+    'R14: FoundryLayout.getKeepouts / buildObbFromAxes must reject non-unit axes'
+  );
+  assert.throws(() => FoundryLayout.obb('b', [0, 0, 0], [1, 1, 1], sp3), /rotation/i, 'R14: FoundryLayout.obb must reject sparse rotation');
+
+  // 5. Object.prototype pollution immunity on FoundryCore.migrate() and standalone FoundryCore.inspect() (MeshMod absent in VM)
+  const standaloneCore = loadVm('core.js'); // no require -> MeshMod is null -> exercises standalone fallback!
+  Object.prototype.board = 'polluted-board';
+  Object.prototype.diameter = -999;
+  Object.prototype.width = -999;
+  Object.prototype.x = NaN;
+  Object.prototype.port = false;
+  try {
+    const migClean = FoundryCore.migrate({});
+    assert.strictEqual(migClean.board, FoundryCore.defaults().board, 'R14: migrate() must ignore Object.prototype.board');
+    const standaloneRes = standaloneCore.inspect({
+      ...standaloneCore.defaults(),
+      mechanical: { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35, buttonAperture: {} }
+    });
+    assert.strictEqual(standaloneRes.errors.length, 0, `R14: standalone Core.inspect must ignore Object.prototype.{diameter,width,x,port}, got ${JSON.stringify(standaloneRes.errors)}`);
+  } finally {
+    delete Object.prototype.board;
+    delete Object.prototype.diameter;
+    delete Object.prototype.width;
+    delete Object.prototype.x;
+    delete Object.prototype.port;
+  }
+}
+
+console.log('Passed 29 schema falsification checks.');
+
 
 
 

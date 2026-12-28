@@ -627,6 +627,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       mimeType: 'application/json',
       buffer: Buffer.from('{bad', 'utf8')
     });
+    await page.waitForFunction(() => document.querySelector('#status').className === 'error');
     assert.equal(await page.locator('#status').getAttribute('class'), 'error');
     for (const [sel, val] of [['#part-led1-resistance', '330.0'], ['#mech-portWidth', '12.0'], ['#cal-x', '1.0'], ['#fit-gap', '1.0']]) {
       await page.locator(sel).fill(val);
@@ -1198,6 +1199,33 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       assert.equal(info.outlineColor, expectedColor, `UX-R7-003: ${appName} ${controlSelector} must use ${expectedColor} focus outline (${JSON.stringify(info)})`);
     }
     console.log('UX-R7-003 Foundry & Dimension color-scheme & input/select :focus-visible check passed');
+
+    // PR #73 R14: Dimension prefers-reduced-motion: reduce freezes auto-advance while preserving manual scrubbing
+    const rmCtx = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+    try {
+      const rmPage = await rmCtx.newPage();
+      const rmDiag = { pageErrors: [], consoleErrors: [], httpErrors: [], requestFailures: [] };
+      attachStrictListeners(rmPage, rmDiag);
+      await rmPage.goto(base + '/dimension/index.html', { waitUntil: 'networkidle' });
+      assert.equal(await rmPage.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), true);
+      assert.equal(await rmPage.locator('#play').textContent(), 'Play', 'R14: Dimension #play must start paused ("Play") under prefers-reduced-motion: reduce');
+      await rmPage.evaluate(() => new Promise(res => {
+        let count = 0;
+        const step = () => { if (++count >= 6) res(); else requestAnimationFrame(step); };
+        requestAnimationFrame(step);
+      }));
+      assert.equal(await rmPage.locator('#timeline').inputValue(), '0', 'R14: Dimension #timeline must remain at 0 under prefers-reduced-motion: reduce');
+      assert.equal(await rmPage.locator('#position').textContent(), '0.00 s', 'R14: Dimension #position must remain at 0.00 s under prefers-reduced-motion: reduce');
+      await rmPage.locator('#timeline').fill('500');
+      await rmPage.locator('#timeline').dispatchEvent('input');
+      await rmPage.evaluate(() => new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res))));
+      assert.equal(await rmPage.locator('#timeline').inputValue(), '500', 'R14: manual #timeline scrub must update #timeline under prefers-reduced-motion: reduce');
+      assert.ok(parseFloat(await rmPage.locator('#position').textContent()) > 2.5, 'R14: manual #timeline scrub must update #position under prefers-reduced-motion: reduce');
+      assertCleanPageDiagnostics(rmDiag);
+    } finally {
+      await rmCtx.close();
+    }
+    console.log('R14 Dimension prefers-reduced-motion: reduce check passed');
 
     assertCleanPageDiagnostics(diagnostics);
     await page.close();

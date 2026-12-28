@@ -4019,7 +4019,7 @@ test('PR #73 R12 falsification: EnclosureMesh.audit shifted volume, Slicer.slice
     assert.strictEqual(EnclosureMesh.auditTopology(thinTet).watertight, true, `R12 Item 4: convex thin tet s=${s} apexZ=${apexZ} must pass`);
   }
 
-  // Rotated shared===1 coplanar overlapping mesh (ONLY pair [0,3] is coplanar and shares ONLY vertex A) at off=1e9 -> MUST reject as self-intersection
+  // Clean 22-triangle positive-volume C-jaw manifold mesh where ONLY triangles [0,1] touch at vertex A when dz=0
   const rotPt = (p, rx, ry, rz) => {
     const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
     let [x, y, z] = p;
@@ -4028,18 +4028,34 @@ test('PR #73 R12 falsification: EnclosureMesh.audit shifted volume, Slicer.slice
     [x, y] = [x * cz - y * sz, x * sz + y * cz];
     return [x, y, z];
   };
+  const buildCleanSh1 = (dz) => {
+    const A = [0, 0, 0], B = [10, 0, 0], C = [0, 10, 0], D = [2, 6, dz], E = [6, 2, dz];
+    const P1 = [-6, 8, 4], P2 = [8, -6, 4], B1 = [-6, 8, -4], B2 = [8, -6, -4];
+    const Q_lo = [1, 1, -8], Q_hi = [1, 1, 8], BL = [-8, -8, -4], BU = [-8, -8, 4];
+    return [
+      [A, B, C], [A, D, E], [A, C, B1], [A, B1, P1], [A, P1, D], [A, E, P2], [A, P2, B2], [A, B2, B],
+      [Q_lo, C, B], [Q_lo, B1, C], [Q_lo, BL, B1], [Q_lo, B2, BL], [Q_lo, B, B2],
+      [Q_hi, D, P1], [Q_hi, E, D], [Q_hi, P2, E], [Q_hi, BU, P2], [Q_hi, P1, BU],
+      [P1, B1, BL], [P1, BL, BU], [BU, BL, B2], [BU, B2, P2]
+    ];
+  };
   const off = 1e9;
   const shiftRot = (p) => { const r = rotPt(p, 0.5, 0.7, 0.3); return [r[0] + off, r[1] + off, r[2] + off]; };
-  const A = [0, 0, 0], B = [10, 0, 0], C = [0, 10, 0], D = [6, 2, 0], E = [2, 6, 0];
-  const P1 = [-2, 12, 8], P2 = [12, -2, 8], Q = [4, 4, 16];
-  const sh1Mesh = [
-    [A, C, B], [A, P1, C], [A, D, P1], [A, E, D], [A, P2, E], [A, B, P2],
-    [B, C, Q], [P2, B, Q], [E, P2, Q], [D, E, Q], [P1, D, Q], [C, P1, Q]
-  ].map(tri => tri.map(shiftRot));
+  const sh1CleanOrigin = EnclosureMesh.auditTopology(buildCleanSh1(1e-3));
+  assert.strictEqual(sh1CleanOrigin.watertight, true, 'R14: buildCleanSh1(1e-3) at origin must be watertight');
+  assert.ok(sh1CleanOrigin.volume > 1300, `R14: buildCleanSh1(1e-3) volume must be > 1300, got ${sh1CleanOrigin.volume}`);
+  const sh1CleanShift = EnclosureMesh.auditTopology(buildCleanSh1(1e-3).map(tri => tri.map(shiftRot)));
+  assert.strictEqual(sh1CleanShift.watertight, true, 'R14: buildCleanSh1(1e-3) at rotated off=1e9 must pass');
+  assert.ok(sh1CleanShift.volume > 1300);
   assert.throws(
-    () => EnclosureMesh.auditTopology(sh1Mesh),
+    () => EnclosureMesh.auditTopology(buildCleanSh1(0)),
     /Self-intersecting mesh/i,
-    'R12 Item 4: rotated shared===1 coplanar overlap at off=1e9 must be caught as self-intersection'
+    'R14: buildCleanSh1(0) at origin must be caught as self-intersection'
+  );
+  assert.throws(
+    () => EnclosureMesh.auditTopology(buildCleanSh1(0).map(tri => tri.map(shiftRot))),
+    /Self-intersecting mesh.*0 and 1/i,
+    'R14: rotated buildCleanSh1(0) at off=1e9 must specifically catch triangles 0 and 1'
   );
 
   // 5. Item 5: Complete mechanical fingerReach failure attribution (lip-intersecting, out-of-envelope, AND inside button borrowing mechanical.buttonAperture)
@@ -4168,6 +4184,233 @@ test('PR #73 R13 falsification: audit() finite volume/area, shifted 4x4 rotated 
   assert.match(repMisaligned.checks.fingerReach.message, /misaligned/i);
   assert.doesNotMatch(repMisaligned.checks.fingerReach.message, /remains solid/i);
 });
+
+test('PR #73 R14 falsification: 16*EPSILON*cScale tolerances, shifted thin tets, 40x rotated boxes/fold-overs/shared===0 arch-cap, sliceMesh XY ULP guard, circular 16-gon corner aperture_misaligned, and sparse inner triangle/vertex rejection', () => {
+  const Slicer = require('./slicer.js');
+  const baseMech = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, fit: 0.35 };
+  const rotPt = (p, rx, ry, rz) => {
+    const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
+    let [x, y, z] = p;
+    [y, z] = [y * cx - z * sx, y * sx + z * cx];
+    [x, z] = [x * cy + z * sy, -x * sy + z * cy];
+    [x, y] = [x * cz - y * sz, x * sz + y * cz];
+    return [x, y, z];
+  };
+  const makeBox = (x0, y0, z0, dx, dy, dz) => {
+    const x1 = x0 + dx, y1 = y0 + dy, z1 = z0 + dz;
+    return [
+      [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], [[x0, y0, z0], [x1, y1, z0], [x1, y0, z0]],
+      [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1]], [[x0, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+      [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1]], [[x0, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+      [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1]], [[x0, y1, z0], [x1, y1, z1], [x1, y1, z0]],
+      [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1]], [[x0, y0, z0], [x0, y1, z1], [x0, y1, z0]],
+      [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], [[x1, y0, z0], [x1, y1, z1], [x1, y0, z1]]
+    ];
+  };
+
+  // 1. Convex thin tetrahedra at origin AND shifted offsets (1e8, 1e9, 1e10) + Slicer (off=9e5, apexZ=1e-7)
+  const makeThinTet = (s, apexZ, off = 0) => [
+    [[0, 0, 0], [0, s, 0], [s, 0, 0]],
+    [[0, 0, 0], [s, 0, 0], [0.3 * s, 0.3 * s, apexZ]],
+    [[s, 0, 0], [0, s, 0], [0.3 * s, 0.3 * s, apexZ]],
+    [[0, s, 0], [0, 0, 0], [0.3 * s, 0.3 * s, apexZ]]
+  ].map(tri => tri.map(p => [p[0] + off, p[1] + off, p[2] + off]));
+  for (const [s, apexZ, off] of [[1e6, 1e-6, 0], [1e8, 1e-4, 0], [10, 1e-5, 1e8], [10, 1e-4, 1e9], [10, 1e-3, 1e10]]) {
+    assert.strictEqual(EnclosureMesh.auditTopology(makeThinTet(s, apexZ, off)).watertight, true, `R14: thin tet s=${s} apexZ=${apexZ} off=${off} must pass`);
+  }
+  assert.strictEqual(Slicer.analyzeManifoldMesh(makeThinTet(10, 1e-7, 9e5)).ok, true, 'R14: Slicer thin tet off=9e5 apexZ=1e-7 must pass');
+
+  // 2. 40 rotated 4x4 boxes at off=1e9 & 1e10 pass; 30 rotated shared===2 fold-overs at 1e8/1e9/1e10 caught
+  const makeSubdivBoxRot = (s, n, off, rx, ry, rz) => {
+    const tris = [];
+    const pt = (u, v, w) => { const r = rotPt([u, v, w], rx, ry, rz); return [r[0] + off, r[1] + off, r[2] + off]; };
+    const gridFace = (fn) => {
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < n; j++) {
+          const u0 = (i / n) * s, u1 = ((i + 1) / n) * s, v0 = (j / n) * s, v1 = ((j + 1) / n) * s;
+          const a = fn(u0, v0), b = fn(u1, v0), c = fn(u1, v1), d = fn(u0, v1);
+          tris.push([a, b, c], [a, c, d]);
+        }
+      }
+    };
+    gridFace((u, v) => pt(u, v, s));
+    gridFace((u, v) => pt(v, u, 0));
+    gridFace((u, v) => pt(u, 0, v));
+    gridFace((u, v) => pt(v, s, u));
+    gridFace((u, v) => pt(s, u, v));
+    gridFace((u, v) => pt(0, v, u));
+    return tris;
+  };
+  for (const off of [1e9, 1e10]) {
+    for (let k = 0; k < 40; k++) {
+      const box = makeSubdivBoxRot(10, 4, off, 0.13 * k + 0.1, 0.29 * k + 0.2, 0.41 * k + 0.3);
+      assert.strictEqual(EnclosureMesh.auditTopology(box).watertight, true, `R14: rotated 4x4 box k=${k} off=${off} must pass`);
+    }
+  }
+  const A = [0, 0, 0], B = [10, 0, 0], C = [0, 10, 0], D = [3, 3, 0], P = [2, 2, 10];
+  const baseFold = [[A, C, B], [A, B, D], [A, D, P], [D, B, P], [B, C, P], [C, A, P]];
+  for (const off of [1e8, 1e9, 1e10]) {
+    for (let k = 0; k < 10; k++) {
+      const tr = (p) => { const r = rotPt(p, 0.23 * k + 0.1, 0.37 * k + 0.2, 0.51 * k + 0.3); return [r[0] + off, r[1] + off, r[2] + off]; };
+      assert.throws(
+        () => EnclosureMesh.auditTopology(baseFold.map(tri => tri.map(tr))),
+        /Self-intersecting mesh/i,
+        `R14: rotated shared===2 fold-over k=${k} off=${off} must be caught`
+      );
+    }
+  }
+
+  // 3. Disjoint shared===0 arch-cap coplanar overlap (200/200 rotated at off=1e9 caught; 40/40 clean dz=1e-3 pass; tiny-gap dz=5e-8 at origin passes)
+  // Build watertight C-arch single shell where stem stays 0.5 mm tall (so all edges >= 0.5 >> qKey=1e-5) and only the disjoint cantilever tip drops to z = 2 + dz.
+  const makeDisjointArchCap = (dz) => {
+    const xs = [-2, 0, 2, 10], ys = [0, 1, 5, 6], zs = [0, 2, 2.5, 4.5];
+    const nx = xs.length - 1, ny = ys.length - 1, nz = zs.length - 1;
+    const occupied = (X, Y, Z) => (Z < 2 ? true : (Z < 2.5 ? (X < 0 && Y > 1 && Y < 5) : (Y > 1 && Y < 5)));
+    const filled = (i, j, k) => i >= 0 && i < nx && j >= 0 && j < ny && k >= 0 && k < nz && occupied((xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2, (zs[k] + zs[k + 1]) / 2);
+    const tris = [];
+    const quad = (a, b, c, d) => { tris.push([a, b, c], [a, c, d]); };
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) for (let k = 0; k < nz; k++) {
+      if (!filled(i, j, k)) continue;
+      const a = xs[i], b = xs[i + 1], c = ys[j], d = ys[j + 1], e = zs[k], f = zs[k + 1];
+      const vA = [a, c, e], vB = [b, c, e], vC = [b, d, e], vD = [a, d, e], vE = [a, c, f], vF = [b, c, f], vG = [b, d, f], vH = [a, d, f];
+      if (!filled(i - 1, j, k)) quad(vA, vE, vH, vD);
+      if (!filled(i + 1, j, k)) quad(vB, vC, vG, vF);
+      if (!filled(i, j - 1, k)) quad(vA, vB, vF, vE);
+      if (!filled(i, j + 1, k)) quad(vD, vH, vG, vC);
+      if (!filled(i, j, k - 1)) quad(vA, vD, vC, vB);
+      if (!filled(i, j, k + 1)) quad(vE, vF, vG, vH);
+    }
+    return tris.map(tri => tri.map(([x, y, z]) => {
+      if (x >= 2 && z === 2.5) return [x === 2 ? 2.5 : 9.5, y === 1 ? 1.5 : 4.5, 2.0 + dz];
+      if (x >= 2 && z === 4.5) return [x === 2 ? 2.5 : 9.5, y === 1 ? 1.5 : 4.5, 4.5];
+      return [x, y, z];
+    }));
+  };
+  assert.strictEqual(EnclosureMesh.auditTopology(makeDisjointArchCap(5e-8)).watertight, true, 'R14: tiny-gap dz=5e-8 arch-cap at origin must pass');
+  for (let k = 0; k < 40; k++) {
+    const tr = (p) => { const r = rotPt(p, 0.17 * k + 0.1, 0.31 * k + 0.2, 0.43 * k + 0.3); return [r[0] + 1e9, r[1] + 1e9, r[2] + 1e9]; };
+    assert.strictEqual(EnclosureMesh.auditTopology(makeDisjointArchCap(1e-3).map(tri => tri.map(tr))).watertight, true, `R14: clean dz=1e-3 arch-cap k=${k} at off=1e9 must pass`);
+  }
+  const archCoplanar = makeDisjointArchCap(0);
+  for (let k = 0; k < 200; k++) {
+    const tr = (p) => { const r = rotPt(p, 0.11 * k + 0.05, 0.19 * k + 0.13, 0.29 * k + 0.21); return [r[0] + 1e9, r[1] + 1e9, r[2] + 1e9]; };
+    assert.throws(
+      () => EnclosureMesh.auditTopology(archCoplanar.map(tri => tri.map(tr))),
+      /Self-intersecting mesh/i,
+      `R14: rotated disjoint shared===0 arch-cap coplanar overlap k=${k} at off=1e9 must be caught`
+    );
+  }
+
+  // 4. Slicer.sliceMesh XY ULP precision guard: rejects 1e150 and 1.2e12 boxes, passes valid xy=1e9 box
+  for (const xyOff of [1.2e12, 1e150]) {
+    assert.throws(
+      () => Slicer.sliceMesh(makeBox(xyOff, xyOff, 0, 10, 10, 1), { layerHeight: 0.2 }),
+      /precision|XY|contour/i,
+      `R14: sliceMesh must reject XY offset ${xyOff} beyond contour-chaining precision`
+    );
+  }
+  const slicedShiftedXY = Slicer.sliceMesh(makeBox(1e9, 1e9, 0, 10, 10, 1), { layerHeight: 0.2 });
+  assert.strictEqual(slicedShiftedXY.allContoursClosed, true);
+  assert.strictEqual(slicedShiftedXY.totalSlicedVolume, 100);
+
+  // 5. Circular 16-gon lid perforation with button in circumscribed corner -> aperture_misaligned (NOT mesh_lacks_aperture!)
+  const build16GonPerforatedLid = (w, l, t, cx, cy, dia) => {
+    const r = dia / 2, N = 16;
+    const tris = [];
+    const ring = [];
+    for (let i = 0; i < N; i++) {
+      const ang = (2 * Math.PI * i) / N;
+      ring.push([cx + r * Math.cos(ang), cy + r * Math.sin(ang)]);
+    }
+    // Outer rectangle corners: BL=(0,0), BR=(w,0), TR=(w,l), TL=(0,l) -> project 16 rays onto outer perimeter boundary!
+    const outer = ring.map(([rx, ry]) => {
+      const dx = rx - cx, dy = ry - cy;
+      let s = Infinity;
+      if (dx > 1e-12) s = Math.min(s, (w - cx) / dx);
+      if (dx < -1e-12) s = Math.min(s, (0 - cx) / dx);
+      if (dy > 1e-12) s = Math.min(s, (l - cy) / dy);
+      if (dy < -1e-12) s = Math.min(s, (0 - cy) / dy);
+      return [cx + dx * s, cy + dy * s];
+    });
+    // Ensure exact outer corners are included by inserting them into the cyclic boundary around (cx,cy)!
+    const boundary = [];
+    const corners = [[0, 0], [w, 0], [w, l], [0, l]];
+    const allPts = [
+      ...outer.map((p, idx) => ({ p, idx, ang: Math.atan2(p[1] - cy, p[0] - cx), isRingRay: true })),
+      ...corners.map(p => ({ p, idx: -1, ang: Math.atan2(p[1] - cy, p[0] - cx), isRingRay: false }))
+    ].sort((u, v) => u.ang - v.ang);
+    // Map each ring vertex i to the outer perimeter point with matching ray, then fan corners cleanly:
+    const outIdxOfRing = new Array(N);
+    for (let k = 0; k < allPts.length; k++) {
+      boundary.push(allPts[k].p);
+      if (allPts[k].isRingRay) outIdxOfRing[allPts[k].idx] = k;
+    }
+    const M = boundary.length;
+    for (let i = 0; i < N; i++) {
+      const iNext = (i + 1) % N;
+      const r0 = ring[i], r1 = ring[iNext];
+      let cur = outIdxOfRing[i], target = outIdxOfRing[iNext];
+      while (cur !== target) {
+        const nxt = (cur + 1) % M;
+        const o0 = boundary[cur], o1 = boundary[nxt];
+        // Top (z=t, +Z) & bottom (z=0, -Z) triangles from r0 to outer edge (o0 -> o1)
+        tris.push([[r0[0], r0[1], t], [o0[0], o0[1], t], [o1[0], o1[1], t]]);
+        tris.push([[r0[0], r0[1], 0], [o1[0], o1[1], 0], [o0[0], o0[1], 0]]);
+        // Outer perimeter vertical wall (o0 -> o1, outward)
+        tris.push([[o0[0], o0[1], 0], [o1[0], o1[1], 0], [o1[0], o1[1], t]]);
+        tris.push([[o0[0], o0[1], 0], [o1[0], o1[1], t], [o0[0], o0[1], t]]);
+        cur = nxt;
+      }
+      // Close fan sector with triangle (r0, oTarget, r1) on top (+Z) and (r0, r1, oTarget) on bottom (-Z)
+      const oT = boundary[target];
+      tris.push([[r0[0], r0[1], t], [oT[0], oT[1], t], [r1[0], r1[1], t]]);
+      tris.push([[r0[0], r0[1], 0], [r1[0], r1[1], 0], [oT[0], oT[1], 0]]);
+      // Inner hole vertical wall (r0 -> r1, facing inward toward hole center)
+      tris.push([[r0[0], r0[1], 0], [r0[0], r0[1], t], [r1[0], r1[1], t]]);
+      tris.push([[r0[0], r0[1], 0], [r1[0], r1[1], t], [r1[0], r1[1], 0]]);
+    }
+    return tris;
+  };
+  const pCircCorner = {
+    ...FoundryCore.defaults(),
+    wall: 2, height: 24,
+    mechanical: { ...baseMech, buttonAperture: { x: 22, y: 34, diameter: 6 } },
+    // Lid dimensions: w = 28 + 2*(6+2) = 44, l = 52 + 2*(6+2) = 68 => lid center = (22, 34).
+    // Circumscribed corner (x: 2.8, z: 2.8) => bx=24.8, by=36.8: INSIDE [19..25, 31..37], OUTSIDE inscribed circle (dist = 3.96 > 3.0)!
+    parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 2.8, z: 2.8 } }]
+  };
+  const circLidTris = build16GonPerforatedLid(44, 68, 2, 22, 34, 6);
+  const repCircCorner = Slicer.auditHumanFit(pCircCorner, null, { assemblyState: 'closed' }, { lid: { tris: circLidTris } });
+  assert.strictEqual(repCircCorner.pass, false);
+  assert.strictEqual(repCircCorner.checks.fingerReach.status, 'aperture_misaligned', 'R14: button in circumscribed corner outside circular 16-gon opening must report aperture_misaligned');
+  assert.doesNotMatch(repCircCorner.checks.fingerReach.message, /remains solid/i);
+
+  // 6. Sparse inner triangles and sparse inner vertices rejected across EnclosureMesh & Slicer
+  const spTriOuter = new Array(2);
+  const spTriInner = [new Array(3)];
+  const spVertInner = [[new Array(3), [1, 0, 0], [0, 1, 0]]];
+  Array.prototype[0] = [[0, 0, 0], [1, 0, 0], [0, 1, 0]];
+  try {
+    assert.throws(() => EnclosureMesh.audit(spTriOuter), /Malformed|Non-finite|sparse|triangle/i, 'R14: EnclosureMesh.audit must reject sparse outer tris');
+    assert.throws(() => EnclosureMesh.audit(spTriInner), /Malformed|Non-finite|sparse|triangle/i, 'R14: EnclosureMesh.audit must reject sparse inner tri');
+    assert.throws(() => EnclosureMesh.audit(spVertInner), /Malformed|Non-finite|sparse|vertex|triangle/i, 'R14: EnclosureMesh.audit must reject sparse inner vertex');
+    assert.throws(() => EnclosureMesh.auditTopology(spTriOuter), /Non-finite|Malformed|triangle/i, 'R14: auditTopology must reject sparse outer tris');
+    assert.throws(() => EnclosureMesh.auditTopology(spTriInner), /Non-finite|Malformed|triangle/i, 'R14: auditTopology must reject sparse inner tri');
+    assert.throws(() => EnclosureMesh.auditTopology(spVertInner), /Non-finite|Malformed|triangle/i, 'R14: auditTopology must reject sparse inner vertex');
+    assert.strictEqual(Slicer.analyzeManifoldMesh(spTriOuter).ok, false, 'R14: analyzeManifoldMesh must reject sparse outer tris with Array.prototype[0]');
+    assert.strictEqual(Slicer.analyzeManifoldMesh(spTriInner).ok, false, 'R14: analyzeManifoldMesh must reject sparse inner tri');
+    assert.strictEqual(Slicer.analyzeManifoldMesh(spVertInner).ok, false, 'R14: analyzeManifoldMesh must reject sparse inner vertex');
+    assert.throws(() => Slicer.sliceMesh(spTriOuter), /Invalid mesh|sparse|coordinate/i, 'R14: sliceMesh must reject sparse outer tris');
+    assert.throws(() => Slicer.sliceMesh(spTriInner), /Invalid mesh|sparse|coordinate/i, 'R14: sliceMesh must reject sparse inner tri');
+    assert.throws(() => Slicer.sliceMesh(spVertInner), /Invalid mesh|sparse|coordinate/i, 'R14: sliceMesh must reject sparse inner vertex');
+    assert.throws(() => Slicer.auditOverhangs(spTriOuter), /Invalid mesh|sparse|coordinate|triangle/i, 'R14: auditOverhangs must reject sparse outer tris');
+    assert.throws(() => Slicer.auditOverhangs(spTriInner), /Invalid mesh|sparse|coordinate|triangle/i, 'R14: auditOverhangs must reject sparse inner tri');
+    assert.throws(() => Slicer.auditOverhangs(spVertInner), /Invalid mesh|sparse|coordinate|triangle/i, 'R14: auditOverhangs must reject sparse inner vertex');
+  } finally {
+    delete Array.prototype[0];
+  }
+});
+
 
 
 

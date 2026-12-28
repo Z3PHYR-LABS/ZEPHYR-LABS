@@ -22,6 +22,7 @@ const FoundryLayout = (function layoutFactory() {
   const _isError = typeof Error.isError === "function" ? Error.isError : null;
   const _subtle = typeof crypto === "object" && crypto !== null ? crypto.subtle : null;
   const _promiseThen = typeof Promise === "function" && Promise.prototype ? Promise.prototype.then : null;
+  const _symSpecies = typeof Symbol === "function" ? Symbol.species : null;
   const _MessagePort = typeof MessagePort === "function" ? MessagePort : null;
   const _wasmModExports = (typeof WebAssembly === "object" && WebAssembly !== null && typeof WebAssembly.Module === "function" && typeof WebAssembly.Module.exports === "function") ? WebAssembly.Module.exports : null;
   const _wasmModCtor = _wasmModExports ? WebAssembly.Module : null;
@@ -132,6 +133,23 @@ const FoundryLayout = (function layoutFactory() {
     return Boolean(d1 && "value" in d1 && d2 && "value" in d2 && _isMessagePortVal(d1.value) && _isMessagePortVal(d2.value));
   };
 
+  const _ctorCanHijackSpecies = (C) => {
+    if (C === null || (typeof C !== "object" && typeof C !== "function")) return false;
+    if (typeof C === "function") return true;
+    let cur = C, depth = 0;
+    while (cur !== null) {
+      if (++depth > 32) return true;
+      if (_symSpecies !== null && _getOwnDesc(cur, _symSpecies) !== undefined) return true;
+      cur = _getProto(cur);
+    }
+    if (_getOwnSyms(C).length > 0) return true;
+    if (_clonedPlainProto !== null) {
+      if (!_isBoundedCloneable(C)) return true;
+      try { _sc(C); } catch { return true; }
+    }
+    return false;
+  };
+
   const _hasCapturedSlot = (v) => {
     if (_isError !== null && _isError(v)) return true;
     if (_isMessageChannelLike(v)) return true;
@@ -153,7 +171,7 @@ const FoundryLayout = (function layoutFactory() {
       }
       if (_promiseThen !== null) {
         const cDesc = _getOwnDesc(v, "constructor");
-        if (cDesc && !("value" in cDesc)) return true;
+        if (cDesc && (!("value" in cDesc) || _ctorCanHijackSpecies(cDesc.value))) return true;
         try {
           const p = _reflectApply(_promiseThen, v, [_noop, _noop]);
           if (p && typeof p.catch === "function") p.catch(_noop);
@@ -238,8 +256,8 @@ const FoundryLayout = (function layoutFactory() {
     return true;
   };
 
-  // Note: In pure browser JS without node:util.types, ECMAScript provides no non-invasive predicate
-  // to distinguish an arbitrary Proxy or iterator with non-cloneable functions/getters/>256 keys
+  // Note: In pure browser JS without node:util.types, ECMAScript provides no non-invasive predicate to distinguish
+  // an arbitrary Proxy or iterator/generator carrying any clone-throwing child (Proxy, functions, getters, >256 keys)
   // from a plain object, and a port-deleted null-prototype Node MessageChannel has no internal slots.
   const isPlainObj = v => {
     if (v === null || typeof v !== "object") return false;
@@ -299,15 +317,17 @@ const FoundryLayout = (function layoutFactory() {
     }
   };
 
-  const _isFiniteVec3 = (arr) =>
-    _isArray(arr) &&
-    arr.length === 3 &&
-    _reflectApply(_hasOwn, arr, [0]) &&
-    _reflectApply(_hasOwn, arr, [1]) &&
-    _reflectApply(_hasOwn, arr, [2]) &&
-    typeof arr[0] === "number" && Number.isFinite(arr[0]) &&
-    typeof arr[1] === "number" && Number.isFinite(arr[1]) &&
-    typeof arr[2] === "number" && Number.isFinite(arr[2]);
+  const _readFiniteVec3 = (arr, posOnly = false) => {
+    if (!_isArray(arr) || arr.length !== 3) return null;
+    if (!_reflectApply(_hasOwn, arr, [0]) || !_reflectApply(_hasOwn, arr, [1]) || !_reflectApply(_hasOwn, arr, [2])) return null;
+    const x = arr[0], y = arr[1], z = arr[2];
+    if (typeof x !== "number" || !Number.isFinite(x) || (posOnly && !(x > 0))) return null;
+    if (typeof y !== "number" || !Number.isFinite(y) || (posOnly && !(y > 0))) return null;
+    if (typeof z !== "number" || !Number.isFinite(z) || (posOnly && !(z > 0))) return null;
+    return [x, y, z];
+  };
+
+  const _isFiniteVec3 = (arr) => _readFiniteVec3(arr, false) !== null;
 
   const assertBoundedKeepouts = (kos, label) => {
     if (kos === undefined) return;
@@ -316,6 +336,45 @@ const FoundryLayout = (function layoutFactory() {
     for (let i = 0; i < kos.length; i++) {
       if (!_reflectApply(_hasOwn, kos, [i])) throw Error(label + ": sparse keepouts array is not supported.");
     }
+  };
+
+  const snapshotKeepout = (ko, label) => {
+    if (!isPlainObj(ko)) return null;
+    const out = {};
+    for (const k of ["id", "type"]) {
+      if (_reflectApply(_hasOwn, ko, [k])) out[k] = ko[k];
+    }
+    if (_reflectApply(_hasOwn, ko, ["size"])) {
+      const sv = ko.size;
+      if (sv !== undefined) {
+        const vec = _readFiniteVec3(sv, true);
+        if (!vec) throw Error(label + ".size: expected array of 3 positive finite numbers.");
+        out.size = vec;
+      }
+    }
+    for (const fk of ["offset", "rotation", "direction"]) {
+      if (_reflectApply(_hasOwn, ko, [fk])) {
+        const fv = ko[fk];
+        if (fv !== undefined) {
+          const vec = _readFiniteVec3(fv, false);
+          if (!vec) throw Error(label + "." + fk + ": expected array of 3 finite numbers.");
+          out[fk] = vec;
+        }
+      }
+    }
+    return out;
+  };
+
+  const snapshotKeepoutsArray = (kos, label) => {
+    if (kos === undefined) return undefined;
+    assertBoundedKeepouts(kos, label);
+    const out = [];
+    for (let i = 0; i < kos.length; i++) {
+      const ko = kos[i];
+      if (!isPlainObj(ko)) continue;
+      out.push(snapshotKeepout(ko, label + ".keepouts[" + i + "]"));
+    }
+    return out;
   };
 
   const assertDenseBoundedArray = (arr) => {
@@ -381,8 +440,8 @@ const FoundryLayout = (function layoutFactory() {
   };
 
   const settingsFromLs = lsRaw => {
-    const ls = isPlainObj(lsRaw) ? lsRaw : {};
-    return {
+    const ls = isPlainObj(lsRaw) ? lsRaw : null;
+    const out = {
       gap: 1,
       boardHeight: 9,
       boardLift: 3,
@@ -390,9 +449,14 @@ const FoundryLayout = (function layoutFactory() {
       lipWidth: 2,
       enableBoardKeepouts: false,
       enableRfKeepout: false,
-      enableThermalKeepout: false,
-      ...ls
+      enableThermalKeepout: false
     };
+    if (ls) {
+      for (const k of ["gap", "boardHeight", "boardLift", "lipDepth", "lipWidth", "enableBoardKeepouts", "enableRfKeepout", "enableThermalKeepout"]) {
+        if (_reflectApply(_hasOwn, ls, [k])) out[k] = ls[k];
+      }
+    }
+    return out;
   };
 
   const settings = p => {
@@ -400,18 +464,68 @@ const FoundryLayout = (function layoutFactory() {
     return settingsFromLs(lsRaw);
   };
 
-  const mechanicalSettings = p => {
-    const mRaw = (p && typeof p === "object" && _reflectApply(_hasOwn, p, ["mechanical"])) ? p.mechanical : undefined;
-    const m = isPlainObj(mRaw) ? mRaw : {};
-    return {
+  const mechanicalSettingsFromMech = mRaw => {
+    const m = isPlainObj(mRaw) ? mRaw : null;
+    const out = {
       port: true,
       portWidth: 12,
       portHeight: 8,
       portBottom: 4,
       portOffset: 0,
-      fit: 0.35,
-      ...m
+      fit: 0.35
     };
+    if (m) {
+      for (const k of ["port", "portWidth", "portHeight", "portBottom", "portOffset", "fit"]) {
+        if (_reflectApply(_hasOwn, m, [k])) out[k] = m[k];
+      }
+    }
+    return out;
+  };
+
+  const mechanicalSettings = p => {
+    const mRaw = (p && typeof p === "object" && _reflectApply(_hasOwn, p, ["mechanical"])) ? p.mechanical : undefined;
+    return mechanicalSettingsFromMech(mRaw);
+  };
+
+  const snapshotPart = item => {
+    if (!isPlainObj(item)) {
+      throw Error("Invalid part entry: expected a plain object.");
+    }
+    const id = ownGet(item, "id");
+    if (typeof id !== "string" || id.trim().length === 0) {
+      throw Error("Invalid part id: expected non-empty string.");
+    }
+    const type = ownGet(item, "type");
+    const plRaw = ownGet(item, "placement");
+    if (plRaw !== undefined && !isPlainObj(plRaw)) {
+      throw Error(id + ": invalid placement: expected a plain object.");
+    }
+    const ownKoRaw = ownGet(item, "keepouts");
+    const ownKeepouts = snapshotKeepoutsArray(ownKoRaw, id);
+    let plSnap = undefined;
+    if (plRaw !== undefined) {
+      plSnap = {};
+      for (const k of ["inside", "x", "y", "z", "w", "l", "h", "turn", "yaw"]) {
+        if (_reflectApply(_hasOwn, plRaw, [k])) {
+          plSnap[k] = plRaw[k];
+        }
+      }
+      if (_reflectApply(_hasOwn, plSnap, ["yaw"]) && plSnap.yaw !== undefined && (typeof plSnap.yaw !== "number" || !Number.isFinite(plSnap.yaw))) {
+        throw Error(id + ": invalid placement.yaw: expected finite number.");
+      }
+      if (_reflectApply(_hasOwn, plRaw, ["rotation"])) {
+        const rotRaw = plRaw.rotation;
+        if (rotRaw !== undefined) {
+          const rotVec = _readFiniteVec3(rotRaw, false);
+          if (!rotVec) throw Error(id + ": invalid placement.rotation: expected array of 3 finite numbers.");
+          plSnap.rotation = rotVec;
+        }
+      }
+      if (_reflectApply(_hasOwn, plRaw, ["keepouts"])) {
+        plSnap.keepouts = snapshotKeepoutsArray(plRaw.keepouts, id + ".placement");
+      }
+    }
+    return { id, type, placement: plSnap, keepouts: ownKeepouts };
   };
 
   const getFromPlacement = (x, plRaw) => {
@@ -423,17 +537,19 @@ const FoundryLayout = (function layoutFactory() {
     const keepouts = (plKeepouts && plKeepouts.length > 0)
       ? plKeepouts
       : (ownKeepouts && ownKeepouts.length > 0 ? ownKeepouts : (plKeepouts || []));
-    const plRot = ownGet(pl, "rotation");
-    const plYaw = ownGet(pl, "yaw");
+    const hasRot = _reflectApply(_hasOwn, pl, ["rotation"]);
+    const plRot = hasRot ? pl.rotation : undefined;
+    const hasYaw = _reflectApply(_hasOwn, pl, ["yaw"]);
+    const plYaw = hasYaw ? pl.yaw : undefined;
     const plTurn = ownGet(pl, "turn");
-    const hasExplicitRotation = _isFiniteVec3(plRot);
-    const resolvedRotation = hasExplicitRotation
-      ? [plRot[0], plRot[1], plRot[2]]
+    const rotVec = hasRot && plRot !== undefined ? _readFiniteVec3(plRot, false) : null;
+    const resolvedRotation = rotVec
+      ? rotVec
       : (typeof plYaw === "number" && Number.isFinite(plYaw)
           ? [0, plYaw, 0]
           : (plTurn === true ? [0, 90, 0] : [0, 0, 0]));
     const xType = (x && typeof x === "object") ? ownGet(x, "type") : undefined;
-    return {
+    const out = {
       inside: false,
       x: 0,
       z: 0,
@@ -441,11 +557,18 @@ const FoundryLayout = (function layoutFactory() {
       w: sizes[xType]?.[0] ?? 10,
       l: sizes[xType]?.[1] ?? 10,
       h: sizes[xType]?.[2] ?? 10,
-      turn: false,
-      ...pl,
-      rotation: resolvedRotation,
-      keepouts
+      turn: false
     };
+    for (const k of ["inside", "x", "z", "y", "w", "l", "h", "turn", "yaw"]) {
+      if (_reflectApply(_hasOwn, pl, [k])) out[k] = pl[k];
+    }
+    if (hasRot && plRot !== undefined && !rotVec) {
+      out.rotation = plRot;
+    } else {
+      out.rotation = resolvedRotation;
+    }
+    out.keepouts = keepouts;
+    return out;
   };
 
   const get = x => {
@@ -453,7 +576,7 @@ const FoundryLayout = (function layoutFactory() {
     return getFromPlacement(x, plRaw);
   };
 
-  function bounds(p) {
+  function readBoundsAndMech(p) {
     if (!isPlainObj(p)) throw Error("Invalid project definition.");
     const lsRaw = _reflectApply(_hasOwn, p, ["layoutSettings"]) ? p.layoutSettings : undefined;
     if (lsRaw !== undefined && !isPlainObj(lsRaw)) {
@@ -464,6 +587,7 @@ const FoundryLayout = (function layoutFactory() {
       throw Error("Invalid mechanical: expected a plain object.");
     }
     const s = settingsFromLs(lsRaw);
+    const mech = mechanicalSettingsFromMech(mechRaw);
     const wall = _reflectApply(_hasOwn, p, ["wall"]) ? p.wall : undefined;
     const bw = _reflectApply(_hasOwn, p, ["boardWidth"]) ? p.boardWidth : undefined;
     const bl = _reflectApply(_hasOwn, p, ["boardLength"]) ? p.boardLength : undefined;
@@ -491,7 +615,16 @@ const FoundryLayout = (function layoutFactory() {
     ) {
       throw Error("Invalid board envelope, interior or clearance.");
     }
-    return { w, l, top, wall, ...s };
+    return {
+      d: { w, l, top, wall, ...s },
+      bw,
+      bl,
+      mech
+    };
+  }
+
+  function bounds(p) {
+    return readBoundsAndMech(p).d;
   }
 
   // --- 3D Vector and Rotation Math ---
@@ -557,16 +690,38 @@ const FoundryLayout = (function layoutFactory() {
     return [rx * RAD2DEG, ry * RAD2DEG, rz * RAD2DEG];
   }
 
+  function _validateUnitAxes(axes, id) {
+    if (!_isArray(axes) || axes.length !== 3 || !_reflectApply(_hasOwn, axes, [0]) || !_reflectApply(_hasOwn, axes, [1]) || !_reflectApply(_hasOwn, axes, [2])) {
+      throw Error(`${id}: invalid OBB axes: expected 3 unit-length finite vectors.`);
+    }
+    const out = new Array(3);
+    for (let k = 0; k < 3; k++) {
+      const vec = _readFiniteVec3(axes[k], false);
+      if (!vec || Math.abs(len3(vec) - 1) > 1e-3) {
+        throw Error(`${id}: invalid OBB axes: expected unit-length finite vectors.`);
+      }
+      out[k] = vec;
+    }
+    return out;
+  }
+
   function buildObbFromAxes(id, center, halfExtents, axes, rotationDeg, metadata = {}) {
-    if (!_isFiniteVec3(center)) {
+    const cVec = _readFiniteVec3(center, false);
+    if (!cVec) {
       throw Error(`${id}: invalid OBB center.`);
     }
-    if (!_isFiniteVec3(halfExtents) || !finite(halfExtents[0], 0.05, 300) || !finite(halfExtents[1], 0.05, 300) || !finite(halfExtents[2], 0.05, 300)) {
+    const heVec = _readFiniteVec3(halfExtents, false);
+    if (!heVec || !finite(heVec[0], 0.05, 300) || !finite(heVec[1], 0.05, 300) || !finite(heVec[2], 0.05, 300)) {
       throw Error(`${id}: invalid OBB half-extents.`);
     }
+    const axVecs = _validateUnitAxes(axes, id);
+    const rotVec = _readFiniteVec3(rotationDeg, false);
+    if (!rotVec) {
+      throw Error(`${id}: invalid OBB rotation.`);
+    }
 
-    const [u0, u1, u2] = axes;
-    const [e0, e1, e2] = halfExtents;
+    const [u0, u1, u2] = axVecs;
+    const [e0, e1, e2] = heVec;
 
     // 8 Corner vertices
     const corners = [];
@@ -574,9 +729,9 @@ const FoundryLayout = (function layoutFactory() {
       for (const s1 of [-1, 1]) {
         for (const s2 of [-1, 1]) {
           corners.push([
-            center[0] + s0 * e0 * u0[0] + s1 * e1 * u1[0] + s2 * e2 * u2[0],
-            center[1] + s0 * e0 * u0[1] + s1 * e1 * u1[1] + s2 * e2 * u2[1],
-            center[2] + s0 * e0 * u0[2] + s1 * e1 * u1[2] + s2 * e2 * u2[2]
+            cVec[0] + s0 * e0 * u0[0] + s1 * e1 * u1[0] + s2 * e2 * u2[0],
+            cVec[1] + s0 * e0 * u0[1] + s1 * e1 * u1[1] + s2 * e2 * u2[1],
+            cVec[2] + s0 * e0 * u0[2] + s1 * e1 * u1[2] + s2 * e2 * u2[2]
           ]);
         }
       }
@@ -587,15 +742,15 @@ const FoundryLayout = (function layoutFactory() {
     const r1 = e0 * Math.abs(u0[1]) + e1 * Math.abs(u1[1]) + e2 * Math.abs(u2[1]);
     const r2 = e0 * Math.abs(u0[2]) + e1 * Math.abs(u1[2]) + e2 * Math.abs(u2[2]);
 
-    const min = [center[0] - r0, center[1] - r1, center[2] - r2];
-    const max = [center[0] + r0, center[1] + r1, center[2] + r2];
+    const min = [cVec[0] - r0, cVec[1] - r1, cVec[2] - r2];
+    const max = [cVec[0] + r0, cVec[1] + r1, cVec[2] + r2];
 
     return {
       id,
-      center: [...center],
-      halfExtents: [...halfExtents],
+      center: cVec,
+      halfExtents: heVec,
       axes: [u0, u1, u2],
-      rotation: [...rotationDeg],
+      rotation: rotVec,
       corners,
       min,
       max,
@@ -606,30 +761,25 @@ const FoundryLayout = (function layoutFactory() {
 
   // --- Oriented Bounding Box (OBB) Construction ---
   function obb(id, center, halfExtents, rotation = [0, 0, 0], metadata = {}) {
-    const rotDeg = _isArray(rotation) ? [...rotation] : [0, Number(rotation) || 0, 0];
-    return buildObbFromAxes(id, center, halfExtents, eulerToMatrix(rotation), rotDeg, metadata);
+    let rotDeg;
+    if (_isArray(rotation)) {
+      rotDeg = _readFiniteVec3(rotation, false);
+      if (!rotDeg) throw Error(`${id}: invalid OBB rotation.`);
+    } else if (typeof rotation === "number" && Number.isFinite(rotation)) {
+      rotDeg = [0, rotation, 0];
+    } else {
+      throw Error(`${id}: invalid OBB rotation.`);
+    }
+    return buildObbFromAxes(id, center, halfExtents, eulerToMatrix(rotDeg), rotDeg, metadata);
   }
 
   // Legacy helper wrapping obb as an axis-aligned box
   const box = (id, x, z, y, w, l, h, rot = [0, 0, 0]) =>
     obb(id, [x, y + h / 2, z], [w / 2, h / 2, l / 2], rot);
 
-  function component(x) {
-    if (!isPlainObj(x)) {
-      throw Error("Invalid part entry: expected a plain object.");
-    }
-    const partId = ownGet(x, "id");
-    if (typeof partId !== "string" || partId.trim().length === 0) {
-      throw Error("Invalid part id: expected non-empty string.");
-    }
-    const plRaw = ownGet(x, "placement");
-    if (plRaw !== undefined && !isPlainObj(plRaw)) {
-      throw Error(partId + ": invalid placement: expected a plain object.");
-    }
-    const ownKo = ownGet(x, "keepouts");
-    assertBoundedKeepouts(ownKo, partId);
-    if (plRaw !== undefined) assertBoundedKeepouts(ownGet(plRaw, "keepouts"), partId + ".placement");
-    const v = getFromPlacement(x, plRaw);
+  function componentFromSnap(snap) {
+    const partId = snap.id;
+    const v = getFromPlacement(snap, snap.placement);
     if (
       typeof v.inside !== "boolean" ||
       typeof v.turn !== "boolean" ||
@@ -638,21 +788,25 @@ const FoundryLayout = (function layoutFactory() {
     ) {
       throw Error(partId + ": invalid placement dimensions.");
     }
-
-    let rot = [0, 0, 0];
-    if (_isFiniteVec3(v.rotation)) {
-      rot = [v.rotation[0], v.rotation[1], v.rotation[2]];
-    } else if (typeof v.yaw === "number" && Number.isFinite(v.yaw)) {
-      rot = [0, v.yaw, 0];
-    } else if (v.turn) {
-      // Legacy turn flag: 90 degree yaw rotation
-      rot = [0, 90, 0];
+    if (_reflectApply(_hasOwn, v, ["yaw"]) && v.yaw !== undefined && (typeof v.yaw !== "number" || !Number.isFinite(v.yaw))) {
+      throw Error(partId + ": invalid placement.yaw: expected finite number.");
+    }
+    const rot = _readFiniteVec3(v.rotation, false);
+    if (!rot) {
+      throw Error(partId + ": invalid placement.rotation: expected array of 3 finite numbers.");
     }
 
-    return obb(partId, [v.x, v.y + v.h / 2, v.z], [v.w / 2, v.h / 2, v.l / 2], rot, {
-      type: ownGet(x, "type"),
-      keepouts: (_isArray(v.keepouts) && v.keepouts.length > 0) ? v.keepouts : (_isArray(ownKo) ? ownKo : [])
-    });
+    return {
+      obb: obb(partId, [v.x, v.y + v.h / 2, v.z], [v.w / 2, v.h / 2, v.l / 2], rot, {
+        type: snap.type,
+        keepouts: (_isArray(v.keepouts) && v.keepouts.length > 0) ? v.keepouts : (_isArray(snap.keepouts) ? snap.keepouts : [])
+      }),
+      v
+    };
+  }
+
+  function component(x) {
+    return componentFromSnap(snapshotPart(x)).obb;
   }
 
   /**
@@ -924,52 +1078,59 @@ const FoundryLayout = (function layoutFactory() {
   }
 
   // --- Parametric Keep-Out Zones ---
-  function getKeepouts(item, componentOBB, d) {
+  function getKeepoutsFromSnap(itemKeepouts, componentOBB) {
     const keepouts = [];
-    const plRaw = (item && typeof item === "object") ? ownGet(item, "placement") : undefined;
-    const pl = isPlainObj(plRaw) ? plRaw : null;
-    const plKoRaw = pl ? ownGet(pl, "keepouts") : undefined;
-    const ownKoRaw = (item && typeof item === "object") ? ownGet(item, "keepouts") : undefined;
-    const plKeepouts = _isArray(plKoRaw) ? plKoRaw : null;
-    const ownKeepouts = _isArray(ownKoRaw) ? ownKoRaw : null;
-    const itemKeepouts = (plKeepouts && plKeepouts.length > 0)
-      ? plKeepouts
-      : (ownKeepouts && ownKeepouts.length > 0 ? ownKeepouts : (plKeepouts || ownKeepouts || []));
-
-    // 1. User-specified or part-specific keepouts (bounded & dense-checked)
+    if (!_isArray(itemKeepouts) || itemKeepouts.length === 0) return keepouts;
+    const compId = ownGet(componentOBB, "id");
+    const compCenter = _readFiniteVec3(ownGet(componentOBB, "center"), false);
+    if (!compCenter) throw Error(`${compId}: invalid OBB center.`);
+    const [u0, u1, u2] = _validateUnitAxes(ownGet(componentOBB, "axes"), compId);
     const koLimit = Math.min(itemKeepouts.length, 50);
     for (let i = 0; i < koLimit; i++) {
-      if (!_reflectApply(_hasOwn, itemKeepouts, [i])) continue;
       const ko = itemKeepouts[i];
       if (!isPlainObj(ko)) continue;
       const type = ownGet(ko, "type") || "generic";
       const size = ownGet(ko, "size") || [10, 6, 8];
       const offset = ownGet(ko, "offset") || [0, 0, 0];
       const rot = ownGet(ko, "rotation") || [0, 0, 0];
+      const dir = ownGet(ko, "direction") || [0, 0, 1];
 
       // Transform local keepout offset to world coordinates
-      const [u0, u1, u2] = componentOBB.axes;
       const worldCenter = [
-        componentOBB.center[0] + offset[0] * u0[0] + offset[1] * u1[0] + offset[2] * u2[0],
-        componentOBB.center[1] + offset[0] * u0[1] + offset[1] * u1[1] + offset[2] * u2[1],
-        componentOBB.center[2] + offset[0] * u0[2] + offset[1] * u1[2] + offset[2] * u2[2]
+        compCenter[0] + offset[0] * u0[0] + offset[1] * u1[0] + offset[2] * u2[0],
+        compCenter[1] + offset[0] * u0[1] + offset[1] * u1[1] + offset[2] * u2[1],
+        compCenter[2] + offset[0] * u0[2] + offset[1] * u1[2] + offset[2] * u2[2]
       ];
 
       // Compose world orientation R_world = R_component * R_keepout
-      const worldAxes = mulMat3(componentOBB.axes, eulerToMatrix(rot));
+      const worldAxes = mulMat3([u0, u1, u2], eulerToMatrix(rot));
       const worldRot = matrixToEulerDeg(worldAxes);
       const koOBB = buildObbFromAxes(
-        `${componentOBB.id}:${ownGet(ko, "id") || type}`,
+        `${compId}:${ownGet(ko, "id") || type}`,
         worldCenter,
         [size[0] / 2, size[1] / 2, size[2] / 2],
         worldAxes,
         worldRot,
-        { parentId: componentOBB.id, type, direction: ownGet(ko, "direction") || [0, 0, 1] }
+        { parentId: compId, type, direction: dir }
       );
       keepouts.push(koOBB);
     }
 
     return keepouts;
+  }
+
+  function getKeepouts(item, componentOBB, d) {
+    const compId = (componentOBB && typeof componentOBB === "object") ? ownGet(componentOBB, "id") : "component";
+    const plRaw = (item && typeof item === "object") ? ownGet(item, "placement") : undefined;
+    const pl = isPlainObj(plRaw) ? plRaw : null;
+    const plKoRaw = pl ? ownGet(pl, "keepouts") : undefined;
+    const ownKoRaw = (item && typeof item === "object") ? ownGet(item, "keepouts") : undefined;
+    const plKeepouts = plKoRaw !== undefined ? snapshotKeepoutsArray(plKoRaw, compId + ".placement") : null;
+    const ownKeepouts = ownKoRaw !== undefined ? snapshotKeepoutsArray(ownKoRaw, compId) : null;
+    const itemKeepouts = (plKeepouts && plKeepouts.length > 0)
+      ? plKeepouts
+      : (ownKeepouts && ownKeepouts.length > 0 ? ownKeepouts : (plKeepouts || ownKeepouts || []));
+    return getKeepoutsFromSnap(itemKeepouts, componentOBB);
   }
 
   function board(p, d) {
@@ -1024,13 +1185,14 @@ const FoundryLayout = (function layoutFactory() {
 
   // --- Full System Inspection ---
   function inspect(p) {
-    const d = bounds(p);
+    const { d, bw, bl, mech } = readBoundsAndMech(p);
     const partsRaw = ownGet(p, "parts");
     if (!_isArray(partsRaw)) {
       throw Error("Invalid project parts.");
     }
     assertDenseBoundedArray(partsRaw);
-    const espBoard = board(p, d);
+    const pSnapForBoard = { boardWidth: bw, boardLength: bl, wall: d.wall, mechanical: mech };
+    const espBoard = board(pSnapForBoard, d);
     const boxes = [espBoard];
     const keepouts = [...(espBoard.keepouts || [])];
     const findings = [];
@@ -1038,13 +1200,13 @@ const FoundryLayout = (function layoutFactory() {
     const seenIds = new Set();
 
     for (let i = 0; i < partsRaw.length; i++) {
-      const item = partsRaw[i];
-      const b = component(item);
+      const snap = snapshotPart(partsRaw[i]);
+      const { obb: b, v } = componentFromSnap(snap);
       if (seenIds.has(b.id)) throw Error("Duplicate part id '" + b.id + "'.");
       seenIds.add(b.id);
-      if (get(item).inside) {
+      if (v.inside) {
         boxes.push(b);
-        const itemKeepouts = getKeepouts(item, b, d);
+        const itemKeepouts = getKeepoutsFromSnap(v.keepouts, b);
         keepouts.push(...itemKeepouts);
       } else {
         excluded.push(b.id);
@@ -1159,7 +1321,7 @@ const FoundryLayout = (function layoutFactory() {
       if (type === "plug") {
         const m = wallMargin(ko, d);
         if (m < -1e-8) {
-          const aperture = checkPlugWallAperture(ko, d, p);
+          const aperture = checkPlugWallAperture(ko, d, pSnapForBoard);
           if (!aperture.valid) {
             findings.push({
               severity: "error",
@@ -1185,17 +1347,86 @@ const FoundryLayout = (function layoutFactory() {
 
   // --- Multi-Angle Deterministic Auto-Placement ---
   function pack(p) {
-    bounds(p);
-    const partsRaw = ownGet(p, "parts");
-    if (!_isArray(partsRaw)) throw Error("Invalid project parts.");
-    assertDenseBoundedArray(partsRaw);
-    const seenIds = new Set();
-    for (let i = 0; i < partsRaw.length; i++) {
-      const b = component(partsRaw[i]);
-      if (seenIds.has(b.id)) throw Error("Duplicate part id '" + b.id + "'.");
-      seenIds.add(b.id);
+    if (!isPlainObj(p)) throw Error("Invalid project definition.");
+    const clonePartOnce = (rawItem) => {
+      if (!isPlainObj(rawItem)) throw Error("Invalid part entry: expected a plain object.");
+      const out = {};
+      let partId = "part";
+      for (const k of Object.keys(rawItem)) {
+        if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+        const val = rawItem[k];
+        if (k === "id") {
+          if (typeof val !== "string" || val.trim().length === 0) throw Error("Invalid part id: expected non-empty string.");
+          partId = val;
+          out.id = val;
+        } else if (k === "keepouts") {
+          if (val !== undefined) out.keepouts = snapshotKeepoutsArray(val, partId);
+        } else if (k === "placement") {
+          if (val !== undefined && !isPlainObj(val)) throw Error(partId + ": invalid placement: expected a plain object.");
+          if (val !== undefined) {
+            const plOut = {};
+            for (const pk of Object.keys(val)) {
+              if (pk === "__proto__" || pk === "constructor" || pk === "prototype") continue;
+              const pv = val[pk];
+              if (pk === "keepouts") {
+                if (pv !== undefined) plOut.keepouts = snapshotKeepoutsArray(pv, partId + ".placement");
+              } else if (pk === "rotation") {
+                if (pv !== undefined) {
+                  const rv = _readFiniteVec3(pv, false);
+                  if (!rv) throw Error(partId + ": invalid placement.rotation: expected array of 3 finite numbers.");
+                  plOut.rotation = rv;
+                }
+              } else if (pk === "yaw") {
+                if (pv !== undefined && (typeof pv !== "number" || !Number.isFinite(pv))) {
+                  throw Error(partId + ": invalid placement.yaw: expected finite number.");
+                }
+                if (pv !== undefined) plOut.yaw = pv;
+              } else {
+                plOut[pk] = safeClone(pv);
+              }
+            }
+            out.placement = plOut;
+          }
+        } else {
+          out[k] = safeClone(val);
+        }
+      }
+      if (typeof out.id !== "string" || out.id.trim().length === 0) {
+        throw Error("Invalid part id: expected non-empty string.");
+      }
+      return out;
+    };
+
+    const result = {};
+    let hasParts = false;
+    for (const key of Object.keys(p)) {
+      if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+      const val = p[key];
+      if (key === "layoutSettings") {
+        if (val !== undefined && !isPlainObj(val)) throw Error("Invalid layoutSettings: expected a plain object.");
+        result.layoutSettings = safeClone(val);
+      } else if (key === "mechanical") {
+        if (val !== undefined && !isPlainObj(val)) throw Error("Invalid mechanical: expected a plain object.");
+        result.mechanical = safeClone(val);
+      } else if (key === "parts") {
+        if (!_isArray(val)) throw Error("Invalid project parts.");
+        assertDenseBoundedArray(val);
+        const clonedParts = new Array(val.length);
+        const seenIds = new Set();
+        for (let i = 0; i < val.length; i++) {
+          const clonedItem = clonePartOnce(val[i]);
+          if (seenIds.has(clonedItem.id)) throw Error("Duplicate part id '" + clonedItem.id + "'.");
+          seenIds.add(clonedItem.id);
+          clonedParts[i] = clonedItem;
+        }
+        result.parts = clonedParts;
+        hasParts = true;
+      } else {
+        result[key] = safeClone(val);
+      }
     }
-    const result = safeClone(p);
+    if (!hasParts) throw Error("Invalid project parts.");
+
     const d = bounds(result);
     const espBoard = board(result, d);
     const placedBoxes = [espBoard];

@@ -45,6 +45,7 @@ const FoundryCore = (function makeFoundry() {
   const _isError = typeof Error.isError === 'function' ? Error.isError : null;
   const _subtle = typeof crypto === 'object' && crypto !== null ? crypto.subtle : null;
   const _promiseThen = typeof Promise === 'function' && Promise.prototype ? Promise.prototype.then : null;
+  const _symSpecies = typeof Symbol === 'function' ? Symbol.species : null;
   const _MessagePort = typeof MessagePort === 'function' ? MessagePort : null;
   const _wasmModExports = (typeof WebAssembly === 'object' && WebAssembly !== null && typeof WebAssembly.Module === 'function' && typeof WebAssembly.Module.exports === 'function') ? WebAssembly.Module.exports : null;
   const _wasmModCtor = _wasmModExports ? WebAssembly.Module : null;
@@ -155,6 +156,23 @@ const FoundryCore = (function makeFoundry() {
     return Boolean(d1 && 'value' in d1 && d2 && 'value' in d2 && _isMessagePortVal(d1.value) && _isMessagePortVal(d2.value));
   };
 
+  const _ctorCanHijackSpecies = (C) => {
+    if (C === null || (typeof C !== 'object' && typeof C !== 'function')) return false;
+    if (typeof C === 'function') return true;
+    let cur = C, depth = 0;
+    while (cur !== null) {
+      if (++depth > 32) return true;
+      if (_symSpecies !== null && _getOwnDesc(cur, _symSpecies) !== undefined) return true;
+      cur = _getProto(cur);
+    }
+    if (_getOwnSyms(C).length > 0) return true;
+    if (_clonedPlainProto !== null) {
+      if (!_isBoundedCloneable(C)) return true;
+      try { _sc(C); } catch { return true; }
+    }
+    return false;
+  };
+
   const _hasCapturedSlot = (v) => {
     if (_isError !== null && _isError(v)) return true;
     if (_isMessageChannelLike(v)) return true;
@@ -176,7 +194,7 @@ const FoundryCore = (function makeFoundry() {
       }
       if (_promiseThen !== null) {
         const cDesc = _getOwnDesc(v, 'constructor');
-        if (cDesc && !('value' in cDesc)) return true;
+        if (cDesc && (!('value' in cDesc) || _ctorCanHijackSpecies(cDesc.value))) return true;
         try {
           const p = _reflectApply(_promiseThen, v, [_noop, _noop]);
           if (p && typeof p.catch === 'function') p.catch(_noop);
@@ -261,8 +279,8 @@ const FoundryCore = (function makeFoundry() {
     return true;
   };
 
-  // Note: In pure browser JS without node:util.types, ECMAScript provides no non-invasive predicate
-  // to distinguish an arbitrary Proxy or iterator with non-cloneable functions/getters/>256 keys
+  // Note: In pure browser JS without node:util.types, ECMAScript provides no non-invasive predicate to distinguish
+  // an arbitrary Proxy or iterator/generator carrying any clone-throwing child (Proxy, functions, getters, >256 keys)
   // from a plain object, and a port-deleted null-prototype Node MessageChannel has no internal slots.
   const isPlainObj = v => {
     if (v === null || typeof v !== 'object') return false;
@@ -509,24 +527,31 @@ const FoundryCore = (function makeFoundry() {
     const cloned = safeClone(rawSnap);
     const base = defaults();
     const schema = 1;
+    const cBoard = ownGet(cloned, 'board');
+    const cBw = ownGet(cloned, 'boardWidth');
+    const cBl = ownGet(cloned, 'boardLength');
+    const cCl = ownGet(cloned, 'clearance');
+    const cWall = ownGet(cloned, 'wall');
+    const cHeight = ownGet(cloned, 'height');
+    const cParts = ownGet(cloned, 'parts');
     const migrated = {
       schema,
-      board: typeof cloned.board === 'string' ? cloned.board : base.board,
-      boardWidth: typeof cloned.boardWidth === 'number' ? cloned.boardWidth : base.boardWidth,
-      boardLength: typeof cloned.boardLength === 'number' ? cloned.boardLength : base.boardLength,
-      clearance: typeof cloned.clearance === 'number' ? cloned.clearance : base.clearance,
-      wall: typeof cloned.wall === 'number' ? cloned.wall : base.wall,
-      height: typeof cloned.height === 'number' ? cloned.height : base.height,
-      parts: _isArray(cloned.parts) ? cloned.parts.map(item => safeClone(item)) : base.parts
+      board: typeof cBoard === 'string' ? cBoard : base.board,
+      boardWidth: typeof cBw === 'number' ? cBw : base.boardWidth,
+      boardLength: typeof cBl === 'number' ? cBl : base.boardLength,
+      clearance: typeof cCl === 'number' ? cCl : base.clearance,
+      wall: typeof cWall === 'number' ? cWall : base.wall,
+      height: typeof cHeight === 'number' ? cHeight : base.height,
+      parts: _isArray(cParts) ? cParts.map(item => safeClone(item)) : base.parts
     };
-    if (isPlainObj(rawSnap.mechanical)) {
-      migrated.mechanical = cloned.mechanical;
+    if (isPlainObj(ownGet(rawSnap, 'mechanical'))) {
+      migrated.mechanical = ownGet(cloned, 'mechanical');
     }
-    if (isPlainObj(rawSnap.layoutSettings)) {
-      migrated.layoutSettings = cloned.layoutSettings;
+    if (isPlainObj(ownGet(rawSnap, 'layoutSettings'))) {
+      migrated.layoutSettings = ownGet(cloned, 'layoutSettings');
     }
-    if (isPlainObj(rawSnap.caliperScale)) {
-      migrated.caliperScale = cloned.caliperScale;
+    if (isPlainObj(ownGet(rawSnap, 'caliperScale'))) {
+      migrated.caliperScale = ownGet(cloned, 'caliperScale');
     }
     return migrated;
   }
@@ -562,7 +587,8 @@ const FoundryCore = (function makeFoundry() {
     if (mechVal !== undefined && !isPlainObj(mechVal)) {
       throw Error("Invalid project file: 'mechanical' must be a plain object.");
     }
-    if (mechVal && mechVal.buttonApertures !== undefined && mechVal.buttonApertures !== null && !_isArray(mechVal.buttonApertures)) {
+    const mechBas = mechVal ? ownGet(mechVal, 'buttonApertures') : undefined;
+    if (mechBas !== undefined && mechBas !== null && !_isArray(mechBas)) {
       throw Error("Invalid project file: 'mechanical.buttonApertures' must be an array.");
     }
     const lsVal = _reflectApply(_hasOwn, clean, ['layoutSettings']) ? clean.layoutSettings : undefined;
@@ -674,6 +700,71 @@ const FoundryCore = (function makeFoundry() {
       }
     }
 
+    const snapApRaw = (ap) => {
+      if (typeof ap === 'number' || !isPlainObj(ap)) return ap;
+      const out = {};
+      for (const k of ['id', 'diameter', 'width', 'x', 'y']) {
+        if (_reflectApply(_hasOwn, ap, [k])) out[k] = ap[k];
+      }
+      return out;
+    };
+
+    const partsSnapRaw = new Array(partsVal.length);
+    for (let i = 0; i < partsVal.length; i++) {
+      if (!_reflectApply(_hasOwn, partsVal, [i])) continue;
+      const x = partsVal[i];
+      if (!isPlainObj(x)) {
+        partsSnapRaw[i] = x;
+        continue;
+      }
+      const pOut = {};
+      for (const k of ['id', 'type', 'pin', 'resistance', 'address', 'externalPull', 'keepouts']) {
+        if (_reflectApply(_hasOwn, x, [k])) pOut[k] = x[k];
+      }
+      if (_reflectApply(_hasOwn, x, ['placement'])) {
+        const rawPl = x.placement;
+        if (!isPlainObj(rawPl)) {
+          pOut.placement = rawPl;
+        } else {
+          const plOut = {};
+          for (const pk of ['inside', 'turn', 'w', 'l', 'h', 'x', 'y', 'z', 'rotation', 'yaw', 'keepouts']) {
+            if (_reflectApply(_hasOwn, rawPl, [pk])) plOut[pk] = rawPl[pk];
+          }
+          if (ownGet(pOut, 'type') === 'button' && ownGet(plOut, 'inside')) {
+            if (_reflectApply(_hasOwn, rawPl, ['actuatorPath'])) plOut.actuatorPath = snapApRaw(rawPl.actuatorPath);
+            if (_reflectApply(_hasOwn, rawPl, ['aperture'])) plOut.aperture = snapApRaw(rawPl.aperture);
+          }
+          pOut.placement = plOut;
+        }
+      }
+      partsSnapRaw[i] = pOut;
+    }
+
+    let mechSnap = mechVal;
+    if (mechVal !== undefined && mechanicalPlainOk) {
+      mechSnap = {};
+      for (const k of ['port', 'portWidth', 'portHeight', 'portBottom', 'portOffset', 'fit']) {
+        if (_reflectApply(_hasOwn, mechVal, [k])) mechSnap[k] = mechVal[k];
+      }
+      if (_reflectApply(_hasOwn, mechVal, ['buttonAperture'])) {
+        mechSnap.buttonAperture = snapApRaw(mechVal.buttonAperture);
+      }
+      if (_reflectApply(_hasOwn, mechVal, ['buttonApertures'])) {
+        const bas = mechVal.buttonApertures;
+        if (!_isArray(bas)) {
+          mechSnap.buttonApertures = bas;
+        } else {
+          const allocLen = bas.length > 20 ? 21 : bas.length;
+          const arr = new Array(allocLen);
+          const lim = Math.min(bas.length, 20);
+          for (let i = 0; i < lim; i++) {
+            if (_reflectApply(_hasOwn, bas, [i])) arr[i] = snapApRaw(bas[i]);
+          }
+          mechSnap.buttonApertures = arr;
+        }
+      }
+    }
+
     let MeshMod = null;
     if (typeof require === "function") {
       try { MeshMod = require("./enclosure-mesh.js"); } catch {}
@@ -688,35 +779,53 @@ const FoundryCore = (function makeFoundry() {
         clearance: dimVals.clearance,
         wall: dimVals.wall,
         height: dimVals.height,
-        parts: partsVal
+        parts: partsSnapRaw
       };
-      if (mechVal !== undefined) snap.mechanical = mechVal;
+      if (mechVal !== undefined) snap.mechanical = mechSnap;
       const mechRes = MeshMod.validateMechanical(snap);
       for (const errMsg of mechRes.errors) {
         if (!errors.includes(errMsg)) errors.push(errMsg);
       }
     } else {
-      const m = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 0, fit: 0.35, ...(mechVal !== undefined && mechanicalPlainOk ? mechVal : {}) };
+      const m = { port: true, portWidth: 12, portHeight: 8, portBottom: 4, portOffset: 0, fit: 0.35 };
+      if (mechSnap !== undefined && mechanicalPlainOk) {
+        for (const k of ['port', 'portWidth', 'portHeight', 'portBottom', 'portOffset', 'fit']) {
+          if (_reflectApply(_hasOwn, mechSnap, [k])) m[k] = mechSnap[k];
+        }
+      }
       const eps = 1e-4;
-      const extractApDia = ap => typeof ap === 'number' ? ap : (ap.diameter !== undefined ? ap.diameter : (ap.width !== undefined ? ap.width : 6));
+      const extractApDia = ap => {
+        if (typeof ap === 'number') return ap;
+        const dv = ownGet(ap, 'diameter');
+        if (dv !== undefined) return dv;
+        const wv = ownGet(ap, 'width');
+        return wv !== undefined ? wv : 6;
+      };
       const validateApFields = (ap, label) => {
         if (!isPlainObj(ap)) return;
-        for (const fk of ['diameter', 'width']) {
-          if (ap[fk] !== undefined && (typeof ap[fk] !== 'number' || !Number.isFinite(ap[fk]) || !(ap[fk] > eps))) {
-            errors.push("Invalid " + label + "." + fk + ": expected finite positive number > 0.0001 mm.");
-          }
+        const dv = ownGet(ap, 'diameter');
+        const wv = ownGet(ap, 'width');
+        if (dv !== undefined && (typeof dv !== 'number' || !Number.isFinite(dv) || !(dv > eps))) {
+          errors.push("Invalid " + label + ".diameter: expected finite positive number > 0.0001 mm.");
         }
-        if (ap.diameter !== undefined && ap.width !== undefined && typeof ap.diameter === 'number' && typeof ap.width === 'number' && Number.isFinite(ap.diameter) && Number.isFinite(ap.width) && Math.abs(ap.diameter - ap.width) > eps) {
-          errors.push("Invalid " + label + ": conflicting diameter (" + ap.diameter + ") and width (" + ap.width + ").");
+        if (wv !== undefined && (typeof wv !== 'number' || !Number.isFinite(wv) || !(wv > eps))) {
+          errors.push("Invalid " + label + ".width: expected finite positive number > 0.0001 mm.");
+        }
+        if (dv !== undefined && wv !== undefined && typeof dv === 'number' && typeof wv === 'number' && Number.isFinite(dv) && Number.isFinite(wv) && Math.abs(dv - wv) > eps) {
+          errors.push("Invalid " + label + ": conflicting diameter (" + dv + ") and width (" + wv + ").");
         }
         for (const ck of ['x', 'y']) {
-          if (ap[ck] !== undefined && (typeof ap[ck] !== 'number' || !Number.isFinite(ap[ck]))) {
+          const cv = ownGet(ap, ck);
+          if (cv !== undefined && (typeof cv !== 'number' || !Number.isFinite(cv))) {
             errors.push("Invalid " + label + "." + ck + ": expected finite number.");
           }
         }
       };
 
-      if (mechVal !== undefined && mechanicalPlainOk) {
+      const mechBa = (mechSnap !== undefined && mechanicalPlainOk) ? ownGet(mechSnap, 'buttonAperture') : undefined;
+      const mechBas = (mechSnap !== undefined && mechanicalPlainOk) ? ownGet(mechSnap, 'buttonApertures') : undefined;
+
+      if (mechSnap !== undefined && mechanicalPlainOk) {
         if (typeof m.port !== 'boolean') errors.push("mechanical.port must be boolean.");
         for (const [k, min, max] of [
           ["portWidth", 4, 30],
@@ -729,31 +838,31 @@ const FoundryCore = (function makeFoundry() {
             errors.push("Invalid mechanical." + k + ": expected finite number between " + min + " and " + max + " mm.");
           }
         }
-        if (mechVal.buttonAperture !== undefined && mechVal.buttonAperture !== null) {
-          const ba = mechVal.buttonAperture;
-          if (!isPlainObj(ba) && !(typeof ba === 'number' && Number.isFinite(ba) && ba > eps)) {
+        if (mechBa !== undefined && mechBa !== null) {
+          if (!isPlainObj(mechBa) && !(typeof mechBa === 'number' && Number.isFinite(mechBa) && mechBa > eps)) {
             errors.push("Invalid mechanical.buttonAperture: expected object or finite positive number.");
           } else {
-            validateApFields(ba, "mechanical.buttonAperture");
+            validateApFields(mechBa, "mechanical.buttonAperture");
           }
         }
-        if (mechVal.buttonApertures !== undefined && mechVal.buttonApertures !== null) {
-          if (!_isArray(mechVal.buttonApertures)) {
+        if (mechBas !== undefined && mechBas !== null) {
+          if (!_isArray(mechBas)) {
             errors.push("Invalid mechanical.buttonApertures: expected array.");
           } else {
-            if (mechVal.buttonApertures.length > 20) {
+            if (mechBas.length > 20) {
               errors.push("Invalid mechanical.buttonApertures: exceeds maximum allowed limit of 20 entries.");
             }
             const seenIds = new Set();
-            const limit = Math.min(mechVal.buttonApertures.length, 20);
+            const limit = Math.min(mechBas.length, 20);
             for (let i = 0; i < limit; i++) {
-              const ba = _reflectApply(_hasOwn, mechVal.buttonApertures, [i]) ? mechVal.buttonApertures[i] : undefined;
+              const ba = _reflectApply(_hasOwn, mechBas, [i]) ? mechBas[i] : undefined;
               if (!isPlainObj(ba) && !(typeof ba === 'number' && Number.isFinite(ba) && ba > eps)) {
                 errors.push("Invalid mechanical.buttonApertures entry at index " + i + ": expected object or finite positive number.");
               } else {
                 validateApFields(ba, "mechanical.buttonApertures[" + i + "]");
-                if (isPlainObj(ba) && typeof ba.id === 'string' && ba.id.trim().length > 0) {
-                  const nid = ba.id.trim();
+                const baId = isPlainObj(ba) ? ownGet(ba, 'id') : undefined;
+                if (typeof baId === 'string' && baId.trim().length > 0) {
+                  const nid = baId.trim();
                   if (seenIds.has(nid)) errors.push("Duplicate mechanical.buttonApertures id '" + safeStr(nid) + "'.");
                   else seenIds.add(nid);
                 }
@@ -778,13 +887,16 @@ const FoundryCore = (function makeFoundry() {
       const l = dimsOk ? (dimVals.boardLength + 2 * (dimVals.clearance + t)) : 0;
       const collectedAps = [];
       const secondaryAps = [];
-      for (let i = 0; i < partsVal.length; i++) {
-        const part = _reflectApply(_hasOwn, partsVal, [i]) ? partsVal[i] : undefined;
-        if (!isPlainObj(part) || part.type !== 'button' || !isPlainObj(part.placement) || !part.placement.inside) continue;
-        const pl = part.placement;
-        const pid = safeStr(part.id !== undefined ? part.id : i);
-        for (const field of ['actuatorPath', 'aperture']) {
-          const pv = pl[field];
+      for (let i = 0; i < partsSnapRaw.length; i++) {
+        const part = _reflectApply(_hasOwn, partsSnapRaw, [i]) ? partsSnapRaw[i] : undefined;
+        if (!isPlainObj(part) || ownGet(part, 'type') !== 'button') continue;
+        const pl = ownGet(part, 'placement');
+        if (!isPlainObj(pl) || !ownGet(pl, 'inside')) continue;
+        const rawPid = ownGet(part, 'id');
+        const pid = safeStr(rawPid !== undefined ? rawPid : i);
+        const apPrim = ownGet(pl, 'actuatorPath');
+        const apSec = ownGet(pl, 'aperture');
+        for (const [field, pv] of [['actuatorPath', apPrim], ['aperture', apSec]]) {
           if (pv === undefined || pv === null || pv === false) continue;
           if (!isPlainObj(pv) && !(typeof pv === 'number' && Number.isFinite(pv) && pv > eps)) {
             errors.push("Invalid part.placement." + field + " for button '" + pid + "': expected object or finite positive number > 0.0001 mm.");
@@ -792,22 +904,27 @@ const FoundryCore = (function makeFoundry() {
             validateApFields(pv, "part.placement." + field + " for button '" + pid + "'");
           }
         }
-        const pathInfo = pl.actuatorPath || pl.aperture;
+        const pathInfo = apPrim || apSec;
+        const plX = ownGet(pl, 'x');
+        const plZ = ownGet(pl, 'z');
+        const plY = ownGet(pl, 'y');
         const buildPartAp = (pv) => {
           if (!pv || (!isPlainObj(pv) && !(typeof pv === 'number' && Number.isFinite(pv)))) return null;
           const dia = extractApDia(pv);
-          const px = pl.x !== undefined ? (typeof pl.x === 'number' ? pl.x : NaN) : 0;
-          const pyRaw = pl.z !== undefined ? pl.z : (pl.y !== undefined ? pl.y : 0);
+          const px = plX !== undefined ? (typeof plX === 'number' ? plX : NaN) : 0;
+          const pyRaw = plZ !== undefined ? plZ : (plY !== undefined ? plY : 0);
           const py = typeof pyRaw === 'number' ? pyRaw : NaN;
-          const bx = isPlainObj(pv) && pv.x !== undefined ? (typeof pv.x === 'number' ? pv.x : NaN) : (w / 2 + px);
-          const by = isPlainObj(pv) && pv.y !== undefined ? (typeof pv.y === 'number' ? pv.y : NaN) : (l / 2 + py);
+          const pvX = isPlainObj(pv) ? ownGet(pv, 'x') : undefined;
+          const pvY = isPlainObj(pv) ? ownGet(pv, 'y') : undefined;
+          const bx = pvX !== undefined ? (typeof pvX === 'number' ? pvX : NaN) : (w / 2 + px);
+          const by = pvY !== undefined ? (typeof pvY === 'number' ? pvY : NaN) : (l / 2 + py);
           const rad = typeof dia === 'number' ? dia / 2 : NaN;
           return { id: pid, dia, bx, by, x1: bx - rad, x2: bx + rad, y1: by - rad, y2: by + rad };
         };
         const primApObj = pathInfo ? buildPartAp(pathInfo) : null;
         if (primApObj) collectedAps.push(primApObj);
-        if (pl.actuatorPath && pl.aperture) {
-          const secApObj = buildPartAp(pl.aperture);
+        if (apPrim && apSec) {
+          const secApObj = buildPartAp(apSec);
           if (secApObj) {
             if (primApObj && (Math.abs(primApObj.dia - secApObj.dia) > eps || Math.abs(primApObj.bx - secApObj.bx) > eps || Math.abs(primApObj.by - secApObj.by) > eps)) {
               errors.push("Conflicting part.placement.actuatorPath and part.placement.aperture for button '" + pid + "': resolved (x, y, diameter) must match within 0.0001 mm.");
@@ -816,25 +933,29 @@ const FoundryCore = (function makeFoundry() {
           }
         }
       }
-      if (mechVal !== undefined && mechanicalPlainOk) {
-        if (mechVal.buttonAperture !== undefined && mechVal.buttonAperture !== null) {
-          const ba = mechVal.buttonAperture;
-          if (isPlainObj(ba) || (typeof ba === 'number' && Number.isFinite(ba))) {
-            const dia = extractApDia(ba), rad = typeof dia === 'number' ? dia / 2 : NaN;
-            const bx = isPlainObj(ba) && ba.x !== undefined ? (typeof ba.x === 'number' ? ba.x : NaN) : (w / 2);
-            const by = isPlainObj(ba) && ba.y !== undefined ? (typeof ba.y === 'number' ? ba.y : NaN) : (l / 2);
+      if (mechSnap !== undefined && mechanicalPlainOk) {
+        if (mechBa !== undefined && mechBa !== null) {
+          if (isPlainObj(mechBa) || (typeof mechBa === 'number' && Number.isFinite(mechBa))) {
+            const dia = extractApDia(mechBa), rad = typeof dia === 'number' ? dia / 2 : NaN;
+            const baX = isPlainObj(mechBa) ? ownGet(mechBa, 'x') : undefined;
+            const baY = isPlainObj(mechBa) ? ownGet(mechBa, 'y') : undefined;
+            const bx = baX !== undefined ? (typeof baX === 'number' ? baX : NaN) : (w / 2);
+            const by = baY !== undefined ? (typeof baY === 'number' ? baY : NaN) : (l / 2);
             collectedAps.push({ id: 'mech-button', dia, x1: bx - rad, x2: bx + rad, y1: by - rad, y2: by + rad });
           }
         }
-        if (_isArray(mechVal.buttonApertures)) {
-          const limit = Math.min(mechVal.buttonApertures.length, 20);
+        if (_isArray(mechBas)) {
+          const limit = Math.min(mechBas.length, 20);
           for (let i = 0; i < limit; i++) {
-            const ba = _reflectApply(_hasOwn, mechVal.buttonApertures, [i]) ? mechVal.buttonApertures[i] : undefined;
+            const ba = _reflectApply(_hasOwn, mechBas, [i]) ? mechBas[i] : undefined;
             if (!isPlainObj(ba) && !(typeof ba === 'number' && Number.isFinite(ba))) continue;
             const dia = extractApDia(ba), rad = typeof dia === 'number' ? dia / 2 : NaN;
-            const bx = isPlainObj(ba) && ba.x !== undefined ? (typeof ba.x === 'number' ? ba.x : NaN) : (w / 2);
-            const by = isPlainObj(ba) && ba.y !== undefined ? (typeof ba.y === 'number' ? ba.y : NaN) : (l / 2);
-            collectedAps.push({ id: (isPlainObj(ba) && ba.id) ? safeStr(ba.id) : ('mech-button-' + (i + 1)), dia, x1: bx - rad, x2: bx + rad, y1: by - rad, y2: by + rad });
+            const baX = isPlainObj(ba) ? ownGet(ba, 'x') : undefined;
+            const baY = isPlainObj(ba) ? ownGet(ba, 'y') : undefined;
+            const baId = isPlainObj(ba) ? ownGet(ba, 'id') : undefined;
+            const bx = baX !== undefined ? (typeof baX === 'number' ? baX : NaN) : (w / 2);
+            const by = baY !== undefined ? (typeof baY === 'number' ? baY : NaN) : (l / 2);
+            collectedAps.push({ id: baId ? safeStr(baId) : ('mech-button-' + (i + 1)), dia, x1: bx - rad, x2: bx + rad, y1: by - rad, y2: by + rad });
           }
         }
       }
@@ -903,11 +1024,11 @@ const FoundryCore = (function makeFoundry() {
     };
 
     const partsSnap = [];
-    for (let pi = 0; pi < partsVal.length; pi++) {
-      const x = _reflectApply(_hasOwn, partsVal, [pi]) ? partsVal[pi] : undefined;
+    for (let pi = 0; pi < partsSnapRaw.length; pi++) {
+      const x = _reflectApply(_hasOwn, partsSnapRaw, [pi]) ? partsSnapRaw[pi] : undefined;
       const xType = isPlainObj(x) ? ownGet(x, 'type') : undefined;
       const xId = isPlainObj(x) ? ownGet(x, 'id') : undefined;
-      if (!isPlainObj(x) || !Object.hasOwn(types, xType) || typeof xId !== "string" || !/^[a-z][a-z0-9_]{0,23}$/.test(xId) || ids.has(xId)) {
+      if (!isPlainObj(x) || !_reflectApply(_hasOwn, types, [xType]) || typeof xId !== "string" || !/^[a-z][a-z0-9_]{0,23}$/.test(xId) || ids.has(xId)) {
         errors.push("Invalid or duplicate component ID in parts.");
         continue;
       }

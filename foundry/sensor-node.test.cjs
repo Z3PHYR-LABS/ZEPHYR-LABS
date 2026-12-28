@@ -725,7 +725,7 @@ test('Falsification (AUD-PR27-004): app.js computeCsgVolumeSummary accounts for 
   const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
   const fnMatch = appSrc.match(/function computeCsgVolumeSummary\([\s\S]*?\n\}/) || appSrc.match(/function computeCsgVolumeSummary\([^\n]+/);
   assert.ok(fnMatch, 'computeCsgVolumeSummary must exist in foundry/app.js');
-  const sandbox = { EnclosureMesh };
+  const sandbox = { EnclosureMesh, _isArray: Array.isArray };
   vm.runInNewContext(`${fnMatch[0]}\nthis.computeCsgVolumeSummary = computeCsgVolumeSummary;`, sandbox);
 
   const project = Core.sensorNode();
