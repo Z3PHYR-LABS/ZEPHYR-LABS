@@ -1492,6 +1492,24 @@ test('PR #73 R20 falsification: lone surrogates, bidi/zwsp controls, non-object 
   assert.strictEqual(sOv.yaw, st.chapters[1].camera.yaw);
 });
 
+test('PR #73 R21 falsification: strict integer bounds in updateChapterCopy/captureChapterCamera, invalid activeChapterIndex fallback in syncStoryDOM, bidi/BOM/LS/PS controls, and .story-card color', () => {
+  const st = DimensionStory.defaultStory();
+  for (const badIdx of ['__proto__', 'constructor', 'toString', '0', -1, 1.5, NaN]) {
+    assert.throws(() => DimensionStory.updateChapterCopy(st, badIdx, { title: 'Hi' }), RangeError, `R21 updateChapterCopy badIdx=${String(badIdx)}`);
+    assert.throws(() => DimensionStory.captureChapterCamera(st, badIdx, { yaw: 0, pitch: 0, distance: 8 }), RangeError, `R21 captureChapterCamera badIdx=${String(badIdx)}`);
+  }
+  for (const badCh of ['\u061c', '\u200e', '\u200f', '\u2028', '\u2029', '\u2060', '\ufeff']) {
+    const s = DimensionStory.defaultStory(); s.chapters[0].title = 'A' + badCh + 'B';
+    assert.throws(() => DimensionStory.validateStory(s), /control characters/i);
+  }
+  assert.match(DimensionStory.buildStoryCSS(st), /\.story-card\{[^}]*color:#f2eefc;/);
+  // syncStoryDOM ignores invalid activeChapterIndex values and falls back cleanly
+  const cards = st.chapters.map(() => ({ style: { setProperty() {} }, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, classList: { add() {}, remove() {}, toggle() {} } }));
+  const mockDom = { querySelectorAll: sel => sel === '[data-story-chapter]' ? cards : [] };
+  DimensionStory.syncStoryDOM(mockDom, st, 0, { activeChapterIndex: -1 });
+  assert.strictEqual(cards[0].attrs['aria-current'], 'step');
+});
+
 
 
 

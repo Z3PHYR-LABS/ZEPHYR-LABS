@@ -93,7 +93,9 @@ function createDimensionStory() {
     if (required && val.trim().length === 0) {
       throw new Error(`Chapter ${ch.id} ${field} must not be empty.`);
     }
-    const ctrlRe = allowNewlines ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b\u202a-\u202e\u2066-\u2069]/ : /[\x00-\x1f\x7f-\x9f\u200b\u202a-\u202e\u2066-\u2069]/;
+    const ctrlRe = allowNewlines
+      ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/
+      : /[\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/;
     if (ctrlRe.test(val)) {
       throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
     }
@@ -488,7 +490,9 @@ function createDimensionStory() {
     const s = story || defaultStory();
     const chapters = s.chapters;
     const t = Math.max(0, Math.min(1, typeof progress === 'number' && Number.isFinite(progress) ? progress : 0));
-    let activeIndex = options.activeChapterIndex;
+    let activeIndex = (Number.isInteger(options.activeChapterIndex) && options.activeChapterIndex >= 0 && options.activeChapterIndex < chapters.length)
+      ? options.activeChapterIndex
+      : undefined;
     if (activeIndex === undefined) {
       const sections = container.querySelectorAll('.story-chapter-section');
       if (sections && sections.length === chapters.length && typeof sections[0].getBoundingClientRect === 'function') {
@@ -555,7 +559,7 @@ function createDimensionStory() {
     const s = story || defaultStory();
     const count = Array.isArray(s.chapters) && s.chapters.length ? s.chapters.length : 3;
     const secHeight = (240 / count).toFixed(2);
-    return `.story-overlay{position:relative;margin-top:-100vh;padding-bottom:64px;pointer-events:none;z-index:2}.story-chapter-section{min-height:${secHeight}vh;height:auto;display:flex;align-items:center;padding:2rem;box-sizing:border-box}.story-card{pointer-events:auto;background:rgba(18,17,27,0.88);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,0.18);border-radius:12px;padding:1.4rem 1.8rem;width:100%;max-width:440px;box-sizing:border-box;overflow-wrap:anywhere;word-break:break-word;box-shadow:0 8px 32px rgba(0,0,0,0.4);transition:opacity .25s ease,transform .25s ease}.story-card.active{border-color:#5eead4}.story-card:focus-visible{outline:2px solid #8b7cff;outline-offset:3px}.story-badge{display:inline-block;font:11px monospace;font-weight:700;letter-spacing:1px;color:#5eead4;margin-bottom:6px}.story-card h2{margin:0 0 8px;font-size:1.4rem;color:#f2eefc}.story-card p{margin:0;font-size:0.95rem;line-height:1.5;color:#bcb3cd}`;
+    return `.story-overlay{position:relative;margin-top:-100vh;padding-bottom:64px;pointer-events:none;z-index:2}.story-chapter-section{min-height:${secHeight}vh;height:auto;display:flex;align-items:center;padding:2rem;box-sizing:border-box}.story-card{pointer-events:auto;color:#f2eefc;background:rgba(18,17,27,0.88);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,0.18);border-radius:12px;padding:1.4rem 1.8rem;width:100%;max-width:440px;box-sizing:border-box;overflow-wrap:anywhere;word-break:break-word;box-shadow:0 8px 32px rgba(0,0,0,0.4);transition:opacity .25s ease,transform .25s ease}.story-card.active{border-color:#5eead4}.story-card:focus-visible{outline:2px solid #8b7cff;outline-offset:3px}.story-badge{display:inline-block;font:11px monospace;font-weight:700;letter-spacing:1px;color:#5eead4;margin-bottom:6px}.story-card h2{margin:0 0 8px;font-size:1.4rem;color:#f2eefc}.story-card p{margin:0;font-size:0.95rem;line-height:1.5;color:#bcb3cd}`;
   }
 
   /**
@@ -659,8 +663,8 @@ function createDimensionStory() {
       throw new Error('Chapter copy patch must be an object.');
     }
     const next = safeClone(story || defaultStory());
-    if (!Array.isArray(next.chapters) || !next.chapters[index]) {
-      throw new Error(`Chapter at index ${index} does not exist.`);
+    if (!Array.isArray(next.chapters) || !Number.isInteger(index) || index < 0 || index >= next.chapters.length) {
+      throw new RangeError(`Chapter index ${index} is out of range [0, ${Array.isArray(next.chapters) ? Math.max(0, next.chapters.length - 1) : 0}].`);
     }
     const ch = next.chapters[index];
     if (copy.eyebrow !== undefined) {
@@ -695,8 +699,8 @@ function createDimensionStory() {
 
   function captureChapterCamera(story, index, camera, options = {}) {
     const next = safeClone(story || defaultStory());
-    if (!Array.isArray(next.chapters) || !next.chapters[index]) {
-      throw new Error(`Chapter at index ${index} does not exist.`);
+    if (!Array.isArray(next.chapters) || !Number.isInteger(index) || index < 0 || index >= next.chapters.length) {
+      throw new RangeError(`Chapter index ${index} is out of range [0, ${Array.isArray(next.chapters) ? Math.max(0, next.chapters.length - 1) : 0}].`);
     }
     const ch = next.chapters[index];
     const waypoint = clampCameraWaypoint(camera, ch.camera);

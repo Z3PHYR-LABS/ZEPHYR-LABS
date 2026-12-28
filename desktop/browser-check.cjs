@@ -1492,10 +1492,92 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     try {
       const wPage = await wrapCtx.newPage();
       await wPage.setContent(DimExpMod.exportLaunchSite(wrapScene), { waitUntil: 'load' });
-      const sw = await wPage.evaluate(() => document.documentElement.scrollWidth);
-      assert.ok(sw <= 390, `R20: unbroken hero/spec text must not overflow 390px viewport (got scrollWidth=${sw})`);
+      const wMetrics = await wPage.evaluate(() => {
+        const els = ['.hero-banner', '.hero-banner h1', '.hero-banner p', ...Array.from(document.querySelectorAll('.spec-card')).map((_, i) => `.spec-card:nth-of-type(${i + 1})`)];
+        const bad = [];
+        for (const sel of els) {
+          const el = document.querySelector(sel);
+          if (!el) continue;
+          const r = el.getBoundingClientRect();
+          if (el.scrollWidth > el.clientWidth + 1 || r.right > 390.5) bad.push({ sel, sw: el.scrollWidth, cw: el.clientWidth, right: r.right });
+        }
+        return { docSw: document.documentElement.scrollWidth, bad };
+      });
+      assert.ok(wMetrics.docSw <= 390, `R20: unbroken hero/spec text must not overflow 390px viewport (got scrollWidth=${wMetrics.docSw})`);
+      assert.deepEqual(wMetrics.bad, [], `R21: element-level overflow on 390x844: ${JSON.stringify(wMetrics.bad)}`);
     } finally {
       await wrapCtx.close();
+    }
+
+    // R21: 375x667 short mobile Launch Site clearance + non-uniform [0,0.85,0.9,1.0] no-preference jumpToStage->onScroll sync
+    const seScene = DimCoreMod.loadProductLaunch();
+    seScene.name = 'Extended Flagship Telemetry Hardware Enclosure Showcase';
+    seScene.description = 'Offline-first parametric WebGL2 launch experience with verified chapter alignment across desktop and mobile.';
+    seScene.story.chapters[0].description = longDesc;
+    const seCtx = await browser.newContext({ viewport: { width: 375, height: 667 }, reducedMotion: 'reduce' });
+    try {
+      const sePage = await seCtx.newPage();
+      await sePage.setContent(DimExpMod.exportLaunchSite(seScene), { waitUntil: 'load' });
+      await sePage.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const se = await sePage.evaluate(() => {
+        const hero = document.querySelector('.hero-banner').getBoundingClientRect();
+        const card = document.querySelectorAll('.story-card')[0].getBoundingClientRect();
+        const nav = document.querySelector('.stage-nav').getBoundingClientRect();
+        return { sw: document.documentElement.scrollWidth, heroBottom: hero.bottom, cardTop: card.top, cardBottom: card.bottom, navTop: nav.top };
+      });
+      assert.ok(se.sw <= 375, `R21 375x667: scrollWidth=${se.sw}`);
+      assert.ok(se.cardTop >= se.heroBottom - 1, `R21 375x667: card1 must clear hero (${JSON.stringify(se)})`);
+      assert.ok(se.cardBottom <= se.navTop + 1, `R21 375x667: card1 must clear stage-nav (${JSON.stringify(se)})`);
+    } finally {
+      await seCtx.close();
+    }
+    const nuNpCtx = await browser.newContext({ viewport: { width: 1280, height: 720 }, reducedMotion: 'no-preference' });
+    try {
+      const npPage = await nuNpCtx.newPage();
+      await npPage.setContent(DimExpMod.exportLaunchSite(nonUni), { waitUntil: 'load' });
+      await npPage.evaluate(() => window.jumpToStage(1));
+      await npPage.waitForFunction(() => {
+        const secs = document.querySelectorAll('.story-chapter-section');
+        const hdr = document.querySelector('header.site-header');
+        const hdrH = hdr ? Math.ceil(hdr.getBoundingClientRect().height) : 60;
+        const r = secs[1].getBoundingClientRect();
+        return r.top <= hdrH + 40 && r.bottom > hdrH + 40;
+      }, { timeout: 5000 });
+      await npPage.evaluate(() => window.dispatchEvent(new Event('scroll')));
+      await npPage.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const npSync = await npPage.evaluate(() => ({
+        btn: document.querySelector('[data-stage-idx="1"]').getAttribute('aria-current'),
+        card: document.querySelectorAll('[data-story-chapter]')[1].getAttribute('aria-current')
+      }));
+      assert.deepEqual(npSync, { btn: 'step', card: 'step' }, 'R21: no-preference non-uniform jumpToStage->onScroll must stay on chapter 1');
+    } finally {
+      await nuNpCtx.close();
+    }
+    // R21: #import rejects invalid background/duration/shape & #story-title-input Enter restores persisted title
+    const r21ImpCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    try {
+      const ip = await r21ImpCtx.newPage();
+      await ip.goto(base + '/dimension/index.html', { waitUntil: 'networkidle' });
+      for (const [lbl, patch] of [
+        ['bad bg', { background: 'red' }],
+        ['bad dur', { duration: 999 }],
+        ['bad shape', { objects: [{ ...DimCoreMod.defaults().objects[0], shape: 'teapot' }] }]
+      ]) {
+        const json = JSON.stringify({ ...DimCoreMod.defaults(), ...patch });
+        await ip.locator('#import').setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(json, 'utf8') });
+        await ip.waitForTimeout(80);
+        assert.match(await ip.locator('#status').textContent(), /Invalid/i, `R21 #import ${lbl}`);
+      }
+      await ip.locator('#mode').selectOption('scroll');
+      const origTitle = await ip.locator('#story-title-input').inputValue();
+      await ip.locator('#story-title-input').fill('');
+      await ip.locator('#story-title-input').dispatchEvent('input');
+      assert.equal(await ip.locator('#story-title-input').getAttribute('aria-invalid'), 'true');
+      await ip.locator('#story-title-input').press('Enter');
+      await ip.locator('#story-title-input').dispatchEvent('change');
+      assert.equal(await ip.locator('#story-title-input').inputValue(), origTitle, 'R21: Enter on blank title must restore persisted value');
+    } finally {
+      await r21ImpCtx.close();
     }
 
     // R18/R19: exportHTML & exportESMHTML 8-chapter long-description at 1280x720 and 390x844

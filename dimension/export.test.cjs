@@ -572,3 +572,23 @@ test('PR #73 R20 falsification: universal >=4.5:1 contrast across mid-tone backg
   assert.match(lsBlank, /data-stage-idx="0">01 [^<\s]/);
   assert.match(lsBlank, /draw\(s,\s*t,\s*\{\s*reducedMotion:\s*reduced,\s*activeChapterIndex:\s*activeIdx\s*\}\)/);
 });
+
+test('PR #73 R21 falsification: punctuation-only ch.id fallback, adaptive skip-link outline, CSS Color 4/var() auditAccessibility, and section-mapped scroll/resize/seek', () => {
+  const sc = DimensionCore.loadProductLaunch();
+  sc.story.chapters[0].id = '---';
+  delete sc.story.chapters[0].label;
+  sc.story.chapters[0].title = 'Intro Beat';
+  const ls = DimensionExport.exportLaunchSite({ ...sc, background: '#ffffff' });
+  assert.match(ls, /data-stage-idx="0">01 Intro Beat</);
+  assert.match(ls, /\.skip-link:focus\s*\{[^}]*outline:\s*3px solid #12111b;/);
+  assert.match(ls, /header\.site-header\s*\{[^}]*color:\s*#f2eefc;/);
+  assert.match(ls, /@media \(max-width:\s*768px\) and \(max-height:\s*700px\)/);
+  assert.match(ls, /const stops = new Array\(secs\.length\);/);
+  assert.match(DimensionExport.exportESM(sc), /getEsmSectionProgress/);
+  assert.match(DimensionExport.exportESM(sc), /activeChapterIndex:\s*seekIdx/);
+
+  // auditAccessibility resolves var(--...) and CSS Color 4 rgb(r g b / a%)
+  const css4Low = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>C4</title><style>:root{--p:#ffffff;--c:rgb(240 240 240 / 90%);}body{background:var(--p);color:var(--c);}</style></head><body><a href="#main" class="skip-link">Skip</a><main id="main" role="main"><h1>Hi</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>';
+  assert.equal(DimensionExport.auditAccessibility(css4Low).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(ls).pass, true, 'R21 LaunchSite white-bg must pass full multi-element contrast audit');
+});

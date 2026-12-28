@@ -5099,6 +5099,43 @@ test('PR #73 R20 falsification: O(N) inline-facet state machine (200k spaces < 5
   assert.strictEqual(r501.checks.layoutInterference.findingsCount, 501);
 });
 
+test('PR #73 R21 falsification: zero-regex 200k-digit STL token < 50ms, 33MB ASCII cap ordering, non-throwing endsolid >65KB, 10001 slicer findings, non-enum tail, and 1e9 sparse fast-fail', () => {
+  const Slicer = require('./slicer.js');
+  // 1. 200k-digit token ReDoS kill (< 50ms)
+  const td = performance.now();
+  assert.throws(() => EnclosureMesh.parseSTL('solid ' + '1'.repeat(200000) + 'x'), /missing endsolid/i);
+  assert.ok(performance.now() - td < 50, 'R21: 200k-digit STL token must finish in < 50ms');
+
+  // 2. 33MB ASCII STL with spaces at offset 80..83 throws ASCII STL size limit (not triangle count 538976288)
+  const a33 = Buffer.alloc(33 * 1024 * 1024, 0x20);
+  a33.write('solid \nfacet normal 0 0 1 outer loop\n', 0, 'utf8');
+  assert.throws(() => EnclosureMesh.parseSTL(a33), /ASCII STL size exceeds maximum allowed limit/i);
+
+  // 3. 40MB binary with count=999999 throws triangle count exceeded
+  const b40hi = Buffer.alloc(40 * 1024 * 1024, 0);
+  b40hi.writeUInt32LE(999999, 80);
+  assert.throws(() => EnclosureMesh.parseSTL(b40hi), /Triangle count 999999 exceeds/i);
+
+  // 4. >=65KB endsolid line with trailing token does not throw inside sniffAsciiSolid (parseAsciiSTL rejects cleanly)
+  const es70 = Buffer.from('solid a\nendsolid ' + 'x'.repeat(70000) + '\ntrail\n', 'utf8');
+  assert.throws(() => EnclosureMesh.parseSTL(es70), /unexpected trailing token/i);
+
+  // 5. Slicer: 10001 dense findings, non-enum tail index, and 1e9 sparse fast-fail (< 25ms)
+  const proj = FoundryCore.defaults();
+  const f10001 = Array.from({ length: 10001 }, (_, i) => `c-${i}`);
+  assert.strictEqual(Slicer.auditHumanFit(proj, { pass: false, findings: f10001 }, { assemblyState: 'open' }).checks.layoutInterference.findingsCount, 10001);
+  const fNonEnumIdx = ['visible'];
+  Object.defineProperty(fNonEnumIdx, 1, { value: 'hidden', enumerable: false });
+  const rNe = Slicer.auditHumanFit(proj, { pass: true, findings: fNonEnumIdx }, { assemblyState: 'open' });
+  assert.strictEqual(rNe.pass, false);
+  assert.strictEqual(rNe.checks.layoutInterference.findingsCount, 2);
+  const sparseBig = new Array(1e9);
+  const ts = performance.now();
+  const rSb = Slicer.auditHumanFit(proj, { pass: true, findings: sparseBig }, { assemblyState: 'open' });
+  assert.strictEqual(rSb.pass, false);
+  assert.ok(performance.now() - ts < 25, 'R21: 1e9 sparse findings must fast-fail');
+});
+
 
 
 

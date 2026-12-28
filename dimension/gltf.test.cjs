@@ -980,7 +980,8 @@ for (const badVal of [NaN, Infinity, -Infinity]) {
     ...extra
   });
   for (const [label, uri, re] of [
-    ['leading ws/C0 before data:', ` \x01data:image/png;base64,${bigB64}`, /4096x4096/i],
+    ['leading ws/C0 before data:', ` \x01data:image/png;base64,${bigB64}`, /Only embedded raster/i],
+    ['leading ASCII spaces before data:', `   data:image/png;base64,${bigB64}`, /4096x4096/i],
     ['space after data:', `data: image/png;base64,${bigB64}`, /4096x4096/i],
     ['image/x-png alias', `data:image/x-png;base64,${bigB64}`, /4096x4096/i],
     ['malformed base64 param', `data:image/png;base64;foo,${bigB64}`, /malformed base64/i],
@@ -1162,5 +1163,51 @@ for (const badVal of [NaN, Infinity, -Infinity]) {
   assert.throws(() => new GLTFParser(makeDoc({ scene: 9 }), new DataView(baseBin.buffer, baseBin.byteOffset, baseBin.byteLength)).flatten(), /Invalid glTF scene index/i);
 }
 
-console.log('Passed all 36 Dimension glTF 2.0 falsification checks cleanly.');
+// Check 37 (PR #73 R21): SOF-less JPEG -> null, doc.buffers strict, node.mesh strict, no scenes[0] fallback, plain-object materials/pbr/extensions, zero-ReDoS 50k-space URI, dup charset=, dual bv+uri mismatch
+{
+  const GLTFParser = require('./gltf.js').GLTFParser;
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const validPng = Buffer.alloc(24);
+  validPng.writeUInt32BE(0x89504e47, 0); validPng.writeUInt32BE(0x0d0a1a0a, 4); validPng.writeUInt32BE(13, 8); validPng.writeUInt32BE(0x49484452, 12); validPng.writeUInt32BE(16, 16); validPng.writeUInt32BE(16, 20);
+  const validJpg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9]);
+  const makeDoc = (extra) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: baseBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }],
+    ...extra
+  });
+  // 1. SOF-less JPEG returns null
+  const sofLess = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xd9]);
+  assert.strictEqual(ImageValidator.inspectImage(new DataView(sofLess.buffer, sofLess.byteOffset, sofLess.byteLength), 0, sofLess.byteLength), null);
+  // 2. 50k-space data URI rejects in < 50ms (zero ReDoS)
+  const t50k = performance.now();
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: 'data:image/png;base64' + ' '.repeat(50000) + '!' }] }), baseBin)), /missing comma separator/i);
+  assert.ok(performance.now() - t50k < 50, 'R21: 50k-space data URI must finish in < 50ms');
+  // 3. Leading/trailing C0/CRLF/NBSP/BOM on header rejected even for valid image
+  const pngUri = `data:image/png;base64,${validPng.toString('base64')}`;
+  for (const pre of ['\r\n', '\t', '\x00', '\u00a0', '\ufeff']) {
+    assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: pre + pngUri }] }), baseBin)), /Only embedded raster/i);
+  }
+  // 4. Duplicate charset= rejected
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: `data:image/png;charset=utf-8;charset=binary;base64,${validPng.toString('base64')}` }] }), baseBin)), /duplicate charset/i);
+  // 5. Dual bufferView + uri signature mismatch rejected
+  const dualBin = Buffer.concat([baseBin, validPng]);
+  assert.throws(() => parseGLB(createGLB(makeDoc({
+    buffers: [{ byteLength: dualBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }, { buffer: 0, byteOffset: 44, byteLength: validPng.length }],
+    images: [{ bufferView: 2, uri: `data:image/jpeg;base64,${validJpg.toString('base64')}` }]
+  }), dualBin)), /bufferView and data URI signatures do not match/i);
+  // 6. buffers:[[]], node.mesh:'toString', scenes:[valid,null] scene:1, materials:[[]], unsupported mat.extensions
+  assert.throws(() => parseGLB(createGLB(makeDoc({ buffers: [[]] }), baseBin)), /plain object/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ nodes: [{ mesh: 'toString' }] }), baseBin)), /Invalid mesh index/i);
+  assert.throws(() => new GLTFParser(makeDoc({ scenes: [{ nodes: [0] }, null], scene: 1 }), new DataView(baseBin.buffer, baseBin.byteOffset, baseBin.byteLength)).flatten(), /No scene defined/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }], materials: [[]] }), baseBin)), /Invalid material entry/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }], materials: [{ extensions: { KHR_materials_transmission: {} } }] }), baseBin)), /Unsupported material extension/i);
+}
+
+console.log('Passed all 37 Dimension glTF 2.0 falsification checks cleanly.');
 

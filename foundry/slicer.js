@@ -2720,22 +2720,57 @@
             const layoutFindingsRaw = ownGet(layoutReport, 'findings');
             if (_isArray(layoutFindingsRaw)) {
               rawFindingsLen = layoutFindingsRaw.length;
-              const lfLimit = Math.min(rawFindingsLen, 10000);
-              for (let i = 0; i < lfLimit; i++) {
-                try {
-                  if (!_reflectApply(_propIsEnum, layoutFindingsRaw, [i])) continue;
-                  const f = layoutFindingsRaw[i];
-                  const fMsg = (f && typeof f === 'object') ? ownGet(f, 'message') : undefined;
-                  const txt = safeStr(fMsg !== undefined ? fMsg : f).trim();
-                  if (txt.length > 0) {
+              if (rawFindingsLen <= 100000) {
+                for (let i = 0; i < rawFindingsLen; i++) {
+                  try {
+                    if (!_reflectApply(_propIsEnum, layoutFindingsRaw, [i])) {
+                      layoutCorrupt = true;
+                      totalFindingsCount++;
+                      if (extractedFindings.length < 500) extractedFindings.push('Corrupt layout interference finding entry.');
+                      continue;
+                    }
+                    const f = layoutFindingsRaw[i];
+                    const fMsg = (f && typeof f === 'object') ? ownGet(f, 'message') : undefined;
+                    const txt = safeStr(fMsg !== undefined ? fMsg : f).trim();
+                    if (txt.length > 0) {
+                      totalFindingsCount++;
+                      if (extractedFindings.length < 500) extractedFindings.push(txt);
+                    }
+                  } catch {
+                    layoutCorrupt = true;
                     totalFindingsCount++;
-                    if (extractedFindings.length < 500) extractedFindings.push(txt);
+                    if (extractedFindings.length < 500) extractedFindings.push('Corrupt layout interference finding entry.');
                   }
-                } catch {
-                  layoutCorrupt = true;
-                  totalFindingsCount++;
-                  if (extractedFindings.length < 500) extractedFindings.push('Corrupt layout interference finding entry.');
                 }
+              } else {
+                layoutCorrupt = true;
+                const keys = _getOwnNames(layoutFindingsRaw);
+                let scanned = 0;
+                for (let ki = 0; ki < keys.length && scanned < 100000; ki++) {
+                  const key = keys[ki];
+                  if (key === 'length') continue;
+                  const idxNum = Number(key);
+                  if (!Number.isInteger(idxNum) || idxNum < 0 || String(idxNum) !== key) continue;
+                  scanned++;
+                  try {
+                    if (!_reflectApply(_propIsEnum, layoutFindingsRaw, [key])) {
+                      totalFindingsCount++;
+                      if (extractedFindings.length < 500) extractedFindings.push('Corrupt layout interference finding entry.');
+                      continue;
+                    }
+                    const f = layoutFindingsRaw[idxNum];
+                    const fMsg = (f && typeof f === 'object') ? ownGet(f, 'message') : undefined;
+                    const txt = safeStr(fMsg !== undefined ? fMsg : f).trim();
+                    if (txt.length > 0) {
+                      totalFindingsCount++;
+                      if (extractedFindings.length < 500) extractedFindings.push(txt);
+                    }
+                  } catch {
+                    totalFindingsCount++;
+                    if (extractedFindings.length < 500) extractedFindings.push('Corrupt layout interference finding entry.');
+                  }
+                }
+                if (totalFindingsCount === 0) totalFindingsCount = 1;
               }
             } else if (layoutFindingsRaw !== undefined && layoutFindingsRaw !== null) {
               layoutCorrupt = true;

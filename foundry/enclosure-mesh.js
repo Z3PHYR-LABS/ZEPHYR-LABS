@@ -239,14 +239,19 @@ const EnclosureMesh=(function makeEnclosure(){
           if (matchAsciiKw(p, 'endsolid')) {
             const endLim = Math.min(bytes.length, p + 8 + 65536);
             let e = p + 8;
-            while (e < endLim && bytes[e] !== 10 && bytes[e] !== 13) {
+            let sawNl = false;
+            while (e < endLim) {
+              const b = bytes[e];
+              if (b === 10 || b === 13) { sawNl = true; e++; break; }
               if (isBadRawCtrl(bytes, e, endLim)) return false;
               e++;
             }
-            if (e < bytes.length && (bytes[e] === 10 || bytes[e] === 13)) e++;
-            while (e < bytes.length && isWsByte(bytes[e])) e++;
-            if (e < bytes.length && bytes.length > 65536) {
-              throw Error('Invalid ASCII STL: unexpected trailing token');
+            if (sawNl) {
+              const tailLim = Math.min(bytes.length, e + 256);
+              while (e < tailLim) {
+                if (isBadRawCtrl(bytes, e, tailLim)) return false;
+                e++;
+              }
             }
             return true;
           }
@@ -335,11 +340,11 @@ const EnclosureMesh=(function makeEnclosure(){
             tris.push([v0, v1, v2]);
           }
         } else if (byteLength > MAX_ASCII_STL_BYTES) {
-          if (count > MAX_TRIANGLES) {
-            throw Error('Triangle count ' + count + ' exceeds maximum allowed limit of ' + MAX_TRIANGLES);
-          }
           if (sniffAsciiSolid()) {
             throw Error('ASCII STL size exceeds maximum allowed limit of ' + MAX_ASCII_STL_BYTES + ' bytes');
+          }
+          if (count > MAX_TRIANGLES) {
+            throw Error('Triangle count ' + count + ' exceeds maximum allowed limit of ' + MAX_TRIANGLES);
           }
           throw Error('Invalid binary STL: buffer size ' + byteLength + ' does not match facet count ' + count + ' (expected ' + expectedBytes + ' bytes)');
         } else if (sniffAsciiSolid()) {
@@ -374,7 +379,43 @@ const EnclosureMesh=(function makeEnclosure(){
       }
       return ch;
     };
-    const ASCII_NUM_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+    const isValidAsciiNumStr = (s) => {
+      const len = s.length;
+      if (len === 0) return false;
+      let i = 0;
+      const c0 = s.charCodeAt(0);
+      if (c0 === 43 || c0 === 45) i++;
+      let digits = 0;
+      while (i < len) {
+        const c = s.charCodeAt(i);
+        if (c >= 48 && c <= 57) { digits++; i++; } else break;
+      }
+      if (i < len && s.charCodeAt(i) === 46) {
+        i++;
+        while (i < len) {
+          const c = s.charCodeAt(i);
+          if (c >= 48 && c <= 57) { digits++; i++; } else break;
+        }
+      }
+      if (digits === 0) return false;
+      if (i < len) {
+        const ce = s.charCodeAt(i);
+        if (ce === 69 || ce === 101) {
+          i++;
+          if (i < len) {
+            const cs = s.charCodeAt(i);
+            if (cs === 43 || cs === 45) i++;
+          }
+          let expDigits = 0;
+          while (i < len) {
+            const c = s.charCodeAt(i);
+            if (c >= 48 && c <= 57) { expDigits++; i++; } else break;
+          }
+          if (expDigits === 0) return false;
+        }
+      }
+      return i === len;
+    };
     const clipTok = t => {
       let out = '', count = 0;
       for (const cp of t) {
@@ -423,7 +464,7 @@ const EnclosureMesh=(function makeEnclosure(){
           else if (low === 'facet') { state = 1; facetStart = ts; }
           else state = 0;
         } else if (state >= 2 && state <= 4) {
-          if (ASCII_NUM_RE.test(tok)) state++;
+          if (isValidAsciiNumStr(tok)) state++;
           else if (low === 'facet') { state = 1; facetStart = ts; }
           else state = 0;
         } else if (state === 5) {
@@ -467,7 +508,7 @@ const EnclosureMesh=(function makeEnclosure(){
       if (a === null || b === null || c === null) {
         throw Error('Invalid ASCII STL: non-finite ' + label + ' coordinate');
       }
-      if (!ASCII_NUM_RE.test(a) || !ASCII_NUM_RE.test(b) || !ASCII_NUM_RE.test(c)) {
+      if (!isValidAsciiNumStr(a) || !isValidAsciiNumStr(b) || !isValidAsciiNumStr(c)) {
         throw Error('Invalid ASCII STL: non-finite ' + label + ' coordinate');
       }
       const x = Number(a), y = Number(b), z = Number(c);

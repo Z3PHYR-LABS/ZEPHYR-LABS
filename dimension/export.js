@@ -377,9 +377,36 @@ function createDimensionExport() {
       `  let currentT = 0;`,
       `  let running = true;`,
       `  let animId = null;`,
-      `  function resolveSectionIdx() {`,
+      `  function getSectionMappedProgress(fallbackMax) {`,
+      `    const lin = Math.max(0, Math.min(1, window.scrollY / Math.max(1, fallbackMax)));`,
+      `    const chs = s.story && Array.isArray(s.story.chapters) ? s.story.chapters : null;`,
       `    const secs = document.querySelectorAll('.story-chapter-section');`,
-      `    if (!secs.length || typeof secs[0].getBoundingClientRect !== 'function') return undefined;`,
+      `    if (!chs || chs.length < 2 || secs.length !== chs.length || typeof secs[0].getBoundingClientRect !== 'function') return lin;`,
+      `    const r0 = secs[0].getBoundingClientRect();`,
+      `    if (!r0 || !(r0.height > 0)) return lin;`,
+      `    const maxAbs = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);`,
+      `    const stops = new Array(secs.length);`,
+      `    stops[0] = 0;`,
+      `    for (let k = 1; k < secs.length; k++) {`,
+      `      const rawTop = window.scrollY + secs[k].getBoundingClientRect().top;`,
+      `      stops[k] = Math.max(stops[k - 1], Math.min(maxAbs, rawTop));`,
+      `    }`,
+      `    const y = window.scrollY;`,
+      `    if (y <= stops[0]) return chs[0].progress;`,
+      `    if (y >= stops[stops.length - 1]) return chs[chs.length - 1].progress;`,
+      `    for (let k = 0; k < stops.length - 1; k++) {`,
+      `      if (y <= stops[k + 1]) {`,
+      `        const span = stops[k + 1] - stops[k];`,
+      `        const u = span <= 0 ? 1 : (y - stops[k]) / span;`,
+      `        return chs[k].progress + (chs[k + 1].progress - chs[k].progress) * u;`,
+      `      }`,
+      `    }`,
+      `    return chs[chs.length - 1].progress;`,
+      `  }`,
+      `  function resolveSectionIdx() {`,
+      `    const chs = s.story && Array.isArray(s.story.chapters) ? s.story.chapters : null;`,
+      `    const secs = document.querySelectorAll('.story-chapter-section');`,
+      `    if (!chs || !secs.length || secs.length !== chs.length || typeof secs[0].getBoundingClientRect !== 'function') return undefined;`,
       `    const r0 = secs[0].getBoundingClientRect();`,
       `    if (!r0 || !(r0.height > 0)) return undefined;`,
       `    const probeY = 40;`,
@@ -388,14 +415,15 @@ function createDimensionExport() {
       `      if (sr.top <= probeY && sr.bottom > probeY) return si;`,
       `    }`,
       `    if (r0.top > probeY) return 0;`,
-      `    return secs.length - 1;`,
+      `    if (secs[secs.length - 1].getBoundingClientRect().bottom <= probeY) return secs.length - 1;`,
+      `    return undefined;`,
       `  }`,
       `  function tick(now) {`,
       `    if (!running) return;`,
       `    const reduced = isReduced();`,
       `    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);`,
       `    const t = s.mode === 'scroll'`,
-      `      ? Math.max(0, Math.min(1, window.scrollY / max))`,
+      `      ? getSectionMappedProgress(max)`,
       `      : (reduced ? 0 : ((now - start) / 1000 / s.duration) % 1);`,
       `    currentT = t;`,
       `    const activeIdx = s.mode === 'scroll' ? resolveSectionIdx() : undefined;`,
@@ -413,7 +441,7 @@ function createDimensionExport() {
       `    if (s.mode === 'scroll') {`,
       `      const reduced = isReduced();`,
       `      const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);`,
-      `      const t = Math.max(0, Math.min(1, window.scrollY / max));`,
+      `      const t = getSectionMappedProgress(max);`,
       `      currentT = t;`,
       `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: resolveSectionIdx() });`,
       `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
@@ -424,8 +452,16 @@ function createDimensionExport() {
       `  function onResize() {`,
       `    const reduced = isReduced();`,
       `    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);`,
-      `    const t = s.mode === 'scroll' ? Math.max(0, Math.min(1, window.scrollY / max)) : (reduced ? 0 : currentT);`,
-      `    draw(s, t, { reducedMotion: reduced });`,
+      `    const t = s.mode === 'scroll' ? getSectionMappedProgress(max) : (reduced ? 0 : currentT);`,
+      `    currentT = t;`,
+      `    if (s.mode === 'scroll') {`,
+      `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: resolveSectionIdx() });`,
+      `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
+      `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced });`,
+      `      }`,
+      `    } else {`,
+      `      draw(s, t, { reducedMotion: reduced });`,
+      `    }`,
       `  }`,
       `  function onReducedChange() {`,
       `    const reduced = isReduced();`,
@@ -490,7 +526,7 @@ function createDimensionExport() {
       '  <style>',
       `    body { margin: 0; background: ${s.background}; color: ${bodyTextColor}; font: 16px system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }`,
       '    .skip-link { position: absolute; top: -50px; left: 16px; background: #5eead4; color: #10101d; padding: 10px 16px; font-weight: 700; border-radius: 6px; z-index: 1000; text-decoration: none; transition: top .2s ease; }',
-      '    .skip-link:focus { top: 16px; outline: 3px solid #ffffff; }',
+      `    .skip-link:focus { top: 16px; outline: 3px solid ${bodyTextColor}; outline-offset: 2px; }`,
       '    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }',
       `    main { height: ${mainHeight}; position: relative; }`,
       '    main[data-scroll="true"] { height: auto; min-height: 240vh; }',
@@ -562,29 +598,39 @@ function createDimensionExport() {
       '  let startTime = performance.now();',
       '  let isDestroyed = false;',
       '',
+      '  function getEsmSectionProgress(overlay, fallbackMax) {',
+      '    const scY = typeof window !== "undefined" ? window.scrollY : 0;',
+      '    const lin = Math.max(0, Math.min(1, scY / Math.max(1, fallbackMax)));',
+      '    const chs = s.story && Array.isArray(s.story.chapters) ? s.story.chapters : null;',
+      '    const secs = (overlay && typeof overlay.querySelectorAll === "function") ? overlay.querySelectorAll(".story-chapter-section") : [];',
+      '    if (!chs || chs.length < 2 || secs.length !== chs.length || typeof secs[0].getBoundingClientRect !== "function") return { progress: lin, activeIdx: undefined };',
+      '    const r0 = secs[0].getBoundingClientRect();',
+      '    if (!r0 || !(r0.height > 0)) return { progress: lin, activeIdx: undefined };',
+      '    const stops = new Array(secs.length); stops[0] = 0;',
+      '    for (let k = 1; k < secs.length; k++) { stops[k] = Math.max(stops[k - 1], Math.min(fallbackMax, scY + secs[k].getBoundingClientRect().top)); }',
+      '    let mapped = chs[chs.length - 1].progress;',
+      '    if (scY <= stops[0]) mapped = chs[0].progress;',
+      '    else if (scY < stops[stops.length - 1]) {',
+      '      for (let k = 0; k < stops.length - 1; k++) { if (scY <= stops[k + 1]) { const sp = stops[k + 1] - stops[k]; mapped = chs[k].progress + (chs[k + 1].progress - chs[k].progress) * (sp <= 0 ? 1 : (scY - stops[k]) / sp); break; } }',
+      '    }',
+      '    const probeY = 40; let activeIdx = undefined;',
+      '    for (let si = 0; si < secs.length; si++) { const sr = secs[si].getBoundingClientRect(); if (sr.top <= probeY && sr.bottom > probeY) { activeIdx = si; break; } }',
+      '    if (activeIdx === undefined) { if (r0.top > probeY) activeIdx = 0; else if (secs[secs.length - 1].getBoundingClientRect().bottom <= probeY) activeIdx = secs.length - 1; }',
+      '    return { progress: mapped, activeIdx };',
+      '  }',
+      '',
       '  function renderLoop(now) {',
       '    if (isDestroyed || !running) return;',
       '    const reducedMotion = getReduced();',
+      '    const overlay = options.storyOverlay || (typeof document !== "undefined" ? document.querySelector(".story-overlay") : null);',
+      '    let esmActiveIdx = undefined;',
       '    if (s.mode === "scroll") {',
       '      const docH = (typeof document !== "undefined" && document.documentElement) ? document.documentElement.scrollHeight : window.innerHeight * 2.4;',
       '      const max = Math.max(1, docH - (typeof window !== "undefined" ? window.innerHeight : 720));',
-      '      const scY = typeof window !== "undefined" ? window.scrollY : 0;',
-      '      progress = Math.max(0, Math.min(1, scY / max));',
+      '      const res = getEsmSectionProgress(overlay, max);',
+      '      progress = res.progress; esmActiveIdx = res.activeIdx;',
       '    } else {',
       '      progress = reducedMotion ? 0 : (((now - startTime) / 1000) / s.duration) % 1;',
-      '    }',
-      '    const overlay = options.storyOverlay || (typeof document !== "undefined" ? document.querySelector(".story-overlay") : null);',
-      '    let esmActiveIdx = undefined;',
-      '    if (s.mode === "scroll" && overlay && typeof overlay.querySelectorAll === "function") {',
-      '      const secs = overlay.querySelectorAll(".story-chapter-section");',
-      '      if (secs && secs.length && typeof secs[0].getBoundingClientRect === "function") {',
-      '        const r0 = secs[0].getBoundingClientRect();',
-      '        if (r0 && r0.height > 0) {',
-      '          const probeY = 40;',
-      '          for (let si = 0; si < secs.length; si++) { const sr = secs[si].getBoundingClientRect(); if (sr.top <= probeY && sr.bottom > probeY) { esmActiveIdx = si; break; } }',
-      '          if (esmActiveIdx === undefined) esmActiveIdx = r0.top > probeY ? 0 : secs.length - 1;',
-      '        }',
-      '      }',
       '    }',
       '    draw(s, progress, { reducedMotion, activeChapterIndex: esmActiveIdx });',
       '    if (typeof options.onFrame === "function") options.onFrame(progress);',
@@ -604,21 +650,10 @@ function createDimensionExport() {
       '    if (isDestroyed || s.mode !== "scroll") return;',
       '    const reducedMotion = getReduced();',
       '    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);',
-      '    progress = Math.max(0, Math.min(1, window.scrollY / max));',
       '    const overlay = options.storyOverlay || document.querySelector(".story-overlay");',
-      '    let esmActiveIdx = undefined;',
-      '    if (overlay && typeof overlay.querySelectorAll === "function") {',
-      '      const secs = overlay.querySelectorAll(".story-chapter-section");',
-      '      if (secs && secs.length && typeof secs[0].getBoundingClientRect === "function") {',
-      '        const r0 = secs[0].getBoundingClientRect();',
-      '        if (r0 && r0.height > 0) {',
-      '          const probeY = 40;',
-      '          for (let si = 0; si < secs.length; si++) { const sr = secs[si].getBoundingClientRect(); if (sr.top <= probeY && sr.bottom > probeY) { esmActiveIdx = si; break; } }',
-      '          if (esmActiveIdx === undefined) esmActiveIdx = r0.top > probeY ? 0 : secs.length - 1;',
-      '        }',
-      '      }',
-      '    }',
-      '    draw(s, progress, { reducedMotion, activeChapterIndex: esmActiveIdx });',
+      '    const res = getEsmSectionProgress(overlay, max);',
+      '    progress = res.progress;',
+      '    draw(s, progress, { reducedMotion, activeChapterIndex: res.activeIdx });',
       '    if (overlay && typeof DimensionStory !== "undefined" && s.story) {',
       '      DimensionStory.syncStoryDOM(overlay, s.story, progress, { reducedMotion });',
       '    }',
@@ -628,7 +663,11 @@ function createDimensionExport() {
       '  function handleResize() {',
       '    if (isDestroyed) return;',
       '    const reducedMotion = getReduced();',
-      '    draw(s, progress, { reducedMotion });',
+      '    if (s.mode === "scroll" && typeof document !== "undefined" && document.documentElement) {',
+      '      handleScroll();',
+      '    } else {',
+      '      draw(s, progress, { reducedMotion });',
+      '    }',
       '  }',
       '',
       '  function handleReducedChange() {',
@@ -677,7 +716,13 @@ function createDimensionExport() {
       '    },',
       '    seek(t) {',
       '      progress = Math.max(0, Math.min(1, Number(t) || 0));',
-      '      draw(s, progress, { reducedMotion: getReduced() });',
+      '      const reducedMotion = getReduced();',
+      '      const seekIdx = (s.mode === "scroll" && typeof DimensionStory !== "undefined" && s.story) ? DimensionStory.sampleCamera(s.story, progress, { reducedMotion }).activeChapterIndex : undefined;',
+      '      draw(s, progress, { reducedMotion, activeChapterIndex: seekIdx });',
+      '      const overlay = options.storyOverlay || (typeof document !== "undefined" ? document.querySelector(".story-overlay") : null);',
+      '      if (s.mode === "scroll" && overlay && typeof DimensionStory !== "undefined" && s.story) {',
+      '        DimensionStory.syncStoryDOM(overlay, s.story, progress, { reducedMotion, activeChapterIndex: seekIdx });',
+      '      }',
       '      if (typeof options.onFrame === "function") options.onFrame(progress);',
       '    },',
       '    draw(t, renderOptions = {}) {',
@@ -765,7 +810,7 @@ function createDimensionExport() {
       '  <style>',
       `    body { margin: 0; background: ${s.background}; color: ${bodyTextColorEsm}; font: 16px system-ui, -apple-system, sans-serif; }`,
       '    .skip-link { position: absolute; top: -50px; left: 16px; background: #5eead4; color: #10101d; padding: 10px 16px; font-weight: 700; border-radius: 6px; z-index: 1000; text-decoration: none; transition: top .2s ease; }',
-      '    .skip-link:focus { top: 16px; outline: 3px solid #ffffff; }',
+      `    .skip-link:focus { top: 16px; outline: 3px solid ${bodyTextColorEsm}; outline-offset: 2px; }`,
       '    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }',
       `    main { height: ${mainHeight}; position: relative; }`,
       '    main[data-scroll="true"] { height: auto; min-height: 240vh; }',
@@ -859,61 +904,91 @@ function createDimensionExport() {
           vars[vm[1].toLowerCase()] = vm[2].trim();
         }
       }
-      const resolveColor = raw => {
-        if (!raw) return null;
+      const resolveRaw = (raw, hops = 0) => {
+        if (!raw || hops > 4) return null;
         let val = raw.trim();
         const varUse = val.match(/^var\(\s*(--[a-z0-9-]+)\s*\)$/i);
         if (varUse && vars[varUse[1].toLowerCase()]) {
-          val = vars[varUse[1].toLowerCase()];
+          return resolveRaw(vars[varUse[1].toLowerCase()], hops + 1);
         }
-        return parseCssHexColor(val) ? val : null;
+        return val;
       };
-      let bodyBgHex = null;
-      const bodyMatch = css.match(/body\s*\{([^}]*)\}/i);
-      if (bodyMatch) {
-        const bgMatch = bodyMatch[1].match(/background(?:-color)?\s*:\s*([^;]+)/i);
-        const fgMatch = bodyMatch[1].match(/(?:^|;)\s*color\s*:\s*([^;]+)/i);
-        bodyBgHex = bgMatch ? resolveColor(bgMatch[1]) : null;
-        const fgHex = fgMatch ? resolveColor(fgMatch[1]) : null;
-        if (bodyBgHex && fgHex) {
-          const ratio = contrastRatio(bodyBgHex, fgHex);
-          if (ratio !== null && ratio < 4.5) {
-            findings.push({
-              rule: 'color-contrast',
-              message: `Body text ${fgHex} on background ${bodyBgHex} has contrast ${ratio.toFixed(2)}:1 (requires >= 4.5:1)`
-            });
-          }
-        }
-      }
+      const resolveColor = (raw) => {
+        const val = resolveRaw(raw);
+        return (val && parseCssHexColor(val)) ? val : null;
+      };
       const blendRgbOver = (fgRaw, baseHex) => {
-        if (!fgRaw) return baseHex;
-        const rgbaM = fgRaw.trim().match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/i);
-        if (rgbaM) {
-          const base = parseCssHexColor(baseHex || '#10101d') || [16, 16, 29];
-          const a = rgbaM[4] !== undefined ? Math.max(0, Math.min(1, Number(rgbaM[4]))) : 1;
-          const r = Math.round(Number(rgbaM[1]) * a + base[0] * (1 - a));
-          const g = Math.round(Number(rgbaM[2]) * a + base[1] * (1 - a));
-          const b = Math.round(Number(rgbaM[3]) * a + base[2] * (1 - a));
+        const val = resolveRaw(fgRaw);
+        if (!val) return baseHex;
+        const base = parseCssHexColor(baseHex || '#10101d') || [16, 16, 29];
+        const commaM = val.match(/^rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+%?))?\s*\)$/i);
+        const spaceM = !commaM && val.match(/^rgba?\(\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)(?:\s*\/\s*([0-9.]+%?))?\s*\)$/i);
+        const m = commaM || spaceM;
+        if (m) {
+          let a = 1;
+          if (m[4] !== undefined) a = m[4].endsWith('%') ? Number(m[4].slice(0, -1)) / 100 : Number(m[4]);
+          a = Math.max(0, Math.min(1, Number.isFinite(a) ? a : 1));
+          const r = Math.round(Math.max(0, Math.min(255, Number(m[1]))) * a + base[0] * (1 - a));
+          const g = Math.round(Math.max(0, Math.min(255, Number(m[2]))) * a + base[1] * (1 - a));
+          const b = Math.round(Math.max(0, Math.min(255, Number(m[3]))) * a + base[2] * (1 - a));
           return '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
         }
-        return resolveColor(fgRaw) || baseHex;
+        return resolveColor(val) || baseHex;
       };
-      const heroBoxMatch = css.match(/\.hero-banner\s*\{([^}]*)\}/i);
-      const heroBgRaw = heroBoxMatch ? (heroBoxMatch[1].match(/background(?:-color)?\s*:\s*([^;]+)/i)?.[1] || null) : null;
-      const heroEffectiveBg = blendRgbOver(heroBgRaw, bodyBgHex || '#10101d');
-      for (const [sel, label, minRatio] of [['.hero-banner\\s+h1', 'hero h1', 3.0], ['.hero-banner\\s+p', 'hero p', 4.5]]) {
-        const m = css.match(new RegExp(sel + '\\s*\\{([^}]*)\\}', 'i'));
-        const fgHex = m ? resolveColor(m[1].match(/(?:^|;)\s*color\s*:\s*([^;]+)/i)?.[1]) : null;
-        if (heroEffectiveBg && fgHex) {
-          const ratio = contrastRatio(heroEffectiveBg, fgHex);
-          if (ratio !== null && ratio < minRatio) {
-            findings.push({
-              rule: 'color-contrast',
-              message: `${label} text ${fgHex} on ${heroEffectiveBg} has contrast ${ratio.toFixed(2)}:1 (requires >= ${minRatio}:1)`
-            });
-          }
+      const getBlock = (selRe) => {
+        const m = css.match(selRe);
+        return m ? m[1] : null;
+      };
+      const getProp = (block, propRe) => block ? (block.match(propRe)?.[1] || null) : null;
+      const bodyBlock = getBlock(/body\s*\{([^}]*)\}/i);
+      const bodyBgHex = resolveColor(getProp(bodyBlock, /background(?:-color)?\s*:\s*([^;]+)/i)) || '#10101d';
+      const bodyFgHex = blendRgbOver(getProp(bodyBlock, /(?:^|;)\s*color\s*:\s*([^;]+)/i), bodyBgHex);
+      const checkPair = (fgHex, bgHex, label, minRatio) => {
+        if (!fgHex || !bgHex) return;
+        const ratio = contrastRatio(bgHex, fgHex);
+        if (ratio !== null && ratio < minRatio) {
+          findings.push({
+            rule: 'color-contrast',
+            message: `${label} text ${fgHex} on ${bgHex} has contrast ${ratio.toFixed(2)}:1 (requires >= ${minRatio}:1)`
+          });
         }
+      };
+      if (bodyBlock && getProp(bodyBlock, /(?:^|;)\s*color\s*:\s*([^;]+)/i) && getProp(bodyBlock, /background(?:-color)?\s*:\s*([^;]+)/i)) {
+        checkPair(bodyFgHex, bodyBgHex, 'Body', 4.5);
       }
+      const auditEl = (selRe, bgBlockRe, parentBgHex, label, minRatio, ownBg = false) => {
+        const fgBlock = getBlock(selRe);
+        if (!fgBlock) return;
+        const bgBlock = ownBg ? fgBlock : (bgBlockRe ? getBlock(bgBlockRe) : null);
+        const effBg = bgBlock ? blendRgbOver(getProp(bgBlock, /background(?:-color)?\s*:\s*([^;]+)/i), parentBgHex) : parentBgHex;
+        const fgRaw = getProp(fgBlock, /(?:^|;)\s*color\s*:\s*([^;]+)/i);
+        if (!fgRaw) return;
+        checkPair(blendRgbOver(fgRaw, effBg), effBg, label, minRatio);
+      };
+      auditEl(/p\.footnote\s*\{([^}]*)\}/i, null, bodyBgHex, 'p.footnote', 4.5, true);
+      const heroBlock = getBlock(/\.hero-banner\s*\{([^}]*)\}/i);
+      const heroBgHex = heroBlock ? blendRgbOver(getProp(heroBlock, /background(?:-color)?\s*:\s*([^;]+)/i), bodyBgHex) : bodyBgHex;
+      auditEl(/\.hero-banner\s+h1\s*\{([^}]*)\}/i, null, heroBgHex, 'hero h1', 3.0, false);
+      auditEl(/\.hero-banner\s+p\s*\{([^}]*)\}/i, null, heroBgHex, 'hero p', 4.5, false);
+      const cardBlock = getBlock(/\.story-card\s*\{([^}]*)\}/i);
+      const cardBgHex = cardBlock ? blendRgbOver(getProp(cardBlock, /background(?:-color)?\s*:\s*([^;]+)/i), bodyBgHex) : bodyBgHex;
+      auditEl(/\.story-card\s+h2\s*\{([^}]*)\}/i, null, cardBgHex, 'story-card h2', 3.0, false);
+      auditEl(/\.story-card\s+p\s*\{([^}]*)\}/i, null, cardBgHex, 'story-card p', 4.5, false);
+      auditEl(/\.story-badge\s*\{([^}]*)\}/i, null, cardBgHex, 'story-badge', 4.5, false);
+      const hdrBlock = getBlock(/header\.site-header\s*\{([^}]*)\}/i);
+      const hdrBgHex = hdrBlock ? blendRgbOver(getProp(hdrBlock, /background(?:-color)?\s*:\s*([^;]+)/i), bodyBgHex) : bodyBgHex;
+      auditEl(/header\s+\.brand\s*\{([^}]*)\}/i, null, hdrBgHex, 'header .brand', 4.5, false);
+      auditEl(/header\s+nav\s+a\s*\{([^}]*)\}/i, null, hdrBgHex, 'header nav a', 4.5, false);
+      const navBlock = getBlock(/\.stage-nav\s*\{([^}]*)\}/i);
+      const navBgHex = navBlock ? blendRgbOver(getProp(navBlock, /background(?:-color)?\s*:\s*([^;]+)/i), bodyBgHex) : bodyBgHex;
+      auditEl(/\.stage-btn\s*\{([^}]*)\}/i, null, navBgHex, '.stage-btn', 4.5, false);
+      const specsBlock = getBlock(/\.specs-section\s*\{([^}]*)\}/i);
+      const specsBgHex = specsBlock ? blendRgbOver(getProp(specsBlock, /background(?:-color)?\s*:\s*([^;]+)/i), bodyBgHex) : bodyBgHex;
+      const specCardBlock = getBlock(/\.spec-card\s*\{([^}]*)\}/i);
+      const specCardBgHex = specCardBlock ? blendRgbOver(getProp(specCardBlock, /background(?:-color)?\s*:\s*([^;]+)/i), specsBgHex) : specsBgHex;
+      auditEl(/\.spec-card\s+\.label\s*\{([^}]*)\}/i, null, specCardBgHex, '.spec-card .label', 4.5, false);
+      auditEl(/\.spec-card\s+\.val\s*\{([^}]*)\}/i, null, specCardBgHex, '.spec-card .val', 4.5, false);
+      auditEl(/footer\s*\{([^}]*)\}/i, null, bodyBgHex, 'footer', 4.5, true);
     }
 
     return {
@@ -959,11 +1034,12 @@ function createDimensionExport() {
           '  <div class="stage-nav" role="toolbar" aria-label="Story chapter controls">',
           ...chapters.map((ch, idx) => {
             const num = String(idx + 1).padStart(2, '0');
+            const idFallback = (typeof ch.id === 'string' && ch.id.length > 0)
+              ? (ch.id.charAt(0).toUpperCase() + ch.id.slice(1)).replace(/[-_]+/g, ' ').trim()
+              : '';
             const rawLabel = (typeof ch.label === 'string' && ch.label.trim())
               ? ch.label.trim()
-              : (typeof ch.id === 'string' && ch.id.length > 0
-                  ? ch.id.charAt(0).toUpperCase() + ch.id.slice(1).replace(/[-_]+/g, ' ')
-                  : (ch.title || `Stage ${num}`));
+              : (idFallback || (typeof ch.title === 'string' && ch.title.trim()) || `Stage ${num}`);
             return `    <button class="stage-btn" type="button" data-stage-idx="${idx}">${escapeHTML(num + ' ' + rawLabel)}</button>`;
           }),
           '  </div>'
@@ -1017,7 +1093,32 @@ function createDimensionExport() {
       `}`,
       `function getScrollProgress() {`,
       `  const m = getScrollMetrics();`,
-      `  return Math.max(0, Math.min(1, (window.scrollY - m.start) / m.max));`,
+      `  const lin = Math.max(0, Math.min(1, (window.scrollY - m.start) / m.max));`,
+      `  const chs = s.story && Array.isArray(s.story.chapters) ? s.story.chapters : null;`,
+      `  const secs = document.querySelectorAll('.story-chapter-section');`,
+      `  if (!chs || chs.length < 2 || secs.length !== chs.length || typeof secs[0].getBoundingClientRect !== 'function') return lin;`,
+      `  const r0 = secs[0].getBoundingClientRect();`,
+      `  if (!r0 || !(r0.height > 0)) return lin;`,
+      `  const hdr = document.querySelector('header.site-header');`,
+      `  const hdrH = hdr ? Math.ceil(hdr.getBoundingClientRect().height) : 60;`,
+      `  const maxAbs = m.start + m.max;`,
+      `  const stops = new Array(secs.length);`,
+      `  stops[0] = m.start;`,
+      `  for (let k = 1; k < secs.length; k++) {`,
+      `    const rawTop = window.scrollY + secs[k].getBoundingClientRect().top - hdrH;`,
+      `    stops[k] = Math.max(stops[k - 1], Math.min(maxAbs, rawTop));`,
+      `  }`,
+      `  const y = window.scrollY;`,
+      `  if (y <= stops[0]) return chs[0].progress;`,
+      `  if (y >= stops[stops.length - 1]) return chs[chs.length - 1].progress;`,
+      `  for (let k = 0; k < stops.length - 1; k++) {`,
+      `    if (y <= stops[k + 1]) {`,
+      `      const span = stops[k + 1] - stops[k];`,
+      `      const u = span <= 0 ? 1 : (y - stops[k]) / span;`,
+      `      return chs[k].progress + (chs[k + 1].progress - chs[k].progress) * u;`,
+      `    }`,
+      `  }`,
+      `  return chs[chs.length - 1].progress;`,
       `}`,
       `let player = null;`,
       `try {`,
@@ -1029,11 +1130,12 @@ function createDimensionExport() {
       `  let lastProgress = 0;`,
       `  function resolveActiveStage(p, forcedIdx) {`,
       `    if (typeof forcedIdx === 'number') return forcedIdx;`,
+      `    const chs = s.story && Array.isArray(s.story.chapters) ? s.story.chapters : null;`,
       `    const btns = document.querySelectorAll('[data-stage-idx]');`,
       `    const sections = document.querySelectorAll('.story-chapter-section');`,
       `    const hdr = document.querySelector('header.site-header');`,
       `    const hdrH = hdr ? Math.ceil(hdr.getBoundingClientRect().height) : 60;`,
-      `    if (sections.length > 0 && sections.length === btns.length && s.mode === 'scroll') {`,
+      `    if (chs && sections.length > 0 && sections.length === chs.length && sections.length === btns.length && s.mode === 'scroll') {`,
       `      const probeY = hdrH + 40;`,
       `      for (let si = 0; si < sections.length; si++) {`,
       `        const r = sections[si].getBoundingClientRect();`,
@@ -1223,8 +1325,8 @@ function createDimensionExport() {
       `    :root { color-scheme: dark; --bg: ${s.background}; --text: #f2eefc; --body-text: ${bodyTextColorLs}; --accent: #5eead4; --card-bg: rgba(16, 16, 29, 0.85); --border: rgba(94, 234, 212, 0.2); }`,
       '    body { margin: 0; background: var(--bg); color: var(--body-text); font: 16px/1.6 system-ui, -apple-system, sans-serif; overflow-x: hidden; }',
       '    .skip-link { position: absolute; top: -50px; left: 16px; background: var(--accent); color: #10101d; padding: 10px 16px; font-weight: 700; border-radius: 6px; z-index: 1000; text-decoration: none; transition: top .2s ease; }',
-      '    .skip-link:focus { top: 16px; outline: 3px solid #ffffff; }',
-      '    header.site-header { position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 14px 24px; background: rgba(10, 11, 20, 0.85); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); box-sizing: border-box; max-width: 100%; }',
+      `    .skip-link:focus { top: 16px; outline: 3px solid ${bodyTextColorLs}; outline-offset: 2px; }`,
+      '    header.site-header { position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 14px 24px; background: rgba(10, 11, 20, 0.85); color: #f2eefc; backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); box-sizing: border-box; max-width: 100%; }',
       '    header .brand { font-size: 14px; font-weight: 800; letter-spacing: 0.1em; color: var(--accent); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }',
       '    header .badge { font-size: 11px; padding: 3px 8px; background: rgba(94, 234, 212, 0.15); border: 1px solid var(--border); border-radius: 999px; text-transform: uppercase; color: var(--accent); }',
       '    header nav { display: flex; flex-wrap: wrap; gap: 16px; min-width: 0; }',
@@ -1258,7 +1360,8 @@ function createDimensionExport() {
       '    .story-overlay { margin-top: calc(-100vh + var(--header-h, 60px)); padding-bottom: 0; }',
       '    .story-chapter-section { height: auto; min-height: calc(100vh - var(--header-h, 60px)); padding: 24px 2rem 112px; }',
       '    .story-chapter-section:first-child { padding-top: var(--hero-clear, 160px); padding-bottom: 104px; align-items: flex-start; }',
-      '    @media (max-width: 768px) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 10px; left: 14px; right: 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 4px; } .hero-banner p { font-size: 13px; line-height: 1.35; } .story-chapter-section { padding: 16px 14px 104px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 140px); padding-bottom: 104px; align-items: flex-start; } .story-card { padding: 0.95rem 1.15rem; } .story-card h2 { font-size: 1.15rem; margin-bottom: 6px; } .story-card p { font-size: 0.88rem; line-height: 1.42; } }',
+      '    @media (max-width: 768px) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 10px; left: 14px; right: 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 4px; } .hero-banner p { font-size: 13px; line-height: 1.35; } .stage-nav { bottom: 16px; padding: 4px 8px; } .story-chapter-section { padding: 16px 14px 104px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 140px); padding-bottom: 104px; align-items: flex-start; } .story-card { padding: 0.95rem 1.15rem; } .story-card h2 { font-size: 1.15rem; margin-bottom: 6px; } .story-card p { font-size: 0.88rem; line-height: 1.42; } }',
+      '    @media (max-width: 768px) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } .hero-banner { top: 6px; padding: 8px 12px; } .hero-banner h1 { font-size: 17px; line-height: 1.15; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 12px 12px 72px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 110px); padding-bottom: 72px; } .story-card { padding: 0.7rem 0.95rem; } .story-badge { font-size: 10px; margin-bottom: 3px; } .story-card h2 { font-size: 1.02rem; margin-bottom: 4px; } .story-card p { font-size: 0.80rem; line-height: 1.32; } }',
       '  </style>',
       '</head>',
       '<body>',
