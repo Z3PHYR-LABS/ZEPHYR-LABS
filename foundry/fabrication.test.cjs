@@ -5511,9 +5511,9 @@ test('PR #73 R32 falsification: EnclosureMesh.audit overflow wording (SCI-R31-00
     ];
   };
 
-  // 1. SCI-R31-003: eScale = Infinity emits float64 edge span overflow message
+  // 1. SCI-R31-003 / SCI-R32-006: infinite span emits explicit float64 bounding span overflow message
   const overflowTri = [[[-1e308, 0, 0], [1e308, 0, 0], [0, 1e308, 0]]];
-  assert.throws(() => EnclosureMesh.audit(overflowTri), /edge span overflowed finite float64 bounds/i);
+  assert.throws(() => EnclosureMesh.audit(overflowTri), /bounding span overflowed finite float64 bounds/i);
 
   // 2. SCI-R31-005: stl() rejects float32 overflow at S=1e39 and emits unit normal at S=1e20
   assert.throws(() => EnclosureMesh.stl(mkBoxTris(1e39, 1e39, 1e39)), /exceeds finite float32 bounds/i);
@@ -5529,6 +5529,36 @@ test('PR #73 R32 falsification: EnclosureMesh.audit overflow wording (SCI-R31-00
   assert.strictEqual(SlicerMod.analyzeManifoldMesh(tinyCube).reason, 'degenerate_triangle');
   const tinyDownward = [[[0, 0, 10], [1e-5, 0, 10], [0, 1e-5, 10]]];
   assert.strictEqual(SlicerMod.auditOverhangs(tinyDownward).downwardFacets, 0, 'auditOverhangs must skip S=1e-5 degenerate facet');
+});
+
+test('PR #73 R33 falsification: high-aspect sliver degeneracy parity across all 4 functions (SCI-R32-005, ARB-R32-004) and [-1e308,1e308] octahedron span overflow (SCI-R32-006)', () => {
+  const SlicerMod = require('./slicer.js');
+
+  // 1. SCI-R32-005 / ARB-R32-004: sliver tri (area=5e5) & tet8 (area=1e3) classify identically across all 4 functions
+  // (all 4 use scaledLen2 <= 1e-9 when finite, sLen <= 1e-12 only on overflow, preserving R25 tetA & R27 sliver)
+  const sliverTri = [[[0, 0, 0], [1e10, 0, 0], [5e9, 1e-4, 0]]];
+  assert.doesNotThrow(() => EnclosureMesh.audit(sliverTri));
+  assert.throws(() => EnclosureMesh.auditTopology(sliverTri), e => !/Degenerate/i.test(e.message));
+  assert.notStrictEqual(SlicerMod.analyzeManifoldMesh(sliverTri).reason, 'degenerate_triangle');
+  assert.strictEqual(SlicerMod.auditOverhangs([[[0, 0, 10], [5e9, 1e-4, 10], [1e10, 0, 10]]]).downwardFacets, 1);
+
+  const a = [0, 0, 0], b = [1e8, 0, 0], c = [1e8, 2e-5, 0], d = [0, 0, 1];
+  const tet8 = [[a, c, b], [a, b, d], [b, c, d], [a, d, c]];
+  assert.strictEqual(EnclosureMesh.audit(tet8).watertight, true);
+  assert.strictEqual(EnclosureMesh.auditTopology(tet8).watertight, true);
+  assert.notStrictEqual(SlicerMod.analyzeManifoldMesh(tet8).reason, 'degenerate_triangle');
+  assert.strictEqual(SlicerMod.auditOverhangs(tet8).downwardFacets, 1);
+
+  // 2. SCI-R32-006: closed [-1e308, 1e308] octahedron throws explicit bounding span overflow (not volume: NaN)
+  const M = 1e308;
+  const px = [M, 0, 0], nx = [-M, 0, 0], py = [0, M, 0], ny = [0, -M, 0], pz = [0, 0, M], nz = [0, 0, -M];
+  const octa = [
+    [px, py, pz], [py, nx, pz], [nx, ny, pz], [ny, px, pz],
+    [py, px, nz], [nx, py, nz], [ny, nx, nz], [px, ny, nz]
+  ];
+  assert.throws(() => EnclosureMesh.audit(octa), /bounding span overflowed finite float64 bounds/i);
+  assert.throws(() => EnclosureMesh.auditTopology(octa), /bounding span overflowed finite float64 bounds/i);
+  assert.strictEqual(SlicerMod.analyzeManifoldMesh(octa).reason, 'volume_overflow');
 });
 
 

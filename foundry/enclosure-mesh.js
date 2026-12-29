@@ -118,9 +118,9 @@ const EnclosureMesh=(function makeEnclosure(){
  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],sub=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
  const MAX_TRIANGLES=200000;
  function snapshotTris(tris,maxTris=MAX_TRIANGLES){if(!_isArray(tris))throw Error("Malformed triangle array");const len=tris.length;if(!Number.isInteger(len)||len<0||len>maxTris)throw Error("Triangle count "+len+" exceeds maximum allowed limit of "+maxTris);const snap=[];for(let i=0;i<len;i++){if(!_reflectApply(_propIsEnum,tris,[i]))throw Error("Malformed or sparse triangle at index "+i);const tri=tris[i];if(!_isArray(tri)||tri.length<3||!_reflectApply(_propIsEnum,tri,[0])||!_reflectApply(_propIsEnum,tri,[1])||!_reflectApply(_propIsEnum,tri,[2]))throw Error("Non-finite coordinate in triangle "+i);const sTri=new Array(3);for(let vi=0;vi<3;vi++){const p=tri[vi];if(!_isArray(p)||p.length<3||!_reflectApply(_propIsEnum,p,[0])||!_reflectApply(_propIsEnum,p,[1])||!_reflectApply(_propIsEnum,p,[2]))throw Error("Non-finite coordinate in triangle "+i);const x=p[0],y=p[1],z=p[2];if(typeof x!=="number"||!Number.isFinite(x)||typeof y!=="number"||!Number.isFinite(y)||typeof z!=="number"||!Number.isFinite(z))throw Error("Non-finite coordinate in triangle "+i);sTri[vi]=[x,y,z];}snap.push(sTri);}return snap;}
- function audit(tris){const snap=snapshotTris(tris);const edges=new Map();const bounds=[[Infinity,Infinity,Infinity],[-Infinity,-Infinity,-Infinity]];for(let i=0;i<snap.length;i++)for(const p of snap[i])for(let k=0;k<3;k++){bounds[0][k]=Math.min(bounds[0][k],p[k]);bounds[1][k]=Math.max(bounds[1][k],p[k]);}const span=snap.length>0?Math.max(bounds[1][0]-bounds[0][0],bounds[1][1]-bounds[0][1],bounds[1][2]-bounds[0][2]):0;const vScale=span>0&&Number.isFinite(span)?span:1;let scaledVolume=0,area=0,ref=snap.length>0?snap[0][0]:null;
+ function audit(tris){const snap=snapshotTris(tris);const edges=new Map();const bounds=[[Infinity,Infinity,Infinity],[-Infinity,-Infinity,-Infinity]];for(let i=0;i<snap.length;i++)for(const p of snap[i])for(let k=0;k<3;k++){bounds[0][k]=Math.min(bounds[0][k],p[k]);bounds[1][k]=Math.max(bounds[1][k],p[k]);}const span=snap.length>0?Math.max(bounds[1][0]-bounds[0][0],bounds[1][1]-bounds[0][1],bounds[1][2]-bounds[0][2]):0;if(snap.length>0&&!Number.isFinite(span))throw Error("Invalid mesh: bounding span overflowed finite float64 bounds");const vScale=span>0?span:1;let scaledVolume=0,area=0,ref=snap.length>0?snap[0][0]:null;
  const key=p=>p.join(",");
- for(let i=0;i<snap.length;i++){const [a,b,c]=snap[i];const ab=sub(b,a),ac=sub(c,a);const eScale=Math.max(Math.abs(ab[0]),Math.abs(ab[1]),Math.abs(ab[2]),Math.abs(ac[0]),Math.abs(ac[1]),Math.abs(ac[2]));if(!Number.isFinite(eScale))throw Error("Invalid mesh: triangle edge span overflowed finite float64 bounds");if(eScale===0)throw Error("Degenerate triangle");const sn=cross([ab[0]/eScale,ab[1]/eScale,ab[2]/eScale],[ac[0]/eScale,ac[1]/eScale,ac[2]/eScale]);const sLen=Math.hypot(sn[0],sn[1],sn[2]);if(!Number.isFinite(sLen))throw Error("Invalid mesh: triangle edge span overflowed finite float64 bounds");if(sLen<=1e-12||(Number.isFinite(eScale*eScale*sLen)&&eScale*eScale*sLen<=1e-9))throw Error("Degenerate triangle");area+=(eScale*eScale*sLen)/2;const da=[(a[0]-ref[0])/vScale,(a[1]-ref[1])/vScale,(a[2]-ref[2])/vScale],db=[(b[0]-ref[0])/vScale,(b[1]-ref[1])/vScale,(b[2]-ref[2])/vScale],dc=[(c[0]-ref[0])/vScale,(c[1]-ref[1])/vScale,(c[2]-ref[2])/vScale];scaledVolume+=dot(da,cross(db,dc))/6;
+ for(let i=0;i<snap.length;i++){const [a,b,c]=snap[i];const ab=sub(b,a),ac=sub(c,a);const eScale=Math.max(Math.abs(ab[0]),Math.abs(ab[1]),Math.abs(ab[2]),Math.abs(ac[0]),Math.abs(ac[1]),Math.abs(ac[2]));if(!Number.isFinite(eScale))throw Error("Invalid mesh: triangle edge span overflowed finite float64 bounds");if(eScale===0)throw Error("Degenerate triangle");const sn=cross([ab[0]/eScale,ab[1]/eScale,ab[2]/eScale],[ac[0]/eScale,ac[1]/eScale,ac[2]/eScale]);const sLen=Math.hypot(sn[0],sn[1],sn[2]);const scaledLen2=eScale*eScale*sLen;if(!Number.isFinite(sLen))throw Error("Invalid mesh: triangle edge span overflowed finite float64 bounds");if(sLen===0||(Number.isFinite(scaledLen2)?scaledLen2<=1e-9:sLen<=1e-12))throw Error("Degenerate triangle");area+=scaledLen2/2;const da=[(a[0]-ref[0])/vScale,(a[1]-ref[1])/vScale,(a[2]-ref[2])/vScale],db=[(b[0]-ref[0])/vScale,(b[1]-ref[1])/vScale,(b[2]-ref[2])/vScale],dc=[(c[0]-ref[0])/vScale,(c[1]-ref[1])/vScale,(c[2]-ref[2])/vScale];scaledVolume+=dot(da,cross(db,dc))/6;
  for(const [u,v] of [[a,b],[b,c],[c,a]]){const U=key(u),V=key(v),edge=U<V?U+"|"+V:V+"|"+U,old=edges.get(edge)||[0,0];old[0]++;old[1]+=U<V?1:-1;edges.set(edge,old);}}
  const volume=scaledVolume*vScale*vScale*vScale;
  return {watertight:[...edges.values()].every(([count,dir])=>count===2&&dir===0)&&Number.isFinite(area)&&Number.isFinite(volume)&&scaledVolume>0,volume,area,bounds,triangles:snap.length};}
@@ -785,10 +785,13 @@ const EnclosureMesh=(function makeEnclosure(){
       }
     }
     const span = Math.max(bounds[1][0] - bounds[0][0], bounds[1][1] - bounds[0][1], bounds[1][2] - bounds[0][2]);
+    if (triCount > 0 && !Number.isFinite(span)) {
+      throw Error('Invalid mesh: bounding span overflowed finite float64 bounds');
+    }
     const qEps = Math.max(1e-5, span / 1e15);
     const coordUlp = maxAbs * Number.EPSILON;
     const isShifted = span > 0 && maxAbs > 10 * span;
-    if (!Number.isFinite(span) || !Number.isFinite(qEps) || !(qEps > 0) || (span / qEps) > Number.MAX_SAFE_INTEGER || coordUlp >= qEps || (isShifted && coordUlp > 1e-4 * span)) {
+    if (!Number.isFinite(qEps) || !(qEps > 0) || (span / qEps) > Number.MAX_SAFE_INTEGER || coordUlp >= qEps || (isShifted && coordUlp > 1e-4 * span)) {
       throw Error('Invalid mesh: vertex coordinates exceed topology quantization precision.');
     }
     const qKey = p => `${Math.round((p[0] - ref[0]) / qEps)},${Math.round((p[1] - ref[1]) / qEps)},${Math.round((p[2] - ref[2]) / qEps)}`;
@@ -1064,7 +1067,10 @@ const EnclosureMesh=(function makeEnclosure(){
       return false;
     };
 
-    const vScale = span > 0 && Number.isFinite(span) ? span : 1;
+    if (triCount > 0 && !Number.isFinite(span)) {
+      throw Error('Invalid mesh: bounding span overflowed finite float64 bounds');
+    }
+    const vScale = span > 0 ? span : 1;
     let scaledVolume = 0;
 
     for (let i = 0; i < triCount; i++) {

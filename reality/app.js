@@ -65,7 +65,7 @@
     return Number.isFinite(num) && num >= 2 ? Math.floor(num) : fallback;
   }
 
-  function createSweepUIController(doc, sweepsEngine, getScene, onStatus, getGhostTrail) {
+  function createSweepUIController(doc, sweepsEngine, getScene, onStatus, getGhostTrail, onSweepComplete) {
     const getEl = id => doc.getElementById(id);
     let activeHandle = null;
 
@@ -151,6 +151,7 @@
           sweepStatusEl.textContent = `Sweep complete (${sm.stableCount}/${sm.samples} stable${periodInfo})`;
         }
         if (typeof onStatus === 'function') onStatus(`Sweep complete: ${result.results.length} trials evaluated.`);
+        if (typeof onSweepComplete === 'function') onSweepComplete(result);
         return result;
       } catch (err) {
         if (sweepStatusEl) sweepStatusEl.textContent = `Sweep halted: ${err.message}`;
@@ -273,7 +274,15 @@
   let integratorMethod = restoredDraft ? restoredDraft.integrator : 'semi-implicit';
   let scene = restoredDraft ? C.validate(restoredDraft.scene) : C.preset(currentPreset);
   let initial = C.validate(scene);
-  let running = true;
+  const rmMq = (typeof matchMedia === 'function') ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const initReduced = Boolean(rmMq && rmMq.matches);
+  let running = !initReduced;
+  let rafId = null;
+  function scheduleFrame() {
+    if (rafId === null && typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(loop);
+    }
+  }
   let t = 0;
   let acc = 0;
   let last = 0;
@@ -396,6 +405,7 @@
 
     syncControls();
     setStatus('Scene ready.');
+    scheduleFrame();
   }
 
   // --- Input Event Bindings ---
@@ -425,12 +435,14 @@
           pushHistory(pendingParamSnapshot);
         }
         saveDraft();
+        scheduleFrame();
       });
       input.addEventListener('change', () => {
         if (pendingParamSnapshot) {
           pushHistory(pendingParamSnapshot);
         }
         saveDraft();
+        scheduleFrame();
       });
     }
   }
@@ -466,6 +478,7 @@
       syncIntegratorUI();
       saveDraft();
       setStatus(`Integrator set to ${INTEGRATOR_LABELS[integratorMethod]}.`);
+      scheduleFrame();
     };
   }
 
@@ -529,10 +542,23 @@
 
   const playBtn = $('play');
   if (playBtn) {
+    playBtn.textContent = running ? 'Pause' : 'Run';
     playBtn.onclick = () => {
       running = !running;
+      if (!running) last = 0;
       playBtn.textContent = running ? 'Pause' : 'Run';
+      scheduleFrame();
     };
+  }
+  if (rmMq && typeof rmMq.addEventListener === 'function') {
+    rmMq.addEventListener('change', e => {
+      if (e.matches) {
+        running = false;
+        last = 0;
+        if (playBtn) playBtn.textContent = 'Run';
+      }
+      scheduleFrame();
+    });
   }
 
   const stepBtn = $('step');
@@ -567,6 +593,7 @@
   if (ghostToggle && ghostTrail) {
     ghostToggle.onchange = () => {
       ghostTrail.enabled = ghostToggle.checked;
+      scheduleFrame();
     };
   }
 
@@ -577,6 +604,7 @@
       const val = Number(ghostLength.value);
       ghostTrail.maxGhosts = val;
       if (ghostLengthVal) ghostLengthVal.textContent = String(val);
+      scheduleFrame();
     };
   }
 
@@ -587,6 +615,7 @@
       const val = Number(ghostInterval.value);
       ghostTrail.interval = val;
       if (ghostIntervalVal) ghostIntervalVal.textContent = `${val} steps`;
+      scheduleFrame();
     };
   }
 
@@ -596,11 +625,12 @@
       ghostTrail.clear();
       ghostTrail.clearSweepTrails();
       setStatus('Ghost trails cleared.');
+      scheduleFrame();
     };
   }
 
   // Parameter Sweep UI Controller
-  const sweepController = createSweepUIController(document, S, () => scene, setStatus, () => ghostTrail);
+  const sweepController = createSweepUIController(document, S, () => scene, setStatus, () => ghostTrail, () => scheduleFrame());
 
   // Work-Energy Graph Mode Toggle & CSV Export
   const graphModeBtn = $('graph-mode');
@@ -608,6 +638,7 @@
     graphModeBtn.onclick = () => {
       graphMode = graphMode === 'work-energy' ? 'classic' : 'work-energy';
       graphModeBtn.textContent = graphMode === 'work-energy' ? 'Mode: Work-Energy' : 'Mode: Classic';
+      scheduleFrame();
     };
   }
 
@@ -666,6 +697,7 @@
         placing = false;
         saveDraft();
         setStatus('Body added.');
+        scheduleFrame();
         return;
       }
 
@@ -685,6 +717,7 @@
       drag.y = Math.max(0.1, Math.min(7.9, p.y));
       drag.vx = 0;
       drag.vy = 0;
+      scheduleFrame();
     };
 
     viewCanvas.onpointerup = viewCanvas.onpointercancel = () => {
@@ -699,6 +732,7 @@
         if (ghostTrail) ghostTrail.clear();
         if (workEnergyTracker) workEnergyTracker.reset(initial);
         saveDraft();
+        scheduleFrame();
       }
     };
   }
@@ -828,6 +862,7 @@
       }
     } catch (e) {
       running = false;
+      last = 0;
       if (playBtn) playBtn.textContent = 'Run';
       setStatus(e.message);
     }
@@ -941,6 +976,7 @@
 
   // Main Animation Loop
   function loop(now) {
+    rafId = null;
     if (last && running) {
       acc += Math.min(0.05, (now - last) / 1000);
       while (acc >= dt) {
@@ -948,10 +984,10 @@
         acc -= dt;
       }
     }
-    last = now;
+    last = running ? now : 0;
     draw();
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(loop);
+    if (running) {
+      scheduleFrame();
     }
   }
 
@@ -1115,10 +1151,14 @@
   }
 
   // Initial startup
+  if (root && typeof root.addEventListener === 'function') {
+    root.addEventListener('resize', scheduleFrame);
+  }
   syncControls();
   syncHistoryButtons();
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(loop);
+  draw();
+  if (running) {
+    scheduleFrame();
   }
 
   return {

@@ -1403,15 +1403,15 @@ test('PR #73 R32 falsification: full JS-disabled scanHtml pass (SEC-R31-001/002,
   );
   assert.equal(DimensionExport.auditAccessibility(nsInterleavedFp).pass, true, 'Interleaved <noscript><style> FP must pass in true DOM order');
 
-  // 5. SCI-R31-001 & ARB-R31-002: effSigs delimiter injection via CSS custom property value
+  // 5. SCI-R31-001 & ARB-R31-002: non-vacuous effSigs delimiter injection via CSS custom property value (ARB-R32-005)
   const effSigInj = st(
-    'body{background:#000;color:#fff;}'
+    'body{background:#000;color:#fff;--b:#fff;}'
+    + 'footer{background:#fff;color:#000;}'
     + '@media (min-width:1px){body{--a:x|1:--b@0,0,1=#000;}}'
-    + 'body{--b:#fff;}'
     + '@media (min-width:2px){body{--a:x;--b:#000;}}'
-    + 'footer{background:#000;color:var(--b);}'
+    + '@media (min-width:3px){footer{background:#000;color:var(--b);}}'
   );
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(effSigInj)).pass, false, 'SCI-R31-001/ARB-R31-002 effSigs injection must be caught');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(effSigInj)).pass, false, 'SCI-R31-001/ARB-R31-002 non-vacuous effSigs injection must be caught');
 
   // 6. ARB-R31-005: element inline style contrast audit + 1MB srcdoc <style> byte budget + srcdoc noscript weak CSP
   assert.ok(
@@ -1454,5 +1454,179 @@ test('PR #73 R32 falsification: full JS-disabled scanHtml pass (SEC-R31-001/002,
   const ls = DimensionExport.exportLaunchSite(sc);
   const skipCss = (ls.match(/\.skip-link\s*\{[^}]*\}/) || [''])[0];
   assert.ok(skipCss.length > 0 && !/transition\s*:\s*top/i.test(skipCss), 'UX-R31-006: .skip-link must not animate top');
-  assert.match(ls, /destroy:\s*\(\)\s*=>\s*\{\s*running = false;\s*pendingJumpIdx = -1;\s*clearPendingJumpTimer\(\);/, 'UX-R31-007: destroy() must reset pendingJumpIdx = -1');
+  assert.match(ls, /destroy:\s*\(\)\s*=>\s*\{\s*(?:destroyed = true;\s*)?running = false;\s*pendingJumpIdx = -1;\s*clearPendingJumpTimer\(\);/, 'UX-R31-007: destroy() must reset pendingJumpIdx = -1');
+});
+
+test('PR #73 R33 falsification: skipTagRest (SEC-R32-001), HTML5 entities & Win1252 C1 (SEC-R32-002/008), head-only CSP (SEC-R32-003), nested SVG style desc (SEC-R32-007), unified inline & isolated srcdoc contrast (SCI-R32-001..004, SEC-R32-004..006, ARB-R32-001..003), identical @media collapse (SCI-R32-008), skip-link & destroy (UX-R32-002/004), telemetry close-up (SCI-R32-007), and copy (UX-R32-006)', () => {
+  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'; base-uri 'none'; form-action 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title>${css}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+
+  // 1. SEC-R32-001: quoted '>' inside end tags across all rawtext/end-tag paths
+  for (const [label, extra] of [
+    ['div', '<div a="1"></div x=">"><meta http-equiv="Content-Security-Policy" content="default-src *">'],
+    ['noscript', '<noscript></noscript x=">"><meta http-equiv="Content-Security-Policy" content="default-src *">'],
+    ['style', '<style>body{color:#fff;}</style x=">"><meta http-equiv="Content-Security-Policy" content="default-src *">'],
+    ['title', '</title><title>OK</title x=">"><meta http-equiv="Content-Security-Policy" content="default-src *">'],
+    ['script', '<script></script x=">"><meta http-equiv="Content-Security-Policy" content="default-src *">'],
+    ['textarea', '<textarea></textarea x=">"><meta http-equiv="Content-Security-Policy" content="default-src *">'],
+    ['xmp', '<xmp></xmp x=">"><meta http-equiv="Content-Security-Policy" content="default-src *">'],
+    ['iframe', '<iframe></iframe> x=">"><meta http-equiv="Content-Security-Policy" content="default-src *">']
+  ]) {
+    const res = DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), extra));
+    assert.ok(res.violations.some(v => v.rule === 'security-csp'), `SEC-R32-001 must flag weak CSP after quoted '>' in </${label}>`);
+  }
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<script><!-- </script x=">"><meta http-equiv="Content-Security-Policy" content="default-src *"> -->')).violations.some(v => v.rule === 'security-csp'),
+    'SEC-R32-001 must handle quoted > inside script state 1 end tag'
+  );
+
+  // 2. SEC-R32-002 & SEC-R32-008: HTML5 semicolon rules & Win1252 C1 table
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', 'T', "default-src 'self'&semi base-uri 'none'&semi form-action 'none'")).violations.some(v => v.rule === 'security-csp'),
+    'SEC-R32-002 must reject &semi without trailing semicolon in CSP'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', '&Tab&NewLine')).pass,
+    true,
+    'SEC-R32-002: &Tab&NewLine without semicolons stay literal text, not blank'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<a href="https&colon//local.test">ok</a>')).pass,
+    true,
+    'SEC-R32-002: &colon without semicolon stays literal in href'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<a href="?a=1&amp=2">ok</a>')).pass,
+    true,
+    'SEC-R32-002: legacy &amp followed by = in attribute stays literal'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', '&#x80;')).pass,
+    true,
+    'SEC-R32-008: &#x80; maps to U+20AC Euro sign via Windows-1252 C1 table'
+  );
+
+  // 3. SEC-R32-003: CSP <meta> must appear in <head> in both JS-enabled and JS-disabled modes
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">`;
+  assert.ok(
+    DimensionExport.auditAccessibility(`<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>T</title>${st('body{background:#000;color:#fff;}')}</head><body>${cspMeta}<a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`).violations.some(v => v.rule === 'security-csp'),
+    'SEC-R32-003: CSP meta in <body> must fail'
+  );
+  assert.ok(
+    DimensionExport.auditAccessibility(`<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">oops${cspMeta}<title>T</title>${st('body{background:#000;color:#fff;}')}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`).violations.some(v => v.rule === 'security-csp'),
+    'SEC-R32-003: CSP meta after non-whitespace text in <head> must fail'
+  );
+  assert.ok(
+    DimensionExport.auditAccessibility(`<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><noscript><div></noscript>${cspMeta}<title>T</title>${st('body{background:#000;color:#fff;}')}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`).violations.some(v => v.rule === 'security-csp'),
+    'SEC-R32-003: CSP meta after <noscript><div> in <head> must fail JS-disabled audit'
+  );
+
+  // 4. SEC-R32-007: nested SVG <style><desc></desc>;color:#fff;</style> preserves text
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc('', '<svg><style>body{background:#fff<desc></desc>;color:#fff;}</style></svg>')).pass,
+    false,
+    'SEC-R32-007: nested <desc> inside SVG <style> must not drop subsequent CSS'
+  );
+
+  // 5. Unified inline style & isolated srcdoc contrast engine
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.dark-card{background:#000;color:#fff;}'), '<div class="dark-card"><p style="color:#fff">Readable</p></div>')).pass,
+    true,
+    'SCI-R32-001: inline color:#fff inside .dark-card must resolve against ancestor bg'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st(':root{--fg:#fff;}body{background:#000;color:#fff;}'), '<p style="color:var(--fg)">Readable</p>')).pass,
+    true,
+    'SCI-R32-001: inline var(--fg) must resolve in DOM scope'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<p style="background:none;color:#000">OK</p>')).pass,
+    true,
+    'SEC-R32-005: background:none must be treated as transparent'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc('', '<div style="background:yellow;color:navy">OK</div>')).pass,
+    true,
+    'SEC-R32-005: CSS Color 4 named colors yellow/navy must resolve'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<p style="color:inherit;background:inherit">OK</p>')).pass,
+    true,
+    'SEC-R32-005: inherit keywords must resolve cleanly'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<p style="color:currentColor;background:currentColor">Bad</p>')).pass,
+    false,
+    'SEC-R32-005: currentColor bg matching currentColor fg must fail'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}p{color:#fff !important;}'), '<p style="color:#000">Saved by !important</p>')).pass,
+    true,
+    'ARB-R32-002: stylesheet !important must beat inline non-!important'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}p{color:#000 !important;}'), '<p style="color:#fff !important">Inline !important wins</p>')).pass,
+    false,
+    'ARB-R32-002: inline !important must beat stylesheet !important'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(`<!doctype html><html lang="en" style="--bg:#fff"><head><meta name="viewport" content="width=device-width">${cspMeta}<title>T</title>${st('body{background:var(--bg);color:#fff;}')}</head><body style="background:#000"><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`).pass,
+    true,
+    'SCI-R32-003: <body style="background:#000"> overrides stylesheet var(--bg) cleanly'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<div style="opacity:0.5"><p style="opacity:0.05">Gone</p></div>')).pass,
+    false,
+    'SCI-R32-003: multiplicative ancestor inline opacity must fail < 0.05'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<p style="color:#fff;a{color:#000}">Bad</p>')).pass,
+    false,
+    'SCI-R32-004: malformed nested {} in inline style must fail closed'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<iframe srcdoc="<p style=&quot;color:#fff&quot;>White on default white</p>"></iframe>')).pass,
+    false,
+    'SEC-R32-004: isolated srcdoc white canvas must catch white-on-white inline text despite dark parent'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<noscript><style>body{background:#fff}</style></noscript><p style="color:#fff">Bad JS-off</p>')).pass,
+    false,
+    'SCI-R32-001/002: shared inline <p style="color:#fff"> over <noscript><style>body{background:#fff} must fail'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}p.footnote{background:#fff;color:#fff;}'), '<noscript><p class="footnote">Hidden</p></noscript>')).pass,
+    false,
+    'SCI-R32-002/ARB-R32-001: DOM-only <noscript><p class="footnote"> must trigger JS-off audit'
+  );
+
+  // 6. SCI-R32-008: identical @media blocks collapse into single atomic unit
+  const identicalMedia = st(
+    'body{background:#000;color:#fff;}'
+    + '@media (min-width:1px){footer{color:#fff;}}'
+    + '@media  (min-width:1px) {footer{background:#fff;color:#000;}}'
+  );
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(identicalMedia)).pass, true, 'SCI-R32-008: identical @media blocks must not fail on unreachable subset');
+
+  // 7. UX-R32-002: no transition on .skip-link in exportHTML and exportESMHTML
+  const sc = DimensionCore.loadProductLaunch();
+  for (const [name, html] of [['exportHTML', DimensionExport.exportHTML(sc)], ['exportESMHTML', DimensionExport.exportESMHTML(sc)]]) {
+    const skipRule = (html.match(/\.skip-link\s*\{[^}]*\}/) || [''])[0];
+    assert.ok(skipRule.length > 0 && !/transition\s*:/i.test(skipRule), `UX-R32-002: ${name} .skip-link must not set transition`);
+  }
+
+  // 8. UX-R32-004: Launch Site destroy() sets destroyed flag and removes stage-btn listeners
+  const ls = DimensionExport.exportLaunchSite(sc);
+  assert.match(ls, /let destroyed = false;/, 'UX-R32-004: destroyed flag required');
+  assert.match(ls, /if \(destroyed\) return;/, 'UX-R32-004: jumpToStage must guard destroyed');
+  assert.match(ls, /removeEventListener\('click',\s*fn\)/, 'UX-R32-004: destroy() must remove stage-btn click listeners');
+
+  // 9. SCI-R32-007 & UX-R32-006: close-up telemetry effectiveDistance < exploded on desktop, no duplicate word
+  const DimensionStory = require('./story.js');
+  for (const [w, h] of [[1440, 900], [1280, 720]]) {
+    const expCam = DimensionStory.sampleCamera(sc.story, 0.33, { viewportWidth: w, viewportHeight: h, activeChapterIndex: 1 });
+    const telCam = DimensionStory.sampleCamera(sc.story, 0.66, { viewportWidth: w, viewportHeight: h, activeChapterIndex: 2 });
+    assert.ok(telCam.effectiveDistance < expCam.effectiveDistance, `SCI-R32-007: ${w}x${h} telemetry (${telCam.effectiveDistance}) must be closer than exploded (${expCam.effectiveDistance})`);
+  }
+  assert.doesNotMatch(JSON.stringify(sc.story), /parametric environmental telemetry in a parametric/i, 'UX-R32-006: no duplicate "parametric"');
 });

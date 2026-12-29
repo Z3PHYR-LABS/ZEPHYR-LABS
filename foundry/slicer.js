@@ -598,7 +598,7 @@
         throw new Error('Invalid mesh: non-finite triangle normal in overhang audit.');
       }
       const scaledLen2 = eScale * eScale * sLen;
-      if (sLen <= 1e-12 || (Number.isFinite(scaledLen2) && scaledLen2 <= 1e-9)) continue;
+      if (sLen === 0 || (Number.isFinite(scaledLen2) ? scaledLen2 <= 1e-9 : sLen <= 1e-12)) continue;
 
       const nz = sn[2] / sLen;
       // Normal points downward
@@ -1513,10 +1513,11 @@
       }
     }
     const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
+    if (triCount > 0 && !Number.isFinite(span)) return { ok: false, reason: 'volume_overflow' };
     const qEps = Math.max(1e-5, span / 1e15);
     const coordUlp = sRes.maxAbs * Number.EPSILON;
     const isShifted = span > 0 && sRes.maxAbs > 10 * span;
-    if (!Number.isFinite(span) || !Number.isFinite(qEps) || !(qEps > 0) || (span / qEps) > Number.MAX_SAFE_INTEGER || coordUlp >= qEps || (isShifted && coordUlp > 1e-4 * span)) {
+    if (!Number.isFinite(qEps) || !(qEps > 0) || (span / qEps) > Number.MAX_SAFE_INTEGER || coordUlp >= qEps || (isShifted && coordUlp > 1e-4 * span)) {
       return { ok: false, reason: 'precision_overflow' };
     }
     const vKey = p => `${Math.round((p[0] - ref[0]) / qEps)},${Math.round((p[1] - ref[1]) / qEps)},${Math.round((p[2] - ref[2]) / qEps)}`;
@@ -1555,7 +1556,8 @@
       }
     }
     const vSpan = Math.max(vMaxX - vMinX, vMaxY - vMinY, vMaxZ - vMinZ);
-    const vScale = (vSpan > 0 && Number.isFinite(vSpan)) ? vSpan : 1;
+    if (triCount > 0 && !Number.isFinite(vSpan)) return { ok: false, reason: 'volume_overflow' };
+    const vScale = vSpan > 0 ? vSpan : 1;
     let scaledVolume = 0;
 
     for (let i = 0; i < triCount; i++) {

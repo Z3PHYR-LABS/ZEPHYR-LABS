@@ -1722,6 +1722,91 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert.equal(await page.locator('#dim-wall').inputValue(), origWall, 'R15: clearing #dim-wall must restore previous valid value');
     const fSliderBox = await page.locator('.assembly-controls input[type="range"]').first().boundingBox();
     assert.ok(fSliderBox && fSliderBox.height >= 24, `R16: Foundry assembly range slider must be >= 24px tall (${JSON.stringify(fSliderBox)})`);
+    // R33: Foundry #case SVG has role="img" (UX-R32-005)
+    assert.equal(await page.locator('#case').getAttribute('role'), 'img', 'UX-R32-005: Foundry #case SVG must have role="img"');
+
+    // R33: Reality 2D paused/reduced-motion yields 0 idle rAF & 0 clearRect over 550ms (UX-R32-003)
+    for (const [label, reduced] of [['paused', false], ['reduced-motion', true]]) {
+      const rCtx = await browser.newContext({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
+      try {
+        const rPage = await rCtx.newPage();
+        await rPage.addInitScript(() => {
+          window.__rafCount = 0; window.__clearCount = 0;
+          const origRaf = window.requestAnimationFrame.bind(window);
+          window.requestAnimationFrame = (cb) => { window.__rafCount++; return origRaf(cb); };
+          const origClear = CanvasRenderingContext2D.prototype.clearRect;
+          CanvasRenderingContext2D.prototype.clearRect = function(...args) {
+            if (this.canvas && this.canvas.id === 'view') window.__clearCount++;
+            return origClear.apply(this, args);
+          };
+        });
+        await rPage.goto(base + '/reality/index.html', { waitUntil: 'networkidle' });
+        if (!reduced) {
+          assert.equal(await rPage.locator('#play').textContent(), 'Pause');
+          await rPage.locator('#play').click();
+        }
+        assert.equal(await rPage.locator('#play').textContent(), 'Run');
+        await rPage.waitForTimeout(150);
+        const before = await rPage.evaluate(() => ({ r: window.__rafCount, c: window.__clearCount }));
+        await rPage.waitForTimeout(550);
+        const after = await rPage.evaluate(() => ({ r: window.__rafCount, c: window.__clearCount }));
+        assert.equal(after.r - before.r, 0, `UX-R32-003 (${label}): Reality 2D must schedule 0 rAFs when idle`);
+        assert.equal(after.c - before.c, 0, `UX-R32-003 (${label}): Reality 2D must perform 0 clearRects when idle`);
+      } finally {
+        await rCtx.close();
+      }
+    }
+
+    // R33: Spatial Lab #reset updates #metrics synchronously before next rAF (UX-R32-007)
+    {
+      const spCtx = await browser.newContext();
+      try {
+        const spPage = await spCtx.newPage();
+        await spPage.goto(base + '/reality/spatial.html', { waitUntil: 'networkidle' });
+        const initCount = Number((await spPage.locator('#metrics').textContent()).match(/(\d+) bodies/)[1]);
+        await spPage.locator('#add').click();
+        const afterAddImmediate = await spPage.evaluate(() => {
+          const m = document.getElementById('metrics').textContent;
+          return m;
+        });
+        assert.match(afterAddImmediate, new RegExp(`\\| ${initCount + 1} bodies \\|`), 'UX-R32-007: #add must update #metrics synchronously');
+        const syncResetText = await spPage.evaluate(() => {
+          document.getElementById('reset').click();
+          return document.getElementById('metrics').textContent;
+        });
+        assert.match(syncResetText, new RegExp(`^0\\.00 s \\| ${initCount} bodies \\|`), `UX-R32-007: #reset must update #metrics synchronously before rAF (got "${syncResetText}")`);
+      } finally {
+        await spCtx.close();
+      }
+    }
+
+    // R33: Launch Site destroy() removes [data-stage-idx] listeners and guards jumpToStage (UX-R32-004)
+    {
+      const lsCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+      try {
+        const lsPage = await lsCtx.newPage();
+        const lsHtml = DimExpMod.exportLaunchSite(DimCoreMod.loadProductLaunch());
+        await lsPage.setContent(lsHtml, { waitUntil: 'load' });
+        const destroyCheck = await lsPage.evaluate(() => {
+          let calls = 0;
+          const origScrollTo = window.scrollTo;
+          window.scrollTo = () => { calls++; };
+          window.__dimensionPlayer.destroy();
+          calls = 0;
+          window.jumpToStage(2);
+          const afterJump = calls;
+          document.querySelector('[data-stage-idx="1"]').click();
+          const afterClick = calls;
+          window.scrollTo = origScrollTo;
+          return { afterJump, afterClick };
+        });
+        assert.equal(destroyCheck.afterJump, 0, 'UX-R32-004: jumpToStage() must be a no-op after destroy()');
+        assert.equal(destroyCheck.afterClick, 0, 'UX-R32-004: stage button listeners must be removed on destroy()');
+      } finally {
+        await lsCtx.close();
+      }
+    }
+
     console.log('R14/R15/R16/R17 Dimension reduced-motion/canvas/UX, Launch Site layout, Reality/Foundry slider checks passed');
 
     assertCleanPageDiagnostics(diagnostics);

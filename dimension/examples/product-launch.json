@@ -134,19 +134,19 @@
         "progress": 0.0,
         "title": "Zephyr Sentinel-1 IoT Sensor Node",
         "badge": "STAGE 01 · 0%",
-        "description": "Next-generation offline parametric environmental telemetry in a parametric enclosure concept.",
+        "description": "Next-generation offline environmental telemetry in a parametric enclosure concept.",
         "camera": {
           "yaw": 0.45,
           "pitch": -0.28,
           "distance": 9.0,
-          "target": [0, 0, 0],
+          "target": [-1.35, 0, 0.65],
           "fov": 45
         },
         "mobileCamera": {
           "yaw": 0.45,
           "pitch": -0.28,
-          "distance": 9.0,
-          "target": [0, -1.6, 0],
+          "distance": 20.0,
+          "target": [0, -1.7, 0],
           "fov": 45
         }
       },
@@ -160,20 +160,21 @@
           "yaw": 1.25,
           "pitch": -0.42,
           "distance": 11.5,
-          "target": [0, -0.7, 0],
+          "target": [-0.4, -0.7, 1.2],
           "fov": 50
         },
         "mobileCamera": {
           "yaw": 1.25,
           "pitch": -0.42,
-          "distance": 11.5,
-          "target": [0, -3.0, 0],
+          "distance": 18.0,
+          "target": [0, -2.9, 0],
           "fov": 50
         }
       },
       {
         "id": "telemetry",
         "progress": 0.66,
+        "focalRadius": 3.63,
         "title": "Environmental Sensing & Fast Wake",
         "badge": "STAGE 03 · 66%",
         "description": "Concept enclosure geometry featuring an illustrative atmospheric sensing zone (uncalibrated; lid-off access only, vent not modeled in primitive preview) and tactile wake button layout for bench prototyping.",
@@ -181,14 +182,14 @@
           "yaw": 2.1,
           "pitch": -0.2,
           "distance": 7.2,
-          "target": [0.6, 0.2, 0],
+          "target": [0.62, -0.45, 1.2],
           "fov": 40
         },
         "mobileCamera": {
           "yaw": 2.1,
           "pitch": -0.2,
-          "distance": 7.2,
-          "target": [0.6, -2.8, 0],
+          "distance": 18.0,
+          "target": [0.6, -2.7, 0],
           "fov": 40
         }
       },
@@ -202,14 +203,14 @@
           "yaw": 3.14,
           "pitch": -0.35,
           "distance": 8.5,
-          "target": [0, 0, 0],
+          "target": [1.35, 0, 0],
           "fov": 45
         },
         "mobileCamera": {
           "yaw": 3.14,
           "pitch": -0.35,
-          "distance": 8.5,
-          "target": [0, -1.6, 0],
+          "distance": 20.0,
+          "target": [0, -1.7, 0],
           "fov": 45
         }
       }

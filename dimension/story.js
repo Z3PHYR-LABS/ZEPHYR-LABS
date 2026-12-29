@@ -208,6 +208,9 @@ function createDimensionStory() {
       if (ch.easing !== undefined && !validModes.includes(ch.easing)) {
         throw new Error(`Chapter ${ch.id} easing must be one of: ${validModes.join(', ')}.`);
       }
+      if (ch.focalRadius !== undefined && !isFiniteNum(ch.focalRadius, 0.1, 20)) {
+        throw new Error(`Chapter ${ch.id} focalRadius must be between 0.1 and 20.`);
+      }
     }
 
     // Must have start (<= 0.001) and end (>= 0.999) coverage
@@ -352,7 +355,9 @@ function createDimensionStory() {
     const reducedMotion = !!options.reducedMotion;
     const width = options.viewportWidth || 1280;
     const height = options.viewportHeight || 720;
-    const focalRadius = isFiniteNum(options.focalRadius) ? options.focalRadius : (s.focalRadius || 2.0);
+    const baseFocalRadius = s.focalRadius || 2.0;
+    const explicitFocalRadius = isFiniteNum(options.focalRadius) ? options.focalRadius : null;
+    let focalRadius = explicitFocalRadius !== null ? explicitFocalRadius : baseFocalRadius;
 
     // Find bounding chapters
     let idxA = 0;
@@ -400,6 +405,9 @@ function createDimensionStory() {
       distance = snapCam.distance;
       fov = snapCam.fov || 45.0;
       target = snapCam.target ? snapCam.target.slice() : [0, 0, 0];
+      if (explicitFocalRadius === null) {
+        focalRadius = isFiniteNum(snapCh.focalRadius, 0.1, 20) ? snapCh.focalRadius : baseFocalRadius;
+      }
     } else {
       const span = chB.progress - chA.progress;
       const u = span <= EPSILON ? 0 : (t - chA.progress) / span;
@@ -429,6 +437,11 @@ function createDimensionStory() {
         tgtA[1] + (tgtB[1] - tgtA[1]) * cu,
         tgtA[2] + (tgtB[2] - tgtA[2]) * cu
       ];
+      if (explicitFocalRadius === null) {
+        const frA = isFiniteNum(chA.focalRadius, 0.1, 20) ? chA.focalRadius : baseFocalRadius;
+        const frB = isFiniteNum(chB.focalRadius, 0.1, 20) ? chB.focalRadius : baseFocalRadius;
+        focalRadius = frA + (frB - frA) * cu;
+      }
 
       // Optional portrait/mobile camera waypoint override
       if (width < height && (chA.mobileCamera || chB.mobileCamera)) {
