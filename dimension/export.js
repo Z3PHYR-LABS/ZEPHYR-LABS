@@ -966,25 +966,26 @@ function createDimensionExport() {
       return (a === 0 && b === str.length) ? str : str.slice(a, b);
     };
     const NAMED_HTML_ENTITIES = Object.assign(Object.create(null), {
+      AMP: '&', LT: '<', GT: '>', QUOT: '"',
       amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
-      nbsp: '\u00a0', nonbreakingspace: '\u00a0', shy: '\u00ad',
+      nbsp: '\u00a0', NonBreakingSpace: '\u00a0', shy: '\u00ad',
       ensp: '\u2002', emsp: '\u2003', thinsp: '\u2009',
-      zwnj: '\u200c', zwj: '\u200d', zerowidthspace: '\u200b',
-      lrm: '\u200e', rlm: '\u200f', nobreak: '\u2060',
-      mediumspace: '\u205f', thickspace: '\u2005', thinspace: '\u2009',
-      hairsp: '\u200a', verythinspace: '\u200a', numsp: '\u2007',
+      zwnj: '\u200c', zwj: '\u200d', ZeroWidthSpace: '\u200b',
+      lrm: '\u200e', rlm: '\u200f', NoBreak: '\u2060',
+      MediumSpace: '\u205f', ThickSpace: '\u205f\u200a', ThinSpace: '\u2009',
+      hairsp: '\u200a', VeryThinSpace: '\u200a', numsp: '\u2007',
       puncsp: '\u2008', emsp13: '\u2004', emsp14: '\u2005',
-      negativethinspace: '\u200b', negativeverythinspace: '\u200b',
-      negativemediumspace: '\u200b', negativethickspace: '\u200b',
-      invisibletimes: '\u2062', invisiblecomma: '\u2063', applyfunction: '\u2061',
+      NegativeThinSpace: '\u200b', NegativeVeryThinSpace: '\u200b',
+      NegativeMediumSpace: '\u200b', NegativeThickSpace: '\u200b',
+      InvisibleTimes: '\u2062', InvisibleComma: '\u2063', ApplyFunction: '\u2061',
       it: '\u2062', ic: '\u2063', af: '\u2061',
       excl: '!', num: '#', dollar: '$', percnt: '%', lpar: '(', rpar: ')',
       ast: '*', midast: '*', plus: '+', comma: ',', period: '.', semi: ';',
       equals: '=', quest: '?', commat: '@', lsqb: '[', lbrack: '[', rsqb: ']', rbrack: ']',
-      hat: '^', lowbar: '_', underbar: '_', grave: '`', diacriticalgrave: '`',
-      lcub: '{', lbrace: '{', vert: '|', verbar: '|', verticalline: '|',
-      rcub: '}', rbrace: '}', tilde: '~', fjlig: 'fj',
-      colon: ':', sol: '/', bsol: '\\', tab: '\t', newline: '\n'
+      Hat: '^', lowbar: '_', UnderBar: '_', grave: '`', DiacriticalGrave: '`',
+      lcub: '{', lbrace: '{', vert: '|', verbar: '|', VerticalLine: '|',
+      rcub: '}', rbrace: '}', tilde: '\u02dc', DiacriticalTilde: '\u02dc', fjlig: 'fj',
+      colon: ':', Colon: '\u2237', Proportion: '\u2237', sol: '/', bsol: '\\', Tab: '\t', NewLine: '\n'
     });
     const decodeHtmlEntities = (raw) => {
       if (typeof raw !== 'string' || !raw.includes('&')) return String(raw || '');
@@ -994,8 +995,7 @@ function createDimensionExport() {
           if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff) return m;
           return (cp === 0 || (cp >= 0xd800 && cp <= 0xdfff)) ? '\ufffd' : String.fromCodePoint(cp);
         }
-        const key = toAsciiLower(ent);
-        return hasOwn.call(NAMED_HTML_ENTITIES, key) ? NAMED_HTML_ENTITIES[key] : m;
+        return hasOwn.call(NAMED_HTML_ENTITIES, ent) ? NAMED_HTML_ENTITIES[ent] : m;
       });
     };
     const BLANK_TITLE_RE = /[\x00-\x20\x7f-\xa0\xad\u115f\u1160\u1680\u17b4\u17b5\u180e\u2000-\u200f\u2028-\u202f\u205f\u2060-\u206f\u2800\u3000\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffd\u{1d159}\u{1d173}-\u{1d17a}\u{e0100}-\u{e01ef}]/gu;
@@ -1086,19 +1086,42 @@ function createDimensionExport() {
       }
       return urls;
     };
-    const scanHtml = (src, depth = 0, inNoscript = false, startOffset = 0, budget = null) => {
+    const utf8ByteLength = (str) => {
+      if (!/[^\x00-\x7f]/.test(str)) return str.length;
+      let bytes = 0;
+      for (let idx = 0; idx < str.length; idx++) {
+        const c = str.charCodeAt(idx);
+        if (c < 0x80) bytes += 1;
+        else if (c < 0x800) bytes += 2;
+        else if (c >= 0xd800 && c <= 0xdbff && idx + 1 < str.length && str.charCodeAt(idx + 1) >= 0xdc00 && str.charCodeAt(idx + 1) <= 0xdfff) { bytes += 4; idx++; }
+        else bytes += 3;
+      }
+      return bytes;
+    };
+    const sumBytes = (arr) => {
+      let total = 0;
+      for (let k = 0; k < arr.length; k++) total += utf8ByteLength(arr[k]);
+      return total;
+    };
+    const sumInlineBytes = (arr) => {
+      let total = 0;
+      for (let k = 0; k < arr.length; k++) total += utf8ByteLength(arr[k].style);
+      return total;
+    };
+    const HAS_NOSCRIPT_RE = /<noscript[\s/>]|<noscript$/i;
+    const scanHtml = (src, depth = 0, scriptingDisabled = false) => {
       const tags = new Map();
       const styles = [];
-      const noscriptStyles = [];
+      const srcdocStyles = [];
+      let srcdocCssBytes = 0;
       const inlineStyles = [];
       const resourceUrls = [];
-      const noscriptCspMetas = [];
+      const extraCspMetas = [];
       let titleText = null;
       let hasDoctype = false;
       let sawPreDoctypeContent = false;
       const templateFrames = [];
       const nsStack = []; // { ns: 'svg'|'math', tag, ip: 'none'|'html'|'mathml-text', styleBuf: string|null }
-      const scanBudget = budget || { extendedChars: 0, limit: Math.max(65536, 2 * src.length) };
       const isForeignForTag = (tagName) => {
         if (nsStack.length === 0) return false;
         const top = nsStack[nsStack.length - 1];
@@ -1120,22 +1143,16 @@ function createDimensionExport() {
         }
       };
       const len = src.length;
-      let i = startOffset;
+      let i = 0;
       const pushUrl = (url, allowSafeMediaData) => {
         if (typeof url === 'string') resourceUrls.push({ url, allowSafeMediaData: Boolean(allowSafeMediaData) });
       };
       const pushTag = (name, attrs, isForeignNow) => {
         if (templateFrames.length > 0) return;
         if (!isForeignNow) {
-          if (inNoscript) {
-            if (name === 'meta' && toAsciiLower(attrs['http-equiv'] || '') === 'content-security-policy') {
-              noscriptCspMetas.push(attrs);
-            }
-          } else {
-            let list = tags.get(name);
-            if (!list) { list = []; tags.set(name, list); }
-            list.push(attrs);
-          }
+          let list = tags.get(name);
+          if (!list) { list = []; tags.set(name, list); }
+          list.push(attrs);
         }
         if (typeof attrs.src === 'string') pushUrl(attrs.src, SAFE_MEDIA_SRC_TAGS.has(name));
         if (name === 'video' && typeof attrs.poster === 'string') pushUrl(attrs.poster, true);
@@ -1179,15 +1196,36 @@ function createDimensionExport() {
           if (depth >= 4) {
             pushUrl('https://srcdoc-depth-exceeded.invalid/', false);
           } else {
-            const sub = scanHtml(attrs.srcdoc, depth + 1, false, 0, null);
-            for (const entry of sub.resourceUrls) resourceUrls.push(entry);
-            for (const st of sub.inlineStyles) inlineStyles.push(st);
-            for (const st of sub.styles) inlineStyles.push(st);
-            for (const st of sub.noscriptStyles) inlineStyles.push(st);
-            for (const cm of sub.noscriptCspMetas) noscriptCspMetas.push(cm);
+            const subOn = scanHtml(attrs.srcdoc, depth + 1, false);
+            const subOff = HAS_NOSCRIPT_RE.test(attrs.srcdoc) ? scanHtml(attrs.srcdoc, depth + 1, true) : null;
+            const onBytes = sumBytes(subOn.styles) + subOn.srcdocCssBytes;
+            const offBytes = subOff ? (sumBytes(subOff.styles) + subOff.srcdocCssBytes) : 0;
+            srcdocCssBytes += Math.max(onBytes, offBytes);
+            const seenSubStyles = new Set();
+            for (const st of subOn.styles) { srcdocStyles.push(st); seenSubStyles.add(st); }
+            for (const st of subOn.srcdocStyles) { srcdocStyles.push(st); seenSubStyles.add(st); }
+            if (subOff) {
+              for (const st of subOff.styles) if (!seenSubStyles.has(st)) { srcdocStyles.push(st); seenSubStyles.add(st); }
+              for (const st of subOff.srcdocStyles) if (!seenSubStyles.has(st)) { srcdocStyles.push(st); seenSubStyles.add(st); }
+            }
+            const seenSubInline = new Set();
+            for (const entry of subOn.inlineStyles) { inlineStyles.push(entry); seenSubInline.add(`${entry.tag}\0${entry.style}`); }
+            if (subOff) {
+              for (const entry of subOff.inlineStyles) {
+                const ik = `${entry.tag}\0${entry.style}`;
+                if (!seenSubInline.has(ik)) { inlineStyles.push(entry); seenSubInline.add(ik); }
+              }
+            }
+            for (const sub of subOff ? [subOn, subOff] : [subOn]) {
+              for (const entry of sub.resourceUrls) resourceUrls.push(entry);
+              for (const cm of (sub.tags.get('meta') || [])) {
+                if (toAsciiLower(cm['http-equiv'] || '') === 'content-security-policy') extraCspMetas.push(cm);
+              }
+              for (const cm of sub.extraCspMetas) extraCspMetas.push(cm);
+            }
           }
         }
-        if (typeof attrs.style === 'string' && attrs.style.trim()) inlineStyles.push(attrs.style);
+        if (typeof attrs.style === 'string' && attrs.style.trim()) inlineStyles.push({ tag: name, style: attrs.style });
       };
       const isNameBound = (ch) => Number.isNaN(ch) || isAsciiWs(ch) || ch === 62 || ch === 47;
       while (i < len) {
@@ -1263,10 +1301,6 @@ function createDimensionExport() {
             } else if (endName === 'template' && templateFrames.length > 0) {
               const savedLen = templateFrames.pop();
               popNsTo(savedLen);
-            } else if (inNoscript && !isForeignForTag('') && templateFrames.length === 0 && endName === 'noscript') {
-              const gt = src.indexOf('>', p);
-              i = gt >= 0 ? gt + 1 : len;
-              break;
             }
             const gt = src.indexOf('>', p);
             i = gt >= 0 ? gt + 1 : len;
@@ -1385,7 +1419,7 @@ function createDimensionExport() {
           continue;
         }
         if (tagName === 'noscript') {
-          if (!inNoscript && templateFrames.length === 0) {
+          if (!scriptingDisabled && templateFrames.length === 0) {
             let sFrom = p, closeIdx = -1, closeEnd = len;
             while (sFrom < len) {
               const cand = src.indexOf('</', sFrom);
@@ -1397,17 +1431,6 @@ function createDimensionExport() {
                 break;
               }
               sFrom = cand + 2;
-            }
-            if (depth >= 4 || scanBudget.extendedChars > scanBudget.limit) {
-              pushUrl('https://noscript-depth-exceeded.invalid/', false);
-            } else {
-              const sub = scanHtml(src, depth + 1, true, p, scanBudget);
-              scanBudget.extendedChars += Math.max(0, sub.endOffset - closeEnd);
-              for (const entry of sub.resourceUrls) resourceUrls.push(entry);
-              for (const st of sub.inlineStyles) inlineStyles.push(st);
-              for (const st of sub.styles) noscriptStyles.push(st);
-              for (const st of sub.noscriptStyles) noscriptStyles.push(st);
-              for (const cm of sub.noscriptCspMetas) noscriptCspMetas.push(cm);
             }
             i = closeIdx >= 0 ? closeEnd : len;
             continue;
@@ -1481,7 +1504,7 @@ function createDimensionExport() {
           if (templateFrames.length === 0) {
             const rawInner = closeIdx >= 0 ? src.slice(p, closeIdx) : src.slice(p, len);
             if (tagName === 'style') styles.push(rawInner);
-            else if (tagName === 'title' && nsStack.length === 0 && !inNoscript && titleText === null) titleText = rawInner;
+            else if (tagName === 'title' && nsStack.length === 0 && titleText === null) titleText = rawInner;
           }
           i = closeIdx >= 0 ? closeEnd : len;
         } else {
@@ -1489,10 +1512,11 @@ function createDimensionExport() {
         }
       }
       popNsTo(0);
-      return { tags, styles, noscriptStyles, inlineStyles, titleText, hasDoctype, resourceUrls, noscriptCspMetas, endOffset: i };
+      return { tags, styles, srcdocStyles, srcdocCssBytes, inlineStyles, titleText, hasDoctype, resourceUrls, extraCspMetas };
     };
 
-    const parsedDoc = scanHtml(htmlString);
+    const parsedDoc = scanHtml(htmlString, 0, false);
+    const jsOffDoc = HAS_NOSCRIPT_RE.test(htmlString) ? scanHtml(htmlString, 0, true) : null;
     const getTags = (name) => parsedDoc.tags.get(name) || [];
     const findings = [];
 
@@ -1586,13 +1610,19 @@ function createDimensionExport() {
       return seenDirs.has('default-src') && seenDirs.has('base-uri') && seenDirs.has('form-action');
     };
     const cspMetas = metaTags.filter(a => toAsciiLower(a['http-equiv'] || '') === 'content-security-policy');
-    const hasStrongCSP = cspMetas.length > 0 && cspMetas.every(isStrictOfflineCspMeta) && parsedDoc.noscriptCspMetas.every(isStrictOfflineCspMeta);
+    const jsOffCspMetas = jsOffDoc ? (jsOffDoc.tags.get('meta') || []).filter(a => toAsciiLower(a['http-equiv'] || '') === 'content-security-policy') : [];
+    const hasStrongCSP = cspMetas.length > 0
+      && cspMetas.every(isStrictOfflineCspMeta)
+      && jsOffCspMetas.every(isStrictOfflineCspMeta)
+      && parsedDoc.extraCspMetas.every(isStrictOfflineCspMeta)
+      && (!jsOffDoc || jsOffDoc.extraCspMetas.every(isStrictOfflineCspMeta));
     if (!hasStrongCSP) {
       findings.push({ rule: 'security-csp', message: 'Missing strict Content-Security-Policy meta tag' });
     }
 
-    // 8. Zero external network requests (strict allowlist + inline style/srcdoc)
-    const hasExtAttr = parsedDoc.resourceUrls.some(e => isExternalUrl(e.url, e.allowSafeMediaData));
+    // 8. Zero external network requests (strict allowlist + inline style/srcdoc across both JS-enabled and JS-disabled passes)
+    const hasExtAttr = parsedDoc.resourceUrls.some(e => isExternalUrl(e.url, e.allowSafeMediaData))
+      || (jsOffDoc ? jsOffDoc.resourceUrls.some(e => isExternalUrl(e.url, e.allowSafeMediaData)) : false);
     if (/https?:\/\//i.test(htmlString) || hasExtAttr) {
       findings.push({ rule: 'offline-zero-external', message: 'Document contains prohibited external http(s), scheme, or protocol-relative URLs' });
     }
@@ -1784,47 +1814,34 @@ function createDimensionExport() {
       return false;
     };
 
-    if (parsedDoc.inlineStyles.length > 0) {
-      for (const isty of parsedDoc.inlineStyles) {
-        const cleaned = stripCssComments(isty);
-        if (checkCssExternalUrls(cleaned)) {
-          findings.push({ rule: 'offline-zero-external', message: 'Document inline style contains prohibited external URL.' });
-          break;
-        }
-        if (cleaned.includes('\\')) {
-          let escOutside = false;
-          for (let k = 0, q = 0; k < cleaned.length;) {
-            const ch = cleaned.charCodeAt(k);
-            if (q) { const nxt = advanceQuote(cleaned, k, q); k = nxt.i; q = nxt.quote; continue; }
-            if (ch === 34 || ch === 39) { q = ch; k++; continue; }
-            if (ch === 92) { escOutside = true; break; }
-            k++;
-          }
-          if (escOutside) findings.push({ rule: 'color-contrast', message: 'Unsupported CSS escape sequence in inline style.' });
-        }
-      }
-    }
-
-    // 9. Per-<style> isolated, fail-closed CSS parser, UTF-8 byte budget, <noscript> style segregation, pre-matched selectors, sound @media cliques, exact DAG var(), and composited opacity/contrast
-    const utf8ByteLength = (str) => {
-      if (!/[^\x00-\x7f]/.test(str)) return str.length;
-      let bytes = 0;
-      for (let idx = 0; idx < str.length; idx++) {
-        const c = str.charCodeAt(idx);
-        if (c < 0x80) bytes += 1;
-        else if (c < 0x800) bytes += 2;
-        else if (c >= 0xd800 && c <= 0xdbff && idx + 1 < str.length && str.charCodeAt(idx + 1) >= 0xdc00 && str.charCodeAt(idx + 1) <= 0xdfff) { bytes += 4; idx++; }
-        else bytes += 3;
-      }
-      return bytes;
-    };
     const hasEscapeOutsideQuotedString = (clean) => {
       if (!clean.includes('\\')) return false;
-      const re = /["'\\]/g;
+      const re = /["'\\]|url\(/gi;
       let m;
       while ((m = re.exec(clean)) !== null) {
-        if (m[0] === '\\') return true;
-        let p = m.index + 1, q = m[0].charCodeAt(0);
+        const tok = m[0];
+        if (tok === '\\') return true;
+        if (tok.length === 4) {
+          if (m.index > 0 && isCssIdentChar(clean.charCodeAt(m.index - 1))) {
+            re.lastIndex = m.index + 4;
+            continue;
+          }
+          let p = m.index + 4;
+          while (p < clean.length && isAsciiWs(clean.charCodeAt(p))) p++;
+          if (p < clean.length && (clean.charCodeAt(p) === 34 || clean.charCodeAt(p) === 39)) {
+            re.lastIndex = p;
+            continue;
+          }
+          while (p < clean.length) {
+            const ch = clean.charCodeAt(p);
+            if (ch === 92) return true;
+            if (ch === 41) { p++; break; }
+            p++;
+          }
+          re.lastIndex = p;
+          continue;
+        }
+        let p = m.index + 1, q = tok.charCodeAt(0);
         while (p < clean.length && q !== 0) {
           const nxt = advanceQuote(clean, p, q);
           p = nxt.i; q = nxt.quote;
@@ -1833,17 +1850,198 @@ function createDimensionExport() {
       }
       return false;
     };
+    const stripTrailingImportant = (raw) => {
+      const s0 = trimAsciiWs(raw);
+      const e = s0.length;
+      if (e >= 9 && matchAsciiAt(s0, e - 9, 'important')) {
+        let p = e - 9;
+        while (p > 0 && isAsciiWs(s0.charCodeAt(p - 1))) p--;
+        if (p > 0 && s0.charCodeAt(p - 1) === 33) {
+          return { value: trimAsciiWs(s0.slice(0, p - 1)), important: true };
+        }
+      }
+      return { value: s0, important: false };
+    };
+    const parseDecls = (bodyStr, ruleOrder, onMalformed) => {
+      const out = Object.create(null);
+      let i = 0, start = 0, quote = 0, paren = 0, brace = 0;
+      const commit = (seg, declOff) => {
+        if (seg.includes('{')) return;
+        const ci = seg.indexOf(':');
+        if (ci < 0) return;
+        const rawKey = trimAsciiWs(seg.slice(0, ci));
+        if (!rawKey) return;
+        const key = rawKey.startsWith('--') ? rawKey : toAsciiLower(rawKey);
+        const parsed = stripTrailingImportant(seg.slice(ci + 1));
+        const slot = (key === 'background' || key === 'background-color') ? 'bg' : key;
+        const cand = { value: parsed.value, important: parsed.important, order: ruleOrder + declOff * 1e-6 };
+        const prev = out[slot];
+        if (!prev || (cand.important && !prev.important) || (cand.important === prev.important)) {
+          out[slot] = cand;
+        }
+      };
+      while (i < bodyStr.length) {
+        const ch = bodyStr.charCodeAt(i);
+        if (quote) {
+          const nxt = advanceQuote(bodyStr, i, quote);
+          i = nxt.i; quote = nxt.quote;
+          continue;
+        }
+        if (ch === 34 || ch === 39) quote = ch;
+        else if (ch === 40) paren++;
+        else if (ch === 41 && paren > 0) paren--;
+        else if (ch === 123) {
+          brace++;
+          if (onMalformed) onMalformed('Unsupported nested CSS rule inside style block.');
+        } else if (ch === 125 && brace > 0) {
+          brace--;
+          if (brace === 0) start = i + 1;
+        } else if (ch === 59 && paren === 0 && brace === 0) {
+          commit(bodyStr.slice(start, i), start);
+          start = i + 1;
+        }
+        i++;
+      }
+      if (start < bodyStr.length && brace === 0) commit(bodyStr.slice(start), start);
+      return out;
+    };
+    const strictNumRe = /^[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
+    const parseChannel = (tok, allowNone) => {
+      if (allowNone && tok === 'none') return { v: 0, kind: 'none' };
+      if (tok.endsWith('%')) {
+        const numStr = tok.slice(0, -1);
+        if (!strictNumRe.test(numStr)) return null;
+        const n = Number(numStr);
+        return Number.isFinite(n) ? { v: Math.max(0, Math.min(255, (n / 100) * 255)), kind: 'pct' } : null;
+      }
+      if (!strictNumRe.test(tok)) return null;
+      const n = Number(tok);
+      return Number.isFinite(n) ? { v: Math.max(0, Math.min(255, n)), kind: 'num' } : null;
+    };
+    const parseAlpha = (tok, allowNone) => {
+      if (allowNone && tok === 'none') return 0;
+      const signedRe = /^[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
+      if (tok.endsWith('%')) {
+        const numStr = tok.slice(0, -1);
+        if (!signedRe.test(numStr)) return null;
+        const n = Number(numStr);
+        return Number.isFinite(n) ? Math.max(0, Math.min(1, n / 100)) : null;
+      }
+      if (!signedRe.test(tok)) return null;
+      const n = Number(tok);
+      return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : null;
+    };
+    const toHex = rgb => '#' + rgb.map(x => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0')).join('');
+    const parseLiteralColor = (val) => {
+      const low = toAsciiLower(val);
+      if (low === 'transparent') return [0, 0, 0, 0];
+      if (low === 'white') return [255, 255, 255, 1];
+      if (low === 'black') return [0, 0, 0, 1];
+      const hm = low.match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+      if (hm) {
+        let h = hm[1];
+        if (h.length <= 4) h = h.split('').map(c => c + c).join('');
+        const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+        const a = h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1;
+        return [r, g, b, a];
+      }
+      const fnM = low.match(/^rgba?\(([^()]*)\)$/);
+      if (fnM) {
+        const inner = trimAsciiWs(fnM[1]);
+        const isComma = inner.includes(',');
+        let rgbToks, alphaTok = null;
+        if (isComma) {
+          const parts = inner.split(',').map(trimAsciiWs);
+          if (parts.length !== 3 && parts.length !== 4) return null;
+          rgbToks = parts.slice(0, 3);
+          if (parts.length === 4) alphaTok = parts[3];
+        } else {
+          const sp = inner.split('/');
+          if (sp.length > 2) return null;
+          rgbToks = trimAsciiWs(sp[0]).split(/[ \t\n\f\r]+/);
+          if (rgbToks.length !== 3) return null;
+          if (sp.length === 2) alphaTok = trimAsciiWs(sp[1]);
+        }
+        const r = parseChannel(rgbToks[0], !isComma), g = parseChannel(rgbToks[1], !isComma), b = parseChannel(rgbToks[2], !isComma);
+        const a = alphaTok !== null ? parseAlpha(alphaTok, !isComma) : 1;
+        if (!r || !g || !b || a === null) return null;
+        if (isComma) {
+          const kinds = [r.kind, g.kind, b.kind].filter(k => k !== 'none');
+          if (kinds.length > 1 && !kinds.every(k => k === kinds[0])) return null;
+        }
+        return [r.v, g.v, b.v, a];
+      }
+      return null;
+    };
+    const compositeOverBuf = (srcP, dstP) => {
+      const inv = 1 - srcP[3];
+      return [srcP[0] + dstP[0] * inv, srcP[1] + dstP[1] * inv, srcP[2] + dstP[2] * inv, srcP[3] + dstP[3] * inv];
+    };
+    const compositeLayers = (layers, leafFg) => {
+      const render = (idx, parentBuf) => {
+        if (idx >= layers.length) {
+          if (!leafFg) return parentBuf;
+          const fa = leafFg[3];
+          return compositeOverBuf([(leafFg[0] / 255) * fa, (leafFg[1] / 255) * fa, (leafFg[2] / 255) * fa, fa], parentBuf);
+        }
+        const L = layers[idx];
+        if (L.opacity >= 1) {
+          const b = L.bg ? compositeOverBuf([(L.bg[0] / 255) * L.bg[3], (L.bg[1] / 255) * L.bg[3], (L.bg[2] / 255) * L.bg[3], L.bg[3]], parentBuf) : parentBuf;
+          return render(idx + 1, b);
+        }
+        const bgPremul = L.bg ? [(L.bg[0] / 255) * L.bg[3], (L.bg[1] / 255) * L.bg[3], (L.bg[2] / 255) * L.bg[3], L.bg[3]] : [0, 0, 0, 0];
+        const inner = render(idx + 1, bgPremul);
+        const op = L.opacity;
+        return compositeOverBuf([inner[0] * op, inner[1] * op, inner[2] * op, inner[3] * op], parentBuf);
+      };
+      const out = render(0, [1, 1, 1, 1]);
+      return [
+        Math.round(Math.max(0, Math.min(1, out[0])) * 255),
+        Math.round(Math.max(0, Math.min(1, out[1])) * 255),
+        Math.round(Math.max(0, Math.min(1, out[2])) * 255)
+      ];
+    };
+
+    const inlineCleanParsed = [];
+    const inlineCleanJsOff = [];
+    const seenInlineKeys = new Set();
+    let inlineUrlFlagged = false;
+    let inlineEscFlagged = false;
+    const scanInlineEntries = (entries, dest, labelPrefix) => {
+      for (const entry of entries) {
+        const ik = `${entry.tag}\0${entry.style}`;
+        const cleaned = stripCssComments(entry.style);
+        dest.push({ tag: entry.tag, style: entry.style, clean: cleaned });
+        if (seenInlineKeys.has(ik)) continue;
+        seenInlineKeys.add(ik);
+        if (!inlineUrlFlagged && checkCssExternalUrls(cleaned)) {
+          inlineUrlFlagged = true;
+          findings.push({ rule: 'offline-zero-external', message: `${labelPrefix}Document inline style contains prohibited external URL.` });
+        }
+        if (!inlineEscFlagged && hasEscapeOutsideQuotedString(cleaned)) {
+          inlineEscFlagged = true;
+          findings.push({ rule: 'offline-zero-external', message: `${labelPrefix}Unsupported CSS escape sequence in inline style.` });
+        }
+      }
+    };
+    scanInlineEntries(parsedDoc.inlineStyles, inlineCleanParsed, '');
+    if (jsOffDoc) scanInlineEntries(jsOffDoc.inlineStyles, inlineCleanJsOff, '[noscript] ');
+
+    // 9. Per-<style> isolated, fail-closed CSS parser, UTF-8 byte budget, separate JS-enabled / JS-disabled document-order passes, pre-matched selectors, sound @media cliques, exact DAG var(), and composited opacity/contrast
     const MAX_CSS_BYTES = 512 * 1024;
-    let totalCssBytes = 0;
-    const activeCleanSheets = [];
-    const noscriptCleanSheets = [];
+    const totalCssBytes = Math.max(sumBytes(parsedDoc.styles), jsOffDoc ? sumBytes(jsOffDoc.styles) : 0)
+      + Math.max(parsedDoc.srcdocCssBytes, jsOffDoc ? jsOffDoc.srcdocCssBytes : 0)
+      + Math.max(sumInlineBytes(parsedDoc.inlineStyles), jsOffDoc ? sumInlineBytes(jsOffDoc.inlineStyles) : 0);
+    const cleanCache = new Map();
+    const getCleanCss = (raw) => {
+      let c = cleanCache.get(raw);
+      if (c === undefined) { c = stripCssComments(raw); cleanCache.set(raw, c); }
+      return c;
+    };
     let cssUrlFlagged = false;
     let cssEscFlagged = false;
-    const allRawSheets = parsedDoc.styles.map(s => ({ raw: s, ns: false }))
-      .concat(parsedDoc.noscriptStyles.map(s => ({ raw: s, ns: true })));
-    for (const entry of allRawSheets) {
-      totalCssBytes += utf8ByteLength(entry.raw);
-      const clean = stripCssComments(entry.raw);
+    const inspectCssSecurity = (raw) => {
+      const clean = getCleanCss(raw);
       if (!cssUrlFlagged && checkCssExternalUrls(clean)) {
         cssUrlFlagged = true;
         findings.push({ rule: 'offline-zero-external', message: 'Document CSS contains prohibited external or protocol-relative URL.' });
@@ -1851,16 +2049,22 @@ function createDimensionExport() {
       if (!cssEscFlagged && hasEscapeOutsideQuotedString(clean)) {
         cssEscFlagged = true;
       }
-      if (entry.ns) noscriptCleanSheets.push(clean);
-      else activeCleanSheets.push(clean);
-    }
+      return clean;
+    };
+    const parsedCleanSheets = parsedDoc.styles.map(inspectCssSecurity);
+    const jsOffCleanSheets = jsOffDoc ? jsOffDoc.styles.map(inspectCssSecurity) : [];
+    const seenSrcdoc = new Set();
+    for (const s of parsedDoc.srcdocStyles) if (!seenSrcdoc.has(s)) { seenSrcdoc.add(s); inspectCssSecurity(s); }
+    if (jsOffDoc) for (const s of jsOffDoc.srcdocStyles) if (!seenSrcdoc.has(s)) { seenSrcdoc.add(s); inspectCssSecurity(s); }
+
+    const parsedBaseColors = { bg: [255, 255, 255], fg: [0, 0, 0, 1] };
+    const jsOffBaseColors = { bg: [255, 255, 255], fg: [0, 0, 0, 1] };
     if (totalCssBytes > MAX_CSS_BYTES) {
       if (cssEscFlagged) {
         findings.push({ rule: 'offline-zero-external', message: 'Oversized CSS contains unsupported escape sequence outside string literal.' });
       }
       findings.push({ rule: 'color-contrast', message: 'CSS stylesheet size exceeded audit budget.' });
-    } else if (activeCleanSheets.length > 0 || noscriptCleanSheets.length > 0) {
-      let cssEscFailed = false;
+    } else {
       let cssMalformedFailed = false;
       const flagCssMalformed = (msg) => {
         if (!cssMalformedFailed) {
@@ -1869,65 +2073,8 @@ function createDimensionExport() {
         }
       };
       if (cssEscFlagged) {
-        cssEscFailed = true;
-        findings.push({ rule: 'color-contrast', message: 'Unsupported CSS escape sequence outside string literal.' });
+        findings.push({ rule: 'offline-zero-external', message: 'Unsupported CSS escape sequence outside string literal.' });
       }
-
-      const stripTrailingImportant = (raw) => {
-        const s0 = trimAsciiWs(raw);
-        let e = s0.length;
-        if (e >= 9 && matchAsciiAt(s0, e - 9, 'important')) {
-          let p = e - 9;
-          while (p > 0 && isAsciiWs(s0.charCodeAt(p - 1))) p--;
-          if (p > 0 && s0.charCodeAt(p - 1) === 33) {
-            return { value: trimAsciiWs(s0.slice(0, p - 1)), important: true };
-          }
-        }
-        return { value: s0, important: false };
-      };
-      const parseDecls = (bodyStr, ruleOrder) => {
-        const out = Object.create(null);
-        let i = 0, start = 0, quote = 0, paren = 0, brace = 0;
-        const commit = (seg, declOff) => {
-          if (seg.includes('{')) return;
-          const ci = seg.indexOf(':');
-          if (ci < 0) return;
-          const rawKey = trimAsciiWs(seg.slice(0, ci));
-          if (!rawKey) return;
-          const key = rawKey.startsWith('--') ? rawKey : toAsciiLower(rawKey);
-          const parsed = stripTrailingImportant(seg.slice(ci + 1));
-          const slot = (key === 'background' || key === 'background-color') ? 'bg' : key;
-          const cand = { value: parsed.value, important: parsed.important, order: ruleOrder + declOff * 1e-6 };
-          const prev = out[slot];
-          if (!prev || (cand.important && !prev.important) || (cand.important === prev.important)) {
-            out[slot] = cand;
-          }
-        };
-        while (i < bodyStr.length) {
-          const ch = bodyStr.charCodeAt(i);
-          if (quote) {
-            const nxt = advanceQuote(bodyStr, i, quote);
-            i = nxt.i; quote = nxt.quote;
-            continue;
-          }
-          if (ch === 34 || ch === 39) quote = ch;
-          else if (ch === 40) paren++;
-          else if (ch === 41 && paren > 0) paren--;
-          else if (ch === 123) {
-            brace++;
-            flagCssMalformed('Unsupported nested CSS rule inside style block.');
-          } else if (ch === 125 && brace > 0) {
-            brace--;
-            if (brace === 0) start = i + 1;
-          } else if (ch === 59 && paren === 0 && brace === 0) {
-            commit(bodyStr.slice(start, i), start);
-            start = i + 1;
-          }
-          i++;
-        }
-        if (start < bodyStr.length && brace === 0) commit(bodyStr.slice(start), start);
-        return out;
-      };
       const splitTopLevel = (str, sepCode) => {
         const res = [];
         let start = 0, quote = 0, paren = 0, bracket = 0;
@@ -2032,126 +2179,121 @@ function createDimensionExport() {
       const MAX_COND_GROUPS = 64;
       const MAX_TOTAL_RULES = 2000;
       const MAX_TOTAL_EVALS = 50000;
-      let totalStoredRules = 0;
-      let totalEvals = 0;
-      let nextRuleOrder = 0;
-      const baseRules = [];
-      const condGroups = [];
-      let cssComplexityFailed = false;
-      const flagComplexity = (msg) => {
-        if (!cssComplexityFailed) {
-          cssComplexityFailed = true;
-          findings.push({ rule: 'color-contrast', message: msg });
-        }
-      };
-      const parseSheet = (cleanCss, destBase, destConds) => {
-        const condStack = [];
-        let ci = 0, cHeaderStart = 0, cQuote = 0, cParen = 0, cBracket = 0;
-        const cLen = cleanCss.length;
-        while (ci < cLen) {
-          const ch = cleanCss.charCodeAt(ci);
-          if (cQuote) {
-            const nxt = advanceQuote(cleanCss, ci, cQuote);
-            ci = nxt.i; cQuote = nxt.quote;
-            continue;
+      const auditStylesheetList = (cleanSheets, modeDoc, modeLabel, baseColorsOut) => {
+        if (cleanSheets.length === 0) return;
+        let totalStoredRules = 0;
+        let totalEvals = 0;
+        let nextRuleOrder = 0;
+        const baseRules = [];
+        const condGroups = [];
+        let cssComplexityFailed = false;
+        const flagComplexity = (msg) => {
+          if (!cssComplexityFailed) {
+            cssComplexityFailed = true;
+            findings.push({ rule: 'color-contrast', message: msg });
           }
-          if (ch === 34 || ch === 39) { cQuote = ch; ci++; continue; }
-          if (ch === 40) { cParen++; ci++; continue; }
-          if (ch === 41) {
-            if (cParen > 0) cParen--;
-            else flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
-            ci++; continue;
-          }
-          if (ch === 91) { cBracket++; ci++; continue; }
-          if (ch === 93) {
-            if (cBracket > 0) cBracket--;
-            else flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
-            ci++; continue;
-          }
-          if (cParen > 0 || cBracket > 0) {
-            if (ch === 123 || ch === 125 || ch === 59) {
-              flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
-              break;
+        };
+        const parseSheet = (cleanCss, destBase, destConds) => {
+          const condStack = [];
+          let ci = 0, cHeaderStart = 0, cQuote = 0, cParen = 0, cBracket = 0;
+          const cLen = cleanCss.length;
+          while (ci < cLen) {
+            const ch = cleanCss.charCodeAt(ci);
+            if (cQuote) {
+              const nxt = advanceQuote(cleanCss, ci, cQuote);
+              ci = nxt.i; cQuote = nxt.quote;
+              continue;
             }
-            ci++; continue;
-          }
-          if (ch === 59) { cHeaderStart = ci + 1; ci++; continue; }
-          if (ch === 125) {
-            if (condStack.length > 0) condStack.pop();
-            else flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
-            cHeaderStart = ci + 1; ci++; continue;
-          }
-          if (ch === 123) {
-            const header = trimAsciiWs(cleanCss.slice(cHeaderStart, ci));
-            if (header && header.charCodeAt(0) === 64) {
-              if (isContainerAtRule(header)) {
-                if (condStack.length >= MAX_RULE_DEPTH || destConds.length >= MAX_COND_GROUPS) {
-                  flagComplexity('CSS nesting or conditional group complexity exceeded audit budget.');
-                  break;
-                }
-                const parentId = condStack.length > 0 ? condStack[condStack.length - 1] : -1;
-                const nextId = destConds.length;
-                destConds.push({ id: nextId, parentId, header, mediaCond: parseSimpleMediaCond(header), rules: [] });
-                condStack.push(nextId);
-                cHeaderStart = ci + 1;
-                ci++;
-                continue;
+            if (ch === 34 || ch === 39) { cQuote = ch; ci++; continue; }
+            if (ch === 40) { cParen++; ci++; continue; }
+            if (ch === 41) {
+              if (cParen > 0) cParen--;
+              else flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+              ci++; continue;
+            }
+            if (ch === 91) { cBracket++; ci++; continue; }
+            if (ch === 93) {
+              if (cBracket > 0) cBracket--;
+              else flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+              ci++; continue;
+            }
+            if (cParen > 0 || cBracket > 0) {
+              if (ch === 123 || ch === 125 || ch === 59) {
+                flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+                break;
               }
+              ci++; continue;
             }
-            let bDepth = 1, bj = ci + 1, bq = 0;
-            while (bj < cLen && bDepth > 0) {
-              const bch = cleanCss.charCodeAt(bj);
-              if (bq) { const nxt = advanceQuote(cleanCss, bj, bq); bj = nxt.i; bq = nxt.quote; continue; }
-              if (bch === 34 || bch === 39) bq = bch;
-              else if (bch === 123) bDepth++;
-              else if (bch === 125) bDepth--;
-              bj++;
+            if (ch === 59) { cHeaderStart = ci + 1; ci++; continue; }
+            if (ch === 125) {
+              if (condStack.length > 0) condStack.pop();
+              else flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+              cHeaderStart = ci + 1; ci++; continue;
             }
-            if (bDepth !== 0) flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
-            const inner = cleanCss.slice(ci + 1, bDepth === 0 ? bj - 1 : bj);
-            if (header && header.charCodeAt(0) !== 64) {
-              const order = nextRuleOrder++;
-              const decls = parseDecls(inner, order);
-              const touches = Object.keys(decls).some(k => k === 'color' || k === 'bg' || k === 'opacity' || k.startsWith('--'));
-              if (touches) {
-                const dest = condStack.length > 0 ? destConds[condStack[condStack.length - 1]].rules : destBase;
-                for (const rawSel of splitTopLevel(header, 44)) {
-                  const sel = trimAsciiWs(rawSel);
-                  if (!sel) continue;
-                  if (++totalStoredRules > MAX_TOTAL_RULES) {
-                    flagComplexity('CSS rule count exceeded audit budget.');
-                    ci = cLen;
+            if (ch === 123) {
+              const header = trimAsciiWs(cleanCss.slice(cHeaderStart, ci));
+              if (header && header.charCodeAt(0) === 64) {
+                if (isContainerAtRule(header)) {
+                  if (condStack.length >= MAX_RULE_DEPTH || destConds.length >= MAX_COND_GROUPS) {
+                    flagComplexity('CSS nesting or conditional group complexity exceeded audit budget.');
                     break;
                   }
-                  dest.push({ selector: sel, decls, order, matches: null });
+                  const parentId = condStack.length > 0 ? condStack[condStack.length - 1] : -1;
+                  const nextId = destConds.length;
+                  destConds.push({ id: nextId, parentId, header, mediaCond: parseSimpleMediaCond(header), rules: [] });
+                  condStack.push(nextId);
+                  cHeaderStart = ci + 1;
+                  ci++;
+                  continue;
                 }
-                if (cssComplexityFailed) break;
               }
+              let bDepth = 1, bj = ci + 1, bq = 0;
+              while (bj < cLen && bDepth > 0) {
+                const bch = cleanCss.charCodeAt(bj);
+                if (bq) { const nxt = advanceQuote(cleanCss, bj, bq); bj = nxt.i; bq = nxt.quote; continue; }
+                if (bch === 34 || bch === 39) bq = bch;
+                else if (bch === 123) bDepth++;
+                else if (bch === 125) bDepth--;
+                bj++;
+              }
+              if (bDepth !== 0) flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+              const inner = cleanCss.slice(ci + 1, bDepth === 0 ? bj - 1 : bj);
+              if (header && header.charCodeAt(0) !== 64) {
+                const order = nextRuleOrder++;
+                const decls = parseDecls(inner, order, flagCssMalformed);
+                const touches = Object.keys(decls).some(k => k === 'color' || k === 'bg' || k === 'opacity' || k.startsWith('--'));
+                if (touches) {
+                  const dest = condStack.length > 0 ? destConds[condStack[condStack.length - 1]].rules : destBase;
+                  for (const rawSel of splitTopLevel(header, 44)) {
+                    const sel = trimAsciiWs(rawSel);
+                    if (!sel) continue;
+                    if (++totalStoredRules > MAX_TOTAL_RULES) {
+                      flagComplexity('CSS rule count exceeded audit budget.');
+                      ci = cLen;
+                      break;
+                    }
+                    dest.push({ selector: sel, decls, order, matches: null });
+                  }
+                  if (cssComplexityFailed) break;
+                }
+              }
+              cHeaderStart = bj;
+              ci = bj;
+              continue;
             }
-            cHeaderStart = bj;
-            ci = bj;
-            continue;
+            ci++;
           }
-          ci++;
+          if (!cssComplexityFailed && (cParen !== 0 || cBracket !== 0 || condStack.length !== 0 || cQuote !== 0)) {
+            flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+          }
+        };
+        for (const sh of cleanSheets) {
+          if (cssComplexityFailed) break;
+          parseSheet(sh, baseRules, condGroups);
         }
-        if (!cssComplexityFailed && (cParen !== 0 || cBracket !== 0 || condStack.length !== 0 || cQuote !== 0)) {
-          flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
-        }
-      };
-      for (const sh of activeCleanSheets) {
-        if (cssComplexityFailed) break;
-        parseSheet(sh, baseRules, condGroups);
-      }
-      const noscriptSheetPairs = [];
-      for (const sh of noscriptCleanSheets) {
-        if (cssComplexityFailed) break;
-        const nBase = [], nConds = [];
-        parseSheet(sh, nBase, nConds);
-        noscriptSheetPairs.push({ nBase, nConds });
-      }
 
-      const hasFootnoteEl = getTags('p').some(a => typeof a.class === 'string' && a.class.split(/[ \t\n\f\r]+/).includes('footnote'));
-      const elList = [];
+        const hasFootnoteEl = (modeDoc.tags.get('p') || []).some(a => typeof a.class === 'string' && a.class.split(/[ \t\n\f\r]+/).includes('footnote'));
+        const elList = [];
       const mkEl = (tag, id, classes, attrs, parent) => {
         const effAttrs = Object.assign(Object.create(null), attrs || {});
         if (id) effAttrs.id = id;
@@ -2524,14 +2666,6 @@ function createDimensionExport() {
         if (cssComplexityFailed) break;
         preMatchRuleList(cg.rules);
       }
-      for (const nsp of noscriptSheetPairs) {
-        if (cssComplexityFailed) break;
-        preMatchRuleList(nsp.nBase);
-        for (const cg of nsp.nConds) {
-          if (cssComplexityFailed) break;
-          preMatchRuleList(cg.rules);
-        }
-      }
 
       const mergeProp = (target, key, decl, spec) => {
         const prev = target[key];
@@ -2586,82 +2720,7 @@ function createDimensionExport() {
           i++;
         }
       };
-      const strictNumRe = /^[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
-      const parseChannel = (tok, allowNone) => {
-        if (allowNone && tok === 'none') return { v: 0, kind: 'none' };
-        if (tok.endsWith('%')) {
-          const numStr = tok.slice(0, -1);
-          if (!strictNumRe.test(numStr)) return null;
-          const n = Number(numStr);
-          return Number.isFinite(n) ? { v: Math.max(0, Math.min(255, (n / 100) * 255)), kind: 'pct' } : null;
-        }
-        if (!strictNumRe.test(tok)) return null;
-        const n = Number(tok);
-        return Number.isFinite(n) ? { v: Math.max(0, Math.min(255, n)), kind: 'num' } : null;
-      };
-      const parseAlpha = (tok, allowNone) => {
-        if (allowNone && tok === 'none') return 0;
-        const signedRe = /^[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
-        if (tok.endsWith('%')) {
-          const numStr = tok.slice(0, -1);
-          if (!signedRe.test(numStr)) return null;
-          const n = Number(numStr);
-          return Number.isFinite(n) ? Math.max(0, Math.min(1, n / 100)) : null;
-        }
-        if (!signedRe.test(tok)) return null;
-        const n = Number(tok);
-        return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : null;
-      };
-      const compositeOver = (fgRgba, bgRgb) => {
-        const a = fgRgba[3];
-        return [
-          Math.round(fgRgba[0] * a + bgRgb[0] * (1 - a)),
-          Math.round(fgRgba[1] * a + bgRgb[1] * (1 - a)),
-          Math.round(fgRgba[2] * a + bgRgb[2] * (1 - a))
-        ];
-      };
-      const toHex = rgb => '#' + rgb.map(x => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0')).join('');
-      const parseLiteralColor = (val) => {
-        const low = toAsciiLower(val);
-        if (low === 'transparent') return [0, 0, 0, 0];
-        if (low === 'white') return [255, 255, 255, 1];
-        if (low === 'black') return [0, 0, 0, 1];
-        const hm = low.match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/);
-        if (hm) {
-          let h = hm[1];
-          if (h.length <= 4) h = h.split('').map(c => c + c).join('');
-          const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
-          const a = h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1;
-          return [r, g, b, a];
-        }
-        const fnM = low.match(/^rgba?\(([^()]*)\)$/);
-        if (fnM) {
-          const inner = trimAsciiWs(fnM[1]);
-          const isComma = inner.includes(',');
-          let rgbToks, alphaTok = null;
-          if (isComma) {
-            const parts = inner.split(',').map(trimAsciiWs);
-            if (parts.length !== 3 && parts.length !== 4) return null;
-            rgbToks = parts.slice(0, 3);
-            if (parts.length === 4) alphaTok = parts[3];
-          } else {
-            const sp = inner.split('/');
-            if (sp.length > 2) return null;
-            rgbToks = trimAsciiWs(sp[0]).split(/[ \t\n\f\r]+/);
-            if (rgbToks.length !== 3) return null;
-            if (sp.length === 2) alphaTok = trimAsciiWs(sp[1]);
-          }
-          const r = parseChannel(rgbToks[0], !isComma), g = parseChannel(rgbToks[1], !isComma), b = parseChannel(rgbToks[2], !isComma);
-          const a = alphaTok !== null ? parseAlpha(alphaTok, !isComma) : 1;
-          if (!r || !g || !b || a === null) return null;
-          if (isComma) {
-            const kinds = [r.kind, g.kind, b.kind].filter(k => k !== 'none');
-            if (kinds.length > 1 && !kinds.every(k => k === kinds[0])) return null;
-          }
-          return [r.v, g.v, b.v, a];
-        }
-        return null;
-      };
+
 
       const auditRuleSet = (rules, ctxLabel) => {
         if (cssComplexityFailed) return;
@@ -2783,39 +2842,21 @@ function createDimensionExport() {
           return api;
         };
 
-        const compositeOverBuf = (srcP, dstP) => {
-          const inv = 1 - srcP[3];
-          return [srcP[0] + dstP[0] * inv, srcP[1] + dstP[1] * inv, srcP[2] + dstP[2] * inv, srcP[3] + dstP[3] * inv];
-        };
-        const compositeLayers = (layers, leafFg) => {
-          const render = (idx, parentBuf) => {
-            if (idx >= layers.length) {
-              if (!leafFg) return parentBuf;
-              const fa = leafFg[3];
-              return compositeOverBuf([(leafFg[0] / 255) * fa, (leafFg[1] / 255) * fa, (leafFg[2] / 255) * fa, fa], parentBuf);
-            }
-            const L = layers[idx];
-            if (L.opacity >= 1) {
-              const b = L.bg ? compositeOverBuf([(L.bg[0] / 255) * L.bg[3], (L.bg[1] / 255) * L.bg[3], (L.bg[2] / 255) * L.bg[3], L.bg[3]], parentBuf) : parentBuf;
-              return render(idx + 1, b);
-            }
-            const bgPremul = L.bg ? [(L.bg[0] / 255) * L.bg[3], (L.bg[1] / 255) * L.bg[3], (L.bg[2] / 255) * L.bg[3], L.bg[3]] : [0, 0, 0, 0];
-            const inner = render(idx + 1, bgPremul);
-            const op = L.opacity;
-            return compositeOverBuf([inner[0] * op, inner[1] * op, inner[2] * op, inner[3] * op], parentBuf);
-          };
-          const out = render(0, [1, 1, 1, 1]);
-          return [
-            Math.round(Math.max(0, Math.min(1, out[0])) * 255),
-            Math.round(Math.max(0, Math.min(1, out[1])) * 255),
-            Math.round(Math.max(0, Math.min(1, out[2])) * 255)
-          ];
-        };
         const htmlSt = styleOf(elHtml);
         const bodySt = styleOf(elBody);
         const htmlBgPre = htmlSt.bg ? getResolver(elHtml).resolveColor(htmlSt.bg.value) : null;
         const bodyBgPre = bodySt.bg ? getResolver(elBody).resolveColor(bodySt.bg.value) : null;
         const propagateBodyBg = (!htmlSt.bg || (htmlBgPre && htmlBgPre[3] === 0)) && Boolean(bodyBgPre);
+        if (ctxLabel === modeLabel && baseColorsOut) {
+          const baseLayers = [];
+          if (propagateBodyBg && bodyBgPre) baseLayers.push({ bg: bodyBgPre, opacity: 1 });
+          else if (htmlBgPre) baseLayers.push({ bg: htmlBgPre, opacity: 1 });
+          if (bodyBgPre && !propagateBodyBg) baseLayers.push({ bg: bodyBgPre, opacity: 1 });
+          baseColorsOut.bg = compositeLayers(baseLayers, null);
+          const bf = bodySt.color ? getResolver(elBody).resolveColor(bodySt.color.value)
+            : (htmlSt.color ? getResolver(elHtml).resolveColor(htmlSt.color.value) : null);
+          if (bf) baseColorsOut.fg = bf;
+        }
 
         const walkNode = (el, parentBgValid, inhColor, bgChangedSinceColor, parentOpacity, parentLayers) => {
           if (cssComplexityFailed) return;
@@ -3018,9 +3059,9 @@ function createDimensionExport() {
             for (const ei of eKeys) {
               const st = perEl.get(ei);
               const pKeys = Object.keys(st).sort();
-              for (const pk of pKeys) parts.push(`${ei}:${pk}@${st[pk].spec.join(',')}=${st[pk].important ? '!' : ''}${st[pk].value}`);
+              for (const pk of pKeys) parts.push([ei, pk, st[pk].spec, Boolean(st[pk].important), st[pk].value]);
             }
-            return parts.join('|');
+            return JSON.stringify(parts);
           });
           const slotRuleIndex = new Map();
           const addSlotRule = (sk, order, ownerId, ownerKey) => {
@@ -3106,6 +3147,10 @@ function createDimensionExport() {
                 for (const sk of mySlots) {
                   const o1 = effOrders[prevIdx].get(sk);
                   const o2 = effOrders[idx].get(sk);
+                  if (o1 === undefined || o2 === undefined) {
+                    redundant = false;
+                    break;
+                  }
                   const lo = o1 < o2 ? o1 : o2;
                   const hi = o1 < o2 ? o2 : o1;
                   const entries = slotRuleIndex.get(sk);
@@ -3180,24 +3225,72 @@ function createDimensionExport() {
         }
       };
 
-      runModeAudit(baseRules, condGroups, '');
-      if (noscriptSheetPairs.length > 0 && !cssComplexityFailed) {
-        const combBase = baseRules.slice();
-        const combConds = condGroups.map(g => ({ ...g, rules: g.rules.slice() }));
-        for (const nsp of noscriptSheetPairs) {
-          const offset = combConds.length;
-          for (const r of nsp.nBase) combBase.push(r);
-          for (const cg of nsp.nConds) {
-            combConds.push({
-              id: cg.id + offset,
-              parentId: cg.parentId >= 0 ? cg.parentId + offset : -1,
-              header: cg.header,
-              mediaCond: cg.mediaCond,
-              rules: cg.rules
-            });
+        runModeAudit(baseRules, condGroups, modeLabel);
+      };
+
+      auditStylesheetList(parsedCleanSheets, parsedDoc, '', parsedBaseColors);
+      const jsOffDiffers = Boolean(jsOffDoc && (jsOffCleanSheets.length !== parsedCleanSheets.length || jsOffCleanSheets.some((s, idx) => s !== parsedCleanSheets[idx])));
+      if (jsOffDiffers) {
+        auditStylesheetList(jsOffCleanSheets, jsOffDoc, '[noscript] ', jsOffBaseColors);
+      }
+
+      const auditInlineStyles = (entries, baseColors, ctxLabel) => {
+        for (const entry of entries) {
+          const decls = parseDecls(entry.clean, 0);
+          if (!decls.color && !decls.bg && !decls.opacity) continue;
+          const minRatio = (entry.tag === 'h1' || entry.tag === 'h2') ? 3.0 : 4.5;
+          let inlineBg = null;
+          let inlineFg = baseColors.fg;
+          let ownOpacity = 1;
+          let valid = true;
+          if (decls.bg) {
+            inlineBg = parseLiteralColor(decls.bg.value);
+            if (!inlineBg) {
+              findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable inline background color "${decls.bg.value}" on <${entry.tag}>` });
+              valid = false;
+            }
+          }
+          if (decls.opacity) {
+            const ov = parseAlpha(decls.opacity.value, false);
+            if (ov === null) {
+              findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable inline opacity "${decls.opacity.value}" on <${entry.tag}>` });
+              valid = false;
+            } else {
+              ownOpacity = ov;
+              if (ov < 0.05) {
+                findings.push({ rule: 'color-contrast', message: `${ctxLabel}Inline style on <${entry.tag}> has effective opacity ${ov.toFixed(3)} (< 0.05, invisible text)` });
+              }
+            }
+          }
+          if (decls.color) {
+            const parsedFg = parseLiteralColor(decls.color.value);
+            if (!parsedFg) {
+              findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable inline foreground color "${decls.color.value}" on <${entry.tag}>` });
+              valid = false;
+            } else {
+              inlineFg = parsedFg;
+            }
+          }
+          if (valid && inlineFg) {
+            const layers = [{ bg: [baseColors.bg[0], baseColors.bg[1], baseColors.bg[2], 1], opacity: 1 }];
+            if (inlineBg || ownOpacity < 1) layers.push({ bg: inlineBg, opacity: ownOpacity });
+            const visBg = compositeLayers(layers, null);
+            const visFg = compositeLayers(layers, inlineFg);
+            const ratio = contrastRatio(toHex(visBg), toHex(visFg));
+            if (ratio !== null && ratio < minRatio) {
+              findings.push({
+                rule: 'color-contrast',
+                message: `${ctxLabel}Inline <${entry.tag}> text ${toHex(visFg)} on ${toHex(visBg)} has contrast ${ratio.toFixed(2)}:1 (requires >= ${minRatio}:1)`
+              });
+            }
           }
         }
-        runModeAudit(combBase, combConds, '[noscript] ');
+      };
+      auditInlineStyles(inlineCleanParsed, parsedBaseColors, '');
+      if (jsOffDoc) {
+        const parsedInlineSet = new Set(inlineCleanParsed.map(e => `${e.tag}\0${e.style}`));
+        const extraInline = inlineCleanJsOff.filter(e => !parsedInlineSet.has(`${e.tag}\0${e.style}`));
+        if (extraInline.length > 0) auditInlineStyles(extraInline, jsOffDiffers ? jsOffBaseColors : parsedBaseColors, '[noscript] ');
       }
     }
 
@@ -3638,6 +3731,7 @@ function createDimensionExport() {
       `    stop: () => { running = false; pendingJumpIdx = -1; clearPendingJumpTimer(); if (animId) { cancelAnimationFrame(animId); animId = null; } },`,
       `    destroy: () => {`,
       `      running = false;`,
+      `      pendingJumpIdx = -1;`,
       `      clearPendingJumpTimer();`,
       `      if (animId) { cancelAnimationFrame(animId); animId = null; }`,
       `      window.removeEventListener('scroll', onScroll);`,
@@ -3671,7 +3765,7 @@ function createDimensionExport() {
     const styleBodyLs = [
       `    :root { color-scheme: dark; --bg: ${s.background}; --text: #f2eefc; --body-text: ${bodyTextColorLs}; --accent: #5eead4; --card-bg: rgba(16, 16, 29, 0.85); --border: rgba(94, 234, 212, 0.2); }`,
       '    body { margin: 0; background: var(--bg); color: var(--body-text); font: 16px/1.6 system-ui, -apple-system, sans-serif; overflow-x: hidden; }',
-      '    .skip-link { position: absolute; top: -50px; left: 16px; background: var(--accent); color: #10101d; padding: 8px 14px; font-size: 14px; line-height: 1.2; font-weight: 700; border-radius: 6px; z-index: 1000; text-decoration: none; transition: top .2s ease; }',
+      '    .skip-link { position: absolute; top: -50px; left: 16px; background: var(--accent); color: #10101d; padding: 8px 14px; font-size: 14px; line-height: 1.2; font-weight: 700; border-radius: 6px; z-index: 1000; text-decoration: none; }',
       '    .skip-link:focus { top: 10px; outline: 3px solid #f2eefc; outline-offset: 2px; }',
       '    main#main { scroll-margin-top: var(--header-h, 60px); }',
       '    main#main:focus { outline: none; }',
@@ -3712,6 +3806,7 @@ function createDimensionExport() {
       '    .story-chapter-section { height: auto; min-height: calc(100vh - var(--header-h, 60px)); padding: 24px 2rem 112px; }',
       '    .story-chapter-section:first-child { padding-top: var(--hero-clear, 160px); padding-bottom: 104px; align-items: flex-start; }',
       '    .story-chapter-section:first-child .story-card { max-height: max(120px, calc(100vh - var(--header-h, 60px) - var(--hero-clear, 160px) - var(--nav-clear, 96px))); overflow-y: auto; }',
+      '    @media (min-width: 769px) { .story-card { max-width: min(340px, 28vw); } }',
       '    @media (max-width: 768px) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 10px; left: 14px; right: 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 4px; } .hero-banner p { font-size: 13px; line-height: 1.35; } .stage-nav { bottom: 16px; padding: 4px 8px; } .story-chapter-section { padding: 16px 14px 104px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 140px); padding-bottom: 104px; align-items: flex-end; } .story-card { padding: 0.95rem 1.15rem; } .story-card h2 { font-size: 1.15rem; margin-bottom: 6px; } .story-card p { font-size: 0.88rem; line-height: 1.42; } footer { padding: 20px 16px 84px; } }',
       '    @media (max-width: 440px) { .hero-banner { top: 8px; padding: 8px 12px; } .hero-banner h1 { font-size: 18px; margin-bottom: 3px; } .hero-banner p { font-size: 12px; line-height: 1.3; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 118px); align-items: flex-end; } .story-card { padding: 0.75rem 0.95rem; } .story-card h2 { font-size: 1.05rem; margin-bottom: 4px; } .story-card p { font-size: 0.82rem; line-height: 1.35; } .stage-nav { gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
       '    @media (max-width: 768px) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } .skip-link { padding: 5px 12px; font-size: 13px; } .skip-link:focus { top: 6px; } .hero-banner { top: 6px; padding: 8px 12px; } .hero-banner h1 { font-size: 17px; line-height: 1.15; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 12px 12px 72px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 110px); padding-bottom: 72px; align-items: flex-end; } .story-card { padding: 0.7rem 0.95rem; } .story-badge { font-size: 10px; margin-bottom: 3px; } .story-card h2 { font-size: 1.02rem; margin-bottom: 4px; } .story-card p { font-size: 0.80rem; line-height: 1.32; } }',

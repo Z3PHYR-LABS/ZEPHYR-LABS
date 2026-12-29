@@ -910,7 +910,7 @@ test('PR #73 R27 falsification: strict CSP allowlist, quote-aware CSS url/image-
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><p><style>body{color:#000;}</style>')).pass, false);
 
   // 5. Surrogate NCRs & blank title entities/chars
-  for (const blankT of ['&#xD800;', '&lrm;&rlm;&nobreak;&invisibletimes;', '\u2800', '\u115f']) {
+  for (const blankT of ['&#xD800;', '&lrm;&rlm;&NoBreak;&InvisibleTimes;', '\u2800', '\u115f']) {
     assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', blankT)).pass, false, `Blank title must fail: ${JSON.stringify(blankT)}`);
   }
 
@@ -1271,8 +1271,8 @@ test('PR #73 R31 falsification: per-<style> & <noscript> CSS isolation, parser-b
   const mixedSha256 = "'sha256-" + '+'.repeat(10) + '-'.repeat(32) + "A='";
   assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', 'T', `default-src 'none'; base-uri 'none'; form-action 'none'; script-src ${mixedSha256}`)).violations.some(v => v.rule === 'security-csp'));
 
-  // 6. SEC-R30-005: 4 additional ASCII named HTML entities
-  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<svg><style>body{background:url(&quot;//evil.example/a&diacriticalgrave;b&underbar;c&verticalline;d&fjlig;.png&quot;);}</style></svg>')).violations.some(v => v.rule === 'offline-zero-external'));
+  // 6. SEC-R30-005: 4 additional ASCII named HTML entities (exact HTML5 case)
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<svg><style>body{background:url(&quot;//evil.example/a&DiacriticalGrave;b&UnderBar;c&VerticalLine;d&fjlig;.png&quot;);}</style></svg>')).violations.some(v => v.rule === 'offline-zero-external'));
 
   // 7. SCI-R30-001, ARB-R30-002, SCI-R30-002: interleaved @media dedup & body --* -> html
   const sci3001Parent = 'body{background:#000;color:#fff;}'
@@ -1290,9 +1290,11 @@ test('PR #73 R31 falsification: per-<style> & <noscript> CSS isolation, parser-b
     + '@media (min-width:2px){body{--c:#000;}}'
     + 'footer{background:#000;color:var(--c);}';
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st(arb3002Var))).pass, false, 'ARB-R30-002 base-interleaved var');
-  const sci3002BodyVar = 'html{color:#fff;}body{color:#fff;}'
+  const sci3002BodyVar = 'html{color:#767676;}body{background:var(--x,#000);color:#767676;}'
     + '@media (min-width:1px){body{--x:#fff;}}'
-    + '@media (min-width:2px){body{background:var(--x,#000);}}';
+    + '@media (min-width:2px){body{--y:1;}}'
+    + '@media (min-width:3px){html{color:#fff;}}'
+    + '@media (min-width:4px){html{color:#757575;}}';
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st(sci3002BodyVar))).pass, false, 'SCI-R30-002 body --* -> html');
 
   // 8. UX-R30-001/005, ARB-R30-004: CSS cascade order, stop() reset, unmodified primary click guard
@@ -1312,7 +1314,7 @@ test('PR #73 R31 falsification: per-<style> & <noscript> CSS isolation, parser-b
     const hx = o.shape === 'torus' ? 1.1 * sx : sx;
     const hy = o.shape === 'torus' ? 0.3 * sy : sy;
     const hz = o.shape === 'torus' ? 1.1 * sz : sz;
-    return { id: o.id, shape: o.shape, p, hx, hy, hz, min: [p[0] - hx, p[1] - hy, p[2] - hz], max: [p[0] + hx, p[1] + hy, p[2] + hz] };
+    return { id: o.id, shape: o.shape, p, sx, hx, hy, hz, min: [p[0] - hx, p[1] - hy, p[2] - hz], max: [p[0] + hx, p[1] + hy, p[2] + hz] };
   };
   for (const t of [0, 0.33, 0.66, 1.0]) {
     const boxes = sc.objects.map(o => getBox(o, t));
@@ -1323,7 +1325,7 @@ test('PR #73 R31 falsification: per-<style> & <noscript> CSS isolation, parser-b
           const ring = a.id === 'status_ring' ? a : b;
           const btn = a.id === 'tactile_button' ? a : b;
           const distXZ = Math.hypot(btn.p[0] - ring.p[0], btn.p[2] - ring.p[2]);
-          const innerR = 0.5 * ring.p.length > 0 ? (0.8 - 0.3) * 0.55 : 0.275;
+          const innerR = (0.8 - 0.3) * ring.sx;
           assert.ok(distXZ + btn.hx < innerR - 0.05 || btn.min[1] >= ring.max[1] || btn.max[1] <= ring.min[1], `ring/btn overlap at t=${t}`);
           continue;
         }
@@ -1335,4 +1337,122 @@ test('PR #73 R31 falsification: per-<style> & <noscript> CSS isolation, parser-b
     }
   }
   assert.doesNotMatch(JSON.stringify(sc.story), /Calibrated 4\.0 mm|microampere sleep|local SQLite|Zero-PII compliance/i);
+});
+
+test('PR #73 R32 falsification: full JS-disabled scanHtml pass (SEC-R31-001/002, SCI-R31-002, SEC-R31-004, ARB-R31-001), unquoted url() escape bleed (SEC-R31-003/006), effSigs encoding (SCI-R31-001, ARB-R31-002), inline contrast & srcdoc budget (ARB-R31-005), case-sensitive HTML5 entities (SEC-R31-005), and Launch Site skip-link/destroy fixes (UX-R31-006/007)', () => {
+  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'; base-uri 'none'; form-action 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title>${css}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+
+  // 1. SEC-R31-001: all 7 post-</noscript> JS-disabled divergence variants + 5000x <noscript> linear-time check
+  const postNoscriptVariants = [
+    '<noscript><div data-a="</noscript><!--"></div><meta http-equiv="Content-Security-Policy" content="default-src *"> -->',
+    '<noscript><script></noscript><!-- </script><meta http-equiv="Content-Security-Policy" content="default-src *"> -->',
+    '<noscript><style></noscript><!-- </style><meta http-equiv="Content-Security-Policy" content="default-src *"> -->',
+    '<noscript><textarea></noscript><!-- </textarea><meta http-equiv="Content-Security-Policy" content="default-src *"> -->',
+    '<noscript><title></noscript><!-- </title><meta http-equiv="Content-Security-Policy" content="default-src *"> -->',
+    '<noscript><xmp></noscript><!-- </xmp><meta http-equiv="Content-Security-Policy" content="default-src *"> -->',
+    '<noscript><iframe srcdoc="</noscript>"><!-- </iframe><meta http-equiv="Content-Security-Policy" content="default-src *"> -->'
+  ];
+  for (const v of postNoscriptVariants) {
+    assert.ok(
+      DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), v)).violations.some(x => x.rule === 'security-csp'),
+      `SEC-R31-001 must flag post-</noscript> CSP: ${v}`
+    );
+  }
+  const tNs0 = performance.now();
+  const manyNs = mkDoc(st('body{background:#000;color:#fff;}'), '<noscript></noscript>'.repeat(5000));
+  assert.equal(DimensionExport.auditAccessibility(manyNs).pass, true);
+  assert.ok(performance.now() - tNs0 < 500, '5000x <noscript> must complete in linear time (<500ms)');
+
+  // 2. SEC-R31-002: all 6 SVG/MathML integration point </noscript> variants
+  const foreignNsVariants = [
+    '<svg><foreignObject><noscript><div data-a="</noscript><!--"></div><meta http-equiv="Content-Security-Policy" content="default-src *"> --></foreignObject></svg>',
+    '<svg><desc><noscript><style></noscript><!-- </style><meta http-equiv="Content-Security-Policy" content="default-src *"> --></desc></svg>',
+    '<svg><title><noscript><script></noscript><!-- </script><meta http-equiv="Content-Security-Policy" content="default-src *"> --></title></svg>',
+    '<math><mtext><noscript><div data-a="</noscript><!--"></div><meta http-equiv="Content-Security-Policy" content="default-src *"> --></mtext></math>',
+    '<math><mi><noscript><style></noscript><!-- </style><meta http-equiv="Content-Security-Policy" content="default-src *"> --></mi></math>',
+    '<math><annotation-xml encoding="text/html"><noscript><textarea></noscript><!-- </textarea><meta http-equiv="Content-Security-Policy" content="default-src *"> --></annotation-xml></math>'
+  ];
+  for (const v of foreignNsVariants) {
+    assert.ok(
+      DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), v)).violations.some(x => x.rule === 'security-csp'),
+      `SEC-R31-002 must flag foreign IP </noscript> CSP: ${v}`
+    );
+  }
+
+  // 3. SEC-R31-003 & SEC-R31-006: unquoted url(a"b) / url(a'b) bad-url quote bleed across inline, srcdoc, <=512KB, >512KB -> offline-zero-external
+  for (const [label, html] of [
+    ['inline dq', mkDoc(st('body{background:#000;color:#fff;}'), `<div style='background:url(a"b) \\75'></div>`)],
+    ['inline sq', mkDoc(st('body{background:#000;color:#fff;}'), '<div style="background:url(a\'b) \\75"></div>')],
+    ['srcdoc dq', mkDoc(st('body{background:#000;color:#fff;}'), `<iframe srcdoc='<style>body{background:url(a"b) \\75;}</style>'></iframe>`)],
+    ['<=512KB dq', mkDoc(st('body{background:url(a"b);color:#fff;}b{color:\\75;}'))],
+    ['<=512KB sq', mkDoc(st("body{background:url(a'b);color:#fff;}b{color:\\75;}"))],
+    ['>512KB dq', mkDoc(st('a{color:#fff;}'.repeat(40000) + 'body{background:url(a"b);color:#fff;}b{color:\\75;}'))]
+  ]) {
+    const res = DimensionExport.auditAccessibility(html);
+    assert.ok(res.violations.some(v => v.rule === 'offline-zero-external'), `SEC-R31-003/006 must emit offline-zero-external for ${label}: ${JSON.stringify(res.violations)}`);
+  }
+
+  // 4. SCI-R31-002, SEC-R31-004, ARB-R31-001: interleaved <style> / <noscript><style> / <style> (both FN and FP)
+  const nsInterleavedFn = mkDoc(
+    st('body{background:#000;color:#fff;}') + '<noscript>' + st('body{background:#fff;}') + '</noscript>' + st('body{color:#fff;}')
+  );
+  assert.equal(DimensionExport.auditAccessibility(nsInterleavedFn).pass, false, 'Interleaved <noscript><style> FN must fail');
+  const nsInterleavedFp = mkDoc(
+    st('body{background:#fff;color:#000;}') + '<noscript>' + st('body{background:#000;color:#fff;}') + '</noscript>' + st('body{background:#fff;color:#000;}')
+  );
+  assert.equal(DimensionExport.auditAccessibility(nsInterleavedFp).pass, true, 'Interleaved <noscript><style> FP must pass in true DOM order');
+
+  // 5. SCI-R31-001 & ARB-R31-002: effSigs delimiter injection via CSS custom property value
+  const effSigInj = st(
+    'body{background:#000;color:#fff;}'
+    + '@media (min-width:1px){body{--a:x|1:--b@0,0,1=#000;}}'
+    + 'body{--b:#fff;}'
+    + '@media (min-width:2px){body{--a:x;--b:#000;}}'
+    + 'footer{background:#000;color:var(--b);}'
+  );
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(effSigInj)).pass, false, 'SCI-R31-001/ARB-R31-002 effSigs injection must be caught');
+
+  // 6. ARB-R31-005: element inline style contrast audit + 1MB srcdoc <style> byte budget + srcdoc noscript weak CSP
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc('', '<p style="background:#fff;color:#fff;">Hidden</p>')).violations.some(v => v.rule === 'color-contrast'),
+    'ARB-R31-005 must flag white-on-white inline style'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<div style="display:flex;margin:0;width:100%">OK</div>')).pass,
+    true,
+    'Layout-only inline styles must not false-flag contrast'
+  );
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<iframe srcdoc="<style>${'a{color:#fff;}'.repeat(80000)}</style>"></iframe>`)).violations.some(v => /exceeded audit budget/i.test(v.message)),
+    'ARB-R31-005 must count srcdoc <style> toward 512KB budget'
+  );
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<iframe srcdoc="<noscript><meta http-equiv=&quot;Content-Security-Policy&quot; content=&quot;default-src *&quot;></noscript>"></iframe>')).violations.some(v => v.rule === 'security-csp'),
+    'srcdoc noscript weak CSP must be caught'
+  );
+
+  // 7. SEC-R31-005: case-sensitive HTML5 named entities
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<a href="javascript&Colon;void(0)">ok</a>')).violations.some(v => v.rule === 'offline-zero-external'),
+    false,
+    '&Colon; is U+2237, not ASCII colon'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<a href="javascript&colon;void(0)">bad</a>')).violations.some(v => v.rule === 'offline-zero-external'),
+    true,
+    '&colon; decodes to ASCII colon'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', '&ThickSpace;')).violations.some(v => v.rule === 'document-title'),
+    true,
+    '&ThickSpace; must decode as blank space'
+  );
+
+  // 8. UX-R31-006 & UX-R31-007: Launch Site .skip-link has no transition: top and destroy() resets pendingJumpIdx = -1
+  const sc = DimensionCore.loadProductLaunch();
+  const ls = DimensionExport.exportLaunchSite(sc);
+  const skipCss = (ls.match(/\.skip-link\s*\{[^}]*\}/) || [''])[0];
+  assert.ok(skipCss.length > 0 && !/transition\s*:\s*top/i.test(skipCss), 'UX-R31-006: .skip-link must not animate top');
+  assert.match(ls, /destroy:\s*\(\)\s*=>\s*\{\s*running = false;\s*pendingJumpIdx = -1;\s*clearPendingJumpTimer\(\);/, 'UX-R31-007: destroy() must reset pendingJumpIdx = -1');
 });

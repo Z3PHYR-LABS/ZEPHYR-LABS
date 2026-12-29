@@ -5497,6 +5497,41 @@ test('PR #73 R31 falsification: TOCTOU bw/bl snapshot (SCI-R30-004), isOrthoAlig
   }
 });
 
+test('PR #73 R32 falsification: EnclosureMesh.audit overflow wording (SCI-R31-003), stl float32 overflow & 1e20 normal (SCI-R31-005), and cross-module degeneracy parity at S=1e-5 (SCI-R31-006)', () => {
+  const SlicerMod = require('./slicer.js');
+  const mkBoxTris = (sx, sy, sz) => {
+    const v = [[0,0,0],[sx,0,0],[sx,sy,0],[0,sy,0],[0,0,sz],[sx,0,sz],[sx,sy,sz],[0,sy,sz]];
+    return [
+      [v[0],v[2],v[1]],[v[0],v[3],v[2]],
+      [v[4],v[5],v[6]],[v[4],v[6],v[7]],
+      [v[0],v[1],v[5]],[v[0],v[5],v[4]],
+      [v[2],v[3],v[7]],[v[2],v[7],v[6]],
+      [v[0],v[4],v[7]],[v[0],v[7],v[3]],
+      [v[1],v[2],v[6]],[v[1],v[6],v[5]]
+    ];
+  };
+
+  // 1. SCI-R31-003: eScale = Infinity emits float64 edge span overflow message
+  const overflowTri = [[[-1e308, 0, 0], [1e308, 0, 0], [0, 1e308, 0]]];
+  assert.throws(() => EnclosureMesh.audit(overflowTri), /edge span overflowed finite float64 bounds/i);
+
+  // 2. SCI-R31-005: stl() rejects float32 overflow at S=1e39 and emits unit normal at S=1e20
+  assert.throws(() => EnclosureMesh.stl(mkBoxTris(1e39, 1e39, 1e39)), /exceeds finite float32 bounds/i);
+  const stl1e20 = EnclosureMesh.stl(mkBoxTris(1e20, 1e20, 1e20));
+  const dv20 = new DataView(stl1e20);
+  const nx = dv20.getFloat32(84, true), ny = dv20.getFloat32(88, true), nz = dv20.getFloat32(92, true);
+  assert.ok(Math.abs(Math.hypot(nx, ny, nz) - 1) < 1e-5, `Expected unit normal at S=1e20, got (${nx},${ny},${nz})`);
+
+  // 3. SCI-R31-006: S=1e-5 cube rejected consistently across audit(), auditTopology(), analyzeManifoldMesh(), and skipped in auditOverhangs()
+  const tinyCube = mkBoxTris(1e-5, 1e-5, 1e-5);
+  assert.throws(() => EnclosureMesh.audit(tinyCube), /Degenerate/i);
+  assert.throws(() => EnclosureMesh.auditTopology(tinyCube), /Degenerate/i);
+  assert.strictEqual(SlicerMod.analyzeManifoldMesh(tinyCube).reason, 'degenerate_triangle');
+  const tinyDownward = [[[0, 0, 10], [1e-5, 0, 10], [0, 1e-5, 10]]];
+  assert.strictEqual(SlicerMod.auditOverhangs(tinyDownward).downwardFacets, 0, 'auditOverhangs must skip S=1e-5 degenerate facet');
+});
+
+
 
 
 

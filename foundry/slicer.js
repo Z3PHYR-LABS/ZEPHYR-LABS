@@ -598,7 +598,7 @@
         throw new Error('Invalid mesh: non-finite triangle normal in overhang audit.');
       }
       const scaledLen2 = eScale * eScale * sLen;
-      if (sLen === 0 || (Number.isFinite(scaledLen2) && scaledLen2 <= 1e-9)) continue;
+      if (sLen <= 1e-12 || (Number.isFinite(scaledLen2) && scaledLen2 <= 1e-9)) continue;
 
       const nz = sn[2] / sLen;
       // Normal points downward

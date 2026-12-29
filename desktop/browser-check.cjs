@@ -1227,7 +1227,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const hashAfterWait = sha256(await rmPage.locator('#view').screenshot());
       assert.equal(hashAfterWait, hashInit, 'R15: canvas PNG hash must stay identical over 6 rAFs under prefers-reduced-motion: reduce');
 
-      // Clicking #play must keep paused + aria-pressed="false" + status notice + identical canvas
+      // Clicking #play must keep paused + no aria-pressed + status notice + identical canvas
       await rmPage.locator('#play').click();
       await rafWait(4);
       assert.equal(await rmPage.locator('#play').textContent(), 'Play', 'R15: clicking #play under reducedMotion must keep Play');
