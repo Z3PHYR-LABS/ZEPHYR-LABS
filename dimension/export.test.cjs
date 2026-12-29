@@ -995,12 +995,15 @@ test('PR #73 R28 falsification: exact HTML5 foreign content & noscript, allowlis
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:rgb(0 0% 0);color:#fff;}')).pass, true);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:rgb(-10,0,0);color:#fff;}')).pass, true);
 
-  // 7. Maximal compatible @media cliques (3-way: every singleton & pair passes, only 3-way fails) & 20x10 benign @media performance
-  const m3 = 'body{background:#000;color:#fff;}'
-    + '@media (min-width:100px){footer{background:#fff;color:#000;}}'
-    + '@media (min-width:200px){footer{background:#000;color:#fff;}}'
-    + '@media (width >= 300px){footer{color:#000;}}';
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(m3)).pass, false);
+  // 7. True 3-way-only @media var() cascade: every singleton and pair passes, only 3-way fails
+  const g0 = '@media (min-width:100px){body{--v1:#fff;}}';
+  const g1 = '@media (min-width:200px){body{--v2:var(--v1,#000);}}';
+  const g2 = '@media (width >= 300px){footer{background:var(--v2,#000);}}';
+  const base3 = 'body{background:#000;color:#fff;}';
+  for (const sub of [g0, g1, g2, g0 + g1, g0 + g2, g1 + g2]) {
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(base3 + sub)).pass, true, `Subset must pass: ${sub}`);
+  }
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(base3 + g0 + g1 + g2)).pass, false, '3-way var cascade must fail');
   const benign20 = 'body{background:#000;color:#fff;}' + Array.from({ length: 20 }, (_, i) => `@media (min-width:${i + 1}px){` + 'footer{color:#fff;}'.repeat(10) + '}').join('');
   const tb20 = performance.now();
   assert.equal(DimensionExport.auditAccessibility(mkDoc(benign20)).pass, true);
@@ -1056,22 +1059,22 @@ test('PR #73 R29 falsification: foreign <style> entity decoding, mglyph/malignma
   // 3. Bare default-src 'none' without base-uri/form-action now fails security-csp
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'none'")).violations.some(v => v.rule === 'security-csp'), true);
 
-  // 4. CSS URL edge cases: image-set ws/comment/stray-quote, @import url(data:...), and 10.9 MB CSS comments + url(a) < 100ms
+  // 4. CSS URL edge cases: image-set ws/comment/stray-quote, @import url(data:...), and ~8.9 MB CSS comments + url(a)
   for (const badCss of [
     'body{background:image-set(url("a.png"/*c*/) 1x, "//evil.invalid/b.png" 2x);color:#fff;}',
     'body{background:image-set(url(a"b) 1x, "//evil.example/b.png" 2x);color:#fff;}',
-    '@import url("data:image/png;base64,AAAA");body{background:#000;color:#fff;}',
-    'body{content:"\\d800";background:#000;color:#fff;}'
+    '@import url("data:image/png;base64,AAAA");body{background:#000;color:#fff;}'
   ]) {
     const r = DimensionExport.auditAccessibility(mkDoc(badCss));
-    if (badCss.includes('evil') || badCss.includes('@import')) {
-      assert.ok(r.violations.some(v => v.rule === 'offline-zero-external'), `Must flag offline-zero-external: ${badCss}`);
-    }
+    assert.ok(r.violations.some(v => v.rule === 'offline-zero-external'), `Must flag offline-zero-external: ${badCss}`);
   }
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{content:"\\d800";background:#000;color:#fff;}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:url("\\d800");color:#fff;}')).violations.some(v => v.rule === 'offline-zero-external'), false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:url("\\d800");color:#fff;}')).pass, false);
   const bigCss = '/*c*/'.repeat(100000) + 'body{background:url(a.png);color:#fff;}' + 'a{color:#fff;}'.repeat(600000);
   const tBig = performance.now();
   assert.equal(DimensionExport.auditAccessibility(mkDoc(bigCss)).pass, false);
-  assert.ok(performance.now() - tBig < 250, `Big CSS comment+url took ${performance.now() - tBig}ms`);
+  assert.ok(performance.now() - tBig < 250, `~8.9 MB CSS comment+url took ${performance.now() - tBig}ms`);
 
   // 5. Additional URL sinks, srcset data URLs, U+E0100 blank title
   for (const badSink of [
@@ -1118,4 +1121,104 @@ test('PR #73 R29 falsification: foreign <style> entity decoding, mglyph/malignma
   const mig = DimensionCore.migrate(dupCore);
   assert.notEqual(mig.objects[0].id.toLowerCase(), mig.objects[1].id.toLowerCase());
   assert.throws(() => DimensionCore.validate(dupCore), /Invalid object/);
+});
+
+test('PR #73 R30 falsification: stripCssComments unquoted url/escapes, image-set type()/unclosed quote, ASCII HTML5 entities & emsp13/14, two-mode noscript, refresh .5 & attributionsrc split, oversized CSS escape, root canvas propagation, sound @media dedup/components & 60x1 perf, getScrollMetrics NaN single-read, pendingJumpIdx timer/hashchange/anchor, main scroll-margin-top, and non-overlapping product-launch PCB components', () => {
+  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'; base-uri 'none'; form-action 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+
+  // 1. SEC-R29-001 & SEC-R29-002: unquoted url() in stripCssComments
+  for (const css of [
+    'body{background:url(a/*);background:url(//evil.example/x.png);color:#fff;/*)}',
+    'body{background:url(a"b);content:"/*";background:url(//evil.example/x.png);content:"*/";color:#fff;}'
+  ]) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc(css)).violations.some(v => v.rule === 'offline-zero-external'), `Must block: ${css}`);
+  }
+
+  // 2. SCI-0001 & ARB-R29-009: image-set valid ')' inside type() string & fail-closed unclosed quote
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:image-set(url("a.png") type("image/png)x") 1x);color:#fff;}')).violations.some(v => v.rule === 'offline-zero-external'), false);
+  assert.ok(DimensionExport.auditAccessibility(mkDoc('body{background:image-set(x"y) 1x, url(//evil.example/b.png) 2x);color:#fff;}')).violations.some(v => v.rule === 'offline-zero-external'));
+
+  // 3. SEC-R29-003 & SEC-R29-007: HTML5 ASCII punctuation entities & emsp13/emsp14
+  assert.ok(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><style>body{background:url&lpar;//evil.example/a.png&rpar;;}</style></svg>')).violations.some(v => v.rule === 'offline-zero-external'));
+  assert.ok(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<svg><style>&commat;import "//evil.example/x.css";</style></svg>')).violations.some(v => v.rule === 'offline-zero-external'));
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', '&emsp13;&emsp14;')).pass, false);
+
+  // 4. SEC-R29-004, SEC-R29-008, ARB-R29-002/003/004: all 7 two-mode <noscript> cases
+  assert.ok(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<noscript/><meta http-equiv="Content-Security-Policy" content="default-src *"></noscript>')).violations.some(v => v.rule === 'security-csp'));
+  assert.equal(DimensionExport.auditAccessibility('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>T</title></head><body><a href="#main" class="skip-link">S</a><noscript/><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></noscript></body></html>').pass, false);
+  assert.ok(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<noscript><template></noscript><meta http-equiv="Content-Security-Policy" content="default-src *">')).violations.some(v => v.rule === 'security-csp'));
+  for (const nsBad of [
+    '<noscript><script>/* </noscript><img src="//evil.example/s.png">',
+    '<noscript><!-- </noscript><img src="//evil.example/c.png"> -->',
+    '<noscript><noscript></noscript><img src="//evil.example/n.png">',
+    '<template><noscript></template><img src="//evil.example/t.png"></noscript>'
+  ]) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', nsBad)).violations.some(v => v.rule === 'offline-zero-external'), `Must block: ${nsBad}`);
+  }
+
+  // 5. SEC-R29-005 & SEC-R29-006: refresh .5 & attributionsrc whitespace split
+  assert.ok(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<meta http-equiv="refresh" content=".5;url=//evil.example/r">')).violations.some(v => v.rule === 'offline-zero-external'));
+  assert.ok(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<a attributionsrc="local.txt //evil.example/at">x</a>')).violations.some(v => v.rule === 'offline-zero-external'));
+
+  // 6. SCI-0007: >512 KB CSS with backslash escape outside string -> offline-zero-external
+  const bigEsc = 'a{color:#fff;}'.repeat(40000) + 'body{background:\\75 rl(//evil.example/x.png);}';
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(bigEsc)).violations.some(v => v.rule === 'offline-zero-external'));
+
+  // 7. ARB-R29-005: all 4 Chromium-verified root canvas background propagation cases
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('html{background:#fff;}body{background:#000;opacity:0.5;color:#fff;}')).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;opacity:0.5;color:#fff;}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('html{background:transparent;}body{background:#000;opacity:0.5;color:#fff;}')).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('html{background:#000;opacity:0.5;color:#fff;}')).pass, false);
+
+  // 8. SCI-0002, ARB-R29-001, SCI-0003, SCI-0005: @media dedup & connected components
+  const sci0002 = 'body{background:#000;color:#fff;}'
+    + '@media (min-width:1px){footer{background:#fff;color:#000;}}'
+    + '@media (min-width:2px){footer{color:#fff;}}'
+    + '@media (min-width:3px){footer{background:#fff;color:#000;}}';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(sci0002)).pass, false, 'SCI-0002 order sandwich');
+  const arb001 = 'body{background:#000;color:#fff;}'
+    + '@media (min-width:1px){#main footer{color:#000;}}'
+    + '@media (min-width:2px){footer{color:#000;}}'
+    + '@media (min-width:3px){footer{color:#fff;}}';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(arb001)).pass, false, 'ARB-R29-001 specificity');
+  const sci0003 = 'body{background:#000;color:#fff;}'
+    + '@media (min-width:1px){@media (min-width:2px){h1{font-weight:700;}}footer{background:#fff;color:#000;}}'
+    + '@media (min-width:3px){footer{color:#fff;}}';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(sci0003)).pass, false, 'SCI-0003 nested child');
+  const els60 = ['h1', 'h2', 'p', 'footer', 'main', 'nav', 'header', 'article', 'section', 'span'];
+  const benign60 = 'body{background:#000;color:#fff;}' + Array.from({ length: 60 }, (_, i) => `@media (min-width:${i + 1}px){${els60[i % els60.length]}{color:#fff;}}`).join('');
+  const t60 = performance.now();
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(benign60)).pass, true);
+  assert.ok(performance.now() - t60 < 150, `60x1 benign @media took ${performance.now() - t60}ms`);
+
+  // 9. SCI-0006 NaN single-read, UX-R29-001 timer/hashchange/anchor, UX-R29-002 scroll-margin-top, UX-R29-003 product-launch layout
+  const sc = DimensionCore.loadProductLaunch();
+  const ls = DimensionExport.exportLaunchSite(sc);
+  assert.match(ls, /main#main \{ scroll-margin-top: var\(--header-h, 60px\); \}/);
+  assert.match(ls, /armPendingJumpTimer/);
+  assert.match(ls, /onHashChangeCancelJump/);
+  assert.match(ls, /onAnchorClickCancelJump/);
+  const vm = require('node:vm');
+  const mOff = ls.match(/function getScrollMetrics\(\) \{[\s\S]*?\n\}/);
+  let offReads = 0, ihReads = 0;
+  vm.runInNewContext(mOff[0] + '; getScrollMetrics();', {
+    getInnerH: () => { ihReads++; return 800; },
+    getScrollY: () => 0,
+    mainEl: { getBoundingClientRect: () => ({ top: 0 }), get offsetHeight() { offReads++; return NaN; } },
+    window: { get innerHeight() { ihReads++; return 800; } },
+    document: { documentElement: { scrollHeight: 2400 } }
+  });
+  assert.equal(offReads, 1, 'getScrollMetrics must read offsetHeight once even when NaN');
+  assert.equal(ihReads, 1, 'getScrollMetrics must read innerHeight once even when NaN');
+
+  const mcu = sc.objects.find(o => o.id === 'mcu_shield');
+  const bme = sc.objects.find(o => o.id === 'bme280_sensor');
+  const ring = sc.objects.find(o => o.id === 'status_ring');
+  const btn = sc.objects.find(o => o.id === 'tactile_button');
+  assert.ok(mcu.from[0] + mcu.scale[0] < bme.from[0] - bme.scale[0], 'mcu clears bme in X');
+  assert.ok(mcu.from[0] + mcu.scale[0] < ring.from[0] - 1.1 * ring.scale[0], 'mcu clears status_ring in X');
+  assert.ok(bme.from[2] - bme.scale[2] > ring.from[2] + 1.1 * ring.scale[2], 'bme clears status_ring in Z');
+  assert.equal(btn.from[0], ring.from[0], 'button concentric X');
+  assert.equal(btn.from[2], ring.from[2], 'button concentric Z');
+  assert.ok(btn.from[1] + btn.scale[1] <= sc.objects.find(o => o.id === 'transparent_lid').from[1] - 0.22 + 1e-6, 'button clears lid');
 });

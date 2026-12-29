@@ -978,11 +978,16 @@ function createDimensionExport() {
       negativemediumspace: '\u200b', negativethickspace: '\u200b',
       invisibletimes: '\u2062', invisiblecomma: '\u2063', applyfunction: '\u2061',
       it: '\u2062', ic: '\u2063', af: '\u2061',
+      excl: '!', num: '#', dollar: '$', percnt: '%', lpar: '(', rpar: ')',
+      ast: '*', midast: '*', plus: '+', comma: ',', period: '.', semi: ';',
+      equals: '=', quest: '?', commat: '@', lsqb: '[', lbrack: '[', rsqb: ']', rbrack: ']',
+      hat: '^', lowbar: '_', grave: '`', lcub: '{', lbrace: '{', vert: '|', verbar: '|',
+      rcub: '}', rbrace: '}', tilde: '~',
       colon: ':', sol: '/', bsol: '\\', tab: '\t', newline: '\n'
     });
     const decodeHtmlEntities = (raw) => {
       if (typeof raw !== 'string' || !raw.includes('&')) return String(raw || '');
-      return raw.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);?/gi, (m, ent) => {
+      return raw.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z][a-z0-9]*);?/gi, (m, ent) => {
         if (ent[0] === '#') {
           const cp = (ent[1] === 'x' || ent[1] === 'X') ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
           if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff) return m;
@@ -1080,7 +1085,7 @@ function createDimensionExport() {
       }
       return urls;
     };
-    const scanHtml = (src, depth = 0) => {
+    const scanHtml = (src, depth = 0, inNoscript = false) => {
       const tags = new Map();
       const styles = [];
       const inlineStyles = [];
@@ -1089,7 +1094,6 @@ function createDimensionExport() {
       let titleText = null;
       let hasDoctype = false;
       let sawPreDoctypeContent = false;
-      let noscriptDepth = 0;
       const templateFrames = [];
       const nsStack = []; // { ns: 'svg'|'math', tag, ip: 'none'|'html'|'mathml-text', styleBuf: string|null }
       const isForeignForTag = (tagName) => {
@@ -1120,7 +1124,7 @@ function createDimensionExport() {
       const pushTag = (name, attrs, isForeignNow) => {
         if (templateFrames.length > 0) return;
         if (!isForeignNow) {
-          if (noscriptDepth > 0) {
+          if (inNoscript) {
             if (name === 'meta' && toAsciiLower(attrs['http-equiv'] || '') === 'content-security-policy') {
               noscriptCspMetas.push(attrs);
             }
@@ -1133,14 +1137,16 @@ function createDimensionExport() {
         if (typeof attrs.src === 'string') pushUrl(attrs.src, SAFE_MEDIA_SRC_TAGS.has(name));
         if (name === 'video' && typeof attrs.poster === 'string') pushUrl(attrs.poster, true);
         else if (typeof attrs.poster === 'string') pushUrl(attrs.poster, false);
-        for (const rk of ['href', 'xlink:href', 'action', 'formaction', 'data', 'background', 'codebase', 'cite', 'longdesc', 'code', 'manifest', 'profile', 'attributionsrc']) {
+        for (const rk of ['href', 'xlink:href', 'action', 'formaction', 'data', 'background', 'codebase', 'cite', 'longdesc', 'code', 'manifest', 'profile']) {
           if (typeof attrs[rk] === 'string') pushUrl(attrs[rk], false);
         }
         if (typeof attrs.archive === 'string') {
           for (const u of attrs.archive.split(/[\s,]+/)) if (u) pushUrl(u, false);
         }
-        if (typeof attrs.ping === 'string') {
-          for (const u of attrs.ping.split(/[ \t\n\f\r]+/)) if (u) pushUrl(u, false);
+        for (const wsKey of ['ping', 'attributionsrc']) {
+          if (typeof attrs[wsKey] === 'string') {
+            for (const u of attrs[wsKey].split(/[ \t\n\f\r]+/)) if (u) pushUrl(u, false);
+          }
         }
         for (const sk of ['srcset', 'imagesrcset']) {
           if (typeof attrs[sk] === 'string') {
@@ -1151,7 +1157,7 @@ function createDimensionExport() {
         if (name === 'meta' && typeof attrs['http-equiv'] === 'string' && typeof attrs.content === 'string') {
           const he = toAsciiLower(attrs['http-equiv']);
           if (he === 'refresh') {
-            const rm = attrs.content.match(/^\s*\d+(?:\.\d*)?\s*[;,\s]\s*(?:url\s*=\s*)?(['"]?)([\s\S]+)$/i);
+            const rm = attrs.content.match(/^\s*(?:\d+(?:\.\d*)?|\.\d+)\s*[;,\s]\s*(?:url\s*=\s*)?(['"]?)([\s\S]+)$/i);
             if (rm) {
               let target = trimAsciiWs(rm[2]);
               if (rm[1] && target.endsWith(rm[1])) target = target.slice(0, -1);
@@ -1253,8 +1259,6 @@ function createDimensionExport() {
             } else if (endName === 'template' && templateFrames.length > 0) {
               const savedLen = templateFrames.pop();
               popNsTo(savedLen);
-            } else if (endName === 'noscript' && !isForeignForTag('') && noscriptDepth > 0 && templateFrames.length === 0) {
-              noscriptDepth--;
             }
             const gt = src.indexOf('>', p);
             i = gt >= 0 ? gt + 1 : len;
@@ -1277,9 +1281,9 @@ function createDimensionExport() {
         const attrs = Object.create(null);
         let selfClosing = false;
         while (p < len) {
-          while (p < len && isAsciiWs(src.charCodeAt(p))) p++;
+          let ch = src.charCodeAt(p);
+          while (p < len && ch <= 32 && (ch === 32 || ch === 9 || ch === 10 || ch === 12 || ch === 13)) ch = src.charCodeAt(++p);
           if (p >= len) break;
-          const ch = src.charCodeAt(p);
           if (ch === 62) { p++; break; }
           if (ch === 47) {
             if (src.charCodeAt(p + 1) === 62) { selfClosing = true; p += 2; break; }
@@ -1288,23 +1292,24 @@ function createDimensionExport() {
           }
           const ks = p;
           let isUpper = false;
-          while (p < len && !isAsciiWs(src.charCodeAt(p)) && src.charCodeAt(p) !== 61 && src.charCodeAt(p) !== 62 && src.charCodeAt(p) !== 47) {
+          while (p < len) {
             const ac = src.charCodeAt(p);
+            if (ac <= 32 ? (ac === 32 || ac === 9 || ac === 10 || ac === 12 || ac === 13) : (ac === 61 || ac === 62 || ac === 47)) break;
             if (ac >= 65 && ac <= 90) isUpper = true;
             p++;
           }
           const rawAttr = src.slice(ks, p);
           const attrName = isUpper ? toAsciiLower(rawAttr) : rawAttr;
-          const isDup = Boolean(attrName && (attrName in attrs));
-          while (p < len && isAsciiWs(src.charCodeAt(p))) p++;
+          const isDup = attrName.length > 0 && (attrName in attrs);
+          ch = src.charCodeAt(p);
+          while (p < len && ch <= 32 && (ch === 32 || ch === 9 || ch === 10 || ch === 12 || ch === 13)) ch = src.charCodeAt(++p);
           let val = '';
-          if (p < len && src.charCodeAt(p) === 61) {
-            p++;
-            while (p < len && isAsciiWs(src.charCodeAt(p))) p++;
-            if (p < len && (src.charCodeAt(p) === 34 || src.charCodeAt(p) === 39)) {
-              const q = src.charCodeAt(p++);
-              const vs = p;
-              const qe = src.indexOf(q === 34 ? '"' : "'", p);
+          if (p < len && ch === 61) {
+            ch = src.charCodeAt(++p);
+            while (p < len && ch <= 32 && (ch === 32 || ch === 9 || ch === 10 || ch === 12 || ch === 13)) ch = src.charCodeAt(++p);
+            if (p < len && (ch === 34 || ch === 39)) {
+              const vs = ++p;
+              const qe = src.indexOf(ch === 34 ? '"' : "'", p);
               p = qe >= 0 ? qe : len;
               if (!isDup) {
                 const rawVal = src.slice(vs, p);
@@ -1313,14 +1318,18 @@ function createDimensionExport() {
               if (p < len) p++;
             } else {
               const vs = p;
-              while (p < len && !isAsciiWs(src.charCodeAt(p)) && src.charCodeAt(p) !== 62) p++;
+              while (p < len) {
+                const ac = src.charCodeAt(p);
+                if (ac === 62 || (ac <= 32 && (ac === 32 || ac === 9 || ac === 10 || ac === 12 || ac === 13))) break;
+                p++;
+              }
               if (!isDup) {
                 const rawVal = src.slice(vs, p);
                 val = rawVal.includes('&') ? decodeHtmlEntities(rawVal) : rawVal;
               }
             }
           }
-          if (attrName && !isDup) attrs[attrName] = val;
+          if (attrName.length > 0 && !isDup) attrs[attrName] = val;
         }
         const isBreakout = FOREIGN_BREAKOUT_TAGS.has(tagName)
           || (tagName === 'font' && (hasOwn.call(attrs, 'color') || hasOwn.call(attrs, 'face') || hasOwn.call(attrs, 'size')));
@@ -1360,12 +1369,40 @@ function createDimensionExport() {
             } else if (tagName === 'style') {
               nsStack.push({ ns: curNs, tag: 'style', ip: 'none', styleBuf: '' });
             }
-          } else if (tagName === 'noscript' && templateFrames.length === 0) {
-            noscriptDepth++;
           }
         }
         pushTag(tagName, attrs, isForeignNow);
         if (isForeignNow) {
+          i = p;
+          continue;
+        }
+        if (tagName === 'noscript') {
+          if (!inNoscript && templateFrames.length === 0) {
+            let sFrom = p, closeIdx = -1, closeEnd = len;
+            while (sFrom < len) {
+              const cand = src.indexOf('</', sFrom);
+              if (cand < 0) break;
+              if (matchAsciiAt(src, cand + 2, 'noscript') && isNameBound(src.charCodeAt(cand + 10))) {
+                closeIdx = cand;
+                const gt = src.indexOf('>', cand + 10);
+                closeEnd = gt >= 0 ? gt + 1 : len;
+                break;
+              }
+              sFrom = cand + 2;
+            }
+            const rawInner = closeIdx >= 0 ? src.slice(p, closeIdx) : src.slice(p, len);
+            if (depth >= 4) {
+              pushUrl('https://noscript-depth-exceeded.invalid/', false);
+            } else {
+              const sub = scanHtml(rawInner, depth + 1, true);
+              for (const entry of sub.resourceUrls) resourceUrls.push(entry);
+              for (const st of sub.inlineStyles) inlineStyles.push(st);
+              for (const st of sub.styles) styles.push(st);
+              for (const cm of sub.noscriptCspMetas) noscriptCspMetas.push(cm);
+            }
+            i = closeIdx >= 0 ? closeEnd : len;
+            continue;
+          }
           i = p;
           continue;
         }
@@ -1435,7 +1472,7 @@ function createDimensionExport() {
           if (templateFrames.length === 0) {
             const rawInner = closeIdx >= 0 ? src.slice(p, closeIdx) : src.slice(p, len);
             if (tagName === 'style') styles.push(rawInner);
-            else if (tagName === 'title' && nsStack.length === 0 && noscriptDepth === 0 && titleText === null) titleText = rawInner;
+            else if (tagName === 'title' && nsStack.length === 0 && !inNoscript && titleText === null) titleText = rawInner;
           }
           i = closeIdx >= 0 ? closeEnd : len;
         } else {
@@ -1566,7 +1603,7 @@ function createDimensionExport() {
       if (!src.includes('/*')) return src;
       let out = '';
       let segStart = 0;
-      const re = /\/\*|["']/g;
+      const re = /\/\*|["'\\]|url\(/gi;
       let m;
       while ((m = re.exec(src)) !== null) {
         const tok = m[0];
@@ -1576,6 +1613,29 @@ function createDimensionExport() {
           if (ce < 0) return out;
           segStart = ce + 2;
           re.lastIndex = segStart;
+        } else if (tok === '\\') {
+          re.lastIndex = m.index + 2;
+        } else if (tok.length === 4) {
+          if (m.index > 0 && isCssIdentChar(src.charCodeAt(m.index - 1))) {
+            re.lastIndex = m.index + 4;
+            continue;
+          }
+          let p = m.index + 4;
+          while (p < src.length && isAsciiWs(src.charCodeAt(p))) p++;
+          if (p < src.length && (src.charCodeAt(p) === 34 || src.charCodeAt(p) === 39)) {
+            re.lastIndex = p;
+            continue;
+          }
+          while (p < src.length) {
+            const ch = src.charCodeAt(p);
+            if (ch === 92) {
+              p += (src.charCodeAt(p + 1) === 13 && src.charCodeAt(p + 2) === 10) ? 3 : 2;
+              continue;
+            }
+            if (ch === 41) { p++; break; }
+            p++;
+          }
+          re.lastIndex = p;
         } else {
           let p = m.index + 1, q = tok.charCodeAt(0);
           while (p < src.length && q !== 0) {
@@ -1681,9 +1741,10 @@ function createDimensionExport() {
           else if (ic === 41) d--;
           p++;
         }
+        if (iq !== 0) return true;
         const inner = cssText.slice(s, d === 0 ? p - 1 : p);
         if (checkCssExternalUrls(inner, depth + 1)) return true;
-        let j = 0, fnDepth = 0;
+        let j = 0;
         while (j < inner.length) {
           const jc = inner.charCodeAt(j);
           if (jc === 92) { j += 2; continue; }
@@ -1695,19 +1756,16 @@ function createDimensionExport() {
             if (j < inner.length && inner.charCodeAt(j) === 41) j++;
             continue;
           }
-          if (jc === 40) { fnDepth++; j++; continue; }
-          if (jc === 41) { if (fnDepth > 0) fnDepth--; j++; continue; }
           if (jc === 34 || jc === 39) {
             let sq = jc;
             const st = ++j;
             while (j < inner.length && sq !== 0) {
-              if (fnDepth > 0 && inner.charCodeAt(j) === 41) { fnDepth--; break; }
               const nxt = advanceQuote(inner, j, sq);
               j = nxt.i; sq = nxt.quote;
             }
-            const endPos = sq === 0 ? j - 1 : j;
+            if (sq !== 0) return true;
+            const endPos = j - 1;
             if (isExternalUrl(decodeCssEscapes(inner.slice(st, Math.max(st, endPos))), true)) return true;
-            if (sq !== 0 && j < inner.length) j++;
             continue;
           }
           j++;
@@ -1742,8 +1800,40 @@ function createDimensionExport() {
     const cssAll = parsedDoc.styles.join('\n');
     const MAX_CSS_BYTES = 512 * 1024;
     if (cssAll.length > MAX_CSS_BYTES) {
-      if (checkCssExternalUrls(stripCssComments(cssAll))) {
+      const bigClean = stripCssComments(cssAll);
+      if (checkCssExternalUrls(bigClean)) {
         findings.push({ rule: 'offline-zero-external', message: 'Document CSS contains prohibited external or protocol-relative URL.' });
+      }
+      if (bigClean.includes('\\')) {
+        const bre = /["'\\]|url\(/gi;
+        let bm;
+        while ((bm = bre.exec(bigClean)) !== null) {
+          const btok = bm[0];
+          if (btok === '\\') {
+            findings.push({ rule: 'offline-zero-external', message: 'Oversized CSS contains unsupported escape sequence outside string literal.' });
+            break;
+          }
+          if (btok.length === 4) {
+            if (bm.index > 0 && isCssIdentChar(bigClean.charCodeAt(bm.index - 1))) { bre.lastIndex = bm.index + 4; continue; }
+            let bp = bm.index + 4;
+            while (bp < bigClean.length && isAsciiWs(bigClean.charCodeAt(bp))) bp++;
+            if (bp < bigClean.length && (bigClean.charCodeAt(bp) === 34 || bigClean.charCodeAt(bp) === 39)) { bre.lastIndex = bp; continue; }
+            while (bp < bigClean.length) {
+              const ch = bigClean.charCodeAt(bp);
+              if (ch === 92) { bp += (bigClean.charCodeAt(bp + 1) === 13 && bigClean.charCodeAt(bp + 2) === 10) ? 3 : 2; continue; }
+              if (ch === 41) { bp++; break; }
+              bp++;
+            }
+            bre.lastIndex = bp;
+          } else {
+            let bp = bm.index + 1, bq = btok.charCodeAt(0);
+            while (bp < bigClean.length && bq !== 0) {
+              const nxt = advanceQuote(bigClean, bp, bq);
+              bp = nxt.i; bq = nxt.quote;
+            }
+            bre.lastIndex = bp;
+          }
+        }
       }
       findings.push({ rule: 'color-contrast', message: 'CSS stylesheet size exceeded audit budget.' });
     } else if (cssAll.length > 0) {
@@ -2689,6 +2779,12 @@ function createDimensionExport() {
             Math.round(Math.max(0, Math.min(1, out[2])) * 255)
           ];
         };
+        const htmlSt = styleOf(elHtml);
+        const bodySt = styleOf(elBody);
+        const htmlBgPre = htmlSt.bg ? getResolver(elHtml).resolveColor(htmlSt.bg.value) : null;
+        const bodyBgPre = bodySt.bg ? getResolver(elBody).resolveColor(bodySt.bg.value) : null;
+        const propagateBodyBg = (!htmlSt.bg || (htmlBgPre && htmlBgPre[3] === 0)) && Boolean(bodyBgPre);
+
         const walkNode = (el, parentBgValid, inhColor, bgChangedSinceColor, parentOpacity, parentLayers) => {
           if (cssComplexityFailed) return;
           const st = styleOf(el);
@@ -2724,7 +2820,8 @@ function createDimensionExport() {
           if (effOpacity < 0.05) {
             findings.push({ rule: 'color-contrast', message: `${ctxLabel}${elLabel} has effective opacity ${effOpacity.toFixed(3)} (< 0.05, invisible text)` });
           }
-          const curLayers = (parsedOwnBg || ownOpacity < 1) ? parentLayers.concat([{ bg: parsedOwnBg, opacity: ownOpacity }]) : parentLayers;
+          const layerBg = (el === elHtml && propagateBodyBg) ? bodyBgPre : ((el === elBody && propagateBodyBg) ? null : parsedOwnBg);
+          const curLayers = (layerBg || ownOpacity < 1) ? parentLayers.concat([{ bg: layerBg, opacity: ownOpacity }]) : parentLayers;
 
           let curColor = inhColor;
           let curBgChanged = bgChangedSinceColor || hasOwnBg;
@@ -2739,7 +2836,7 @@ function createDimensionExport() {
           }
 
           if (bgValid) {
-            const shouldCheck = (el === elHtml ? (hasOwnColor || hasOwnBg) : (hasOwnColor || curBgChanged))
+            const shouldCheck = (el === elHtml ? (hasOwnColor || (hasOwnBg && !propagateBodyBg)) : (hasOwnColor || curBgChanged))
               || (ownOpacity < 1)
               || (effOpacity < 1 && (hasOwnColor || curBgChanged));
             if (shouldCheck && curColor.valid && curColor.parsed) {
@@ -2867,86 +2964,135 @@ function createDimensionExport() {
           }
           return perEl;
         };
-        const baseEff = computeEff(baseRules);
         const effs = feasibleActive.map(g => computeEff(g.rules));
+        const effSlots = effs.map(perEl => {
+          const slots = new Set();
+          for (const [ei, st] of perEl.entries()) {
+            for (const pk of Object.keys(st)) slots.add(`${ei}:${pk}`);
+          }
+          return slots;
+        });
         const effSigs = effs.map(perEl => {
           const parts = [];
           const eKeys = Array.from(perEl.keys()).sort((a, b) => a - b);
           for (const ei of eKeys) {
             const st = perEl.get(ei);
             const pKeys = Object.keys(st).sort();
-            for (const pk of pKeys) parts.push(`${ei}:${pk}=${st[pk].important ? '!' : ''}${st[pk].value}`);
+            for (const pk of pKeys) parts.push(`${ei}:${pk}@${st[pk].spec.join(',')}=${st[pk].important ? '!' : ''}${st[pk].value}`);
           }
           return parts.join('|');
         });
-        const isAncOrDesc = (eiA, eiB) => {
-          const a = elList[eiA], b = elList[eiB];
-          let p = a.parent;
-          while (p) { if (p === b) return true; p = p.parent; }
-          p = b.parent;
-          while (p) { if (p === a) return true; p = p.parent; }
+        const htmlIdx = elIdxMap.get(elHtml);
+        const bodyIdx = elIdxMap.get(elBody);
+        const isStrictAnc = (eiA, eiB) => {
+          let p = elList[eiB].parent;
+          const anc = elList[eiA];
+          while (p) { if (p === anc) return true; p = p.parent; }
           return false;
         };
-        const hasDiffWith = (effA, effB) => {
+        const touchesVar = (st) => {
+          for (const k of Object.keys(st)) if (k.startsWith('--')) return true;
+          return false;
+        };
+        const depColorRe = /var\(|inherit|currentcolor/i;
+        const pairDirInteracts = (effA, effB) => {
           for (const [ei, stA] of effA.entries()) {
             const stB = effB.get(ei);
             if (stB) {
-              for (const [pk, dA] of Object.entries(stA)) {
-                if ((pk === 'bg' || pk === 'color') && stB[pk] && stB[pk].value !== dA.value) return true;
-              }
+              if (touchesVar(stA) || touchesVar(stB) || stA.bg || stB.bg || stA.opacity || stB.opacity) return true;
+              if (stA.color && stB.color && (stA.color.value !== stB.color.value || depColorRe.test(stA.color.value) || depColorRe.test(stB.color.value))) return true;
             }
+            if (ei === bodyIdx && stA.bg && effB.has(htmlIdx)) return true;
             for (const [ej, stEj] of effB.entries()) {
-              if (ei === ej || !isAncOrDesc(ei, ej)) continue;
-              if ((stA.bg || stA.color || stA.opacity) && (stEj.bg || stEj.color || stEj.opacity)) return true;
+              if (ei === ej || !isStrictAnc(ei, ej)) continue;
+              if (touchesVar(stA) || stA.bg || stA.opacity) return true;
+              if (stA.color && (stEj.bg || stEj.opacity || (stEj.color && depColorRe.test(stEj.color.value)))) return true;
             }
           }
           return false;
+        };
+        const groupsInteract = (idxA, idxB) => {
+          if (fChains[idxA].has(feasibleActive[idxB].id) || fChains[idxB].has(feasibleActive[idxA].id)) return true;
+          return pairDirInteracts(effs[idxA], effs[idxB]) || pairDirInteracts(effs[idxB], effs[idxA]);
         };
 
         for (const clq of cliques) {
           if (cssComplexityFailed) break;
-          const seenSigs = new Set();
-          const uniq = [];
-          for (const idx of clq) {
-            const sig = effSigs[idx];
-            if (!seenSigs.has(sig)) { seenSigs.add(sig); uniq.push(idx); }
+          const sortedClq = clq.slice().sort((a, b) => feasibleActive[a].id - feasibleActive[b].id);
+          const ancestorsInClq = new Set();
+          for (const idx of sortedClq) {
+            const selfId = feasibleActive[idx].id;
+            for (const cid of fChains[idx]) {
+              if (cid !== selfId) ancestorsInClq.add(cid);
+            }
           }
+          const lastSeenBySig = new Map();
+          const uniq = [];
+          for (let curPos = 0; curPos < sortedClq.length; curPos++) {
+            const idx = sortedClq[curPos];
+            const selfId = feasibleActive[idx].id;
+            const key = `${feasibleActive[idx].parentId}::${effSigs[idx]}`;
+            let redundant = false;
+            if (!ancestorsInClq.has(selfId) && lastSeenBySig.has(key)) {
+              const prevPos = lastSeenBySig.get(key);
+              const mySlots = effSlots[idx];
+              redundant = true;
+              for (let k = prevPos + 1; k < curPos && redundant; k++) {
+                const midSlots = effSlots[sortedClq[k]];
+                for (const sk of mySlots) {
+                  if (midSlots.has(sk)) { redundant = false; break; }
+                }
+              }
+            }
+            if (!redundant) {
+              uniq.push(idx);
+              lastSeenBySig.set(key, curPos);
+            }
+          }
+          const un = uniq.length;
+          const uAdj = Array.from({ length: un }, () => []);
+          for (let a = 0; a < un; a++) {
+            for (let b = a + 1; b < un; b++) {
+              if (groupsInteract(uniq[a], uniq[b])) {
+                uAdj[a].push(b);
+                uAdj[b].push(a);
+              }
+            }
+          }
+          const visited = new Uint8Array(un);
           const alwaysOn = [];
-          const interacting = [];
-          for (const idx of uniq) {
-            const perEl = effs[idx];
-            let touchesVarOrOp = false;
-            for (const st of perEl.values()) {
-              for (const k of Object.keys(st)) {
-                if (k.startsWith('--') || k === 'opacity') { touchesVarOrOp = true; break; }
-              }
-              if (touchesVarOrOp) break;
-            }
-            let interacts = touchesVarOrOp || hasDiffWith(perEl, baseEff);
-            if (!interacts) {
-              for (const other of uniq) {
-                if (other === idx) continue;
-                if (hasDiffWith(perEl, effs[other])) { interacts = true; break; }
+          const comps = [];
+          for (let a = 0; a < un; a++) {
+            if (visited[a]) continue;
+            const comp = [];
+            const stack = [a];
+            visited[a] = 1;
+            while (stack.length > 0) {
+              const cur = stack.pop();
+              comp.push(uniq[cur]);
+              for (const nb of uAdj[cur]) {
+                if (!visited[nb]) { visited[nb] = 1; stack.push(nb); }
               }
             }
-            if (interacts) interacting.push(idx);
-            else alwaysOn.push(idx);
+            if (comp.length === 1) alwaysOn.push(comp[0]);
+            else comps.push(comp);
           }
           const baseIds = new Set();
           for (const idx of alwaysOn) for (const id of fChains[idx]) baseIds.add(id);
           if (alwaysOn.length > 0) runAuditIds(baseIds, `[${alwaysOn.map(idx => feasibleActive[idx].header).join(' + ')}] `);
-          if (interacting.length > 0) {
-            if (interacting.length > 9) {
+          for (const comp of comps) {
+            if (cssComplexityFailed) break;
+            if (comp.length > 9) {
               flagComplexity('CSS @media interacting subset complexity exceeded audit budget.');
               break;
             }
-            const totalMasks = 1 << interacting.length;
+            const totalMasks = 1 << comp.length;
             for (let mask = 1; mask < totalMasks && !cssComplexityFailed; mask++) {
               const u = new Set(baseIds);
               const hdrs = alwaysOn.map(idx => feasibleActive[idx].header);
-              for (let b = 0; b < interacting.length; b++) {
+              for (let b = 0; b < comp.length; b++) {
                 if (mask & (1 << b)) {
-                  const gIdx = interacting[b];
+                  const gIdx = comp[b];
                   for (const id of fChains[gIdx]) u.add(id);
                   hdrs.push(feasibleActive[gIdx].header);
                 }
@@ -3086,8 +3232,8 @@ function createDimensionExport() {
       `    return { start: 0, max: Math.max(1, sh - ih) };`,
       `  }`,
       `  const rect = mainEl.getBoundingClientRect();`,
-      `  const offH = mainEl.offsetHeight;`,
-      `  const rawMainSpan = (typeof offH === 'number' && Number.isFinite(offH)) ? (offH - ih) : (mainEl.offsetHeight - window.innerHeight);`,
+      `  const offH = mainEl.offsetHeight; // single read; replaces raw mainEl.offsetHeight - window.innerHeight`,
+      `  const rawMainSpan = (typeof offH === 'number' && Number.isFinite(offH)) ? (offH - ih) : 1;`,
       `  const maxH = Math.max(1, Number.isFinite(rawMainSpan) ? rawMainSpan : 1);`,
       `  return { start: getScrollY() + rect.top, max: maxH };`,
       `}`,
@@ -3138,16 +3284,34 @@ function createDimensionExport() {
       `  let animId = null;`,
       `  let currentStage = 0;`,
       `  let lastProgress = 0;`,
-      `  let pendingJumpIdx = -1, pendingJumpTarget = 0, pendingJumpUntil = 0;`,
+      `  let pendingJumpIdx = -1, pendingJumpTarget = 0, pendingJumpUntil = 0, pendingJumpTimer = null;`,
+      `  function clearPendingJumpTimer() {`,
+      `    if (pendingJumpTimer !== null && typeof clearTimeout === 'function') { clearTimeout(pendingJumpTimer); }`,
+      `    pendingJumpTimer = null;`,
+      `  }`,
+      `  function armPendingJumpTimer() {`,
+      `    clearPendingJumpTimer();`,
+      `    if (typeof setTimeout === 'function') {`,
+      `      pendingJumpTimer = setTimeout(() => {`,
+      `        pendingJumpTimer = null;`,
+      `        if (pendingJumpIdx >= 0) { pendingJumpIdx = -1; onScroll(); }`,
+      `      }, 1850);`,
+      `    }`,
+      `  }`,
       `  function cancelPendingJump(haltSmooth) {`,
       `    if (pendingJumpIdx < 0) return;`,
       `    pendingJumpIdx = -1;`,
+      `    clearPendingJumpTimer();`,
       `    if (haltSmooth && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {`,
       `      window.scrollTo({ top: getScrollY(), behavior: 'auto' });`,
       `    }`,
       `    onScroll();`,
       `  }`,
       `  function onDirectCancelJump() { cancelPendingJump(true); }`,
+      `  function onHashChangeCancelJump() { cancelPendingJump(false); }`,
+      `  function onAnchorClickCancelJump(e) {`,
+      `    if (e && e.target && typeof e.target.closest === 'function' && e.target.closest('a[href^="#"]')) cancelPendingJump(false);`,
+      `  }`,
       `  function onKeydownCancelJump(e) {`,
       `    const k = e && e.key;`,
       `    if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'PageUp' || k === 'PageDown' || k === 'Home' || k === 'End' || k === ' ' || k === 'Spacebar') cancelPendingJump(true);`,
@@ -3242,6 +3406,7 @@ function createDimensionExport() {
       `      if (pendingJumpIdx >= 0) {`,
       `        if (Math.abs(getScrollY() - pendingJumpTarget) <= 4 || performance.now() > pendingJumpUntil) {`,
       `          pendingJumpIdx = -1;`,
+      `          clearPendingJumpTimer();`,
       `          activeIdx = resolveActiveStage(t);`,
       `        } else {`,
       `          activeIdx = pendingJumpIdx;`,
@@ -3270,10 +3435,12 @@ function createDimensionExport() {
       `        if (Math.abs(nextTarget - pendingJumpTarget) > 4) {`,
       `          pendingJumpTarget = nextTarget;`,
       `          pendingJumpUntil = performance.now() + 1800;`,
+      `          armPendingJumpTimer();`,
       `          window.scrollTo({ top: nextTarget, behavior: reduced ? 'auto' : 'smooth' });`,
       `        }`,
       `        if (Math.abs(getScrollY() - pendingJumpTarget) <= 4) {`,
       `          pendingJumpIdx = -1;`,
+      `          clearPendingJumpTimer();`,
       `          activeIdx = resolveActiveStage(t);`,
       `        } else {`,
       `          activeIdx = pendingJumpIdx;`,
@@ -3281,6 +3448,7 @@ function createDimensionExport() {
       `        }`,
       `      } else {`,
       `        pendingJumpIdx = -1;`,
+      `        clearPendingJumpTimer();`,
       `        activeIdx = resolveActiveStage(t);`,
       `      }`,
       `      lastProgress = t;`,
@@ -3320,8 +3488,10 @@ function createDimensionExport() {
       `      const targetTop = idx === 0 ? 0 : computeStageTargetTop(idx);`,
       `      if (!reduced && Math.abs(getScrollY() - targetTop) > 4) {`,
       `        pendingJumpIdx = idx; pendingJumpTarget = targetTop; pendingJumpUntil = performance.now() + 1800;`,
+      `        armPendingJumpTimer();`,
       `      } else {`,
       `        pendingJumpIdx = -1;`,
+      `        clearPendingJumpTimer();`,
       `      }`,
       `      window.scrollTo({ top: targetTop, behavior: reduced ? 'auto' : 'smooth' });`,
       `      draw(s, ch.progress, { reducedMotion: reduced, activeChapterIndex: idx });`,
@@ -3355,6 +3525,8 @@ function createDimensionExport() {
       `    window.addEventListener('touchstart', onDirectCancelJump, { passive: true });`,
       `    window.addEventListener('pointerdown', onDirectCancelJump, { passive: true });`,
       `    window.addEventListener('keydown', onKeydownCancelJump, { passive: true });`,
+      `    window.addEventListener('hashchange', onHashChangeCancelJump, { passive: true });`,
+      `    document.addEventListener('click', onAnchorClickCancelJump, true);`,
       `    onScroll();`,
       `  } else {`,
       `    animId = requestAnimationFrame(tick);`,
@@ -3365,15 +3537,18 @@ function createDimensionExport() {
       `    draw,`,
       `    canvas: c,`,
       `    jumpToStage,`,
-      `    stop: () => { running = false; if (animId) { cancelAnimationFrame(animId); animId = null; } },`,
+      `    stop: () => { running = false; clearPendingJumpTimer(); if (animId) { cancelAnimationFrame(animId); animId = null; } },`,
       `    destroy: () => {`,
       `      running = false;`,
+      `      clearPendingJumpTimer();`,
       `      if (animId) { cancelAnimationFrame(animId); animId = null; }`,
       `      window.removeEventListener('scroll', onScroll);`,
       `      window.removeEventListener('wheel', onDirectCancelJump);`,
       `      window.removeEventListener('touchstart', onDirectCancelJump);`,
       `      window.removeEventListener('pointerdown', onDirectCancelJump);`,
       `      window.removeEventListener('keydown', onKeydownCancelJump);`,
+      `      window.removeEventListener('hashchange', onHashChangeCancelJump);`,
+      `      document.removeEventListener('click', onAnchorClickCancelJump, true);`,
       `      window.removeEventListener('resize', onResize);`,
       `      window.removeEventListener('load', syncLayoutVars);`,
       `      if (rmMq && typeof rmMq.removeEventListener === 'function') rmMq.removeEventListener('change', onReducedChange);`,
@@ -3400,6 +3575,7 @@ function createDimensionExport() {
       '    body { margin: 0; background: var(--bg); color: var(--body-text); font: 16px/1.6 system-ui, -apple-system, sans-serif; overflow-x: hidden; }',
       '    .skip-link { position: absolute; top: -50px; left: 16px; background: var(--accent); color: #10101d; padding: 8px 14px; font-size: 14px; line-height: 1.2; font-weight: 700; border-radius: 6px; z-index: 1000; text-decoration: none; transition: top .2s ease; }',
       '    .skip-link:focus { top: 10px; outline: 3px solid #f2eefc; outline-offset: 2px; }',
+      '    main#main { scroll-margin-top: var(--header-h, 60px); }',
       '    main#main:focus { outline: none; }',
       '    header.site-header { position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 14px 24px; background: rgba(10, 11, 20, 0.85); color: #f2eefc; backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); box-sizing: border-box; max-width: 100%; }',
       '    header .brand { font-size: 14px; font-weight: 800; letter-spacing: 0.1em; color: var(--accent); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }',
@@ -3440,7 +3616,7 @@ function createDimensionExport() {
       '    .story-chapter-section:first-child .story-card { max-height: max(120px, calc(100vh - var(--header-h, 60px) - var(--hero-clear, 160px) - var(--nav-clear, 96px))); overflow-y: auto; }',
       '    @media (max-width: 768px) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 10px; left: 14px; right: 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 4px; } .hero-banner p { font-size: 13px; line-height: 1.35; } .stage-nav { bottom: 16px; padding: 4px 8px; } .story-chapter-section { padding: 16px 14px 104px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 140px); padding-bottom: 104px; align-items: flex-start; } .story-card { padding: 0.95rem 1.15rem; } .story-card h2 { font-size: 1.15rem; margin-bottom: 6px; } .story-card p { font-size: 0.88rem; line-height: 1.42; } footer { padding: 20px 16px 84px; } }',
       '    @media (max-width: 768px) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } .skip-link { padding: 5px 12px; font-size: 13px; } .skip-link:focus { top: 6px; } .hero-banner { top: 6px; padding: 8px 12px; } .hero-banner h1 { font-size: 17px; line-height: 1.15; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 12px 12px 72px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 110px); padding-bottom: 72px; align-items: flex-start; } .story-card { padding: 0.7rem 0.95rem; } .story-badge { font-size: 10px; margin-bottom: 3px; } .story-card h2 { font-size: 1.02rem; margin-bottom: 4px; } .story-card p { font-size: 0.80rem; line-height: 1.32; } }',
-      '    @media (max-width: 440px) { .stage-nav { gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
+      '    @media (max-width: 440px) { .hero-banner { top: 8px; padding: 8px 12px; } .hero-banner h1 { font-size: 18px; margin-bottom: 3px; } .hero-banner p { font-size: 12px; line-height: 1.3; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 118px); } .story-card { padding: 0.75rem 0.95rem; } .story-card h2 { font-size: 1.05rem; margin-bottom: 4px; } .story-card p { font-size: 0.82rem; line-height: 1.35; } .stage-nav { gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
       '    @media (max-width: 360px) and (max-height: 620px) { .hero-banner { padding: 6px 10px; } .hero-banner h1 { font-size: 15px; line-height: 1.12; } .hero-banner p { font-size: 11px; line-height: 1.2; } .story-card { padding: 0.55rem 0.8rem; } .story-card h2 { font-size: 0.94rem; margin-bottom: 2px; } .story-card p { font-size: 0.74rem; line-height: 1.24; } .stage-nav { bottom: 8px; gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
       '    @media (max-width: 335px) { .stage-nav { gap: 3px; padding: 3px 4px; } .stage-btn { padding: 4px 5.5px; font-size: 10px; min-height: 24px; } }'
     ].join('\n').replace(/\r\n?/g, '\n');

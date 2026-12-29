@@ -949,11 +949,20 @@ const FoundryLayout = (function layoutFactory() {
   }
 
   function separation(a, b) {
-    // If both boxes are axis-aligned, preserve exact AABB distance and touching boundary semantics
-    const isAAligned = !a.isOBB || (a.axes[0][0] === 1 && a.axes[1][1] === 1 && a.axes[2][2] === 1);
-    const isBAligned = !b.isOBB || (b.axes[0][0] === 1 && b.axes[1][1] === 1 && b.axes[2][2] === 1);
+    // If both boxes are orthogonally axis-aligned (0/90/180/270 deg), preserve exact AABB distance and touching boundary semantics
+    const isOrthoAligned = (box) => {
+      if (!box.isOBB) return true;
+      for (let i = 0; i < 3; i++) {
+        const u = box.axes[i];
+        const a0 = Math.abs(u[0]), a1 = Math.abs(u[1]), a2 = Math.abs(u[2]);
+        const hi = Math.max(a0, a1, a2);
+        const others = a0 + a1 + a2 - hi;
+        if (Math.abs(hi - 1) > 1e-9 || others > 1e-9) return false;
+      }
+      return true;
+    };
 
-    if (isAAligned && isBAligned) {
+    if (isOrthoAligned(a) && isOrthoAligned(b)) {
       const aMin = a.min, aMax = a.max;
       const bMin = b.min, bMax = b.max;
       const overlap = aMin.every((v, i) => Math.min(aMax[i], bMax[i]) - Math.max(v, bMin[i]) > 1e-8);
@@ -1281,6 +1290,27 @@ const FoundryLayout = (function layoutFactory() {
             message: `Lid locating lip interference: exceeds lowered perimeter clearance by ${lip.excess.toFixed(2)} mm`,
             margin: -lip.excess
           });
+        }
+        // Upper-deck PCB overhang warning
+        if (b.min[1] >= d.boardLift + d.boardHeight - 1e-6) {
+          const halfBw = p.boardWidth / 2;
+          const halfBl = p.boardLength / 2;
+          let maxOverhang = 0;
+          const pts = b.isOBB ? b.corners : [[b.min[0], b.min[1], b.min[2]], [b.max[0], b.min[1], b.max[2]]];
+          for (const pt of pts) {
+            const ox = Math.abs(pt[0]) - halfBw;
+            const oz = Math.abs(pt[2]) - halfBl;
+            if (ox > maxOverhang) maxOverhang = ox;
+            if (oz > maxOverhang) maxOverhang = oz;
+          }
+          if (maxOverhang > 1e-6) {
+            findings.push({
+              severity: "warning",
+              a: b.id,
+              message: "Upper-deck placement overhangs ESP32 PCB footprint without mechanical support",
+              margin: -maxOverhang
+            });
+          }
         }
       }
     }

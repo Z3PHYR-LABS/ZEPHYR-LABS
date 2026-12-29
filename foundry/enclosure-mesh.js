@@ -1063,23 +1063,36 @@ const EnclosureMesh=(function makeEnclosure(){
       return false;
     };
 
+    const vScale = span > 0 ? span : 1;
+    let scaledVolume = 0;
+
     for (let i = 0; i < triCount; i++) {
       const [a, b, c] = snap[i];
 
       const ab = sub(b, a);
       const ac = sub(c, a);
-      const n = cross(ab, ac);
-      const len = Math.hypot(...n);
+      const eScale = Math.max(Math.abs(ab[0]), Math.abs(ab[1]), Math.abs(ab[2]), Math.abs(ac[0]), Math.abs(ac[1]), Math.abs(ac[2]));
       const ka = qKey(a);
       const kb = qKey(b);
       const kc = qKey(c);
 
-      if (!Number.isFinite(len) || len <= 1e-9 || ka === kb || kb === kc || kc === ka) {
+      if (!Number.isFinite(eScale) || eScale === 0) {
         degenerateFaces++;
         throw Error('Degenerate triangle detected in STL facet ' + i);
       }
 
-      const un = [n[0] / len, n[1] / len, n[2] / len];
+      const sab = [ab[0] / eScale, ab[1] / eScale, ab[2] / eScale];
+      const sac = [ac[0] / eScale, ac[1] / eScale, ac[2] / eScale];
+      const sn = cross(sab, sac);
+      const sLen = Math.hypot(sn[0], sn[1], sn[2]);
+      const scaledLen2 = eScale * eScale * sLen;
+
+      if (!Number.isFinite(sLen) || sLen === 0 || (Number.isFinite(scaledLen2) ? scaledLen2 <= 1e-9 : sLen <= 1e-12) || ka === kb || kb === kc || kc === ka) {
+        degenerateFaces++;
+        throw Error('Degenerate triangle detected in STL facet ' + i);
+      }
+
+      const un = [sn[0] / sLen, sn[1] / sLen, sn[2] / sLen];
       triNormals[i] = un;
       triPlaneD[i] = un[0] * a[0] + un[1] * a[1] + un[2] * a[2];
       triAxes[i] = projectAxis(un);
@@ -1095,8 +1108,11 @@ const EnclosureMesh=(function makeEnclosure(){
       vertTris[vb].push(i);
       vertTris[vc].push(i);
 
-      area += len / 2;
-      volume += dot(sub(a, ref), cross(sub(b, ref), sub(c, ref))) / 6;
+      area += scaledLen2 / 2;
+      const da = [(a[0] - ref[0]) / vScale, (a[1] - ref[1]) / vScale, (a[2] - ref[2]) / vScale];
+      const db = [(b[0] - ref[0]) / vScale, (b[1] - ref[1]) / vScale, (b[2] - ref[2]) / vScale];
+      const dc = [(c[0] - ref[0]) / vScale, (c[1] - ref[1]) / vScale, (c[2] - ref[2]) / vScale];
+      scaledVolume += dot(da, cross(db, dc)) / 6;
 
       const faceEdges = [[va, vb], [vb, vc], [vc, va]];
       for (const [u, v] of faceEdges) {
@@ -1141,7 +1157,8 @@ const EnclosureMesh=(function makeEnclosure(){
     if (openEdges > 0) {
       throw Error('Open boundary edges detected: mesh is not watertight (' + openEdges + ' open edges)');
     }
-    if (!Number.isFinite(area) || !Number.isFinite(volume) || !(volume > 0)) {
+    volume = scaledVolume * vScale * vScale * vScale;
+    if (!Number.isFinite(scaledVolume) || !(scaledVolume > 0)) {
       throw Error('Inverted mesh: signed volume or surface area is non-finite, negative, or zero (volume=' + volume + ', area=' + area + ')');
     }
 
@@ -1316,6 +1333,10 @@ const EnclosureMesh=(function makeEnclosure(){
           sA.push(ia, ia); sB.push(nb.left, nb.right);
         }
       }
+    }
+
+    if (!Number.isFinite(area) || !Number.isFinite(volume) || !(volume > 0)) {
+      throw Error('Inverted mesh: signed volume or surface area is non-finite, negative, or zero (volume=' + volume + ', area=' + area + ')');
     }
 
     return {

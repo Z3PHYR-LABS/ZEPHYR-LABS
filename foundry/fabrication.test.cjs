@@ -5378,20 +5378,12 @@ test('PR #73 R29 falsification: distFloor non-coplanar sliver, s=2e154 overflow-
   const nonCoplanarSliver = [[u, v, w1], [v, u, w2], [u, w1, w2], [v, w2, w1]].map(([a, b, c]) => [a, c, b]);
   assert.strictEqual(EnclosureMesh.auditTopology(nonCoplanarSliver).watertight, true);
 
-  // 2. s = 1e100 through auditTopology AND s = 2e154 directly through trisSelfX (overflow-free eH/h1/h2/eDec/hDec)
-  const S100 = 1e100;
-  const g0 = [0, 0, 0], g1 = [S100, 0, 0], g2 = [0.6 * S100, 0.2 * S100, 0], g3 = [0.4 * S100, 0.1 * S100, 0], g4 = [0.5 * S100, 0.1 * S100, 0.5 * S100];
-  const fold100 = [[g0, g1, g2], [g1, g0, g3], [g2, g1, g4], [g0, g2, g4], [g3, g0, g4], [g1, g3, g4]].map(([a, b, c]) => [a, c, b]);
-  assert.throws(() => EnclosureMesh.auditTopology(fold100), /Self-intersecting mesh detected between triangles 0 and 1/);
-  const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
-  const meshSrc = fs.readFileSync(path.join(__dirname, 'enclosure-mesh.js'), 'utf8');
-  const start = meshSrc.indexOf('const pairCoordScale = (t1, t2) => {');
-  const end = meshSrc.indexOf('\n      if (shared === 1) {', start);
-  const fn = vm.runInNewContext(meshSrc.slice(start, end) + '\nreturn false;\n};\n trisSelfX;', {});
-  const S = 2e154;
-  const t1 = [[0, 0, 0], [S, 0, 0], [0.6 * S, 0.2 * S, 0]];
-  const t2 = [[S, 0, 0], [0, 0, 0], [0.4 * S, 0.1 * S, 0]];
-  assert.strictEqual(fn(t1, [0, 1, 2], [0, 0, 1], 0, 0, t2, [1, 0, 3], [0, 0, 1], 0, 0), true, 's=2e154 coplanar fold must be detected without overflow');
+  // 2. s = 1e103 AND s = 2e154 end-to-end through EnclosureMesh.auditTopology() (SCI-0008)
+  for (const S of [1e103, 2e154]) {
+    const g0 = [0, 0, 0], g1 = [S, 0, 0], g2 = [0.6 * S, 0.2 * S, 0], g3 = [0.4 * S, 0.1 * S, 0], g4 = [0.5 * S, 0.1 * S, 0.5 * S];
+    const fold = [[g0, g1, g2], [g1, g0, g3], [g2, g1, g4], [g0, g2, g4], [g3, g0, g4], [g1, g3, g4]].map(([a, b, c]) => [a, c, b]);
+    assert.throws(() => EnclosureMesh.auditTopology(fold), /Self-intersecting mesh detected between triangles 0 and 1/, `scale ${S}`);
+  }
 
   // 3. Sensor Node upper-deck parts stay strictly within ESP32 PCB X/Z footprint
   const FoundryCore = require('./core.js');
@@ -5407,6 +5399,49 @@ test('PR #73 R29 falsification: distFloor non-coplanar sliver, s=2e154 overflow-
       assert.ok(Math.abs(p.x) + hw <= bw / 2 + 1e-6 && Math.abs(p.z) + hl <= bl / 2 + 1e-6, `${part.id} overhangs PCB`);
     }
   }
+});
+
+test('PR #73 R30 falsification: orthogonal 90/180/270deg OBB exact 1.0mm separation (SCI-0004), upper-deck PCB overhang warning (UX-R29-004), and floor-full upper-deck pack()', () => {
+  const FoundryCore = require('./core.js');
+  const FoundryLayout = require('./layout.js');
+
+  // 1. SCI-0004: 90/180/270 deg rotated OBBs with exact 1.0 mm gap report distance === 1.0 and overlap === false
+  for (const yaw of [90, 180, 270]) {
+    const a = FoundryLayout.obb('a', [0, 5, 0], [5, 5, 5], [0, yaw, 0]);
+    const b = FoundryLayout.obb('b', [11, 5, 0], [5, 5, 5], [0, yaw, 0]);
+    const sep = FoundryLayout.separation(a, b);
+    assert.strictEqual(sep.overlap, false, `yaw=${yaw} must not overlap`);
+    assert.ok(Math.abs(sep.distance - 1.0) < 1e-9, `yaw=${yaw} expected distance 1.0, got ${sep.distance}`);
+  }
+
+  // 2. UX-R29-004: overhanging upper-deck component emits warning
+  const overProj = FoundryCore.defaults();
+  overProj.boardWidth = 28;
+  overProj.boardLength = 52;
+  overProj.clearance = 18;
+  overProj.height = 35;
+  overProj.parts = [{ id: 'over_btn', type: 'button', pin: 18, placement: { inside: true, x: 18, z: 0, y: 15, w: 6, l: 6, h: 4, turn: false } }];
+  const rep = FoundryLayout.inspect(overProj);
+  assert.ok(rep.findings.some(f => f.severity === 'warning' && f.a === 'over_btn' && /overhangs ESP32 PCB footprint/i.test(f.message)), 'Must warn on upper-deck overhang');
+
+  // 3. Real floor-full pack(): upper-deck component stays strictly inside PCB footprint
+  const fullFloor = FoundryCore.defaults();
+  fullFloor.boardWidth = 28;
+  fullFloor.boardLength = 52;
+  fullFloor.clearance = 8;
+  fullFloor.height = 35;
+  fullFloor.parts = [
+    { id: 'slab_l', type: 'button', pin: 18, placement: { inside: true, w: 6, l: 52, h: 10, x: 0, z: 0, y: 1, turn: false } },
+    { id: 'slab_r', type: 'button', pin: 19, placement: { inside: true, w: 6, l: 52, h: 10, x: 0, z: 0, y: 1, turn: false } },
+    { id: 'slab_f', type: 'button', pin: 23, placement: { inside: true, w: 28, l: 6, h: 10, x: 0, z: 0, y: 1, turn: false } },
+    { id: 'slab_b', type: 'button', pin: 25, placement: { inside: true, w: 28, l: 6, h: 10, x: 0, z: 0, y: 1, turn: false } },
+    { id: 'top_bme', type: 'i2c', address: 118, placement: { inside: true, w: 12, l: 15, h: 4, x: 0, z: 0, y: 1, turn: false } }
+  ];
+  const pk = FoundryLayout.pack(fullFloor);
+  assert.strictEqual(pk.unplaced.length, 0, `Unplaced: ${pk.unplaced.join(',')}`);
+  const topPart = FoundryLayout.get(pk.project.parts.find(x => x.id === 'top_bme'));
+  const hw = (topPart.turn ? topPart.l : topPart.w) / 2, hl = (topPart.turn ? topPart.w : topPart.l) / 2;
+  assert.ok(Math.abs(topPart.x) + hw <= fullFloor.boardWidth / 2 + 1e-6 && Math.abs(topPart.z) + hl <= fullFloor.boardLength / 2 + 1e-6, 'top_bme must stay inside PCB footprint');
 });
 
 
