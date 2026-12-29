@@ -952,14 +952,23 @@ const FoundryLayout = (function layoutFactory() {
     // If both boxes are orthogonally axis-aligned (0/90/180/270 deg), preserve exact AABB distance and touching boundary semantics
     const isOrthoAligned = (box) => {
       if (!box.isOBB) return true;
+      let usedAxes = 0;
       for (let i = 0; i < 3; i++) {
         const u = box.axes[i];
-        const a0 = Math.abs(u[0]), a1 = Math.abs(u[1]), a2 = Math.abs(u[2]);
-        const hi = Math.max(a0, a1, a2);
-        const others = a0 + a1 + a2 - hi;
-        if (Math.abs(hi - 1) > 1e-9 || others > 1e-9) return false;
+        let domIdx = -1;
+        for (let k = 0; k < 3; k++) {
+          const av = Math.abs(u[k]);
+          if (Math.abs(av - 1) <= 1e-9) {
+            if (domIdx !== -1) return false;
+            domIdx = k;
+          } else if (av > 1e-9) {
+            return false;
+          }
+        }
+        if (domIdx === -1 || (usedAxes & (1 << domIdx))) return false;
+        usedAxes |= (1 << domIdx);
       }
-      return true;
+      return usedAxes === 7;
     };
 
     if (isOrthoAligned(a) && isOrthoAligned(b)) {
@@ -1293,8 +1302,8 @@ const FoundryLayout = (function layoutFactory() {
         }
         // Upper-deck PCB overhang warning
         if (b.min[1] >= d.boardLift + d.boardHeight - 1e-6) {
-          const halfBw = p.boardWidth / 2;
-          const halfBl = p.boardLength / 2;
+          const halfBw = bw / 2;
+          const halfBl = bl / 2;
           let maxOverhang = 0;
           const pts = b.isOBB ? b.corners : [[b.min[0], b.min[1], b.min[2]], [b.max[0], b.min[1], b.max[2]]];
           for (const pt of pts) {

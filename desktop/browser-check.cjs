@@ -1215,7 +1215,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       await rmPage.goto(base + '/dimension/index.html', { waitUntil: 'networkidle' });
       assert.equal(await rmPage.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), true);
       assert.equal(await rmPage.locator('#play').textContent(), 'Play', 'R15: Dimension #play must start paused ("Play")');
-      assert.equal(await rmPage.locator('#play').getAttribute('aria-pressed'), 'false', 'R15: #play aria-pressed must start false');
+      assert.equal(await rmPage.locator('#play').getAttribute('aria-pressed'), null, 'R31: label-swapping #play must not carry aria-pressed');
       const rafWait = (n) => rmPage.evaluate(cnt => new Promise(res => {
         let i = 0; const step = () => { if (++i >= cnt) res(); else requestAnimationFrame(step); }; requestAnimationFrame(step);
       }), n);
@@ -1231,7 +1231,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       await rmPage.locator('#play').click();
       await rafWait(4);
       assert.equal(await rmPage.locator('#play').textContent(), 'Play', 'R15: clicking #play under reducedMotion must keep Play');
-      assert.equal(await rmPage.locator('#play').getAttribute('aria-pressed'), 'false', 'R15: clicking #play under reducedMotion must keep aria-pressed="false"');
+      assert.equal(await rmPage.locator('#play').getAttribute('aria-pressed'), null, 'R31: clicking #play under reducedMotion must keep aria-pressed absent');
       assert.match(await rmPage.locator('#status').textContent(), /prefers-reduced-motion/i, 'R15: clicking #play must display reduced-motion notice');
       assert.equal(sha256(await rmPage.locator('#view').screenshot()), hashInit, 'R15: canvas must remain frozen after clicking #play');
 

@@ -981,8 +981,9 @@ function createDimensionExport() {
       excl: '!', num: '#', dollar: '$', percnt: '%', lpar: '(', rpar: ')',
       ast: '*', midast: '*', plus: '+', comma: ',', period: '.', semi: ';',
       equals: '=', quest: '?', commat: '@', lsqb: '[', lbrack: '[', rsqb: ']', rbrack: ']',
-      hat: '^', lowbar: '_', grave: '`', lcub: '{', lbrace: '{', vert: '|', verbar: '|',
-      rcub: '}', rbrace: '}', tilde: '~',
+      hat: '^', lowbar: '_', underbar: '_', grave: '`', diacriticalgrave: '`',
+      lcub: '{', lbrace: '{', vert: '|', verbar: '|', verticalline: '|',
+      rcub: '}', rbrace: '}', tilde: '~', fjlig: 'fj',
       colon: ':', sol: '/', bsol: '\\', tab: '\t', newline: '\n'
     });
     const decodeHtmlEntities = (raw) => {
@@ -1085,9 +1086,10 @@ function createDimensionExport() {
       }
       return urls;
     };
-    const scanHtml = (src, depth = 0, inNoscript = false) => {
+    const scanHtml = (src, depth = 0, inNoscript = false, startOffset = 0, budget = null) => {
       const tags = new Map();
       const styles = [];
+      const noscriptStyles = [];
       const inlineStyles = [];
       const resourceUrls = [];
       const noscriptCspMetas = [];
@@ -1096,6 +1098,7 @@ function createDimensionExport() {
       let sawPreDoctypeContent = false;
       const templateFrames = [];
       const nsStack = []; // { ns: 'svg'|'math', tag, ip: 'none'|'html'|'mathml-text', styleBuf: string|null }
+      const scanBudget = budget || { extendedChars: 0, limit: Math.max(65536, 2 * src.length) };
       const isForeignForTag = (tagName) => {
         if (nsStack.length === 0) return false;
         const top = nsStack[nsStack.length - 1];
@@ -1117,7 +1120,7 @@ function createDimensionExport() {
         }
       };
       const len = src.length;
-      let i = 0;
+      let i = startOffset;
       const pushUrl = (url, allowSafeMediaData) => {
         if (typeof url === 'string') resourceUrls.push({ url, allowSafeMediaData: Boolean(allowSafeMediaData) });
       };
@@ -1157,7 +1160,7 @@ function createDimensionExport() {
         if (name === 'meta' && typeof attrs['http-equiv'] === 'string' && typeof attrs.content === 'string') {
           const he = toAsciiLower(attrs['http-equiv']);
           if (he === 'refresh') {
-            const rm = attrs.content.match(/^\s*(?:\d+(?:\.\d*)?|\.\d+)\s*[;,\s]\s*(?:url\s*=\s*)?(['"]?)([\s\S]+)$/i);
+            const rm = attrs.content.match(/^\s*(?:\d[\d.]*|\.[\d.]*)\s*[;,\s]\s*(?:url\s*=\s*)?(['"]?)([\s\S]+)$/i);
             if (rm) {
               let target = trimAsciiWs(rm[2]);
               if (rm[1] && target.endsWith(rm[1])) target = target.slice(0, -1);
@@ -1176,10 +1179,11 @@ function createDimensionExport() {
           if (depth >= 4) {
             pushUrl('https://srcdoc-depth-exceeded.invalid/', false);
           } else {
-            const sub = scanHtml(attrs.srcdoc, depth + 1);
+            const sub = scanHtml(attrs.srcdoc, depth + 1, false, 0, null);
             for (const entry of sub.resourceUrls) resourceUrls.push(entry);
             for (const st of sub.inlineStyles) inlineStyles.push(st);
             for (const st of sub.styles) inlineStyles.push(st);
+            for (const st of sub.noscriptStyles) inlineStyles.push(st);
             for (const cm of sub.noscriptCspMetas) noscriptCspMetas.push(cm);
           }
         }
@@ -1259,6 +1263,10 @@ function createDimensionExport() {
             } else if (endName === 'template' && templateFrames.length > 0) {
               const savedLen = templateFrames.pop();
               popNsTo(savedLen);
+            } else if (inNoscript && !isForeignForTag('') && templateFrames.length === 0 && endName === 'noscript') {
+              const gt = src.indexOf('>', p);
+              i = gt >= 0 ? gt + 1 : len;
+              break;
             }
             const gt = src.indexOf('>', p);
             i = gt >= 0 ? gt + 1 : len;
@@ -1390,14 +1398,15 @@ function createDimensionExport() {
               }
               sFrom = cand + 2;
             }
-            const rawInner = closeIdx >= 0 ? src.slice(p, closeIdx) : src.slice(p, len);
-            if (depth >= 4) {
+            if (depth >= 4 || scanBudget.extendedChars > scanBudget.limit) {
               pushUrl('https://noscript-depth-exceeded.invalid/', false);
             } else {
-              const sub = scanHtml(rawInner, depth + 1, true);
+              const sub = scanHtml(src, depth + 1, true, p, scanBudget);
+              scanBudget.extendedChars += Math.max(0, sub.endOffset - closeEnd);
               for (const entry of sub.resourceUrls) resourceUrls.push(entry);
               for (const st of sub.inlineStyles) inlineStyles.push(st);
-              for (const st of sub.styles) styles.push(st);
+              for (const st of sub.styles) noscriptStyles.push(st);
+              for (const st of sub.noscriptStyles) noscriptStyles.push(st);
               for (const cm of sub.noscriptCspMetas) noscriptCspMetas.push(cm);
             }
             i = closeIdx >= 0 ? closeEnd : len;
@@ -1480,7 +1489,7 @@ function createDimensionExport() {
         }
       }
       popNsTo(0);
-      return { tags, styles, inlineStyles, titleText, hasDoctype, resourceUrls, noscriptCspMetas };
+      return { tags, styles, noscriptStyles, inlineStyles, titleText, hasDoctype, resourceUrls, noscriptCspMetas, endOffset: i };
     };
 
     const parsedDoc = scanHtml(htmlString);
@@ -1541,7 +1550,7 @@ function createDimensionExport() {
     ]);
     const NO_ARG_CSP_DIRS = new Set(['upgrade-insecure-requests', 'block-all-mixed-content']);
     const DATA_BLOB_DIRS = new Set(['img-src', 'font-src', 'media-src']);
-    const HASH_SRC_RE = /^'(?:[sS][hH][aA]256-[A-Za-z0-9+/_-]{42}[AEIMQUYcgkosw048]=?|[sS][hH][aA]384-[A-Za-z0-9+/_-]{64}|[sS][hH][aA]512-[A-Za-z0-9+/_-]{85}[AQgw](?:==)?)'$/;
+    const HASH_SRC_RE = /^'(?:[sS][hH][aA]256-(?:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=?|[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]=?)|[sS][hH][aA]384-(?:[A-Za-z0-9+/]{64}|[A-Za-z0-9_-]{64})|[sS][hH][aA]512-(?:[A-Za-z0-9+/]{85}[AQgw](?:==)?|[A-Za-z0-9_-]{85}[AQgw](?:==)?))'$/;
     const isStrictOfflineCspMeta = (a) => {
       if (typeof a.content !== 'string' || /[^\x20-\x7e]|,/.test(a.content)) return false;
       const content = trimAsciiWs(a.content);
@@ -1796,49 +1805,61 @@ function createDimensionExport() {
       }
     }
 
-    // 9. Bounded fail-closed CSS parser, pre-matched selectors, maximal compatible @media cliques, exact DAG var(), and composited opacity/contrast
-    const cssAll = parsedDoc.styles.join('\n');
+    // 9. Per-<style> isolated, fail-closed CSS parser, UTF-8 byte budget, <noscript> style segregation, pre-matched selectors, sound @media cliques, exact DAG var(), and composited opacity/contrast
+    const utf8ByteLength = (str) => {
+      if (!/[^\x00-\x7f]/.test(str)) return str.length;
+      let bytes = 0;
+      for (let idx = 0; idx < str.length; idx++) {
+        const c = str.charCodeAt(idx);
+        if (c < 0x80) bytes += 1;
+        else if (c < 0x800) bytes += 2;
+        else if (c >= 0xd800 && c <= 0xdbff && idx + 1 < str.length && str.charCodeAt(idx + 1) >= 0xdc00 && str.charCodeAt(idx + 1) <= 0xdfff) { bytes += 4; idx++; }
+        else bytes += 3;
+      }
+      return bytes;
+    };
+    const hasEscapeOutsideQuotedString = (clean) => {
+      if (!clean.includes('\\')) return false;
+      const re = /["'\\]/g;
+      let m;
+      while ((m = re.exec(clean)) !== null) {
+        if (m[0] === '\\') return true;
+        let p = m.index + 1, q = m[0].charCodeAt(0);
+        while (p < clean.length && q !== 0) {
+          const nxt = advanceQuote(clean, p, q);
+          p = nxt.i; q = nxt.quote;
+        }
+        re.lastIndex = p;
+      }
+      return false;
+    };
     const MAX_CSS_BYTES = 512 * 1024;
-    if (cssAll.length > MAX_CSS_BYTES) {
-      const bigClean = stripCssComments(cssAll);
-      if (checkCssExternalUrls(bigClean)) {
+    let totalCssBytes = 0;
+    const activeCleanSheets = [];
+    const noscriptCleanSheets = [];
+    let cssUrlFlagged = false;
+    let cssEscFlagged = false;
+    const allRawSheets = parsedDoc.styles.map(s => ({ raw: s, ns: false }))
+      .concat(parsedDoc.noscriptStyles.map(s => ({ raw: s, ns: true })));
+    for (const entry of allRawSheets) {
+      totalCssBytes += utf8ByteLength(entry.raw);
+      const clean = stripCssComments(entry.raw);
+      if (!cssUrlFlagged && checkCssExternalUrls(clean)) {
+        cssUrlFlagged = true;
         findings.push({ rule: 'offline-zero-external', message: 'Document CSS contains prohibited external or protocol-relative URL.' });
       }
-      if (bigClean.includes('\\')) {
-        const bre = /["'\\]|url\(/gi;
-        let bm;
-        while ((bm = bre.exec(bigClean)) !== null) {
-          const btok = bm[0];
-          if (btok === '\\') {
-            findings.push({ rule: 'offline-zero-external', message: 'Oversized CSS contains unsupported escape sequence outside string literal.' });
-            break;
-          }
-          if (btok.length === 4) {
-            if (bm.index > 0 && isCssIdentChar(bigClean.charCodeAt(bm.index - 1))) { bre.lastIndex = bm.index + 4; continue; }
-            let bp = bm.index + 4;
-            while (bp < bigClean.length && isAsciiWs(bigClean.charCodeAt(bp))) bp++;
-            if (bp < bigClean.length && (bigClean.charCodeAt(bp) === 34 || bigClean.charCodeAt(bp) === 39)) { bre.lastIndex = bp; continue; }
-            while (bp < bigClean.length) {
-              const ch = bigClean.charCodeAt(bp);
-              if (ch === 92) { bp += (bigClean.charCodeAt(bp + 1) === 13 && bigClean.charCodeAt(bp + 2) === 10) ? 3 : 2; continue; }
-              if (ch === 41) { bp++; break; }
-              bp++;
-            }
-            bre.lastIndex = bp;
-          } else {
-            let bp = bm.index + 1, bq = btok.charCodeAt(0);
-            while (bp < bigClean.length && bq !== 0) {
-              const nxt = advanceQuote(bigClean, bp, bq);
-              bp = nxt.i; bq = nxt.quote;
-            }
-            bre.lastIndex = bp;
-          }
-        }
+      if (!cssEscFlagged && hasEscapeOutsideQuotedString(clean)) {
+        cssEscFlagged = true;
+      }
+      if (entry.ns) noscriptCleanSheets.push(clean);
+      else activeCleanSheets.push(clean);
+    }
+    if (totalCssBytes > MAX_CSS_BYTES) {
+      if (cssEscFlagged) {
+        findings.push({ rule: 'offline-zero-external', message: 'Oversized CSS contains unsupported escape sequence outside string literal.' });
       }
       findings.push({ rule: 'color-contrast', message: 'CSS stylesheet size exceeded audit budget.' });
-    } else if (cssAll.length > 0) {
-      const cleanCss = stripCssComments(cssAll);
-
+    } else if (activeCleanSheets.length > 0 || noscriptCleanSheets.length > 0) {
       let cssEscFailed = false;
       let cssMalformedFailed = false;
       const flagCssMalformed = (msg) => {
@@ -1847,20 +1868,9 @@ function createDimensionExport() {
           findings.push({ rule: 'color-contrast', message: msg });
         }
       };
-      if (cleanCss.includes('\\')) {
-        for (let k = 0, q = 0; k < cleanCss.length;) {
-          const ch = cleanCss.charCodeAt(k);
-          if (q) { const nxt = advanceQuote(cleanCss, k, q); k = nxt.i; q = nxt.quote; continue; }
-          if (ch === 34 || ch === 39) { q = ch; k++; continue; }
-          if (ch === 92 && !cssEscFailed) {
-            cssEscFailed = true;
-            findings.push({ rule: 'color-contrast', message: 'Unsupported CSS escape sequence outside string literal.' });
-          }
-          k++;
-        }
-      }
-      if (checkCssExternalUrls(cleanCss)) {
-        findings.push({ rule: 'offline-zero-external', message: 'Document CSS contains prohibited external or protocol-relative URL.' });
+      if (cssEscFlagged) {
+        cssEscFailed = true;
+        findings.push({ rule: 'color-contrast', message: 'Unsupported CSS escape sequence outside string literal.' });
       }
 
       const stripTrailingImportant = (raw) => {
@@ -2024,6 +2034,7 @@ function createDimensionExport() {
       const MAX_TOTAL_EVALS = 50000;
       let totalStoredRules = 0;
       let totalEvals = 0;
+      let nextRuleOrder = 0;
       const baseRules = [];
       const condGroups = [];
       let cssComplexityFailed = false;
@@ -2033,97 +2044,110 @@ function createDimensionExport() {
           findings.push({ rule: 'color-contrast', message: msg });
         }
       };
-      const condStack = [];
-      let ci = 0, cHeaderStart = 0, cQuote = 0, cParen = 0, cBracket = 0;
-      const cLen = cleanCss.length;
-      while (ci < cLen) {
-        const ch = cleanCss.charCodeAt(ci);
-        if (cQuote) {
-          const nxt = advanceQuote(cleanCss, ci, cQuote);
-          ci = nxt.i; cQuote = nxt.quote;
-          continue;
-        }
-        if (ch === 34 || ch === 39) { cQuote = ch; ci++; continue; }
-        if (ch === 40) { cParen++; ci++; continue; }
-        if (ch === 41) {
-          if (cParen > 0) cParen--;
-          else flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
-          ci++; continue;
-        }
-        if (ch === 91) { cBracket++; ci++; continue; }
-        if (ch === 93) {
-          if (cBracket > 0) cBracket--;
-          else flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
-          ci++; continue;
-        }
-        if (cParen > 0 || cBracket > 0) {
-          if (ch === 123 || ch === 125 || ch === 59) {
-            flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
-            break;
+      const parseSheet = (cleanCss, destBase, destConds) => {
+        const condStack = [];
+        let ci = 0, cHeaderStart = 0, cQuote = 0, cParen = 0, cBracket = 0;
+        const cLen = cleanCss.length;
+        while (ci < cLen) {
+          const ch = cleanCss.charCodeAt(ci);
+          if (cQuote) {
+            const nxt = advanceQuote(cleanCss, ci, cQuote);
+            ci = nxt.i; cQuote = nxt.quote;
+            continue;
           }
-          ci++; continue;
-        }
-        if (ch === 59) { cHeaderStart = ci + 1; ci++; continue; }
-        if (ch === 125) {
-          if (condStack.length > 0) condStack.pop();
-          else flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
-          cHeaderStart = ci + 1; ci++; continue;
-        }
-        if (ch === 123) {
-          const header = trimAsciiWs(cleanCss.slice(cHeaderStart, ci));
-          if (header && header.charCodeAt(0) === 64) {
-            if (isContainerAtRule(header)) {
-              if (condStack.length >= MAX_RULE_DEPTH || condGroups.length >= MAX_COND_GROUPS) {
-                flagComplexity('CSS nesting or conditional group complexity exceeded audit budget.');
-                break;
-              }
-              const parentId = condStack.length > 0 ? condStack[condStack.length - 1] : -1;
-              const nextId = condGroups.length;
-              condGroups.push({ id: nextId, parentId, header, mediaCond: parseSimpleMediaCond(header), rules: [] });
-              condStack.push(nextId);
-              cHeaderStart = ci + 1;
-              ci++;
-              continue;
+          if (ch === 34 || ch === 39) { cQuote = ch; ci++; continue; }
+          if (ch === 40) { cParen++; ci++; continue; }
+          if (ch === 41) {
+            if (cParen > 0) cParen--;
+            else flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+            ci++; continue;
+          }
+          if (ch === 91) { cBracket++; ci++; continue; }
+          if (ch === 93) {
+            if (cBracket > 0) cBracket--;
+            else flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+            ci++; continue;
+          }
+          if (cParen > 0 || cBracket > 0) {
+            if (ch === 123 || ch === 125 || ch === 59) {
+              flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+              break;
             }
+            ci++; continue;
           }
-          let bDepth = 1, bj = ci + 1, bq = 0;
-          while (bj < cLen && bDepth > 0) {
-            const bch = cleanCss.charCodeAt(bj);
-            if (bq) { const nxt = advanceQuote(cleanCss, bj, bq); bj = nxt.i; bq = nxt.quote; continue; }
-            if (bch === 34 || bch === 39) bq = bch;
-            else if (bch === 123) bDepth++;
-            else if (bch === 125) bDepth--;
-            bj++;
+          if (ch === 59) { cHeaderStart = ci + 1; ci++; continue; }
+          if (ch === 125) {
+            if (condStack.length > 0) condStack.pop();
+            else flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+            cHeaderStart = ci + 1; ci++; continue;
           }
-          if (bDepth !== 0) flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
-          const inner = cleanCss.slice(ci + 1, bDepth === 0 ? bj - 1 : bj);
-          if (header && header.charCodeAt(0) !== 64) {
-            const order = cHeaderStart;
-            const decls = parseDecls(inner, order);
-            const touches = Object.keys(decls).some(k => k === 'color' || k === 'bg' || k === 'opacity' || k.startsWith('--'));
-            if (touches) {
-              const dest = condStack.length > 0 ? condGroups[condStack[condStack.length - 1]].rules : baseRules;
-              for (const rawSel of splitTopLevel(header, 44)) {
-                const sel = trimAsciiWs(rawSel);
-                if (!sel) continue;
-                if (++totalStoredRules > MAX_TOTAL_RULES) {
-                  flagComplexity('CSS rule count exceeded audit budget.');
-                  ci = cLen;
+          if (ch === 123) {
+            const header = trimAsciiWs(cleanCss.slice(cHeaderStart, ci));
+            if (header && header.charCodeAt(0) === 64) {
+              if (isContainerAtRule(header)) {
+                if (condStack.length >= MAX_RULE_DEPTH || destConds.length >= MAX_COND_GROUPS) {
+                  flagComplexity('CSS nesting or conditional group complexity exceeded audit budget.');
                   break;
                 }
-                dest.push({ selector: sel, decls, order, matches: null });
+                const parentId = condStack.length > 0 ? condStack[condStack.length - 1] : -1;
+                const nextId = destConds.length;
+                destConds.push({ id: nextId, parentId, header, mediaCond: parseSimpleMediaCond(header), rules: [] });
+                condStack.push(nextId);
+                cHeaderStart = ci + 1;
+                ci++;
+                continue;
               }
-              if (cssComplexityFailed) break;
             }
+            let bDepth = 1, bj = ci + 1, bq = 0;
+            while (bj < cLen && bDepth > 0) {
+              const bch = cleanCss.charCodeAt(bj);
+              if (bq) { const nxt = advanceQuote(cleanCss, bj, bq); bj = nxt.i; bq = nxt.quote; continue; }
+              if (bch === 34 || bch === 39) bq = bch;
+              else if (bch === 123) bDepth++;
+              else if (bch === 125) bDepth--;
+              bj++;
+            }
+            if (bDepth !== 0) flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+            const inner = cleanCss.slice(ci + 1, bDepth === 0 ? bj - 1 : bj);
+            if (header && header.charCodeAt(0) !== 64) {
+              const order = nextRuleOrder++;
+              const decls = parseDecls(inner, order);
+              const touches = Object.keys(decls).some(k => k === 'color' || k === 'bg' || k === 'opacity' || k.startsWith('--'));
+              if (touches) {
+                const dest = condStack.length > 0 ? destConds[condStack[condStack.length - 1]].rules : destBase;
+                for (const rawSel of splitTopLevel(header, 44)) {
+                  const sel = trimAsciiWs(rawSel);
+                  if (!sel) continue;
+                  if (++totalStoredRules > MAX_TOTAL_RULES) {
+                    flagComplexity('CSS rule count exceeded audit budget.');
+                    ci = cLen;
+                    break;
+                  }
+                  dest.push({ selector: sel, decls, order, matches: null });
+                }
+                if (cssComplexityFailed) break;
+              }
+            }
+            cHeaderStart = bj;
+            ci = bj;
+            continue;
           }
-          cHeaderStart = bj;
-          ci = bj;
-          continue;
+          ci++;
         }
-        ci++;
+        if (!cssComplexityFailed && (cParen !== 0 || cBracket !== 0 || condStack.length !== 0 || cQuote !== 0)) {
+          flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+        }
+      };
+      for (const sh of activeCleanSheets) {
+        if (cssComplexityFailed) break;
+        parseSheet(sh, baseRules, condGroups);
       }
-      if (!cssComplexityFailed && (cParen !== 0 || cBracket !== 0 || condStack.length !== 0 || cQuote !== 0)) {
-        flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
+      const noscriptSheetPairs = [];
+      for (const sh of noscriptCleanSheets) {
+        if (cssComplexityFailed) break;
+        const nBase = [], nConds = [];
+        parseSheet(sh, nBase, nConds);
+        noscriptSheetPairs.push({ nBase, nConds });
       }
 
       const hasFootnoteEl = getTags('p').some(a => typeof a.class === 'string' && a.class.split(/[ \t\n\f\r]+/).includes('footnote'));
@@ -2500,6 +2524,14 @@ function createDimensionExport() {
         if (cssComplexityFailed) break;
         preMatchRuleList(cg.rules);
       }
+      for (const nsp of noscriptSheetPairs) {
+        if (cssComplexityFailed) break;
+        preMatchRuleList(nsp.nBase);
+        for (const cg of nsp.nConds) {
+          if (cssComplexityFailed) break;
+          preMatchRuleList(cg.rules);
+        }
+      }
 
       const mergeProp = (target, key, decl, spec) => {
         const prev = target[key];
@@ -2861,246 +2893,311 @@ function createDimensionExport() {
         walkNode(elHtml, true, { parsed: [0, 0, 0, 1], raw: '#000000', explicit: false, valid: true }, false, 1, []);
       };
 
-      const chainIdsOf = (grp) => {
-        const ids = new Set();
-        let cur = grp;
-        while (cur) { ids.add(cur.id); cur = cur.parentId >= 0 ? condGroups[cur.parentId] : null; }
-        return ids;
-      };
-      const isSelfConsistentChain = (ids) => {
-        const arr = Array.from(ids);
-        for (let i = 0; i < arr.length; i++) {
-          if (condGroups[arr[i]].mediaCond.impossible) return false;
-          for (let j = i + 1; j < arr.length; j++) {
-            if (!condsCompatible(condGroups[arr[i]].mediaCond, condGroups[arr[j]].mediaCond)) return false;
+      const runModeAudit = (modeBase, modeConds, modeLabel) => {
+        const chainIdsOf = (grp) => {
+          const ids = new Set();
+          let cur = grp;
+          while (cur) { ids.add(cur.id); cur = cur.parentId >= 0 ? modeConds[cur.parentId] : null; }
+          return ids;
+        };
+        const isSelfConsistentChain = (ids) => {
+          const arr = Array.from(ids);
+          for (let i = 0; i < arr.length; i++) {
+            if (modeConds[arr[i]].mediaCond.impossible) return false;
+            for (let j = i + 1; j < arr.length; j++) {
+              if (!condsCompatible(modeConds[arr[i]].mediaCond, modeConds[arr[j]].mediaCond)) return false;
+            }
           }
-        }
-        return true;
-      };
-      const chainCompatible = (idsA, idsB) => {
-        for (const idA of idsA) {
-          for (const idB of idsB) {
-            if (!condsCompatible(condGroups[idA].mediaCond, condGroups[idB].mediaCond)) return false;
+          return true;
+        };
+        const chainCompatible = (idsA, idsB) => {
+          for (const idA of idsA) {
+            for (const idB of idsB) {
+              if (!condsCompatible(modeConds[idA].mediaCond, modeConds[idB].mediaCond)) return false;
+            }
           }
-        }
-        return true;
-      };
+          return true;
+        };
 
-      auditRuleSet(baseRules, '');
-      const activeGroups = condGroups.filter(g => g.rules.length > 0);
-      const feasibleActive = activeGroups.filter(g => isSelfConsistentChain(chainIdsOf(g)));
-      const auditedKeys = new Set();
-      const MAX_AUDIT_SETS = 512;
-      const runAuditIds = (idSet, label) => {
-        if (cssComplexityFailed) return;
-        const sorted = Array.from(idSet).sort((a, b) => a - b);
-        const key = sorted.join(',');
-        if (auditedKeys.has(key)) return;
-        if (auditedKeys.size >= MAX_AUDIT_SETS) {
-          flagComplexity('CSS @media combination complexity exceeded audit budget.');
-          return;
-        }
-        auditedKeys.add(key);
-        let merged = baseRules.slice();
-        for (const id of sorted) merged = merged.concat(condGroups[id].rules);
-        auditRuleSet(merged, label);
-      };
-
-      const fChains = feasibleActive.map(g => chainIdsOf(g));
-      for (let i = 0; i < feasibleActive.length && !cssComplexityFailed; i++) {
-        runAuditIds(fChains[i], `[${feasibleActive[i].header}] `);
-      }
-
-      const fn = feasibleActive.length;
-      if (fn > 1 && !cssComplexityFailed) {
-        const adj = Array.from({ length: fn }, () => new Set());
-        for (let i = 0; i < fn; i++) {
-          for (let j = i + 1; j < fn; j++) {
-            if (chainCompatible(fChains[i], fChains[j])) { adj[i].add(j); adj[j].add(i); }
-          }
-        }
-        const cliques = [];
-        const MAX_CLIQUES = 128;
-        const bronKerbosch = (R, P, X) => {
-          if (cliques.length >= MAX_CLIQUES) return;
-          if (P.size === 0 && X.size === 0) {
-            cliques.push(Array.from(R));
+        auditRuleSet(modeBase, modeLabel);
+        const activeGroups = modeConds.filter(g => g.rules.length > 0);
+        const feasibleActive = activeGroups.filter(g => isSelfConsistentChain(chainIdsOf(g)));
+        const auditedKeys = new Set();
+        const MAX_AUDIT_SETS = 512;
+        const runAuditIds = (idSet, label) => {
+          if (cssComplexityFailed) return;
+          const sorted = Array.from(idSet).sort((a, b) => a - b);
+          const key = sorted.join(',');
+          if (auditedKeys.has(key)) return;
+          if (auditedKeys.size >= MAX_AUDIT_SETS) {
+            flagComplexity('CSS @media combination complexity exceeded audit budget.');
             return;
           }
-          const unionPX = P.size > 0 ? Array.from(P) : Array.from(X);
-          const pivot = unionPX[0];
-          const candidates = Array.from(P).filter(v => !adj[pivot].has(v));
-          for (const v of candidates) {
-            if (cliques.length >= MAX_CLIQUES) return;
-            const nP = new Set(), nX = new Set();
-            for (const u of P) if (adj[v].has(u)) nP.add(u);
-            for (const u of X) if (adj[v].has(u)) nX.add(u);
-            R.add(v);
-            bronKerbosch(R, nP, nX);
-            R.delete(v);
-            P.delete(v);
-            X.add(v);
-          }
+          auditedKeys.add(key);
+          let merged = modeBase.slice();
+          for (const id of sorted) merged = merged.concat(modeConds[id].rules);
+          auditRuleSet(merged, modeLabel + label);
         };
-        const initP = new Set();
-        for (let i = 0; i < fn; i++) initP.add(i);
-        bronKerbosch(new Set(), initP, new Set());
-        if (cliques.length >= MAX_CLIQUES) {
-          flagComplexity('CSS @media clique complexity exceeded audit budget.');
+
+        const fChains = feasibleActive.map(g => chainIdsOf(g));
+        for (let i = 0; i < feasibleActive.length && !cssComplexityFailed; i++) {
+          runAuditIds(fChains[i], `[${feasibleActive[i].header}] `);
         }
 
-        const elIdxMap = new Map();
-        elList.forEach((el, idx) => elIdxMap.set(el, idx));
-        const computeEff = (rules) => {
-          const perEl = new Map();
-          for (const r of rules) {
+        const fn = feasibleActive.length;
+        if (fn > 1 && !cssComplexityFailed) {
+          const adj = Array.from({ length: fn }, () => new Set());
+          for (let i = 0; i < fn; i++) {
+            for (let j = i + 1; j < fn; j++) {
+              if (chainCompatible(fChains[i], fChains[j])) { adj[i].add(j); adj[j].add(i); }
+            }
+          }
+          const cliques = [];
+          const MAX_CLIQUES = 128;
+          const bronKerbosch = (R, P, X) => {
+            if (cliques.length >= MAX_CLIQUES) return;
+            if (P.size === 0 && X.size === 0) {
+              cliques.push(Array.from(R));
+              return;
+            }
+            const unionPX = P.size > 0 ? Array.from(P) : Array.from(X);
+            const pivot = unionPX[0];
+            const candidates = Array.from(P).filter(v => !adj[pivot].has(v));
+            for (const v of candidates) {
+              if (cliques.length >= MAX_CLIQUES) return;
+              const nP = new Set(), nX = new Set();
+              for (const u of P) if (adj[v].has(u)) nP.add(u);
+              for (const u of X) if (adj[v].has(u)) nX.add(u);
+              R.add(v);
+              bronKerbosch(R, nP, nX);
+              R.delete(v);
+              P.delete(v);
+              X.add(v);
+            }
+          };
+          const initP = new Set();
+          for (let i = 0; i < fn; i++) initP.add(i);
+          bronKerbosch(new Set(), initP, new Set());
+          if (cliques.length >= MAX_CLIQUES) {
+            flagComplexity('CSS @media clique complexity exceeded audit budget.');
+          }
+
+          const elIdxMap = new Map();
+          elList.forEach((el, idx) => elIdxMap.set(el, idx));
+          const computeEff = (rules) => {
+            const perEl = new Map();
+            for (const r of rules) {
+              if (!r.matches) continue;
+              for (const m of r.matches) {
+                const ei = elIdxMap.get(m.el);
+                let st = perEl.get(ei);
+                if (!st) { st = Object.create(null); perEl.set(ei, st); }
+                for (const [k, d] of Object.entries(r.decls)) mergeProp(st, k, d, m.spec);
+              }
+            }
+            return perEl;
+          };
+          const effs = feasibleActive.map(g => computeEff(g.rules));
+          const effSlots = effs.map(perEl => {
+            const slots = new Set();
+            for (const [ei, st] of perEl.entries()) {
+              for (const pk of Object.keys(st)) slots.add(`${ei}:${pk}`);
+            }
+            return slots;
+          });
+          const effOrders = effs.map(perEl => {
+            const om = new Map();
+            for (const [ei, st] of perEl.entries()) {
+              for (const [pk, d] of Object.entries(st)) om.set(`${ei}:${pk}`, d.order);
+            }
+            return om;
+          });
+          const effSigs = effs.map(perEl => {
+            const parts = [];
+            const eKeys = Array.from(perEl.keys()).sort((a, b) => a - b);
+            for (const ei of eKeys) {
+              const st = perEl.get(ei);
+              const pKeys = Object.keys(st).sort();
+              for (const pk of pKeys) parts.push(`${ei}:${pk}@${st[pk].spec.join(',')}=${st[pk].important ? '!' : ''}${st[pk].value}`);
+            }
+            return parts.join('|');
+          });
+          const slotRuleIndex = new Map();
+          const addSlotRule = (sk, order, ownerId, ownerKey) => {
+            let list = slotRuleIndex.get(sk);
+            if (!list) { list = []; slotRuleIndex.set(sk, list); }
+            list.push({ order, ownerId, ownerKey });
+          };
+          for (const r of modeBase) {
             if (!r.matches) continue;
             for (const m of r.matches) {
               const ei = elIdxMap.get(m.el);
-              let st = perEl.get(ei);
-              if (!st) { st = Object.create(null); perEl.set(ei, st); }
-              for (const [k, d] of Object.entries(r.decls)) mergeProp(st, k, d, m.spec);
+              for (const [k, d] of Object.entries(r.decls)) addSlotRule(`${ei}:${k}`, d.order, -1, '__base__');
             }
           }
-          return perEl;
-        };
-        const effs = feasibleActive.map(g => computeEff(g.rules));
-        const effSlots = effs.map(perEl => {
-          const slots = new Set();
-          for (const [ei, st] of perEl.entries()) {
-            for (const pk of Object.keys(st)) slots.add(`${ei}:${pk}`);
-          }
-          return slots;
-        });
-        const effSigs = effs.map(perEl => {
-          const parts = [];
-          const eKeys = Array.from(perEl.keys()).sort((a, b) => a - b);
-          for (const ei of eKeys) {
-            const st = perEl.get(ei);
-            const pKeys = Object.keys(st).sort();
-            for (const pk of pKeys) parts.push(`${ei}:${pk}@${st[pk].spec.join(',')}=${st[pk].important ? '!' : ''}${st[pk].value}`);
-          }
-          return parts.join('|');
-        });
-        const htmlIdx = elIdxMap.get(elHtml);
-        const bodyIdx = elIdxMap.get(elBody);
-        const isStrictAnc = (eiA, eiB) => {
-          let p = elList[eiB].parent;
-          const anc = elList[eiA];
-          while (p) { if (p === anc) return true; p = p.parent; }
-          return false;
-        };
-        const touchesVar = (st) => {
-          for (const k of Object.keys(st)) if (k.startsWith('--')) return true;
-          return false;
-        };
-        const depColorRe = /var\(|inherit|currentcolor/i;
-        const pairDirInteracts = (effA, effB) => {
-          for (const [ei, stA] of effA.entries()) {
-            const stB = effB.get(ei);
-            if (stB) {
-              if (touchesVar(stA) || touchesVar(stB) || stA.bg || stB.bg || stA.opacity || stB.opacity) return true;
-              if (stA.color && stB.color && (stA.color.value !== stB.color.value || depColorRe.test(stA.color.value) || depColorRe.test(stB.color.value))) return true;
-            }
-            if (ei === bodyIdx && stA.bg && effB.has(htmlIdx)) return true;
-            for (const [ej, stEj] of effB.entries()) {
-              if (ei === ej || !isStrictAnc(ei, ej)) continue;
-              if (touchesVar(stA) || stA.bg || stA.opacity) return true;
-              if (stA.color && (stEj.bg || stEj.opacity || (stEj.color && depColorRe.test(stEj.color.value)))) return true;
+          for (let gIdx = 0; gIdx < feasibleActive.length; gIdx++) {
+            const g = feasibleActive[gIdx];
+            const ok = `${g.parentId}::${effSigs[gIdx]}`;
+            for (const r of g.rules) {
+              if (!r.matches) continue;
+              for (const m of r.matches) {
+                const ei = elIdxMap.get(m.el);
+                for (const [k, d] of Object.entries(r.decls)) addSlotRule(`${ei}:${k}`, d.order, g.id, ok);
+              }
             }
           }
-          return false;
-        };
-        const groupsInteract = (idxA, idxB) => {
-          if (fChains[idxA].has(feasibleActive[idxB].id) || fChains[idxB].has(feasibleActive[idxA].id)) return true;
-          return pairDirInteracts(effs[idxA], effs[idxB]) || pairDirInteracts(effs[idxB], effs[idxA]);
-        };
+          const htmlIdx = elIdxMap.get(elHtml);
+          const bodyIdx = elIdxMap.get(elBody);
+          const isStrictAnc = (eiA, eiB) => {
+            let p = elList[eiB].parent;
+            const anc = elList[eiA];
+            while (p) { if (p === anc) return true; p = p.parent; }
+            return false;
+          };
+          const touchesVar = (st) => {
+            for (const k of Object.keys(st)) if (k.startsWith('--')) return true;
+            return false;
+          };
+          const depColorRe = /var\(|inherit|currentcolor/i;
+          const pairDirInteracts = (effA, effB) => {
+            for (const [ei, stA] of effA.entries()) {
+              const stB = effB.get(ei);
+              if (stB) {
+                if (touchesVar(stA) || touchesVar(stB) || stA.bg || stB.bg || stA.opacity || stB.opacity) return true;
+                if (stA.color && stB.color && (stA.color.value !== stB.color.value || depColorRe.test(stA.color.value) || depColorRe.test(stB.color.value))) return true;
+              }
+              if (ei === bodyIdx && (stA.bg || touchesVar(stA)) && effB.has(htmlIdx)) return true;
+              for (const [ej, stEj] of effB.entries()) {
+                if (ei === ej || !isStrictAnc(ei, ej)) continue;
+                if (touchesVar(stA) || stA.bg || stA.opacity) return true;
+                if (stA.color && (stEj.bg || stEj.opacity || (stEj.color && depColorRe.test(stEj.color.value)))) return true;
+              }
+            }
+            return false;
+          };
+          const groupsInteract = (idxA, idxB) => {
+            if (fChains[idxA].has(feasibleActive[idxB].id) || fChains[idxB].has(feasibleActive[idxA].id)) return true;
+            return pairDirInteracts(effs[idxA], effs[idxB]) || pairDirInteracts(effs[idxB], effs[idxA]);
+          };
 
-        for (const clq of cliques) {
-          if (cssComplexityFailed) break;
-          const sortedClq = clq.slice().sort((a, b) => feasibleActive[a].id - feasibleActive[b].id);
-          const ancestorsInClq = new Set();
-          for (const idx of sortedClq) {
-            const selfId = feasibleActive[idx].id;
-            for (const cid of fChains[idx]) {
-              if (cid !== selfId) ancestorsInClq.add(cid);
-            }
-          }
-          const lastSeenBySig = new Map();
-          const uniq = [];
-          for (let curPos = 0; curPos < sortedClq.length; curPos++) {
-            const idx = sortedClq[curPos];
-            const selfId = feasibleActive[idx].id;
-            const key = `${feasibleActive[idx].parentId}::${effSigs[idx]}`;
-            let redundant = false;
-            if (!ancestorsInClq.has(selfId) && lastSeenBySig.has(key)) {
-              const prevPos = lastSeenBySig.get(key);
-              const mySlots = effSlots[idx];
-              redundant = true;
-              for (let k = prevPos + 1; k < curPos && redundant; k++) {
-                const midSlots = effSlots[sortedClq[k]];
-                for (const sk of mySlots) {
-                  if (midSlots.has(sk)) { redundant = false; break; }
-                }
-              }
-            }
-            if (!redundant) {
-              uniq.push(idx);
-              lastSeenBySig.set(key, curPos);
-            }
-          }
-          const un = uniq.length;
-          const uAdj = Array.from({ length: un }, () => []);
-          for (let a = 0; a < un; a++) {
-            for (let b = a + 1; b < un; b++) {
-              if (groupsInteract(uniq[a], uniq[b])) {
-                uAdj[a].push(b);
-                uAdj[b].push(a);
-              }
-            }
-          }
-          const visited = new Uint8Array(un);
-          const alwaysOn = [];
-          const comps = [];
-          for (let a = 0; a < un; a++) {
-            if (visited[a]) continue;
-            const comp = [];
-            const stack = [a];
-            visited[a] = 1;
-            while (stack.length > 0) {
-              const cur = stack.pop();
-              comp.push(uniq[cur]);
-              for (const nb of uAdj[cur]) {
-                if (!visited[nb]) { visited[nb] = 1; stack.push(nb); }
-              }
-            }
-            if (comp.length === 1) alwaysOn.push(comp[0]);
-            else comps.push(comp);
-          }
-          const baseIds = new Set();
-          for (const idx of alwaysOn) for (const id of fChains[idx]) baseIds.add(id);
-          if (alwaysOn.length > 0) runAuditIds(baseIds, `[${alwaysOn.map(idx => feasibleActive[idx].header).join(' + ')}] `);
-          for (const comp of comps) {
+          for (const clq of cliques) {
             if (cssComplexityFailed) break;
-            if (comp.length > 9) {
-              flagComplexity('CSS @media interacting subset complexity exceeded audit budget.');
-              break;
+            const sortedClq = clq.slice().sort((a, b) => feasibleActive[a].id - feasibleActive[b].id);
+            const ancestorsInClq = new Set();
+            const clqAllGroupIds = new Set();
+            for (const idx of sortedClq) {
+              const selfId = feasibleActive[idx].id;
+              for (const cid of fChains[idx]) {
+                clqAllGroupIds.add(cid);
+                if (cid !== selfId) ancestorsInClq.add(cid);
+              }
             }
-            const totalMasks = 1 << comp.length;
-            for (let mask = 1; mask < totalMasks && !cssComplexityFailed; mask++) {
-              const u = new Set(baseIds);
-              const hdrs = alwaysOn.map(idx => feasibleActive[idx].header);
-              for (let b = 0; b < comp.length; b++) {
-                if (mask & (1 << b)) {
-                  const gIdx = comp[b];
-                  for (const id of fChains[gIdx]) u.add(id);
-                  hdrs.push(feasibleActive[gIdx].header);
+            const lastSeenBySig = new Map();
+            const uniq = [];
+            for (let curPos = 0; curPos < sortedClq.length; curPos++) {
+              const idx = sortedClq[curPos];
+              const selfId = feasibleActive[idx].id;
+              const key = `${feasibleActive[idx].parentId}::${effSigs[idx]}`;
+              let redundant = false;
+              if (!ancestorsInClq.has(selfId) && lastSeenBySig.has(key)) {
+                const prevIdx = sortedClq[lastSeenBySig.get(key)];
+                const mySlots = effSlots[idx];
+                redundant = true;
+                for (const sk of mySlots) {
+                  const o1 = effOrders[prevIdx].get(sk);
+                  const o2 = effOrders[idx].get(sk);
+                  const lo = o1 < o2 ? o1 : o2;
+                  const hi = o1 < o2 ? o2 : o1;
+                  const entries = slotRuleIndex.get(sk);
+                  if (entries) {
+                    for (const e of entries) {
+                      if (lo < e.order && e.order < hi && (e.ownerId === -1 || (clqAllGroupIds.has(e.ownerId) && e.ownerKey !== key))) {
+                        redundant = false;
+                        break;
+                      }
+                    }
+                  }
+                  if (!redundant) break;
                 }
               }
-              runAuditIds(u, `[${hdrs.join(' + ')}] `);
+              if (!redundant) {
+                uniq.push(idx);
+                lastSeenBySig.set(key, curPos);
+              }
+            }
+            const un = uniq.length;
+            const uAdj = Array.from({ length: un }, () => []);
+            for (let a = 0; a < un; a++) {
+              for (let b = a + 1; b < un; b++) {
+                if (groupsInteract(uniq[a], uniq[b])) {
+                  uAdj[a].push(b);
+                  uAdj[b].push(a);
+                }
+              }
+            }
+            const visited = new Uint8Array(un);
+            const alwaysOn = [];
+            const comps = [];
+            for (let a = 0; a < un; a++) {
+              if (visited[a]) continue;
+              const comp = [];
+              const stack = [a];
+              visited[a] = 1;
+              while (stack.length > 0) {
+                const cur = stack.pop();
+                comp.push(uniq[cur]);
+                for (const nb of uAdj[cur]) {
+                  if (!visited[nb]) { visited[nb] = 1; stack.push(nb); }
+                }
+              }
+              if (comp.length === 1) alwaysOn.push(comp[0]);
+              else comps.push(comp);
+            }
+            const baseIds = new Set();
+            for (const idx of alwaysOn) for (const id of fChains[idx]) baseIds.add(id);
+            if (alwaysOn.length > 0) runAuditIds(baseIds, `[${alwaysOn.map(idx => feasibleActive[idx].header).join(' + ')}] `);
+            for (const comp of comps) {
+              if (cssComplexityFailed) break;
+              if (comp.length > 9) {
+                flagComplexity('CSS @media interacting subset complexity exceeded audit budget.');
+                break;
+              }
+              const totalMasks = 1 << comp.length;
+              for (let mask = 1; mask < totalMasks && !cssComplexityFailed; mask++) {
+                const u = new Set(baseIds);
+                const hdrs = alwaysOn.map(idx => feasibleActive[idx].header);
+                for (let b = 0; b < comp.length; b++) {
+                  if (mask & (1 << b)) {
+                    const gIdx = comp[b];
+                    for (const id of fChains[gIdx]) u.add(id);
+                    hdrs.push(feasibleActive[gIdx].header);
+                  }
+                }
+                runAuditIds(u, `[${hdrs.join(' + ')}] `);
+              }
             }
           }
         }
+      };
+
+      runModeAudit(baseRules, condGroups, '');
+      if (noscriptSheetPairs.length > 0 && !cssComplexityFailed) {
+        const combBase = baseRules.slice();
+        const combConds = condGroups.map(g => ({ ...g, rules: g.rules.slice() }));
+        for (const nsp of noscriptSheetPairs) {
+          const offset = combConds.length;
+          for (const r of nsp.nBase) combBase.push(r);
+          for (const cg of nsp.nConds) {
+            combConds.push({
+              id: cg.id + offset,
+              parentId: cg.parentId >= 0 ? cg.parentId + offset : -1,
+              header: cg.header,
+              mediaCond: cg.mediaCond,
+              rules: cg.rules
+            });
+          }
+        }
+        runModeAudit(combBase, combConds, '[noscript] ');
       }
     }
 
@@ -3310,7 +3407,8 @@ function createDimensionExport() {
       `  function onDirectCancelJump() { cancelPendingJump(true); }`,
       `  function onHashChangeCancelJump() { cancelPendingJump(false); }`,
       `  function onAnchorClickCancelJump(e) {`,
-      `    if (e && e.target && typeof e.target.closest === 'function' && e.target.closest('a[href^="#"]')) cancelPendingJump(false);`,
+      `    if (!e || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;`,
+      `    if (e.target && typeof e.target.closest === 'function' && e.target.closest('a[href^="#"]')) cancelPendingJump(false);`,
       `  }`,
       `  function onKeydownCancelJump(e) {`,
       `    const k = e && e.key;`,
@@ -3537,7 +3635,7 @@ function createDimensionExport() {
       `    draw,`,
       `    canvas: c,`,
       `    jumpToStage,`,
-      `    stop: () => { running = false; clearPendingJumpTimer(); if (animId) { cancelAnimationFrame(animId); animId = null; } },`,
+      `    stop: () => { running = false; pendingJumpIdx = -1; clearPendingJumpTimer(); if (animId) { cancelAnimationFrame(animId); animId = null; } },`,
       `    destroy: () => {`,
       `      running = false;`,
       `      clearPendingJumpTimer();`,
@@ -3614,9 +3712,9 @@ function createDimensionExport() {
       '    .story-chapter-section { height: auto; min-height: calc(100vh - var(--header-h, 60px)); padding: 24px 2rem 112px; }',
       '    .story-chapter-section:first-child { padding-top: var(--hero-clear, 160px); padding-bottom: 104px; align-items: flex-start; }',
       '    .story-chapter-section:first-child .story-card { max-height: max(120px, calc(100vh - var(--header-h, 60px) - var(--hero-clear, 160px) - var(--nav-clear, 96px))); overflow-y: auto; }',
-      '    @media (max-width: 768px) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 10px; left: 14px; right: 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 4px; } .hero-banner p { font-size: 13px; line-height: 1.35; } .stage-nav { bottom: 16px; padding: 4px 8px; } .story-chapter-section { padding: 16px 14px 104px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 140px); padding-bottom: 104px; align-items: flex-start; } .story-card { padding: 0.95rem 1.15rem; } .story-card h2 { font-size: 1.15rem; margin-bottom: 6px; } .story-card p { font-size: 0.88rem; line-height: 1.42; } footer { padding: 20px 16px 84px; } }',
-      '    @media (max-width: 768px) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } .skip-link { padding: 5px 12px; font-size: 13px; } .skip-link:focus { top: 6px; } .hero-banner { top: 6px; padding: 8px 12px; } .hero-banner h1 { font-size: 17px; line-height: 1.15; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 12px 12px 72px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 110px); padding-bottom: 72px; align-items: flex-start; } .story-card { padding: 0.7rem 0.95rem; } .story-badge { font-size: 10px; margin-bottom: 3px; } .story-card h2 { font-size: 1.02rem; margin-bottom: 4px; } .story-card p { font-size: 0.80rem; line-height: 1.32; } }',
-      '    @media (max-width: 440px) { .hero-banner { top: 8px; padding: 8px 12px; } .hero-banner h1 { font-size: 18px; margin-bottom: 3px; } .hero-banner p { font-size: 12px; line-height: 1.3; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 118px); } .story-card { padding: 0.75rem 0.95rem; } .story-card h2 { font-size: 1.05rem; margin-bottom: 4px; } .story-card p { font-size: 0.82rem; line-height: 1.35; } .stage-nav { gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
+      '    @media (max-width: 768px) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 10px; left: 14px; right: 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 4px; } .hero-banner p { font-size: 13px; line-height: 1.35; } .stage-nav { bottom: 16px; padding: 4px 8px; } .story-chapter-section { padding: 16px 14px 104px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 140px); padding-bottom: 104px; align-items: flex-end; } .story-card { padding: 0.95rem 1.15rem; } .story-card h2 { font-size: 1.15rem; margin-bottom: 6px; } .story-card p { font-size: 0.88rem; line-height: 1.42; } footer { padding: 20px 16px 84px; } }',
+      '    @media (max-width: 440px) { .hero-banner { top: 8px; padding: 8px 12px; } .hero-banner h1 { font-size: 18px; margin-bottom: 3px; } .hero-banner p { font-size: 12px; line-height: 1.3; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 118px); align-items: flex-end; } .story-card { padding: 0.75rem 0.95rem; } .story-card h2 { font-size: 1.05rem; margin-bottom: 4px; } .story-card p { font-size: 0.82rem; line-height: 1.35; } .stage-nav { gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
+      '    @media (max-width: 768px) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } .skip-link { padding: 5px 12px; font-size: 13px; } .skip-link:focus { top: 6px; } .hero-banner { top: 6px; padding: 8px 12px; } .hero-banner h1 { font-size: 17px; line-height: 1.15; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 12px 12px 72px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 110px); padding-bottom: 72px; align-items: flex-end; } .story-card { padding: 0.7rem 0.95rem; } .story-badge { font-size: 10px; margin-bottom: 3px; } .story-card h2 { font-size: 1.02rem; margin-bottom: 4px; } .story-card p { font-size: 0.80rem; line-height: 1.32; } }',
       '    @media (max-width: 360px) and (max-height: 620px) { .hero-banner { padding: 6px 10px; } .hero-banner h1 { font-size: 15px; line-height: 1.12; } .hero-banner p { font-size: 11px; line-height: 1.2; } .story-card { padding: 0.55rem 0.8rem; } .story-card h2 { font-size: 0.94rem; margin-bottom: 2px; } .story-card p { font-size: 0.74rem; line-height: 1.24; } .stage-nav { bottom: 8px; gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
       '    @media (max-width: 335px) { .stage-nav { gap: 3px; padding: 3px 4px; } .stage-btn { padding: 4px 5.5px; font-size: 10px; min-height: 24px; } }'
     ].join('\n').replace(/\r\n?/g, '\n');

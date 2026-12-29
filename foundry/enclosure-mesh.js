@@ -118,11 +118,12 @@ const EnclosureMesh=(function makeEnclosure(){
  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],sub=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
  const MAX_TRIANGLES=200000;
  function snapshotTris(tris,maxTris=MAX_TRIANGLES){if(!_isArray(tris))throw Error("Malformed triangle array");const len=tris.length;if(!Number.isInteger(len)||len<0||len>maxTris)throw Error("Triangle count "+len+" exceeds maximum allowed limit of "+maxTris);const snap=[];for(let i=0;i<len;i++){if(!_reflectApply(_propIsEnum,tris,[i]))throw Error("Malformed or sparse triangle at index "+i);const tri=tris[i];if(!_isArray(tri)||tri.length<3||!_reflectApply(_propIsEnum,tri,[0])||!_reflectApply(_propIsEnum,tri,[1])||!_reflectApply(_propIsEnum,tri,[2]))throw Error("Non-finite coordinate in triangle "+i);const sTri=new Array(3);for(let vi=0;vi<3;vi++){const p=tri[vi];if(!_isArray(p)||p.length<3||!_reflectApply(_propIsEnum,p,[0])||!_reflectApply(_propIsEnum,p,[1])||!_reflectApply(_propIsEnum,p,[2]))throw Error("Non-finite coordinate in triangle "+i);const x=p[0],y=p[1],z=p[2];if(typeof x!=="number"||!Number.isFinite(x)||typeof y!=="number"||!Number.isFinite(y)||typeof z!=="number"||!Number.isFinite(z))throw Error("Non-finite coordinate in triangle "+i);sTri[vi]=[x,y,z];}snap.push(sTri);}return snap;}
- function audit(tris){const snap=snapshotTris(tris);const edges=new Map();let volume=0,area=0,ref=snap.length>0?snap[0][0]:null;const bounds=[[Infinity,Infinity,Infinity],[-Infinity,-Infinity,-Infinity]];
+ function audit(tris){const snap=snapshotTris(tris);const edges=new Map();const bounds=[[Infinity,Infinity,Infinity],[-Infinity,-Infinity,-Infinity]];for(let i=0;i<snap.length;i++)for(const p of snap[i])for(let k=0;k<3;k++){bounds[0][k]=Math.min(bounds[0][k],p[k]);bounds[1][k]=Math.max(bounds[1][k],p[k]);}const span=snap.length>0?Math.max(bounds[1][0]-bounds[0][0],bounds[1][1]-bounds[0][1],bounds[1][2]-bounds[0][2]):0;const vScale=span>0&&Number.isFinite(span)?span:1;let scaledVolume=0,area=0,ref=snap.length>0?snap[0][0]:null;
  const key=p=>p.join(",");
- for(let i=0;i<snap.length;i++){const [a,b,c]=snap[i];const n=cross(sub(b,a),sub(c,a));const len=Math.hypot(...n);if(!(len>0))throw Error("Degenerate triangle");area+=len/2;volume+=dot(sub(a,ref),cross(sub(b,ref),sub(c,ref)))/6;for(const p of snap[i])for(let k=0;k<3;k++){bounds[0][k]=Math.min(bounds[0][k],p[k]);bounds[1][k]=Math.max(bounds[1][k],p[k]);}
+ for(let i=0;i<snap.length;i++){const [a,b,c]=snap[i];const ab=sub(b,a),ac=sub(c,a);const eScale=Math.max(Math.abs(ab[0]),Math.abs(ab[1]),Math.abs(ab[2]),Math.abs(ac[0]),Math.abs(ac[1]),Math.abs(ac[2]));if(!Number.isFinite(eScale)||eScale===0)throw Error("Degenerate triangle");const sn=cross([ab[0]/eScale,ab[1]/eScale,ab[2]/eScale],[ac[0]/eScale,ac[1]/eScale,ac[2]/eScale]);const sLen=Math.hypot(sn[0],sn[1],sn[2]);if(!(sLen>0)||!Number.isFinite(sLen))throw Error("Degenerate triangle");area+=(eScale*eScale*sLen)/2;const da=[(a[0]-ref[0])/vScale,(a[1]-ref[1])/vScale,(a[2]-ref[2])/vScale],db=[(b[0]-ref[0])/vScale,(b[1]-ref[1])/vScale,(b[2]-ref[2])/vScale],dc=[(c[0]-ref[0])/vScale,(c[1]-ref[1])/vScale,(c[2]-ref[2])/vScale];scaledVolume+=dot(da,cross(db,dc))/6;
  for(const [u,v] of [[a,b],[b,c],[c,a]]){const U=key(u),V=key(v),edge=U<V?U+"|"+V:V+"|"+U,old=edges.get(edge)||[0,0];old[0]++;old[1]+=U<V?1:-1;edges.set(edge,old);}}
- return {watertight:[...edges.values()].every(([count,dir])=>count===2&&dir===0)&&Number.isFinite(area)&&Number.isFinite(volume)&&volume>0,volume,area,bounds,triangles:snap.length};}
+ const volume=scaledVolume*vScale*vScale*vScale;
+ return {watertight:[...edges.values()].every(([count,dir])=>count===2&&dir===0)&&Number.isFinite(area)&&Number.isFinite(volume)&&scaledVolume>0,volume,area,bounds,triangles:snap.length};}
  function stl(tris,name="ZephyrFoundry"){const snap=snapshotTris(tris);const out=new ArrayBuffer(84+50*snap.length),v=new DataView(out),bytes=new Uint8Array(out);for(let i=0;i<Math.min(name.length,80);i++)bytes[i]=name.charCodeAt(i)&127;v.setUint32(80,snap.length,true);let offset=84;for(const [a,b,c] of snap){let n=cross(sub(b,a),sub(c,a));const len=Math.hypot(...n);n=(len>0&&Number.isFinite(len))?[n[0]/len,n[1]/len,n[2]/len]:[0,0,0];for(const x of [...n,...a,...b,...c]){v.setFloat32(offset,x,true);offset+=4}v.setUint16(offset,0,true);offset+=2;}return out;}
  function scad(model){const {d,base,lid}=model;const block=([p,s])=>"  translate("+JSON.stringify(p)+") cube("+JSON.stringify(s)+");";return "// Zephyr Foundry enclosure, millimeters. Verify connector and board fit before printing.\nw="+d.w+"; l="+d.l+"; h="+d.h+";\nmodule base(){union(){\n"+base.boxes.map(block).join("\n")+"\n}}\nmodule lid(){union(){\n"+lid.boxes.map(block).join("\n")+"\n}}\nbase(); translate([w+8,0,0]) lid();\n";}
   const MAX_ASCII_STL_BYTES = 32 * 1024 * 1024;
@@ -1076,7 +1077,11 @@ const EnclosureMesh=(function makeEnclosure(){
       const kb = qKey(b);
       const kc = qKey(c);
 
-      if (!Number.isFinite(eScale) || eScale === 0) {
+      if (!Number.isFinite(eScale)) {
+        degenerateFaces++;
+        throw Error('Invalid mesh: triangle edge span overflowed finite float64 bounds in STL facet ' + i);
+      }
+      if (eScale === 0) {
         degenerateFaces++;
         throw Error('Degenerate triangle detected in STL facet ' + i);
       }
@@ -1158,8 +1163,11 @@ const EnclosureMesh=(function makeEnclosure(){
       throw Error('Open boundary edges detected: mesh is not watertight (' + openEdges + ' open edges)');
     }
     volume = scaledVolume * vScale * vScale * vScale;
-    if (!Number.isFinite(scaledVolume) || !(scaledVolume > 0)) {
-      throw Error('Inverted mesh: signed volume or surface area is non-finite, negative, or zero (volume=' + volume + ', area=' + area + ')');
+    if (!Number.isFinite(scaledVolume)) {
+      throw Error('Invalid mesh: surface area or volume overflowed finite float64 bounds (volume=' + volume + ', area=' + area + ')');
+    }
+    if (!(scaledVolume > 0)) {
+      throw Error('Inverted mesh: signed volume is negative or zero (volume=' + volume + ', area=' + area + ')');
     }
 
     // O(|T|) single edge-connected shell, per-vertex star-fan connectivity & 3D BVH self-intersection check
@@ -1335,8 +1343,11 @@ const EnclosureMesh=(function makeEnclosure(){
       }
     }
 
-    if (!Number.isFinite(area) || !Number.isFinite(volume) || !(volume > 0)) {
-      throw Error('Inverted mesh: signed volume or surface area is non-finite, negative, or zero (volume=' + volume + ', area=' + area + ')');
+    if (!Number.isFinite(area) || !Number.isFinite(volume)) {
+      throw Error('Invalid mesh: surface area or volume overflowed finite float64 bounds (volume=' + volume + ', area=' + area + ')');
+    }
+    if (!(volume > 0)) {
+      throw Error('Inverted mesh: signed volume is negative or zero (volume=' + volume + ', area=' + area + ')');
     }
 
     return {

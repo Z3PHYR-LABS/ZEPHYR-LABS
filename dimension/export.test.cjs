@@ -1176,11 +1176,15 @@ test('PR #73 R30 falsification: stripCssComments unquoted url/escapes, image-set
     + '@media (min-width:2px){footer{color:#fff;}}'
     + '@media (min-width:3px){footer{background:#fff;color:#000;}}';
   assert.equal(DimensionExport.auditAccessibility(mkDoc(sci0002)).pass, false, 'SCI-0002 order sandwich');
-  const arb001 = 'body{background:#000;color:#fff;}'
-    + '@media (min-width:1px){#main footer{color:#000;}}'
-    + '@media (min-width:2px){footer{color:#000;}}'
-    + '@media (min-width:3px){footer{color:#fff;}}';
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(arb001)).pass, false, 'ARB-R29-001 specificity');
+  const arbBase = 'body{background:#000;color:#fff;}footer{background:#767676;color:#fff;}';
+  const sg0 = '@media (min-width:1px){footer{background:#fff;color:#000;}}';
+  const sg1 = '@media (min-width:2px){body footer{color:#000;}}';
+  const sg2 = '@media (min-width:3px){footer{background:#000;color:#fff;}}';
+  for (const okSub of [sg0, sg1, sg2, sg0 + sg2]) {
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(arbBase + okSub)).pass, true, `arb001 okSub must pass: ${okSub}`);
+  }
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(arbBase + sg1 + sg2)).pass, false, 'arb001 sg1+sg2 must fail');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(arbBase + sg0 + sg1 + sg2)).pass, false, 'arb001 full must fail');
   const sci0003 = 'body{background:#000;color:#fff;}'
     + '@media (min-width:1px){@media (min-width:2px){h1{font-weight:700;}}footer{background:#fff;color:#000;}}'
     + '@media (min-width:3px){footer{color:#fff;}}';
@@ -1221,4 +1225,114 @@ test('PR #73 R30 falsification: stripCssComments unquoted url/escapes, image-set
   assert.equal(btn.from[0], ring.from[0], 'button concentric X');
   assert.equal(btn.from[2], ring.from[2], 'button concentric Z');
   assert.ok(btn.from[1] + btn.scale[1] <= sc.objects.find(o => o.id === 'transparent_lid').from[1] - 0.22 + 1e-6, 'button clears lid');
+});
+
+test('PR #73 R31 falsification: per-<style> & <noscript> CSS isolation, parser-balanced <noscript>, refresh dot prefixes, UTF-8 byte budget & oversized url escape parity, strict non-mixed CSP hash, 4 ASCII entities, sound interleaved @media dedup, body --* -> html propagation, mobile cascade order, stop() reset, primary-click guard, focalRadius portrait framing, and zero-overlap product-launch across t=0/0.33/0.66/1.0', () => {
+  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'; base-uri 'none'; form-action 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title>${css}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+
+  // 1. SEC-R30-001: cross-<style> bleed isolation (comment, noscript, svg, math, trailing backslash, >512KB two-style)
+  for (const bleed of [
+    st('/*') + st('body{background:url(//evil.example/a.png);color:#fff;}'),
+    st('body{background:#000;color:#fff;}') + '<noscript><style>/*</style></noscript>' + st('body{background:url(//evil.example/n.png);}'),
+    st('body{background:#000;color:#fff;}') + '<svg><style>/*</style></svg>' + st('body{background:url(//evil.example/s.png);}'),
+    st('body{background:#000;color:#fff;}') + '<math><style>/*</style></math>' + st('body{background:url(//evil.example/m.png);}'),
+    st('body{content:"\\') + st('body{background:url(//evil.example/q.png);color:#fff;}'),
+    st('a{color:#fff;}'.repeat(40000) + '/*') + st('body{background:url(//evil.example/big.png);}')
+  ]) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc(bleed)).violations.some(v => v.rule === 'offline-zero-external'), `Must isolate style bleed: ${bleed.slice(0, 80)}`);
+  }
+  // <noscript><style> cannot mask active white-on-white contrast defect
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#fff;}'), '<noscript><style>body{background:#000;color:#fff;}</style></noscript>')).pass, false);
+
+  // 2. ARB-R30-001: parser-balanced JS-disabled <noscript>
+  for (const nsBypass of [
+    '<noscript><div title="</noscript><!--"></div><img src="//evil.example/q.png"> --></noscript>',
+    '<noscript><script>/*</noscript><img src="//evil.example/sc.png">*/</script></noscript>',
+    '<noscript><style>/*</noscript><img src="//evil.example/st.png">*/</style></noscript>',
+    '<noscript><div title="</noscript><!--"></div><meta http-equiv="refresh" content="0;url=//evil.example/r"> --></noscript>',
+    "<noscript><div title='</noscript><!--'></div><img src='//evil.example/sq.png'> --></noscript>",
+    '<noscript><div title="</noscript/x>"></div><img src="//evil.example/sl.png"></noscript>'
+  ]) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), nsBypass)).violations.some(v => v.rule === 'offline-zero-external'), `ARB-R30-001 must block: ${nsBypass}`);
+  }
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<noscript><div title="</noscript><!--"></div><meta http-equiv="Content-Security-Policy" content="default-src *"> --></noscript>')).violations.some(v => v.rule === 'security-csp'));
+
+  // 3. SEC-R30-002: all 7 WHATWG refresh dot prefixes
+  for (const c of ['.', '..', '...', '.5', '1..2', '0.5.1', '1.']) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<meta http-equiv="refresh" content="${c};url=//evil.example/r">`)).violations.some(v => v.rule === 'offline-zero-external'), `refresh ${c}`);
+  }
+
+  // 4. SEC-R30-003 & SCI-R30-006: oversized url(a\75) escape parity + UTF-8 byte budget
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('a{color:#fff;}'.repeat(40000) + 'body{background:url(a\\75);color:#fff;}'))).violations.some(v => v.rule === 'offline-zero-external'));
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;content:"' + '\u{1f600}'.repeat(135000) + '";}'))).violations.some(v => /exceeded audit budget/i.test(v.message)), true);
+
+  // 5. SEC-R30-004: mixed base64/base64url CSP hash rejected
+  const mixedSha256 = "'sha256-" + '+'.repeat(10) + '-'.repeat(32) + "A='";
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', 'T', `default-src 'none'; base-uri 'none'; form-action 'none'; script-src ${mixedSha256}`)).violations.some(v => v.rule === 'security-csp'));
+
+  // 6. SEC-R30-005: 4 additional ASCII named HTML entities
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<svg><style>body{background:url(&quot;//evil.example/a&diacriticalgrave;b&underbar;c&verticalline;d&fjlig;.png&quot;);}</style></svg>')).violations.some(v => v.rule === 'offline-zero-external'));
+
+  // 7. SCI-R30-001, ARB-R30-002, SCI-R30-002: interleaved @media dedup & body --* -> html
+  const sci3001Parent = 'body{background:#000;color:#fff;}'
+    + '@media (min-width:1px){@media (min-width:2px){footer{background:#fff;color:#000;}}footer{color:#fff;}}'
+    + '@media (min-width:3px){footer{background:#fff;color:#000;}}';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st(sci3001Parent))).pass, false, 'SCI-R30-001 parent-interleaved');
+  const arb3002Base = 'body{background:#000;color:#fff;}'
+    + '@media (min-width:1px){footer{background:#fff;color:#000;}}'
+    + 'footer{color:#fff;}'
+    + '@media (min-width:2px){footer{background:#fff;color:#000;}}';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st(arb3002Base))).pass, false, 'ARB-R30-002 base-interleaved');
+  const arb3002Var = 'body{background:#000;color:#fff;}'
+    + '@media (min-width:1px){body{--c:#000;}}'
+    + 'body{--c:#fff;}'
+    + '@media (min-width:2px){body{--c:#000;}}'
+    + 'footer{background:#000;color:var(--c);}';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st(arb3002Var))).pass, false, 'ARB-R30-002 base-interleaved var');
+  const sci3002BodyVar = 'html{color:#fff;}body{color:#fff;}'
+    + '@media (min-width:1px){body{--x:#fff;}}'
+    + '@media (min-width:2px){body{background:var(--x,#000);}}';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st(sci3002BodyVar))).pass, false, 'SCI-R30-002 body --* -> html');
+
+  // 8. UX-R30-001/005, ARB-R30-004: CSS cascade order, stop() reset, unmodified primary click guard
+  const sc = DimensionCore.loadProductLaunch();
+  const ls = DimensionExport.exportLaunchSite(sc);
+  assert.ok(ls.indexOf('@media (max-width: 440px)') < ls.indexOf('@media (max-width: 768px) and (max-height: 700px)'), 'max-width:440px must precede max-height:700px');
+  assert.match(ls, /stop: \(\) => \{ running = false; pendingJumpIdx = -1; clearPendingJumpTimer\(\);/);
+  assert.match(ls, /e\.button !== 0 \|\| e\.ctrlKey \|\| e\.metaKey \|\| e\.shiftKey \|\| e\.altKey/);
+
+  // 9. UX-R30-002/003 & SCI-R30-003: focalRadius framing on 390x844 + zero AABB overlap across ALL 7 objects at t=0/0.33/0.66/1.0
+  assert.ok(Number.isFinite(sc.story.focalRadius) && sc.story.focalRadius >= 4.2, 'story.focalRadius must be set');
+  const getBox = (o, t) => {
+    const p = DimensionCore.pose(o, t);
+    const sx = Array.isArray(o.scale) ? o.scale[0] : o.scale;
+    const sy = Array.isArray(o.scale) ? o.scale[1] : o.scale;
+    const sz = Array.isArray(o.scale) ? o.scale[2] : o.scale;
+    const hx = o.shape === 'torus' ? 1.1 * sx : sx;
+    const hy = o.shape === 'torus' ? 0.3 * sy : sy;
+    const hz = o.shape === 'torus' ? 1.1 * sz : sz;
+    return { id: o.id, shape: o.shape, p, hx, hy, hz, min: [p[0] - hx, p[1] - hy, p[2] - hz], max: [p[0] + hx, p[1] + hy, p[2] + hz] };
+  };
+  for (const t of [0, 0.33, 0.66, 1.0]) {
+    const boxes = sc.objects.map(o => getBox(o, t));
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], b = boxes[j];
+        if ((a.id === 'status_ring' && b.id === 'tactile_button') || (a.id === 'tactile_button' && b.id === 'status_ring')) {
+          const ring = a.id === 'status_ring' ? a : b;
+          const btn = a.id === 'tactile_button' ? a : b;
+          const distXZ = Math.hypot(btn.p[0] - ring.p[0], btn.p[2] - ring.p[2]);
+          const innerR = 0.5 * ring.p.length > 0 ? (0.8 - 0.3) * 0.55 : 0.275;
+          assert.ok(distXZ + btn.hx < innerR - 0.05 || btn.min[1] >= ring.max[1] || btn.max[1] <= ring.min[1], `ring/btn overlap at t=${t}`);
+          continue;
+        }
+        const ovX = Math.min(a.max[0], b.max[0]) - Math.max(a.min[0], b.min[0]);
+        const ovY = Math.min(a.max[1], b.max[1]) - Math.max(a.min[1], b.min[1]);
+        const ovZ = Math.min(a.max[2], b.max[2]) - Math.max(a.min[2], b.min[2]);
+        assert.ok(!(ovX > 1e-6 && ovY > 1e-6 && ovZ > 1e-6), `Overlap between ${a.id} and ${b.id} at t=${t}: (${ovX}, ${ovY}, ${ovZ})`);
+      }
+    }
+  }
+  assert.doesNotMatch(JSON.stringify(sc.story), /Calibrated 4\.0 mm|microampere sleep|local SQLite|Zero-PII compliance/i);
 });

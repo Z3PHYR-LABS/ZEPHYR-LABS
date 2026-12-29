@@ -5441,7 +5441,60 @@ test('PR #73 R30 falsification: orthogonal 90/180/270deg OBB exact 1.0mm separat
   assert.strictEqual(pk.unplaced.length, 0, `Unplaced: ${pk.unplaced.join(',')}`);
   const topPart = FoundryLayout.get(pk.project.parts.find(x => x.id === 'top_bme'));
   const hw = (topPart.turn ? topPart.l : topPart.w) / 2, hl = (topPart.turn ? topPart.w : topPart.l) / 2;
+  const ls = FoundryLayout.settings(pk.project);
+  assert.ok(topPart.y > ls.boardLift + ls.boardHeight - 1e-6, `top_bme must sit on upper deck (y=${topPart.y})`);
   assert.ok(Math.abs(topPart.x) + hw <= fullFloor.boardWidth / 2 + 1e-6 && Math.abs(topPart.z) + hl <= fullFloor.boardLength / 2 + 1e-6, 'top_bme must stay inside PCB footprint');
+});
+
+test('PR #73 R31 falsification: TOCTOU bw/bl snapshot (SCI-R30-004), isOrthoAligned distinct axes (ARB-R30-004), thinBox 1e103 audit/analyzeManifoldMesh (SCI-R30-005), distinct overflow vs inverted error (SCI-R30-007), and reserved Foundry part IDs (SEC-R30-006)', () => {
+  const FoundryCore = require('./core.js');
+  const FoundryLayout = require('./layout.js');
+
+  // 1. SCI-R30-004: TOCTOU boardWidth getter in inspect()
+  const toc = FoundryCore.defaults();
+  let bwReads = 0;
+  Object.defineProperty(toc, 'boardWidth', { enumerable: true, get() { return ++bwReads === 1 ? 28 : 200; } });
+  toc.boardLength = 52; toc.clearance = 18; toc.height = 35;
+  toc.parts = [{ id: 'over_toc', type: 'button', pin: 18, placement: { inside: true, x: 18, z: 0, y: 15, w: 6, l: 6, h: 4, turn: false } }];
+  const repToc = FoundryLayout.inspect(toc);
+  assert.ok(repToc.findings.some(f => f.severity === 'warning' && f.a === 'over_toc' && /overhangs ESP32 PCB footprint/i.test(f.message)), 'Must use snapshotted bw');
+
+  // 1b. ARB-R30-004: isOrthoAligned rejects duplicate/degenerate axis triple (must NOT take AABB fast path)
+  const badOrtho = { isOBB: true, center: [0, 0, 0], halfExtents: [1, 1, 1], axes: [[1, 0, 0], [1, 0, 0], [0, 0, 1]], min: [-10, -10, -10], max: [10, 10, 10] };
+  const refAabb = { isOBB: false, center: [3, 0, 0], halfExtents: [1, 1, 1], axes: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], min: [2, -1, -1], max: [4, 1, 1] };
+  const dupSep = FoundryLayout.separation(badOrtho, refAabb);
+  assert.strictEqual(dupSep.overlap, false, 'Must use satTest, not poisoned AABB fast path');
+  assert.ok(Math.abs(dupSep.distance - 1) < 1e-6 && dupSep.distance !== 1, `Expected satTest epsilon distance near 1, got ${dupSep.distance}`);
+
+  // 2. SCI-R30-005 & SCI-R30-007: thinBox [1e103, 1e103, 1e100] passes audit() and analyzeManifoldMesh(), cube 1e103 returns volume_overflow / overflow wording
+  const mkBoxTris = (sx, sy, sz) => {
+    const v = [[0,0,0],[sx,0,0],[sx,sy,0],[0,sy,0],[0,0,sz],[sx,0,sz],[sx,sy,sz],[0,sy,sz]];
+    return [
+      [v[0],v[2],v[1]],[v[0],v[3],v[2]],
+      [v[4],v[5],v[6]],[v[4],v[6],v[7]],
+      [v[0],v[1],v[5]],[v[0],v[5],v[4]],
+      [v[2],v[3],v[7]],[v[2],v[7],v[6]],
+      [v[0],v[4],v[7]],[v[0],v[7],v[3]],
+      [v[1],v[2],v[6]],[v[1],v[6],v[5]]
+    ];
+  };
+  const thin = mkBoxTris(1e103, 1e103, 1e100);
+  const thinAud = EnclosureMesh.audit(thin);
+  assert.strictEqual(thinAud.watertight, true);
+  assert.ok(Number.isFinite(thinAud.volume) && Math.abs(thinAud.volume / 1e306 - 1) < 1e-6);
+  const SlicerMod = require('./slicer.js');
+  assert.strictEqual(SlicerMod.analyzeManifoldMesh(thin).ok, true);
+  assert.throws(() => EnclosureMesh.auditTopology(mkBoxTris(1e103, 1e103, 1e103)), /overflowed finite float64 bounds/i);
+  assert.throws(() => EnclosureMesh.auditTopology(mkBoxTris(1, 1, 1).map(([a, b, c]) => [a, c, b])), /Inverted mesh/i);
+  assert.strictEqual(SlicerMod.analyzeManifoldMesh(mkBoxTris(1e103, 1e103, 1e103)).reason, 'volume_overflow');
+
+  // 3. SEC-R30-006: reserved JS prototype names rejected as Foundry part IDs
+  for (const badId of ['constructor', 'prototype', 'tostring', 'valueof', 'hasownproperty']) {
+    const p = FoundryCore.defaults();
+    p.parts = [{ id: badId, type: 'button', pin: 18 }];
+    const insp = FoundryCore.inspect(p);
+    assert.ok(insp.errors.some(e => /Invalid or duplicate component ID/i.test(e)), `Must reject reserved part ID: ${badId}`);
+  }
 });
 
 

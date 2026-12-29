@@ -36,44 +36,44 @@
       "metalness": 0.35,
       "roughness": 0.3,
       "emission": 0,
-      "from": [0, -0.1, 0, 0, 0, 0],
-      "to": [0, -0.1, 0, 0, 0, 0],
+      "from": [0, 0.32, 0, 0, 0, 0],
+      "to": [0, 0.32, 0, 0, 0, 0],
       "easing": "smooth",
       "keys": [
-        { "tick": 330, "pose": [0, -0.5, 0, 0, 0.2, 0], "easing": "smooth" },
-        { "tick": 660, "pose": [0, -0.2, 0, 0, 0.1, 0], "easing": "smooth" }
+        { "tick": 330, "pose": [0, -0.25, 0, 0, 0.2, 0], "easing": "smooth" },
+        { "tick": 660, "pose": [0, 0.1, 0, 0, 0.1, 0], "easing": "smooth" }
       ]
     },
     {
       "id": "mcu_shield",
       "shape": "cube",
       "color": "#dbe5f0",
-      "scale": [0.9, 0.22, 0.9],
+      "scale": [0.9, 0.18, 0.9],
       "metalness": 0.95,
       "roughness": 0.12,
       "emission": 0,
-      "from": [-1.1, 0.08, 0, 0, 0, 0],
-      "to": [-1.1, 0.08, 0, 0, 0, 0],
+      "from": [-1.1, 0.62, 0, 0, 0, 0],
+      "to": [-1.1, 0.62, 0, 0, 0, 0],
       "easing": "smooth",
       "keys": [
-        { "tick": 330, "pose": [-1.3, 0.3, 0, 0, 0.3, 0], "easing": "smooth" },
-        { "tick": 660, "pose": [-1.2, 0.15, 0, 0, 0.1, 0], "easing": "smooth" }
+        { "tick": 330, "pose": [-1.3, 0.65, 0, 0, 0.3, 0], "easing": "smooth" },
+        { "tick": 660, "pose": [-1.2, 0.55, 0, 0, 0.1, 0], "easing": "smooth" }
       ]
     },
     {
       "id": "bme280_sensor",
       "shape": "cube",
       "color": "#e7b45b",
-      "scale": [0.35, 0.15, 0.35],
+      "scale": [0.35, 0.14, 0.35],
       "metalness": 0.85,
       "roughness": 0.2,
       "emission": 0,
-      "from": [0.6, 0.08, 0.75, 0, 0, 0],
-      "to": [0.6, 0.08, 0.75, 0, 0, 0],
+      "from": [0.6, 0.58, 0.75, 0, 0, 0],
+      "to": [0.6, 0.58, 0.75, 0, 0, 0],
       "easing": "smooth",
       "keys": [
-        { "tick": 330, "pose": [0.9, 0.45, 0.9, 0, 0.5, 0], "easing": "smooth" },
-        { "tick": 660, "pose": [0.75, 0.25, 0.82, 0, 0.2, 0], "easing": "smooth" }
+        { "tick": 330, "pose": [0.9, 0.85, 0.9, 0, 0.5, 0], "easing": "smooth" },
+        { "tick": 660, "pose": [0.75, 0.62, 0.82, 0, 0.2, 0], "easing": "smooth" }
       ]
     },
     {
@@ -84,28 +84,28 @@
       "metalness": 0.1,
       "roughness": 0.2,
       "emission": 1.8,
-      "from": [0.95, 0.27, -0.45, 0, 0, 0],
-      "to": [0.95, 0.27, -0.45, 0, 0, 0],
+      "from": [0.95, 0.52, -0.45, 0, 0, 0],
+      "to": [0.95, 0.52, -0.45, 0, 0, 0],
       "easing": "smooth",
       "keys": [
-        { "tick": 330, "pose": [1.15, 0.8, -0.45, 0, 1.57, 0], "easing": "smooth" },
-        { "tick": 660, "pose": [1.05, 0.45, -0.45, 0, 0.78, 0], "easing": "smooth" }
+        { "tick": 330, "pose": [1.15, 1.25, -0.45, 0, 1.57, 0], "easing": "smooth" },
+        { "tick": 660, "pose": [1.05, 0.75, -0.45, 0, 0.78, 0], "easing": "smooth" }
       ]
     },
     {
       "id": "tactile_button",
       "shape": "sphere",
-      "scale": [0.22, 0.22, 0.22],
+      "scale": [0.2, 0.2, 0.2],
       "color": "#ff6b4a",
       "metalness": 0.2,
       "roughness": 0.5,
       "emission": 0,
-      "from": [0.95, 0.11, -0.45, 0, 0, 0],
-      "to": [0.95, 0.11, -0.45, 0, 0, 0],
+      "from": [0.95, 0.64, -0.45, 0, 0, 0],
+      "to": [0.95, 0.64, -0.45, 0, 0, 0],
       "easing": "smooth",
       "keys": [
-        { "tick": 330, "pose": [1.15, 0.58, -0.45, 0, 0, 0], "easing": "smooth" },
-        { "tick": 660, "pose": [1.05, 0.3, -0.45, 0, 0, 0], "easing": "smooth" }
+        { "tick": 330, "pose": [1.15, 1.05, -0.45, 0, 0, 0], "easing": "smooth" },
+        { "tick": 660, "pose": [1.05, 0.68, -0.45, 0, 0, 0], "easing": "smooth" }
       ]
     },
     {
@@ -117,16 +117,17 @@
       "roughness": 0.15,
       "emission": 0,
       "opacity": 0.35,
-      "from": [0, 0.56, 0, 0, 0, 0],
-      "to": [0, 0.56, 0, 0, 0, 0],
+      "from": [0, 1.1, 0, 0, 0, 0],
+      "to": [0, 1.1, 0, 0, 0, 0],
       "easing": "smooth",
       "keys": [
-        { "tick": 330, "pose": [0, 2.0, 0, 0, -0.4, 0], "easing": "smooth" },
-        { "tick": 660, "pose": [0, 1.05, 0, 0, -0.2, 0], "easing": "smooth" }
+        { "tick": 330, "pose": [0, 2.35, 0, 0, -0.4, 0], "easing": "smooth" },
+        { "tick": 660, "pose": [0, 1.5, 0, 0, -0.2, 0], "easing": "smooth" }
       ]
     }
   ],
   "story": {
+    "focalRadius": 4.5,
     "chapters": [
       {
         "id": "hero",
@@ -161,7 +162,7 @@
         "progress": 0.66,
         "title": "Environmental Sensing & Fast Wake",
         "badge": "STAGE 03 · 66%",
-        "description": "Calibrated 4.0 mm atmospheric aperture and tactile wake interface delivering microampere sleep consumption.",
+        "description": "Concept enclosure geometry featuring a 4.0 mm vent opening and tactile wake button layout for bench prototyping (uncalibrated).",
         "camera": {
           "yaw": 2.1,
           "pitch": -0.2,
@@ -175,7 +176,7 @@
         "progress": 1.0,
         "title": "Zero-Cloud Field Deployment",
         "badge": "STAGE 04 · 100%",
-        "description": "100% offline edge computation with local SQLite storage, Zero-PII compliance, and instant pairing.",
+        "description": "Standalone offline-first HTML export with zero external network requests and strict Content-Security-Policy (prototype, unrated).",
         "camera": {
           "yaw": 3.14,
           "pitch": -0.35,

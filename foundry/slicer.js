@@ -587,14 +587,20 @@
       const [a, b, c] = snap[i];
       const ab = sub(b, a);
       const ac = sub(c, a);
-      const n = cross(ab, ac);
-      const len = Math.hypot(...n);
-      if (!Number.isFinite(len)) {
+      const eScale = Math.max(Math.abs(ab[0]), Math.abs(ab[1]), Math.abs(ab[2]), Math.abs(ac[0]), Math.abs(ac[1]), Math.abs(ac[2]));
+      if (!Number.isFinite(eScale)) {
         throw new Error('Invalid mesh: non-finite triangle normal in overhang audit.');
       }
-      if (len <= 1e-9) continue;
+      if (eScale === 0) continue;
+      const sn = cross([ab[0] / eScale, ab[1] / eScale, ab[2] / eScale], [ac[0] / eScale, ac[1] / eScale, ac[2] / eScale]);
+      const sLen = Math.hypot(sn[0], sn[1], sn[2]);
+      if (!Number.isFinite(sLen)) {
+        throw new Error('Invalid mesh: non-finite triangle normal in overhang audit.');
+      }
+      const scaledLen2 = eScale * eScale * sLen;
+      if (sLen === 0 || (Number.isFinite(scaledLen2) && scaledLen2 <= 1e-9)) continue;
 
-      const nz = n[2] / len;
+      const nz = sn[2] / sLen;
       // Normal points downward
       if (nz < -0.01) {
         downwardFacets++;
@@ -1540,28 +1546,48 @@
       return id;
     };
 
+    let vMinX = Infinity, vMaxX = -Infinity, vMinY = Infinity, vMaxY = -Infinity, vMinZ = Infinity, vMaxZ = -Infinity;
+    for (let i = 0; i < triCount; i++) {
+      for (const p of snap[i]) {
+        if (p[0] < vMinX) vMinX = p[0]; if (p[0] > vMaxX) vMaxX = p[0];
+        if (p[1] < vMinY) vMinY = p[1]; if (p[1] > vMaxY) vMaxY = p[1];
+        if (p[2] < vMinZ) vMinZ = p[2]; if (p[2] > vMaxZ) vMaxZ = p[2];
+      }
+    }
+    const vSpan = Math.max(vMaxX - vMinX, vMaxY - vMinY, vMaxZ - vMinZ);
+    const vScale = (vSpan > 0 && Number.isFinite(vSpan)) ? vSpan : 1;
+    let scaledVolume = 0;
+
     for (let i = 0; i < triCount; i++) {
       const [a, b, c] = snap[i];
       const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
       const acx = c[0] - a[0], acy = c[1] - a[1], acz = c[2] - a[2];
-      const nx = aby * acz - abz * acy;
-      const ny = abz * acx - abx * acz;
-      const nz = abx * acy - aby * acx;
-      const len = Math.hypot(nx, ny, nz);
-      if (!Number.isFinite(len) || len <= 1e-9) return { ok: false, reason: 'degenerate_triangle' };
+      const eScale = Math.max(Math.abs(abx), Math.abs(aby), Math.abs(abz), Math.abs(acx), Math.abs(acy), Math.abs(acz));
+      if (!Number.isFinite(eScale)) return { ok: false, reason: 'overflow_triangle' };
+      if (eScale === 0) return { ok: false, reason: 'degenerate_triangle' };
+      const sabx = abx / eScale, saby = aby / eScale, sabz = abz / eScale;
+      const sacx = acx / eScale, sacy = acy / eScale, sacz = acz / eScale;
+      const nx = saby * sacz - sabz * sacy;
+      const ny = sabz * sacx - sabx * sacz;
+      const nz = sabx * sacy - saby * sacx;
+      const sLen = Math.hypot(nx, ny, nz);
+      const scaledLen2 = eScale * eScale * sLen;
+      if (!Number.isFinite(sLen) || sLen === 0 || (Number.isFinite(scaledLen2) ? scaledLen2 <= 1e-9 : sLen <= 1e-12)) {
+        return { ok: false, reason: 'degenerate_triangle' };
+      }
 
-      const un = [nx / len, ny / len, nz / len];
+      const un = [nx / sLen, ny / sLen, nz / sLen];
       triNormals[i] = un;
       triPlaneD[i] = un[0] * a[0] + un[1] * a[1] + un[2] * a[2];
       triAxes[i] = project2DAxis(un);
 
-      const ax = a[0] - ref[0], ay = a[1] - ref[1], az = a[2] - ref[2];
-      const bx = b[0] - ref[0], by = b[1] - ref[1], bz = b[2] - ref[2];
-      const cx0 = c[0] - ref[0], cy0 = c[1] - ref[1], cz0 = c[2] - ref[2];
+      const ax = (a[0] - ref[0]) / vScale, ay = (a[1] - ref[1]) / vScale, az = (a[2] - ref[2]) / vScale;
+      const bx = (b[0] - ref[0]) / vScale, by = (b[1] - ref[1]) / vScale, bz = (b[2] - ref[2]) / vScale;
+      const cx0 = (c[0] - ref[0]) / vScale, cy0 = (c[1] - ref[1]) / vScale, cz0 = (c[2] - ref[2]) / vScale;
       const cx = by * cz0 - bz * cy0;
       const cy = bz * cx0 - bx * cz0;
       const cz = bx * cy0 - by * cx0;
-      volume += (ax * cx + ay * cy + az * cz) / 6;
+      scaledVolume += (ax * cx + ay * cy + az * cz) / 6;
 
       triMinX[i] = Math.min(a[0], b[0], c[0]); triMaxX[i] = Math.max(a[0], b[0], c[0]);
       triMinY[i] = Math.min(a[1], b[1], c[1]); triMaxY[i] = Math.max(a[1], b[1], c[1]);
@@ -1596,7 +1622,8 @@
     for (const rec of edges.values()) {
       if (rec.count !== 2 || rec.dir !== 0 || rec.t1 < 0) return { ok: false, reason: 'non_manifold_or_open' };
     }
-    if (!Number.isFinite(volume) || !(volume > 0)) return { ok: false, reason: 'non_positive_volume' };
+    volume = scaledVolume * vScale * vScale * vScale;
+    if (!Number.isFinite(scaledVolume) || !(scaledVolume > 0)) return { ok: false, reason: 'non_positive_volume' };
 
     // Build 3-neighbor triangle adjacency & per-vertex fan adjacency in O(|E|) = O(|T|)
     const triAdj = Array.from({ length: triCount }, () => []);
@@ -1785,6 +1812,8 @@
         stackB.push(nb.left, nb.right);
       }
     }
+
+    if (!Number.isFinite(volume)) return { ok: false, reason: 'volume_overflow' };
 
     return {
       ok: true,

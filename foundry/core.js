@@ -1043,12 +1043,13 @@ const FoundryCore = (function makeFoundry() {
       }
     };
 
+    const RESERVED_PART_IDS = new Set(['__proto__', 'constructor', 'prototype', ...Object.getOwnPropertyNames(Object.prototype).map(k => k.toLowerCase())]);
     const partsSnap = [];
     for (let pi = 0; pi < partsSnapRaw.length; pi++) {
       const x = _reflectApply(_propIsEnum, partsSnapRaw, [pi]) ? partsSnapRaw[pi] : undefined;
       const xType = isPlainObj(x) ? ownGet(x, 'type') : undefined;
       const xId = isPlainObj(x) ? ownGet(x, 'id') : undefined;
-      if (!isPlainObj(x) || typeof xType !== "string" || !_reflectApply(_hasOwn, types, [xType]) || typeof xId !== "string" || !/^[a-z][a-z0-9_]{0,23}$/.test(xId) || ids.has(xId)) {
+      if (!isPlainObj(x) || typeof xType !== "string" || !_reflectApply(_hasOwn, types, [xType]) || typeof xId !== "string" || !/^[a-z][a-z0-9_]{0,23}$/.test(xId) || RESERVED_PART_IDS.has(xId.toLowerCase()) || ids.has(xId)) {
         errors.push("Invalid or duplicate component ID in parts.");
         continue;
       }
