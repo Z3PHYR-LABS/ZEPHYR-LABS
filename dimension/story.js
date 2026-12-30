@@ -315,7 +315,7 @@ function createDimensionStory() {
     const w = Math.max(1, width || 1280);
     const h = Math.max(1, height || 720);
     const aspect = w / h;
-    const fov = camera.fov || 45.0;
+    const fov = (camera && isFiniteNum(camera.fov, 1, 179)) ? camera.fov : 45.0;
     const fovRad = (fov * Math.PI) / 180.0;
 
     // Half vertical angle
@@ -404,7 +404,7 @@ function createDimensionStory() {
       yaw = snapCam.yaw;
       pitch = Math.max(-1.45, Math.min(1.45, snapCam.pitch));
       distance = isFiniteNum(snapCam.distance, 0, 1e6) ? Math.max(1.0, snapCam.distance) : (isFiniteNum(s.camera?.distance, 0, 1e6) ? Math.max(1.0, s.camera.distance) : 10.0);
-      fov = snapCam.fov || 45.0;
+      fov = isFiniteNum(snapCam.fov, 1, 179) ? snapCam.fov : 45.0;
       target = snapCam.target ? snapCam.target.slice() : [0, 0, 0];
       if (explicitFocalRadius === null) {
         focalRadius = isFiniteNum(snapCh.focalRadius, 0.1, 20) ? snapCh.focalRadius : baseFocalRadius;
@@ -423,13 +423,13 @@ function createDimensionStory() {
       pitch = Math.max(-1.45, Math.min(1.45, chA.camera.pitch + (chB.camera.pitch - chA.camera.pitch) * cu));
 
       // Distance interpolation
-      const dA = isFiniteNum(chA.camera.distance, 0, 1e6) ? chA.camera.distance : (isFiniteNum(s.camera?.distance, 1.0, 1e6) ? s.camera.distance : 10.0);
+      const dA = isFiniteNum(chA.camera.distance, 0, 1e6) ? chA.camera.distance : (isFiniteNum(s.camera?.distance, 0, 1e6) ? Math.max(1.0, s.camera.distance) : 10.0);
       const dB = isFiniteNum(chB.camera.distance, 0, 1e6) ? chB.camera.distance : dA;
       distance = Math.max(1.0, dA + (dB - dA) * cu);
 
       // FOV interpolation
-      const fovA = chA.camera.fov || 45.0;
-      const fovB = chB.camera.fov || 45.0;
+      const fovA = isFiniteNum(chA.camera.fov, 1, 179) ? chA.camera.fov : 45.0;
+      const fovB = isFiniteNum(chB.camera.fov, 1, 179) ? chB.camera.fov : 45.0;
       fov = fovA + (fovB - fovA) * cu;
 
       // Target interpolation
@@ -455,7 +455,9 @@ function createDimensionStory() {
         const mdA = isFiniteNum(mA.distance, 0, 1e6) ? mA.distance : distance;
         const mdB = isFiniteNum(mB.distance, 0, 1e6) ? mB.distance : mdA;
         distance = Math.max(1.0, mdA + (mdB - mdA) * cu);
-        fov = (mA.fov || 45.0) + ((mB.fov || 45.0) - (mA.fov || 45.0)) * cu;
+        const mfA = isFiniteNum(mA.fov, 1, 179) ? mA.fov : 45.0;
+        const mfB = isFiniteNum(mB.fov, 1, 179) ? mB.fov : 45.0;
+        fov = mfA + (mfB - mfA) * cu;
         const mtA = mA.target || [0, 0, 0];
         const mtB = mB.target || [0, 0, 0];
         target = [

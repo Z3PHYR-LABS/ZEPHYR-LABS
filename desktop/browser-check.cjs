@@ -1914,87 +1914,126 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const customHtml = DimExpMod.exportLaunchSite(customScene);
       const lsCtx = await browser.newContext();
       try {
-        const lsPage = await lsCtx.newPage();
-        for (const [vw, vh] of [[1024, 1024], [768, 768], [769, 770], [480, 320], [320, 320], [440, 430], [440, 360], [280, 653], [280, 400], [240, 300], [440, 240], [320, 240], [280, 240], [640, 240], [1000, 100]]) {
-          await lsPage.setViewportSize({ width: vw, height: vh });
-          await lsPage.setContent(lsHtml, { waitUntil: 'load' });
-          const m = await lsPage.evaluate(() => {
-            const nav = document.querySelector('.stage-nav');
-            const card = document.querySelector('.story-card');
-            const cards = document.querySelectorAll('.story-card');
-            const h2 = card.querySelector('h2');
-            const btn = nav.querySelector('.stage-btn');
-            const c2 = cards[1] || card;
-            const range = document.createRange();
-            let mwb = 0;
-            if (h2 && h2.firstChild && h2.firstChild.nodeType === 3) {
-              for (const wm of h2.firstChild.textContent.matchAll(/\S+/g)) {
-                range.setStart(h2.firstChild, wm.index);
-                range.setEnd(h2.firstChild, wm.index + wm[0].length);
-                if (range.getClientRects().length > 1) mwb++;
+        for (const [vw, vh] of [[1024, 1024], [768, 768], [769, 770], [480, 320], [320, 320], [440, 430], [440, 360], [280, 653], [280, 400], [280, 241], [240, 300], [440, 240], [320, 240], [280, 240], [640, 240], [1000, 100]]) {
+          const lsPage = await lsCtx.newPage();
+          const pageErrs = [];
+          lsPage.on('pageerror', e => pageErrs.push(e.message));
+          try {
+            await lsPage.setViewportSize({ width: vw, height: vh });
+            await lsPage.setContent(lsHtml, { waitUntil: 'load' });
+            const m = await lsPage.evaluate(() => {
+              const nav = document.querySelector('.stage-nav');
+              const cards = Array.from(document.querySelectorAll('.story-card'));
+              const card = cards[0];
+              const h2 = card.querySelector('h2');
+              const btn = nav.querySelector('.stage-btn');
+              const range = document.createRange();
+              let mwb = 0;
+              if (h2 && h2.firstChild && h2.firstChild.nodeType === 3) {
+                for (const wm of h2.firstChild.textContent.matchAll(/\S+/g)) {
+                  range.setStart(h2.firstChild, wm.index);
+                  range.setEnd(h2.firstChild, wm.index + wm[0].length);
+                  if (range.getClientRects().length > 1) mwb++;
+                }
+              }
+              const cRect = card.getBoundingClientRect();
+              const nRect = nav.getBoundingClientRect();
+              const centerDelta = Math.abs((cRect.left + cRect.right) / 2 - window.innerWidth / 2);
+              return {
+                hOv: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+                navOverflow: nav ? Math.max(0, nav.scrollWidth - nav.clientWidth) : 0,
+                mwb,
+                centerDelta,
+                btnFs: btn ? parseFloat(getComputedStyle(btn).fontSize) : 0,
+                cardBot: cRect.bottom,
+                navTop: nRect.top,
+                cardsClip: cards.map(c => ({ cl: c.clientHeight, sc: c.scrollHeight }))
+              };
+            });
+            assert.equal(pageErrs.length, 0, `R38-UX-05: ${vw}x${vh} pageerrors: ${pageErrs.join('; ')}`);
+            assert.equal(m.hOv, 0, `R37-UX-01/R38-UX-05: ${vw}x${vh} horizontal overflow ${m.hOv}`);
+            assert.equal(m.mwb, 0, `R38-UX-05: ${vw}x${vh} h2 mid-word break`);
+            assert.ok(m.cardBot <= m.navTop + 1, `R37-UX-01: ${vw}x${vh} card overlapped nav (${m.cardBot} > ${m.navTop})`);
+            if ((vw === 280 && vh === 653) || (vw === 240 && vh === 300)) assert.equal(m.navOverflow, 0, `UX-R34-006/R38-UX-04: ${vw}x${vh} .stage-nav must fit without overflow (got ${m.navOverflow})`);
+            if (vw === 1024 && vh === 1024) assert.ok(m.centerDelta <= 2, `UX-R35-010: 1024x1024 .story-card must be horizontally centered (delta=${m.centerDelta})`);
+            assert.ok(m.btnFs >= 12, `R37-UX-05/R38-UX-04: ${vw}x${vh} .stage-btn must be >= 12px (got ${m.btnFs})`);
+            if ((vw === 320 && vh === 320) || (vw === 440 && vh === 360) || (vw === 280 && vh === 400) || (vw === 480 && vh === 320) || (vw === 440 && vh === 240) || (vw === 640 && vh === 240)) {
+              for (let ci = 0; ci < m.cardsClip.length; ci++) {
+                const cc = m.cardsClip[ci];
+                assert.ok(cc.cl >= cc.sc - 1, `R38-UX-05: ${vw}x${vh} ch${ci} clipped (${cc.cl} < ${cc.sc})`);
               }
             }
-            const cRect = card.getBoundingClientRect();
-            const nRect = nav.getBoundingClientRect();
-            const centerDelta = Math.abs((cRect.left + cRect.right) / 2 - window.innerWidth / 2);
-            return {
-              hOv: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
-              navOverflow: nav ? Math.max(0, nav.scrollWidth - nav.clientWidth) : 0,
-              mwb,
-              centerDelta,
-              btnFs: btn ? parseFloat(getComputedStyle(btn).fontSize) : 0,
-              cardBot: cRect.bottom,
-              navTop: nRect.top,
-              vh: window.innerHeight,
-              c2ClientH: c2.clientHeight,
-              c2ScrollH: c2.scrollHeight
-            };
-          });
-          assert.equal(m.hOv, 0, `R37-UX-01/UX-R35-004: ${vw}x${vh} horizontal overflow ${m.hOv}`);
-          if (vw >= 280) assert.equal(m.mwb, 0, `UX-R34-013: ${vw}x${vh} h2 mid-word break`);
-          assert.ok(m.cardBot <= m.navTop + 1, `R37-UX-01: ${vw}x${vh} card overlapped nav (${m.cardBot} > ${m.navTop})`);
-          if (vw === 280 && vh === 653) assert.equal(m.navOverflow, 0, `UX-R34-006: 280x653 .stage-nav must fit without overflow (got ${m.navOverflow})`);
-          if (vw === 1024 && vh === 1024) assert.ok(m.centerDelta <= 2, `UX-R35-010: 1024x1024 .story-card must be horizontally centered (delta=${m.centerDelta})`);
-          if (vw >= 280) assert.ok(m.btnFs >= 12, `R37-UX-05: ${vw}x${vh} .stage-btn must be >= 12px (got ${m.btnFs})`);
-          if ((vw === 320 && vh === 320) || (vw === 440 && vh === 360) || (vw === 280 && vh === 400) || (vw === 480 && vh === 320) || (vw === 440 && vh === 240) || (vw === 320 && vh === 240)) {
-            assert.ok(m.c2ClientH >= m.c2ScrollH - 1, `R37-UX-04: ${vw}x${vh} c2 clipped (${m.c2ClientH} < ${m.c2ScrollH})`);
+          } finally {
+            await lsPage.close();
           }
         }
-        // R37-UX-02: 40-char unbroken badge causes 0px horizontal overflow
-        const b40Page = await lsCtx.newPage();
-        try {
-          for (const [vw, vh] of [[390, 844], [360, 640], [320, 640], [280, 653]]) {
+        // R38-UX-01: clicking "04 Deploy" under reducedMotion keeps .stage-nav visible & focused on bottom:2px viewports
+        for (const [vw, vh] of [[320, 320], [440, 360]]) {
+          const rmCtx = await browser.newContext({ reducedMotion: 'reduce' });
+          const rmPage = await rmCtx.newPage();
+          try {
+            await rmPage.setViewportSize({ width: vw, height: vh });
+            await rmPage.setContent(lsHtml, { waitUntil: 'load' });
+            const deployRes = await rmPage.evaluate(() => {
+              const btns = document.querySelectorAll('.stage-nav .stage-btn');
+              btns[3].focus();
+              btns[3].click();
+              window.dispatchEvent(new Event('scroll'));
+              const nav = document.querySelector('.stage-nav');
+              return { navInert: Boolean(nav.inert), activeIdx: document.activeElement ? document.activeElement.getAttribute('data-stage-idx') : null };
+            });
+            assert.equal(deployRes.navInert, false, `R38-UX-01: ${vw}x${vh} clicking Deploy must keep .stage-nav non-inert`);
+            assert.equal(deployRes.activeIdx, '3', `R38-UX-01: ${vw}x${vh} focus must remain on Deploy button 3`);
+          } finally {
+            await rmPage.close();
+            await rmCtx.close();
+          }
+        }
+        // R37-UX-02 / R38-UX-05: 40-char unbroken badge causes 0px horizontal overflow (fresh page per viewport)
+        for (const [vw, vh] of [[390, 844], [360, 640], [320, 640], [280, 653], [240, 300], [768, 700]]) {
+          const b40Page = await lsCtx.newPage();
+          const bErrs = [];
+          b40Page.on('pageerror', e => bErrs.push(e.message));
+          try {
             await b40Page.setViewportSize({ width: vw, height: vh });
             await b40Page.setContent(badge40Html, { waitUntil: 'load' });
             const bOv = await b40Page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
+            assert.equal(bErrs.length, 0, `R38-UX-05: badge40 ${vw}x${vh} pageerrors: ${bErrs.join('; ')}`);
             assert.equal(bOv, 0, `R37-UX-02: 40-char badge overflowed at ${vw}x${vh} (${bOv}px)`);
+          } finally {
+            await b40Page.close();
           }
-        } finally {
-          await b40Page.close();
         }
-        // R37-UX-03: 8-chapter 280x653 keeps focused button in view across page scroll
+        // R37-UX-03 / R38-UX-05: 8-chapter 280x653 keeps focused button in view & nav non-inert across page scroll
         const ch8Page = await lsCtx.newPage();
         try {
           await ch8Page.setViewportSize({ width: 280, height: 653 });
           await ch8Page.setContent(ch8Html, { waitUntil: 'load' });
           const ch8Focus = await ch8Page.evaluate(() => {
             const nav = document.querySelector('.stage-nav');
-            const btns = nav.querySelectorAll('.stage-btn');
+            const btns = Array.from(nav.querySelectorAll('.stage-btn'));
             btns[0].focus();
             const beforeSL = nav.scrollLeft;
             const sections = document.querySelectorAll('.story-chapter-section');
-            window.scrollTo({ top: Math.max(0, window.scrollY + sections[7].getBoundingClientRect().top), behavior: 'instant' });
+            const hdrH = Math.ceil((document.querySelector('header.site-header') || { getBoundingClientRect: () => ({ height: 60 }) }).getBoundingClientRect().height);
+            window.scrollTo({ top: Math.max(0, window.scrollY + sections[6].getBoundingClientRect().top - hdrH), behavior: 'instant' });
             window.dispatchEvent(new Event('scroll'));
             const navRect = nav.getBoundingClientRect();
             const btnRect = btns[0].getBoundingClientRect();
             return {
               beforeSL,
               afterSL: nav.scrollLeft,
+              navInert: Boolean(nav.inert),
+              activeElIdx: document.activeElement ? document.activeElement.getAttribute('data-stage-idx') : null,
+              ariaCurrentIdx: btns.findIndex(b => b.getAttribute('aria-current') === 'step'),
               navScrollW: nav.scrollWidth,
               navClientW: nav.clientWidth,
               btnVisible: btnRect.left >= navRect.left - 1 && btnRect.right <= navRect.right + 1
             };
           });
+          assert.equal(ch8Focus.navInert, false, 'R38-UX-05: 8-ch 280x653 nav must remain non-inert');
+          assert.equal(ch8Focus.activeElIdx, '0', 'R38-UX-05: focused button 0 must keep focus');
+          assert.ok(ch8Focus.ariaCurrentIdx >= 6, `R38-UX-05: aria-current must reach >= 6 (got ${ch8Focus.ariaCurrentIdx})`);
           assert.ok(ch8Focus.navScrollW > ch8Focus.navClientW + 1, `R37-UX-03: 8-ch 280x653 nav must actually overflow horizontally (${ch8Focus.navScrollW} vs ${ch8Focus.navClientW})`);
           assert.equal(ch8Focus.afterSL, ch8Focus.beforeSL, 'R37-UX-03: scroll must not auto-scroll focused button out of view on 8-ch 280x653');
           assert.equal(ch8Focus.btnVisible, true, 'R37-UX-03: focused button 0 must remain visible inside .stage-nav');

@@ -285,7 +285,7 @@
   }
   let t = 0;
   let acc = 0;
-  let last = 0;
+  let last = null;
   let stepCount = 0;
   let placing = false;
   let drag = null;
@@ -397,7 +397,7 @@
     initial = C.validate(newScene);
     t = 0;
     acc = 0;
-    last = 0;
+    last = null;
     stepCount = 0;
     accumulatedStepWork = 0;
 
@@ -546,7 +546,7 @@
     playBtn.textContent = running ? 'Pause' : 'Run';
     playBtn.onclick = () => {
       running = !running;
-      if (!running) last = 0;
+      if (!running) last = null;
       playBtn.textContent = running ? 'Pause' : 'Run';
       scheduleFrame();
     };
@@ -555,7 +555,7 @@
     rmMq.addEventListener('change', e => {
       if (e.matches) {
         running = false;
-        last = 0;
+        last = null;
         if (playBtn) playBtn.textContent = 'Run';
       }
       scheduleFrame();
@@ -566,7 +566,7 @@
   if (stepBtn) {
     stepBtn.onclick = () => {
       running = false;
-      last = 0;
+      last = null;
       acc = 0;
       if (playBtn) playBtn.textContent = 'Run';
       advance();
@@ -865,7 +865,7 @@
       }
     } catch (e) {
       running = false;
-      last = 0;
+      last = null;
       if (playBtn) playBtn.textContent = 'Run';
       setStatus(e.message);
     }
@@ -980,14 +980,14 @@
   // Main Animation Loop
   function loop(now) {
     rafId = null;
-    if (last && running && Number.isFinite(now)) {
+    if (last !== null && running && Number.isFinite(now)) {
       acc += Math.max(0, Math.min(0.05, (now - last) / 1000));
       while (acc >= dt && running) {
         advance();
         acc -= dt;
       }
     }
-    last = running ? (Number.isFinite(now) ? ((last > 0 && now < last && (last - now) <= 1000) ? last : now) : last) : 0;
+    last = running ? (Number.isFinite(now) ? ((last !== null && now < last && (last - now) <= 1000) ? last : now) : last) : null;
     draw();
     if (running) {
       scheduleFrame();

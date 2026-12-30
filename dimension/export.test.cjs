@@ -2066,7 +2066,7 @@ test('PR #73 R36 falsification: ARB-R35-001..013, SEC-R35-001..010, SCI-R35-001.
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('p{x:([)];}body{background:#000;color:#fff;}'))).pass, false, 'R37-DIM-05: crossed ([)] in stylesheet fails closed');
   assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<p style="/*">x</p>')).violations.some(v => /unclosed comment/i.test(v.message)), 'R37-DIM-05: unclosed inline /* fails closed');
   for (const badUrl of ['url(a b)', 'url(a\tb)', 'url(a"b)', "url(a'b)", 'url(a(b)', 'url(a\x07b)']) {
-    assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<p style="background:${badUrl.replace(/"/g, '&quot;')};color:#fff">x</p>`)).pass, false, `R37-DIM-07: ${JSON.stringify(badUrl)} must fail closed`);
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<p style="x:${badUrl.replace(/"/g, '&quot;')};color:#fff">x</p>`)).pass, false, `R37-DIM-07: ${JSON.stringify(badUrl)} must fail closed`);
   }
 
   // R37-DIM-08: normHeader preserves double-operators while collapsing valid @supports spacing
@@ -2089,4 +2089,83 @@ test('PR #73 R36 falsification: ARB-R35-001..013, SEC-R35-001..010, SCI-R35-001.
   assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: '\u200d'.repeat(20) + 'ABCDEFGHIJKLMNOPQRSTUV' }).includes('<span class="badge">ABCDEFGHIJKLMNOPQRSTUV</span>'), 'R37-DIM-09: leading ZWJ must not truncate visible chars');
   assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: 'LAB\u00a0\n  01' }).includes('<span class="badge">LAB 01</span>'), 'R37-DIM-09: Unicode ws/NBSP collapsed in badge');
   assert.ok(DimensionExport.exportLaunchSite({ ...baseCustom, name: '\u3164\u2800' }).includes('<h1>Zephyr Dimension · 3D Showcase</h1>'), 'R37-DIM-09: Unicode filler-only name falls back to default <h1>');
+});
+
+test('PR #73 R38 falsification: SEC-R37-001..007, SCI-R37-003..009, ARB-R37-001..008', () => {
+  const mkDoc = (css, extra = '', bodyAttrs = '', title = 'T', csp = "default-src 'none'; base-uri 'none'; form-action 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title>${css}</head><body${bodyAttrs ? ' ' + bodyAttrs : ''}><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+
+  // R38-DIM-01 / SEC-R37-001: inner unclosed <svg>/<math> does NOT block outer foreign IP closing
+  for (const [open, close] of [
+    ['<svg><foreignObject><svg>', '</foreignObject></svg>'],
+    ['<svg><foreignObject><math>', '</foreignObject></svg>'],
+    ['<svg><desc><svg>', '</desc></svg>'],
+    ['<svg><title><svg>', '</title></svg>'],
+    ['<math><mtext><math>', '</mtext></math>'],
+    ['<math><annotation-xml encoding="text/html"><svg>', '</annotation-xml></math>']
+  ]) {
+    const r = DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div.dk{background:#000;color:#fff;}'), `<div class="dk">${open}${close}</div><p style="color:#fff">Outside</p>`));
+    assert.ok(r.violations.some(v => /1\.00:1/.test(v.message)), `SEC-R37-001: ${open}${close} must close div.dk so <p style="color:#fff"> outside fails 1.00:1`);
+  }
+
+  // R38-DIM-01 / SEC-R37-002: 10,000 nested <svg> capped before domStack push (< 100ms, fails closed)
+  const t0 = Date.now();
+  const deepRes = DimensionExport.auditAccessibility(mkDoc('', '<svg>'.repeat(10000)));
+  const dtMs = Date.now() - t0;
+  assert.ok(deepRes.violations.some(v => /nesting depth exceeded/i.test(v.message)), 'SEC-R37-002: 10k <svg> must fail closed');
+  assert.ok(dtMs < 1000, `SEC-R37-002: 10k <svg> took ${dtMs}ms (must be linear!)`);
+
+  // R38-DIM-01 / ARB-R37-002 & ARB-R37-003: HTML descendants mounted under styled foreign ancestors (incl. <g>, <mrow>)
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<svg style="background:#000"><foreignObject><p>Dark</p></foreignObject></svg>')).violations.some(v => /1\.00:1/.test(v.message)),
+    'ARB-R37-002: unstyled <p> inside <svg style="background:#000"><foreignObject> must fail 1.00:1'
+  );
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<svg><g style="background:#000"><foreignObject><p>Dark</p></foreignObject></g></svg>')).violations.some(v => /1\.00:1/.test(v.message)),
+    'ARB-R37-003: <svg><g style="background:#000"><foreignObject><p> must fail 1.00:1'
+  );
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<math><mrow style="background:#000"><mtext><p>Dark</p></mtext></mrow></math>')).violations.some(v => /1\.00:1/.test(v.message)),
+    'ARB-R37-003: <math><mrow style="background:#000"><mtext><p> must fail 1.00:1'
+  );
+
+  // R38-DIM-01 / SCI-R37-004: svg:first-child / svg:last-child real sibling tracking
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}svg:last-child{background:#000;}'), '<div><svg><foreignObject><p>X</p></foreignObject></svg></div>')).violations.some(v => /1\.00:1/.test(v.message)),
+    'SCI-R37-004: svg:last-child must match and propagate bg'
+  );
+
+  // R38-DIM-02 / SCI-R37-003 / SEC-R37-005: html opacity thresholds (0.99/0.8 pass, 0.5/0.4 fail)
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('html{opacity:0.99;}body{background:#000;color:#fff;}'))).pass, true, 'SCI-R37-003: html{opacity:0.99} body dark must pass');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('html{opacity:0.8;}body{background:#000;color:#fff;}'))).pass, true, 'SCI-R37-003: html{opacity:0.8} body dark must pass');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('html{opacity:0.5;}body{background:#000;color:#fff;}'))).pass, false, 'SCI-R37-003: html{opacity:0.5} body dark must fail (~3.95:1)');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('html{opacity:0.4;}'))).pass, false, 'SEC-R37-005: html{opacity:0.4} alone must fail (~2.85:1)');
+
+  // R38-DIM-03 / ARB-R37-001 / SCI-R37-005 / SEC-R37-006: token-aware normHeader
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports selector(a : :before){footer{color:#fff;}}@supports selector(a::before){footer{background:#000;}}'))).violations.some(v => /1\.00:1/.test(v.message)), 'ARB-R37-001: selector(a : :before) !== selector(a::before)');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports selector(a: hover){footer{color:#fff;}}@supports selector(a:hover){footer{background:#000;}}'))).violations.some(v => /1\.00:1/.test(v.message)), 'ARB-R37-001: selector(a: hover) !== selector(a:hover)');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (--Foo:1){footer{color:#fff;}}@supports (--foo:1){footer{background:#000;}}'))).violations.some(v => /1\.00:1/.test(v.message)), 'SEC-R37-006: (--Foo:1) !== (--foo:1)');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (content:"a : b"){footer{color:#fff;}}@supports (content:"a:b"){footer{background:#000;}}'))).violations.some(v => /1\.00:1/.test(v.message)), 'SEC-R37-006: quoted string spaces preserved');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports(display:grid){footer{color:#fff;}}@supports (display: grid){footer{background:#000;color:#fff;}}'))).pass, true, 'R38-DIM-03: @supports(display:grid) === @supports (display: grid)');
+
+  // R38-DIM-04 / SEC-R37-007: unclosed comment in <style> fails closed
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}/*'))).violations.some(v => /unclosed comment/i.test(v.message)), 'SEC-R37-007: unclosed /* in <style> fails closed');
+
+  // R38-DIM-05 / SEC-R37-003 / SCI-R37-008 / ARB-R37-007 / UX-R37-010: medial ZWJ/ZWNJ/VS16 preserved, edge/controls stripped, trim after clip
+  const bc = { schema: 1, name: 'Test', duration: 4, mode: 'time', background: '#10121e', objects: [{ id: 'c', shape: 'cube', color: '#5eead4', scale: 1, from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0] }] };
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'Dev 👨‍💻 Studio' }).includes('<span class="badge">Dev 👨‍💻 Studio</span>'), 'R38-DIM-05: medial ZWJ preserved');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'می\u200cخواهم' }).includes('<span class="badge">می\u200cخواهم</span>'), 'R38-DIM-05: medial ZWNJ preserved');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '❤️ LAB' }).includes('<span class="badge">❤️ LAB</span>'), 'R38-DIM-05: post-visible VS16 preserved');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '\ufe0f'.repeat(5) }).includes('<span class="badge">OFFLINE 3D</span>'), 'R38-DIM-05: standalone VS16 stripped');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '\u200d'.repeat(40) + 'REAL' }).includes('<span class="badge">REAL</span>'), 'R38-DIM-05: leading ZWJ stripped before clip');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'LAB\f01' }).includes('<span class="badge">LAB 01</span>'), 'R38-DIM-05: form-feed collapsed to space');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'A'.repeat(39) + ' B' }).includes(`<span class="badge">${'A'.repeat(39)}</span>`), 'R38-DIM-05: trailing space trimmed after 40-unit clip');
+  for (const ch of ['\u0600', '\u070f', '\u0890', '\u08e2', '\u200b', '\u2060', '\ufeff', '\ufff0', '\ufffe', '\uffff', '\u{1d159}', '\u{e0001}', '\u{e0100}']) {
+    assert.ok(DimensionExport.exportLaunchSite(bc, { badge: ch }).includes('<span class="badge">OFFLINE 3D</span>'), `SEC-R37-003: U+${ch.codePointAt(0).toString(16)} stripped from badge`);
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', '', ch)).pass, false, `SEC-R37-003: U+${ch.codePointAt(0).toString(16)} rejected as blank title`);
+  }
+
+  // R38-DIM-06 / SCI-R37-009: </head> moves headState 0->1 allowing subsequent <meta> CSP
+  const afterHeadCsp = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"></head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'"><title>T</title>${st('body{background:#000;color:#fff;}')}<body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`;
+  assert.equal(DimensionExport.auditAccessibility(afterHeadCsp).pass, true, 'SCI-R37-009: <meta> after </head> before <body> stays in <head>');
 });

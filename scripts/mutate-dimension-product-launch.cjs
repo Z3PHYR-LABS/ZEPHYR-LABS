@@ -49,7 +49,7 @@ const mutants = [
     name: 'Mutant 4: Neutralize exploded view separation delta',
     target: 'example',
     mutate: (src) => src.replace(
-      '{ "tick": 330, "pose": [0, 1.85, 0, 0, -0.4, 0], "easing": "smooth" }',
+      '{ "tick": 330, "pose": [0, 2.35, 0, 0, -0.4, 0], "easing": "smooth" }',
       '{ "tick": 330, "pose": [0, 0.35, 0, 0, 0, 0], "easing": "smooth" }'
     ).replace(
       '{ "tick": 330, "pose": [0, -1.8, 0, 0, 0.4, 0], "easing": "smooth" }',

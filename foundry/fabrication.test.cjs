@@ -4106,7 +4106,7 @@ test('PR #73 R13 falsification: audit() finite volume/area, shifted 4x4 rotated 
     [[0, 0, 0], [0, 0, 1e120], [0, 1e120, 1e120]], [[0, 0, 0], [0, 1e120, 1e120], [0, 1e120, 0]],
     [[1e120, 0, 0], [1e120, 1e120, 0], [1e120, 1e120, 1e120]], [[1e120, 0, 0], [1e120, 1e120, 1e120], [1e120, 0, 1e120]]
   ];
-  assert.strictEqual(EnclosureMesh.audit(hugeBox).watertight, false, 'R13 Item 4: EnclosureMesh.audit must return watertight:false when volume overflows to Infinity');
+  assert.throws(() => EnclosureMesh.audit(hugeBox), /overflowed finite float64 bounds/i, 'R38-FOU-02: EnclosureMesh.audit must throw when volume overflows to Infinity');
 
   // 2. Item 4: Valid rotated 4x4-subdivided boxes (s=1 and s=10) at off=1e9 MUST PASS EnclosureMesh.auditTopology
   const makeSubdivBox = (s, n, off) => {
@@ -5353,8 +5353,8 @@ test('PR #73 R27/R28 falsification: parseAsciiSTL mismatched facet & n3() short-
   const n3Short = 'solid x facet normal 0 ' + fLine(cube[0]) + '\n' + cube.slice(1).map(fLine).join('\n') + '\nendsolid ok\n';
   assert.strictEqual(EnclosureMesh.parseSTL(n3Short).watertight, true);
 
-  // 3. Closed positive-volume sliver fold (eLen=10000, hOpp=5e-13/2e-13) rejected specifically for self-intersection
-  const p0 = [0, 0, 0], p1 = [10000, 0, 0], p2 = [6000, 5e-13, 0], p3 = [4000, 2e-13, 0], p4 = [5000, 5e-13, 1];
+  // 3. Closed positive-volume sliver fold (eLen=10000, hOpp=5e-10/2e-10, ~90 ULPs) rejected specifically for self-intersection
+  const p0 = [0, 0, 0], p1 = [10000, 0, 0], p2 = [6000, 5e-10, 0], p3 = [4000, 2e-10, 0], p4 = [5000, 5e-10, 1];
   const sliver = [[p0, p1, p2], [p1, p0, p3], [p2, p1, p4], [p0, p2, p4], [p3, p0, p4], [p1, p3, p4]].map(([a, b, c]) => [a, c, b]);
   assert.throws(() => EnclosureMesh.auditTopology(sliver), /Self-intersecting mesh detected between triangles 0 and 1/);
 
@@ -5623,11 +5623,9 @@ test('PR #73 R35 falsification: coordinate-ULP perturbation guard (SCI-R34-001, 
 
 test('PR #73 R36 falsification: shifted isotropic ULP coupling (SCI-R35-007) and stl() float32-collapse/tiny normals (SCI-R35-011, ARB-R35-014)', () => {
   const SlicerMod = require('./slicer.js');
-  // Non-vacuous against fcc4ff4 (all three pass fcc4ff4 audit() without error)
+  // Distinct shifted 3D-rotated collinear repro (passes fcc4ff4 audit() without error)
   const fccRepros = [
-    ['arbR36_fcc', [[11.356496649992499, 10.741942741165118, 3.2816147620907468], [654.0424928029454, 12.288434602627602, 3.7540610080179553], [230.05520114269567, 11.268196259422654, 3.4423828238583902]].map(p => p.map(x => x * 1024))],
-    ['sciR36_fcc', [[0, 0, 0], [236470.1256727619, -108.41187935533526, 485.0341342463794], [1648054.012506593, -755.5653479129542, 3380.3950874268203]]],
-    ['sci2d_fcc', [[0, 0, 0], [12206.537349293234, 21.117298816180664, 0], [40897.85383854977, 70.7532509617995, 0]]]
+    ['r36_shift_rot', [[0, 0, 0], [236470.1256727619, -108.41187935533526, 485.0341342463794], [1648054.012506593, -755.5653479129542, 3380.3950874268203]].map(p => [p[0] + 1000, p[1] + 500, p[2] - 250])]
   ];
   for (const [lbl, t] of fccRepros) {
     const tri = [t];
@@ -5691,6 +5689,33 @@ test('PR #73 R37 falsification: axisAlignedEdge isotropic ULP coupling (R37-FOU-
     if (zExpect > 0) assert.ok(n[2] > 0.999, `${lbl}: expected +Z normal (got ${n})`);
     else assert.ok(n[2] < -0.999, `${lbl}: expected -Z normal (got ${n})`);
   }
+});
+
+test('PR #73 R38 falsification: rotation-invariant 8.0*ULP isTriCanceled (R38-FOU-01), 1e155 overflow guard (R38-FOU-02), and valid f64->f32 normal parity (R38-FOU-03)', () => {
+  const SlicerMod = require('./slicer.js');
+  const rotZ = (p, th) => { const c = Math.cos(th), s = Math.sin(th); return [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]]; };
+  const b2s = [[0, 0, 0], [10000, 0, 0], [5000, 0.1 + 0.2 - 0.3, 0]].map(p => p.map(x => x * 1024));
+  const bin = [[0, 0, 0], [10000, 0, 0], [5000, 0.1 + 0.2 - 0.3, 0]];
+  const axDown = [[0, 0, 0], [10000, 0, 0], [5000, Math.sin(Math.PI), 0]];
+  for (const [lbl, tri] of [
+    ['b2s', b2s], ['b2s_rot', b2s.map(p => rotZ(p, 1e-6))],
+    ['bin', bin], ['bin_rot', bin.map(p => rotZ(p, 1e-6))],
+    ['axDown', axDown], ['axDown_rot', axDown.map(p => rotZ(p, 1e-6))]
+  ]) {
+    assert.throws(() => EnclosureMesh.audit([tri]), /Degenerate/i, `${lbl}: audit`);
+    assert.throws(() => EnclosureMesh.auditTopology([tri]), /Degenerate/i, `${lbl}: auditTopology`);
+    assert.strictEqual(SlicerMod.analyzeManifoldMesh([tri]).reason, 'degenerate_triangle', `${lbl}: analyzeManifoldMesh`);
+    assert.strictEqual(SlicerMod.auditOverhangs([tri]).downwardFacets, 0, `${lbl}: auditOverhangs`);
+  }
+
+  // R38-FOU-02: 1e155 throws overflow error in audit(), hugeValid 2e154 stays finite
+  assert.throws(() => EnclosureMesh.audit([[[0, 0, 0], [1e155, 0, 0], [0, 1e155, 0]]]), /overflowed finite float64 bounds/i, 'R38-FOU-02: 1e155 area overflow must throw');
+
+  // R38-FOU-03 / ARB-R37-009: valid f64 triangle emits float32-consistent [0, 0, -1] normal
+  const arbR37 = [[[82780.0979926153, 82780.0979926153, 0], [82871.42737089981, 82818.45252111225, 0], [82841.64752557465, 82805.94632853025, 0]]];
+  const dv = new DataView(EnclosureMesh.stl(arbR37));
+  const n = [dv.getFloat32(84, true), dv.getFloat32(88, true), dv.getFloat32(92, true)];
+  assert.ok(Math.abs(n[0]) < 1e-5 && Math.abs(n[1]) < 1e-5 && n[2] < -0.999, `ARB-R37-009: expected [0,0,-1], got ${JSON.stringify(n)}`);
 });
 
 

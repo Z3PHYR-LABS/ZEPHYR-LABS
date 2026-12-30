@@ -1614,6 +1614,27 @@ test('PR #73 R37 falsification: sampleCamera guards non-finite/undefined distanc
   }
 });
 
+test('PR #73 R38 falsification: sampleCamera and computeFramingDistance guard fov [1,179] and s.camera.distance >= 1.0 (R38-UX-06)', () => {
+  for (const badFov of [Infinity, -Infinity, -5, 0, NaN]) {
+    const f = DimensionStory.computeFramingDistance({ distance: 10, fov: badFov }, 1280, 720, 3.0);
+    assert.ok(Number.isFinite(f.effectiveDistance) && f.effectiveDistance > 0, `bad fov ${badFov} in computeFramingDistance`);
+    const s = DimensionStory.defaultStory();
+    s.chapters[0].camera.fov = badFov;
+    const rRm = DimensionStory.sampleCamera(s, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, reducedMotion: true });
+    assert.equal(rRm.fov, 45.0, `bad fov ${badFov} reducedMotion`);
+    const rNorm = DimensionStory.sampleCamera(s, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, reducedMotion: false });
+    assert.equal(rNorm.fov, 45.0, `bad fov ${badFov} normal`);
+    s.chapters[0].mobileCamera = { yaw: 0.4, pitch: -0.2, distance: 12, target: [0, 0, 0], fov: badFov };
+    const rMob = DimensionStory.sampleCamera(s, 0, { viewportWidth: 390, viewportHeight: 844, activeChapterIndex: 0, reducedMotion: false, useMobileCamera: true });
+    assert.equal(rMob.fov, 45.0, `bad fov ${badFov} mobile`);
+  }
+  const sLow = DimensionStory.defaultStory();
+  sLow.camera = { distance: 0.5 };
+  sLow.chapters[0].camera.distance = NaN;
+  assert.equal(DimensionStory.sampleCamera(sLow, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, reducedMotion: true }).distance, 1.0);
+  assert.equal(DimensionStory.sampleCamera(sLow, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, reducedMotion: false }).distance, 1.0);
+});
+
 
 
 
