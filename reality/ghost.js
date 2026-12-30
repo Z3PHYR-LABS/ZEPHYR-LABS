@@ -262,7 +262,7 @@
       getSnapshotCount: () => snapshots.length,
       truncateSnapshots: (n) => { if (Number.isInteger(n) && n >= 0 && n < snapshots.length) snapshots.length = n; },
       captureCheckpoint: () => snapshots.slice(),
-      restoreCheckpoint: (cp) => { if (Array.isArray(cp)) { snapshots.length = 0; for (const item of cp) snapshots.push(item); while (snapshots.length > maxGhosts) snapshots.shift(); } },
+      restoreCheckpoint: (cp) => { if (Array.isArray(cp)) { const start = Math.max(0, cp.length - maxGhosts); snapshots.length = 0; for (let k = start; k < cp.length; k++) snapshots.push(cp[k]); } },
       setSweepTrails,
       clearSweepTrails,
       getSweepTrails,
@@ -498,7 +498,35 @@
         b.y += b.vy * subDt;
       });
 
-      // 4. Body-to-body contacts & Inelastic impulse dissipation (+ overlap projection delta-Ug)
+      // 4. Body-to-body contacts & Inelastic impulse dissipation (+ full overlap projection delta-U)
+      const Gval = Number.isFinite(scene.G) ? scene.G : 0;
+      const projSprings = Array.isArray(scene.springs) ? scene.springs : [];
+      const projIdx = new Map(bs.map((b, idx) => [b.id, idx]));
+      const computeProjectionU = () => {
+        let u = 0;
+        if (g !== 0) {
+          for (let bi = 0; bi < bs.length; bi++) u += bs[bi].m * g * (8 - bs[bi].y);
+        }
+        if (projSprings.length > 0) {
+          for (let si = 0; si < projSprings.length; si++) {
+            const l = projSprings[si];
+            const ai = projIdx.get(l.a), bj = projIdx.get(l.b);
+            if (ai === undefined || bj === undefined) continue;
+            const sa = bs[ai], sb = bs[bj];
+            u += 0.5 * l.k * (Math.hypot(sb.x - sa.x, sb.y - sa.y) - l.length) ** 2;
+          }
+        }
+        if (Gval !== 0) {
+          for (let i = 0; i < bs.length; i++) {
+            for (let j = i + 1; j < bs.length; j++) {
+              const sa = bs[i], sb = bs[j];
+              u -= (Gval * sa.m * sb.m) / Math.sqrt((sa.x - sb.x) ** 2 + (sa.y - sb.y) ** 2 + 0.01);
+            }
+          }
+        }
+        return u;
+      };
+      const hasAnyPotential = g !== 0 || Gval !== 0 || projSprings.length > 0;
       for (let i = 0; i < bs.length; i++) {
         for (let j = i + 1; j < bs.length; j++) {
           const a = bs[i];
@@ -516,6 +544,7 @@
           const sum = ia + ib;
           if (!sum) continue;
 
+          const uBefore = hasAnyPotential ? computeProjectionU() : 0;
           const overlap = rr - d;
           const dyA = -(ny * overlap * ia) / sum;
           const dyB = (ny * overlap * ib) / sum;
@@ -523,9 +552,8 @@
           a.y += dyA;
           b.x += (nx * overlap * ib) / sum;
           b.y += dyB;
-          if (g !== 0) {
-            // Ug = m * g * (8 - y), so delta-Ug = -m * g * delta-y
-            projectionDeltaUg -= g * ((a.fixed ? 0 : a.m * dyA) + (b.fixed ? 0 : b.m * dyB));
+          if (hasAnyPotential) {
+            projectionDeltaUg += (computeProjectionU() - uBefore);
           }
 
           const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
@@ -545,14 +573,16 @@
         }
       }
 
-      // 5. Boundary wall collisions & Wall inelastic dissipation (+ overlap projection delta-Ug)
+      // 5. Boundary wall collisions & Wall inelastic dissipation (+ full overlap projection delta-U)
       if (scene.wall) {
         for (const b of bs) {
           if (b.fixed) continue;
 
           // X boundaries [b.r, 12 - b.r]
           if (b.x < b.r) {
+            const uBefore = (Gval !== 0 || projSprings.length > 0) ? computeProjectionU() : 0;
             b.x = b.r;
+            if (Gval !== 0 || projSprings.length > 0) projectionDeltaUg += (computeProjectionU() - uBefore);
             if (b.vx < 0) {
               const vBefore = b.vx;
               b.vx = -b.vx * bounce;
@@ -561,7 +591,9 @@
               }
             }
           } else if (b.x > 12 - b.r) {
+            const uBefore = (Gval !== 0 || projSprings.length > 0) ? computeProjectionU() : 0;
             b.x = 12 - b.r;
+            if (Gval !== 0 || projSprings.length > 0) projectionDeltaUg += (computeProjectionU() - uBefore);
             if (b.vx > 0) {
               const vBefore = b.vx;
               b.vx = -b.vx * bounce;
@@ -573,9 +605,9 @@
 
           // Y boundaries [b.r, 8 - b.r]
           if (b.y < b.r) {
-            const prevY = b.y;
+            const uBefore = hasAnyPotential ? computeProjectionU() : 0;
             b.y = b.r;
-            if (g !== 0) projectionDeltaUg -= b.m * g * (b.y - prevY);
+            if (hasAnyPotential) projectionDeltaUg += (computeProjectionU() - uBefore);
             if (b.vy < 0) {
               const vBefore = b.vy;
               b.vy = -b.vy * bounce;
@@ -584,9 +616,9 @@
               }
             }
           } else if (b.y > 8 - b.r) {
-            const prevY = b.y;
+            const uBefore = hasAnyPotential ? computeProjectionU() : 0;
             b.y = 8 - b.r;
-            if (g !== 0) projectionDeltaUg -= b.m * g * (b.y - prevY);
+            if (hasAnyPotential) projectionDeltaUg += (computeProjectionU() - uBefore);
             if (b.vy > 0) {
               const vBefore = b.vy;
               b.vy = -b.vy * bounce;
@@ -612,6 +644,7 @@
       workInelasticBody,
       workInelasticWall,
       projectionDeltaUg,
+      projectionDeltaU: projectionDeltaUg,
       substeps
     };
   }
@@ -828,6 +861,17 @@
       record,
       audit,
       renderPlot,
+      captureCheckpoint: () => ({
+        initialEnergy,
+        accumulatedWork,
+        history: history.map(h => ({ ...h }))
+      }),
+      restoreCheckpoint: (cp) => {
+        if (!cp || typeof cp !== 'object') return;
+        if (isFiniteNumber(cp.initialEnergy)) initialEnergy = cp.initialEnergy;
+        if (isFiniteNumber(cp.accumulatedWork)) accumulatedWork = cp.accumulatedWork;
+        if (Array.isArray(cp.history)) history = cp.history.map(h => ({ ...h }));
+      },
       exportCSV,
       exportJSON
     };

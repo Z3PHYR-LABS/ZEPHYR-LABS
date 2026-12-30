@@ -104,7 +104,21 @@ function createDimensionStory() {
       ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\u2800\ufeff\ufff0-\ufffb\ufffe\uffff\u{1d159}\u{E0000}-\u{E007F}]/u
       : /[\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\u2800\ufeff\ufff0-\ufffb\ufffe\uffff\u{1d159}\u{E0000}-\u{E007F}]/u;
     const defIgnRe = /(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}|(?![\u200c\u200d])\p{Cf}|\p{Noncharacter_Code_Point}/u;
-    if (ctrlRe.test(valForCtrlCheck) || defIgnRe.test(valForCtrlCheck) || stripUnsafeChars(val) !== val) {
+    if (/\u{1f3f4}[\u{e0020}-\u{e007f}]/u.test(valForCtrlCheck)) {
+      throw new Error(`Chapter ${ch.id} ${field} contains unsupported flag tag sequence.`);
+    }
+    if (ctrlRe.test(valForCtrlCheck) || defIgnRe.test(valForCtrlCheck)) {
+      throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
+    }
+    if (stripUnsafeChars(val) !== val) {
+      let cc = 0, hasExcessComb = false;
+      for (const chCp of val) {
+        if (COMBINING_MARK_RE.test(chCp)) { if (++cc > 4) { hasExcessComb = true; break; } }
+        else if (!isJoinerCp(chCp) && !isVsCp(chCp)) cc = 0;
+      }
+      if (hasExcessComb) {
+        throw new Error(`Chapter ${ch.id} ${field} contains excessive combining marks.`);
+      }
       throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
     }
     if (required && valForCtrlCheck.replace(/[\u200c\u200d\ufe0e\ufe0f\u2800\u{1d159}]|\p{M}|\p{Z}|\p{C}/gu, '').length === 0) {
@@ -358,7 +372,12 @@ function createDimensionStory() {
         near = nextNear;
       }
     }
-    const safeFar = Math.min(1e30, Math.max(far, near * 1.01));
+    let safeFar = Math.min(1e30, Math.max(far, near * 1.01), near * 1e6);
+    while (safeFar / near > 1e6) {
+      const nextFar = safeFar * (1 - Number.EPSILON);
+      if (nextFar >= safeFar || nextFar <= 0) break;
+      safeFar = nextFar;
+    }
 
     return {
       aspect,
@@ -641,6 +660,8 @@ function createDimensionStory() {
     const cp = ch.codePointAt(0);
     return (cp >= 0xe0030 && cp <= 0xe0039) || (cp >= 0xe0061 && cp <= 0xe007a);
   };
+  const isJoinerCp = (ch) => ch === '\u200c' || ch === '\u200d';
+  const isVsCp = (ch) => ch === '\ufe0e' || ch === '\ufe0f';
   const isKeycapBase = (ch) => ch === '#' || ch === '*' || (ch >= '0' && ch <= '9');
 
   function stripUnsafeChars(str) {
@@ -728,7 +749,6 @@ function createDimensionStory() {
         }
         prevVis = false;
         prevVsBase = false;
-        combCount = 0;
         i = j;
         continue;
       }
@@ -742,7 +762,6 @@ function createDimensionStory() {
           prevVis = false;
         }
         prevVsBase = false;
-        combCount = 0;
         i = j;
         continue;
       }
@@ -753,7 +772,7 @@ function createDimensionStory() {
         seenBase = false;
         combCount = 0;
       } else if (COMBINING_MARK_RE.test(ch)) {
-        if (!seenBase || combCount >= 3) {
+        if (!seenBase || combCount >= 4) {
           prevVis = false;
           prevVsBase = false;
         } else {
@@ -820,7 +839,7 @@ function createDimensionStory() {
         ? cleanEyebrow
         : ((cleanChBadge && !isBlankVisible(cleanChBadge)) ? cleanChBadge : `STAGE ${stageNum} · ${pct}%`);
       const badge = escapeHTML(rawBadge);
-      return `<section class='story-chapter-section'><article class='story-card' dir='auto' data-story-chapter='${id}' tabindex='0' role='region' aria-roledescription='story chapter' aria-label='Chapter ${idx + 1}: ${title}'><span class='story-badge'>${badge}</span><h2>${title}</h2><p>${desc}</p></article></section>`;
+      return `<section class='story-chapter-section'><article class='story-card' data-story-chapter='${id}' tabindex='0' role='region' aria-roledescription='story chapter' aria-label='Chapter ${idx + 1}: ${title}'><span class='story-badge' dir='auto'>${badge}</span><h2 dir='auto'>${title}</h2><p dir='auto'>${desc}</p></article></section>`;
     });
     return `<div class='story-overlay' role='presentation'>${items.join('')}</div>`;
   }

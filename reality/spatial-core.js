@@ -10,7 +10,12 @@ const SpatialCore = (function spatialCore() {
   const f = (x, a, b) => typeof x === 'number' && Number.isFinite(x) && x >= a && x <= b;
   const vec = (x, lim) => Array.isArray(x) && x.length === 3 && x.every(v => f(v, -lim, lim));
   const hex = x => typeof x === 'string' && /^#[0-9a-f]{6}$/i.test(x);
-  const RESERVED_BODY_IDS = new Set(['__proto__', 'constructor', 'prototype']);
+  const RESERVED_BODY_IDS = new Set([
+    '__proto__', 'constructor', 'prototype',
+    'tostring', 'valueof', 'hasownproperty', 'isprototypeof',
+    'propertyisenumerable', 'tolocalestring',
+    '__definegetter__', '__definesetter__', '__lookupgetter__', '__lookupsetter__'
+  ]);
   const isReservedBodyId = id => typeof id === 'string' && RESERVED_BODY_IDS.has(id.toLowerCase());
 
   function safeClone(obj, depth = 0, maxDepth = 64) {
@@ -110,7 +115,15 @@ const SpatialCore = (function spatialCore() {
   }
 
   function migrate(s) {
-    if (!s || typeof s !== 'object' || Array.isArray(s)) return defaults();
+    if (s === undefined) return defaults();
+    if (!s || typeof s !== 'object' || Array.isArray(s)) {
+      throw Error('Invalid experiment: top-level value must be a plain object.');
+    }
+    const proto = Object.getPrototypeOf(s);
+    if (proto !== Object.prototype && proto !== null) {
+      throw Error('Invalid experiment: top-level value must be a plain object.');
+    }
+    if (Object.keys(s).length === 0) return defaults();
     const cloned = safeClone(s);
     const base = defaults();
 
@@ -123,18 +136,24 @@ const SpatialCore = (function spatialCore() {
     if (cloned.gravity !== undefined && !f(cloned.gravity, -50, 50)) {
       throw Error('Invalid experiment: gravity must be a finite number in [-50, 50].');
     }
+    if (cloned.bounce !== undefined && !f(cloned.bounce, 0, 1)) {
+      throw Error('Invalid experiment: bounce must be a finite number in [0, 1].');
+    }
     const gravity = cloned.gravity !== undefined ? cloned.gravity : base.gravity;
-    const bounce = f(cloned.bounce, 0, 1) ? cloned.bounce : base.bounce;
+    const bounce = cloned.bounce !== undefined ? cloned.bounce : base.bounce;
 
     if (cloned.bodies !== undefined && (!Array.isArray(cloned.bodies) || cloned.bodies.length === 0)) {
       throw Error('Invalid experiment: bodies array must not be empty.');
     }
     const rawBodies = cloned.bodies === undefined ? base.bodies : cloned.bodies;
+    if (rawBodies.length > 32) {
+      throw Error('Invalid experiment: bodies array exceeds maximum length of 32.');
+    }
     const bodyIdToIndex = new Map();
     const bodies = [];
     const usedIds = new Set();
     const reservedIds = new Set();
-    const bodyLimit = Math.min(rawBodies.length, 32);
+    const bodyLimit = rawBodies.length;
 
     const validIdRe = /^[a-zA-Z0-9_-]{1,64}$/;
     for (let idx = 0; idx < bodyLimit; idx++) {
@@ -144,6 +163,18 @@ const SpatialCore = (function spatialCore() {
       }
       if (!vec(b.p, 100)) {
         throw Error('Invalid experiment: body ' + idx + ' requires a finite 3-element position p.');
+      }
+      if (b.v !== undefined && !vec(b.v, 100)) {
+        throw Error('Invalid experiment: body ' + idx + ' has invalid velocity v.');
+      }
+      if (b.m !== undefined && !f(b.m, 0.01, 100)) {
+        throw Error('Invalid experiment: body ' + idx + ' has invalid mass m.');
+      }
+      if (b.r !== undefined && !f(b.r, 0.02, 2.0)) {
+        throw Error('Invalid experiment: body ' + idx + ' has invalid radius r.');
+      }
+      if (b.color !== undefined && !hex(b.color)) {
+        throw Error('Invalid experiment: body ' + idx + ' has invalid color.');
       }
       if (isReservedBodyId(b.id)) {
         throw Error('Invalid body ID ' + b.id);
@@ -171,10 +202,10 @@ const SpatialCore = (function spatialCore() {
 
       const fixed = !!b.fixed;
       const p = [...b.p];
-      const v = fixed ? [0, 0, 0] : (vec(b.v, 100) ? [...b.v] : [0, 0, 0]);
-      const m = f(b.m, 0.01, 100) ? b.m : 1.0;
-      const r = f(b.r, 0.02, 2.0) ? b.r : 0.42;
-      const color = hex(b.color) ? b.color : (fixed ? '#dfb36f' : colors[idx % 4]);
+      const v = fixed ? [0, 0, 0] : (b.v !== undefined ? [...b.v] : [0, 0, 0]);
+      const m = b.m !== undefined ? b.m : 1.0;
+      const r = b.r !== undefined ? b.r : 0.42;
+      const color = b.color !== undefined ? b.color : (fixed ? '#dfb36f' : colors[idx % 4]);
 
       bodyIdToIndex.set(id, bodies.length);
       if (b.id && typeof b.id === 'string' && !bodyIdToIndex.has(b.id)) {
@@ -188,12 +219,19 @@ const SpatialCore = (function spatialCore() {
       throw Error('Invalid experiment: bodies array must not be empty.');
     }
 
-    const rawSprings = Array.isArray(cloned.springs) ? cloned.springs : [];
+    if (cloned.springs !== undefined && !Array.isArray(cloned.springs)) {
+      throw Error('Invalid experiment: springs must be an array.');
+    }
+    const rawSprings = cloned.springs === undefined ? [] : cloned.springs;
+    if (rawSprings.length > 64) {
+      throw Error('Invalid experiment: springs array exceeds maximum length of 64.');
+    }
     const springs = [];
 
     for (const j of rawSprings) {
-      if (!j || typeof j !== 'object') continue;
-      if (springs.length >= 64) break;
+      if (!j || typeof j !== 'object' || Array.isArray(j)) {
+        throw Error('Invalid spring: spring entry must be an object.');
+      }
 
       let a = j.a;
       let b = j.b;
@@ -208,15 +246,22 @@ const SpatialCore = (function spatialCore() {
       }
 
       if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0 || a >= bodies.length || b >= bodies.length || a === b) {
-        continue;
+        throw Error('Invalid spring: invalid endpoint indices.');
+      }
+      if (j.k !== undefined && !f(j.k, 0, 500)) {
+        throw Error('Invalid spring: invalid stiffness k.');
+      }
+      if (j.damping !== undefined && !f(j.damping, 0, 50)) {
+        throw Error('Invalid spring: invalid damping.');
+      }
+      if (j.length !== undefined && !f(j.length, 0.05, 20)) {
+        throw Error('Invalid spring: invalid rest length.');
       }
 
-      const invMassSum = (bodies[a].fixed ? 0 : 1 / bodies[a].m) + (bodies[b].fixed ? 0 : 1 / bodies[b].m);
-      const maxDamping = invMassSum > 0 ? (240 / invMassSum) : 50;
       const defaultLen = mag(sub(bodies[b].p, bodies[a].p)) || 1.0;
-      const length = f(j.length, 0.05, 20) ? j.length : Math.max(0.05, Math.min(20, defaultLen));
-      const k = f(j.k, 0, 500) ? j.k : 100;
-      const damping = f(j.damping, 0, 50) ? j.damping : 0.1;
+      const length = j.length !== undefined ? j.length : Math.max(0.05, Math.min(20, defaultLen));
+      const k = j.k !== undefined ? j.k : 100;
+      const damping = j.damping !== undefined ? j.damping : 0.1;
 
       springs.push({ a, b, length, k, damping });
     }
@@ -268,10 +313,11 @@ const SpatialCore = (function spatialCore() {
         throw Error('Invalid body ID ' + b.id);
       }
       const id = b.id ?? ('body-' + i);
-      if (ids.has(id)) {
+      const idLow = id.toLowerCase();
+      if (ids.has(idLow)) {
         throw Error('Invalid body ID ' + id);
       }
-      ids.add(id);
+      ids.add(idLow);
 
       if (!vec(b.p, 100) || !vec(b.v, 100) || !f(b.m, 0.01, 100) || !f(b.r, 0.02, 2.0) || !(b.fixed === undefined || typeof b.fixed === 'boolean') || !hex(b.color)) {
         throw Error('Invalid body ' + i);

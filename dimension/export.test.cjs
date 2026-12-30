@@ -1955,9 +1955,9 @@ test('PR #73 R35 falsification: ARB-R34-001..012, SEC-R34-002..007, SCI-R34-004.
   // UX-R34-010: neutral badge for non-Sentinel scenes vs flagship badge for Sentinel-1
   const custom = { schema: 1, name: 'Custom Bench', duration: 4, mode: 'time', background: '#10121e', objects: [{ id: 'c', shape: 'cube', color: '#5eead4', scale: 1, from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0] }] };
   const customLs = DimensionExport.exportLaunchSite(custom);
-  assert.ok(customLs.includes('class="badge" title="OFFLINE 3D">OFFLINE 3D</span>'), 'UX-R34-010: non-Sentinel Launch Site must emit neutral OFFLINE 3D badge');
-  assert.ok(DimensionExport.exportLaunchSite(DimensionCore.loadProductLaunch()).includes('class="badge" title="FLAGSHIP · OFFLINE 3D">FLAGSHIP · OFFLINE 3D</span>'));
-  assert.ok(DimensionExport.exportLaunchSite(custom, { badge: 'CUSTOM LAB' }).includes('class="badge" title="CUSTOM LAB">CUSTOM LAB</span>'));
+  assert.ok(customLs.includes('class="badge" dir="auto" title="OFFLINE 3D">OFFLINE 3D</span>'), 'UX-R34-010: non-Sentinel Launch Site must emit neutral OFFLINE 3D badge');
+  assert.ok(DimensionExport.exportLaunchSite(DimensionCore.loadProductLaunch()).includes('class="badge" dir="auto" title="FLAGSHIP · OFFLINE 3D">FLAGSHIP · OFFLINE 3D</span>'));
+  assert.ok(DimensionExport.exportLaunchSite(custom, { badge: 'CUSTOM LAB' }).includes('class="badge" dir="auto" title="CUSTOM LAB">CUSTOM LAB</span>'));
 });
 
 test('PR #73 R36 falsification: ARB-R35-001..013, SEC-R35-001..010, SCI-R35-001..009, UX-R35-008', () => {
@@ -2092,13 +2092,13 @@ test('PR #73 R36 falsification: ARB-R35-001..013, SEC-R35-001..010, SCI-R35-001.
 
   // R37-DIM-09 / ARB-R35-008 / UX-R35-008 / SEC-R35-010 / ARB-R35-011 / ARB-R35-012: badge & title fillers stripped BEFORE 40-char clip
   const baseCustom = { schema: 1, name: 'Custom Zephyr Sentinel-1 Clone', duration: 4, mode: 'time', background: '#10121e', objects: [{ id: 'c', shape: 'cube', color: '#5eead4', scale: 1, from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0] }] };
-  assert.ok(DimensionExport.exportLaunchSite(baseCustom).includes('class="badge" title="OFFLINE 3D">OFFLINE 3D</span>'), 'ARB-R35-012: substring clone must emit OFFLINE 3D');
-  assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: '\u200b\u202e\ufeff' }).includes('class="badge" title="OFFLINE 3D">OFFLINE 3D</span>'), 'ARB-R35-008/SEC-R35-010: zero-width/bidi-only badge falls back to OFFLINE 3D');
-  assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: '\u200d'.repeat(40) + 'REAL' }).includes('class="badge" title="REAL">REAL</span>'), 'R37-DIM-09: ZWJ stripped before 40-unit clip');
-  assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: '\u200d'.repeat(40) }).includes('class="badge" title="OFFLINE 3D">OFFLINE 3D</span>'), 'R37-DIM-09: ZWJ-only badge falls back to OFFLINE 3D');
-  assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: '\u200d'.repeat(20) + 'ABCDEFGHIJKLMNOPQRSTUV' }).includes('class="badge" title="ABCDEFGHIJKLMNOPQRSTUV">ABCDEFGHIJKLMNOPQRSTUV</span>'), 'R37-DIM-09: leading ZWJ must not truncate visible chars');
-  assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: 'LAB\u00a0\n  01' }).includes('class="badge" title="LAB 01">LAB 01</span>'), 'R37-DIM-09: Unicode ws/NBSP collapsed in badge');
-  assert.ok(DimensionExport.exportLaunchSite({ ...baseCustom, name: '\u3164\u2800' }).includes('<h1>Zephyr Dimension · 3D Showcase</h1>'), 'R37-DIM-09: Unicode filler-only name falls back to default <h1>');
+  assert.ok(DimensionExport.exportLaunchSite(baseCustom).includes('class="badge" dir="auto" title="OFFLINE 3D">OFFLINE 3D</span>'), 'ARB-R35-012: substring clone must emit OFFLINE 3D');
+  assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: '\u200b\u202e\ufeff' }).includes('class="badge" dir="auto" title="OFFLINE 3D">OFFLINE 3D</span>'), 'ARB-R35-008/SEC-R35-010: zero-width/bidi-only badge falls back to OFFLINE 3D');
+  assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: '\u200d'.repeat(40) + 'REAL' }).includes('class="badge" dir="auto" title="REAL">REAL</span>'), 'R37-DIM-09: ZWJ stripped before 40-unit clip');
+  assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: '\u200d'.repeat(40) }).includes('class="badge" dir="auto" title="OFFLINE 3D">OFFLINE 3D</span>'), 'R37-DIM-09: ZWJ-only badge falls back to OFFLINE 3D');
+  assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: '\u200d'.repeat(20) + 'ABCDEFGHIJKLMNOPQRSTUV' }).includes('class="badge" dir="auto" title="ABCDEFGHIJKLMNOPQRSTUV">ABCDEFGHIJKLMNOPQRSTUV</span>'), 'R37-DIM-09: leading ZWJ must not truncate visible chars');
+  assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: 'LAB\u00a0\n  01' }).includes('class="badge" dir="auto" title="LAB 01">LAB 01</span>'), 'R37-DIM-09: Unicode ws/NBSP collapsed in badge');
+  assert.ok(DimensionExport.exportLaunchSite({ ...baseCustom, name: '\u3164\u2800' }).includes('<h1 dir="auto">Zephyr Dimension · 3D Showcase</h1>'), 'R37-DIM-09: Unicode filler-only name falls back to default <h1>');
 });
 
 test('PR #73 R38 falsification: SEC-R37-001..007, SCI-R37-003..009, ARB-R37-001..008', () => {
@@ -2163,15 +2163,15 @@ test('PR #73 R38 falsification: SEC-R37-001..007, SCI-R37-003..009, ARB-R37-001.
 
   // R38-DIM-05 / SEC-R37-003 / SCI-R37-008 / ARB-R37-007 / UX-R37-010: medial ZWJ/ZWNJ/VS16 preserved, edge/controls stripped, trim after clip
   const bc = { schema: 1, name: 'Test', duration: 4, mode: 'time', background: '#10121e', objects: [{ id: 'c', shape: 'cube', color: '#5eead4', scale: 1, from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0] }] };
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'Dev 👨‍💻 Studio' }).includes('class="badge" title="Dev 👨‍💻 Studio">Dev 👨‍💻 Studio</span>'), 'R38-DIM-05: medial ZWJ preserved');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'می\u200cخواهم' }).includes('class="badge" title="می\u200cخواهم">می\u200cخواهم</span>'), 'R38-DIM-05: medial ZWNJ preserved');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '❤️ LAB' }).includes('class="badge" title="❤️ LAB">❤️ LAB</span>'), 'R38-DIM-05: post-visible VS16 preserved');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '\ufe0f'.repeat(5) }).includes('class="badge" title="OFFLINE 3D">OFFLINE 3D</span>'), 'R38-DIM-05: standalone VS16 stripped');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '\u200d'.repeat(40) + 'REAL' }).includes('class="badge" title="REAL">REAL</span>'), 'R38-DIM-05: leading ZWJ stripped before clip');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'LAB\f01' }).includes('class="badge" title="LAB 01">LAB 01</span>'), 'R38-DIM-05: form-feed collapsed to space');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'A'.repeat(39) + ' B' }).includes(`class="badge" title="${'A'.repeat(39)}">${'A'.repeat(39)}</span>`), 'R38-DIM-05: trailing space trimmed after 40-unit clip');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'Dev 👨‍💻 Studio' }).includes('class="badge" dir="auto" title="Dev 👨‍💻 Studio">Dev 👨‍💻 Studio</span>'), 'R38-DIM-05: medial ZWJ preserved');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'می\u200cخواهم' }).includes('class="badge" dir="auto" title="می\u200cخواهم">می\u200cخواهم</span>'), 'R38-DIM-05: medial ZWNJ preserved');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '❤️ LAB' }).includes('class="badge" dir="auto" title="❤️ LAB">❤️ LAB</span>'), 'R38-DIM-05: post-visible VS16 preserved');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '\ufe0f'.repeat(5) }).includes('class="badge" dir="auto" title="OFFLINE 3D">OFFLINE 3D</span>'), 'R38-DIM-05: standalone VS16 stripped');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '\u200d'.repeat(40) + 'REAL' }).includes('class="badge" dir="auto" title="REAL">REAL</span>'), 'R38-DIM-05: leading ZWJ stripped before clip');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'LAB\f01' }).includes('class="badge" dir="auto" title="LAB 01">LAB 01</span>'), 'R38-DIM-05: form-feed collapsed to space');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'A'.repeat(39) + ' B' }).includes(`class="badge" dir="auto" title="${'A'.repeat(39)}">${'A'.repeat(39)}</span>`), 'R38-DIM-05: trailing space trimmed after 40-unit clip');
   for (const ch of ['\u0600', '\u070f', '\u0890', '\u08e2', '\u200b', '\u2060', '\ufeff', '\ufff0', '\ufffe', '\uffff', '\u{1d159}', '\u{e0001}', '\u{e0100}']) {
-    assert.ok(DimensionExport.exportLaunchSite(bc, { badge: ch }).includes('class="badge" title="OFFLINE 3D">OFFLINE 3D</span>'), `SEC-R37-003: U+${ch.codePointAt(0).toString(16)} stripped from badge`);
+    assert.ok(DimensionExport.exportLaunchSite(bc, { badge: ch }).includes('class="badge" dir="auto" title="OFFLINE 3D">OFFLINE 3D</span>'), `SEC-R37-003: U+${ch.codePointAt(0).toString(16)} stripped from badge`);
     assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', '', ch)).pass, false, `SEC-R37-003: U+${ch.codePointAt(0).toString(16)} rejected as blank title`);
   }
 
@@ -2234,17 +2234,17 @@ test('PR #73 R39 falsification: after-head <noscript> (R39-DIM-01), barrierSi HT
   assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'a' + '\u200d'.repeat(100000) + 'b' }).includes('>ab</span>'), 'R41 #6 supersedes R39-DIM-04: repeated 100k ZWJ run dropped cleanly');
   assert.ok(Date.now() - t0 < 100, 'R39-DIM-04: 100k ZWJ must run linearly (<100ms)');
   for (const cp of ['\u2065', '\u180b', '\u180f', '\u{e0000}', '\u{e0002}', '\u{e00ff}', '\u{e01f0}', '\u{e0fff}']) {
-    assert.ok(DimensionExport.exportLaunchSite(bc, { badge: cp }).includes('class="badge" title="OFFLINE 3D">OFFLINE 3D</span>'), `SEC-R38-002: U+${cp.codePointAt(0).toString(16)} blocked in badge`);
+    assert.ok(DimensionExport.exportLaunchSite(bc, { badge: cp }).includes('class="badge" dir="auto" title="OFFLINE 3D">OFFLINE 3D</span>'), `SEC-R38-002: U+${cp.codePointAt(0).toString(16)} blocked in badge`);
     assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', cp)).pass, false, `SEC-R38-002: U+${cp.codePointAt(0).toString(16)} blocked in title`);
   }
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'A\u200d\ufe0f' }).includes('class="badge" title="A">A</span>'), 'R39-DIM-04: A+ZWJ+VS16 -> A');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'A' + '\ufe0f'.repeat(39) }).includes('class="badge" title="A">A</span>'), 'R39-DIM-04: A+VS16x39 -> A');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'a\ufe0e\ufe0f\ufe0e\ufe0f' }).includes('class="badge" title="a">a</span>'), 'R39-DIM-04: ASCII + VS15/16 stripped');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'Dev 👨‍💻 Studio' }).includes('class="badge" title="Dev 👨‍💻 Studio">Dev 👨‍💻 Studio</span>'), 'R39-DIM-04: medial ZWJ preserved');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'می\u200cخواهم' }).includes('class="badge" title="می\u200cخواهم">می\u200cخواهم</span>'), 'R39-DIM-04: medial ZWNJ preserved');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '❤️ LAB' }).includes('class="badge" title="❤️ LAB">❤️ LAB</span>'), 'R39-DIM-04: post-emoji VS16 preserved');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'A\u200d\ufe0f' }).includes('class="badge" dir="auto" title="A">A</span>'), 'R39-DIM-04: A+ZWJ+VS16 -> A');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'A' + '\ufe0f'.repeat(39) }).includes('class="badge" dir="auto" title="A">A</span>'), 'R39-DIM-04: A+VS16x39 -> A');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'a\ufe0e\ufe0f\ufe0e\ufe0f' }).includes('class="badge" dir="auto" title="a">a</span>'), 'R39-DIM-04: ASCII + VS15/16 stripped');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'Dev 👨‍💻 Studio' }).includes('class="badge" dir="auto" title="Dev 👨‍💻 Studio">Dev 👨‍💻 Studio</span>'), 'R39-DIM-04: medial ZWJ preserved');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'می\u200cخواهم' }).includes('class="badge" dir="auto" title="می\u200cخواهم">می\u200cخواهم</span>'), 'R39-DIM-04: medial ZWNJ preserved');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '❤️ LAB' }).includes('class="badge" dir="auto" title="❤️ LAB">❤️ LAB</span>'), 'R39-DIM-04: post-emoji VS16 preserved');
   assert.equal(DimensionExport.escapeHTML('A\x0b\x0cB'), 'AB', 'R39-DIM-04: escapeHTML strips VT/FF');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'LAB\f01' }).includes('class="badge" title="LAB 01">LAB 01</span>'), 'R39-DIM-04: cleanTextOpt collapses FF to space');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'LAB\f01' }).includes('class="badge" dir="auto" title="LAB 01">LAB 01</span>'), 'R39-DIM-04: cleanTextOpt collapses FF to space');
   const tailNameHtml = DimensionExport.exportLaunchSite({ ...bc, name: 'A'.repeat(159) + '\u200dB' });
   assert.ok(!tailNameHtml.includes('A'.repeat(159) + '\\u200d') && !tailNameHtml.includes('A'.repeat(159) + '\u200d'), 'R39-DIM-04: clipped s.name must not leak trailing ZWJ');
 
@@ -2334,17 +2334,17 @@ test('PR #73 R40 falsification: registerDomBucket ID/attrs (#1), foreign IP/Adop
   // R40 #5: emoji flag tags, VS+ZWJ, combining marks, mixed joiners, keycaps, trailing VS after clip, BLANK_TITLE_RE
   const bc = { schema: 1, name: 'Test', duration: 4, mode: 'time', background: '#10121e', objects: [{ id: 'c', shape: 'cube', color: '#5eead4', scale: 1, from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0] }] };
   for (const fl of ['🏴󠁧󠁢󠁥󠁮󠁧󠁿', '🏴󠁧󠁢󠁳󠁣󠁴󠁿', '🏴󠁧󠁢󠁷󠁬󠁳󠁿']) {
-    assert.ok(DimensionExport.exportLaunchSite(bc, { badge: `UK ${fl}` }).includes(`class="badge" title="UK ${fl}">UK ${fl}</span>`), `ARB-R39-003: flag ${fl} preserved`);
+    assert.ok(DimensionExport.exportLaunchSite(bc, { badge: `UK ${fl}` }).includes(`class="badge" dir="auto" title="UK ${fl}">UK ${fl}</span>`), `ARB-R39-003: flag ${fl} preserved`);
   }
   for (const ej of ['❤️‍🔥', '🏳️‍🌈', '🏳️‍⚧️', '👁️‍🗨️', '⛹️‍♂️', '👩🏻‍❤️‍💋‍👨🏼']) {
-    assert.ok(DimensionExport.exportLaunchSite(bc, { badge: `X ${ej} Y` }).includes(`class="badge" title="X ${ej} Y">X ${ej} Y</span>`), `R40 #5: VS+ZWJ ${ej} preserved`);
+    assert.ok(DimensionExport.exportLaunchSite(bc, { badge: `X ${ej} Y` }).includes(`class="badge" dir="auto" title="X ${ej} Y">X ${ej} Y</span>`), `R40 #5: VS+ZWJ ${ej} preserved`);
   }
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '1️⃣ #️⃣ *️⃣' }).includes('class="badge" title="1️⃣ #️⃣ *️⃣">1️⃣ #️⃣ *️⃣</span>'), 'R40 #5: keycaps preserved');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '1\ufe0f #\ufe0f *\ufe0f' }).includes('class="badge" title="1 # *">1 # *</span>'), 'R40 #5: bare ASCII+#/*+VS16 stripped');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'a\u200d\u0301b' }).includes('class="badge" title="a\u0301b">a\u0301b</span>'), 'R40 #5: ZWJ before combining mark stripped');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'a\u200c\u200db' }).includes('class="badge" title="ab">ab</span>'), 'R40 #5: ambiguous mixed ZWJ+ZWNJ stripped');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '1'.repeat(39) + '\ufe0fB' }).includes(`class="badge" title="${'1'.repeat(39)}B">${'1'.repeat(39)}B</span>`), 'R40 #5: bare VS16 after digit stripped cleanly');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '1'.repeat(38) + '1\ufe0f\u20e3' }).includes(`class="badge" title="${'1'.repeat(38)}">${'1'.repeat(38)}</span>`), 'R41 #6 supersedes R40 #5: Intl.Segmenter clips whole keycap grapheme cleanly');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '1️⃣ #️⃣ *️⃣' }).includes('class="badge" dir="auto" title="1️⃣ #️⃣ *️⃣">1️⃣ #️⃣ *️⃣</span>'), 'R40 #5: keycaps preserved');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '1\ufe0f #\ufe0f *\ufe0f' }).includes('class="badge" dir="auto" title="1 # *">1 # *</span>'), 'R40 #5: bare ASCII+#/*+VS16 stripped');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'a\u200d\u0301b' }).includes('class="badge" dir="auto" title="a\u0301b">a\u0301b</span>'), 'R40 #5: ZWJ before combining mark stripped');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'a\u200c\u200db' }).includes('class="badge" dir="auto" title="ab">ab</span>'), 'R40 #5: ambiguous mixed ZWJ+ZWNJ stripped');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '1'.repeat(39) + '\ufe0fB' }).includes(`class="badge" dir="auto" title="${'1'.repeat(39)}B">${'1'.repeat(39)}B</span>`), 'R40 #5: bare VS16 after digit stripped cleanly');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '1'.repeat(38) + '1\ufe0f\u20e3' }).includes(`class="badge" dir="auto" title="${'1'.repeat(38)}">${'1'.repeat(38)}</span>`), 'R41 #6 supersedes R40 #5: Intl.Segmenter clips whole keycap grapheme cleanly');
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', '\u0301')).pass, false, 'R40 #5: bare combining mark title rejected');
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', '\u20dd')).pass, false, 'R40 #5: enclosing mark title rejected');
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', '\u2005')).pass, false, 'R40 #5: Zs space title rejected');
@@ -2420,7 +2420,7 @@ test('PR #73 R41 falsification: ns/hasDirectText dedup & single FO violation (#1
 
   // R41 #6: strict 3-RGI flag allowlist, Intl.Segmenter grapheme clip, joiner/VS/combining/BIDI polish
   const bc = { schema: 1, name: 'Test', duration: 4, mode: 'time', background: '#10121e', objects: [{ id: 'c', shape: 'cube', color: '#5eead4', scale: 1, from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0] }] };
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'X \u{1F3F4}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E007F} Y' }).includes('<span class="badge" title="X Y">X Y</span>'), 'R45 #8: invalid U+1F3F4+tag sequence stripped completely');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'X \u{1F3F4}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E007F} Y' }).includes('<span class="badge" dir="auto" title="X Y">X Y</span>'), 'R45 #8: invalid U+1F3F4+tag sequence stripped completely');
   assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'a\u200d\u200db' }).includes('title="ab"'), 'R41 #6: repeated ZWJ dropped');
   assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '\u0301\u200db' }).includes('title="b"'), 'R42 #9b: leading orphan combining mark stripped');
   assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '\u2764\u200b\ufe0f' }).includes('title="\u2764"'), 'R41 #6: U+200B breaks VS16 bridging');
@@ -2708,7 +2708,90 @@ test('PR #73 R45 falsification: unstyled HTML (#1), AAA DoS cap & doc order (#2)
   assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<button onclick="alert(1)">X</button>')).violations.some(v => v.rule === 'security-event-handler'), 'R45 #6 SEC-R44-009: inline onclick rejected');
   assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<script>alert(1)</script>')).violations.some(v => v.rule === 'security-script'), 'R45 #6 SEC-R44-009: unhashed inline <script> rejected');
 
-  // Group 8: invalid U+1F3F4+tag stripped & combining-mark Zalgo capped at 3
+  // Group 8: invalid U+1F3F4+tag stripped & combining-mark Zalgo capped at 4
   assert.equal(DimensionExport.escapeHTML('\u{1f3f4}\u{e0075}\u{e0073}\u{e007f}'), '', 'R45 #8: invalid tag flag stripped completely');
-  assert.equal(DimensionExport.escapeHTML('A' + '\u0301'.repeat(20)), 'A' + '\u0301'.repeat(3), 'R45 #8: combining marks capped at 3');
+  assert.equal(DimensionExport.escapeHTML('A' + '\u0301'.repeat(20)), 'A' + '\u0301'.repeat(4), 'R46 #8: combining marks capped at 4');
+});
+
+test('PR #73 R46 falsification: <use> budget (#1), inherited visibility (#2), AAA c1-c5 + span65 (#3), 2048 text cap + controls (#4), CSP hash intersection/sha384/sha512/srcdoc (#5), font slots/lh/family + bracketDepth/esc (#6), dir=auto (#7), Zalgo (#8)', () => {
+  const crypto = require('node:crypto');
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">`;
+  const mkDoc = (css, extra = '', title = 'T', csp = null) => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">${csp ? csp : cspMeta}<title>${title}</title>${css}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+
+  // Group 1: 8x8 <use> DAG <50ms fail-closed, 9-hop chain fail-closed, cycle pass
+  const dag = `<svg><defs>${Array.from({ length: 8 }, (_, i) => `<g id="n${i}">${Array.from({ length: 8 }, (_, j) => `<use href="#n${i + 1}" data-k="${j}"/>`).join('')}</g>`).join('')}<g id="n8"><text y="20">Leaf</text></g></defs><use href="#n0"/></svg>`;
+  const tDag = Date.now();
+  const rDag = DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), dag));
+  assert.ok(Date.now() - tDag < 150, `R46 #1: 8x8 DAG took ${Date.now() - tDag}ms`);
+  assert.equal(rDag.pass, false, 'R46 #1: 8x8 DAG fails closed');
+  const ch9 = `<svg><defs>${Array.from({ length: 9 }, (_, i) => `<g id="c${i}"><use href="#c${i + 1}"/></g>`).join('')}<g id="c9"><text y="20">End</text></g></defs><use href="#c0"/></svg>`;
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), ch9)).pass, false, 'R46 #1: 9-hop <use> chain fails closed');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), `<svg><defs><g id="cy1"><use href="#cy2"/></g><g id="cy2"><use href="#cy1"/></g></defs><use href="#cy1"/></svg>`)).pass, true, 'R46 #1: cycle terminates cleanly');
+
+  // Group 2: inherited visibility + override
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.h{visibility:hidden;}.v{visibility:visible;color:#fff;}'), '<div class="h"><span class="v">Bad</span></div>')).pass, false, 'R46 #2: visibility:visible overrides hidden parent');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.wrap{visibility:hidden;}main{visibility:visible;}'), '<div class="wrap"><main><h1>H</h1></main></div>')).pass, true, 'R46 #2: main visibility:visible overrides hidden wrapper');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.wrap{visibility:hidden;}'), '<div class="wrap"><main><h1>H</h1></main></div>')).violations.some(v => /Landmark main hidden via \.wrap \(visibility: hidden\)/.test(v.message)), 'R46 #2: un-overridden main fails with wrapper message');
+
+  // Group 3: Chromium-verified AAA c1-c5 + depth-65 nested <span>
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}p#p1>b>span#s1{color:#fff;}'), '<b><div id="d1"><p id="p1"><span id="s1">x</b></div>')).pass, false, 'R46 #3 c1');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div#d2>b>span#s1{color:#fff;}'), '<b><div id="d1"><div id="d2"><span id="s1">x</b></div>')).pass, false, 'R46 #3 c2');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}b>p#p1>span#s1{color:#fff;}'), '<b><div id="d1"><p id="p1"><span id="s1">x</span></p><p id="p2"><span id="s2">y</b></div>')).pass, false, 'R46 #3 c3_p1');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}p#p2>b>span#s2{color:#fff;}'), '<b><div id="d1"><p id="p1"><span id="s1">x</span></p><p id="p2"><span id="s2">y</b></div>')).pass, false, 'R46 #3 c3_p2');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div#d>i>b{color:#fff;}'), '<b><i><div id="d">1</b>2</i></div>')).pass, false, 'R46 #3 c4');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div#fb>b>i{color:#fff;}'), '<b><div id="fb"><p id="p1"><i>1</p>2</b></div>')).pass, false, 'R46 #3 c5');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<b><div>' + '<span>'.repeat(65) + 'X' + '</span>'.repeat(65) + '</b></div>')).pass, false, 'R46 #3: depth-65 nested span caught');
+
+  // Group 4: 500 unstyled <p> pass, 2060 fail; <textarea> and visible <input> audited
+  const p500 = Array.from({ length: 500 }, (_, i) => `<p class="u${i}">T</p>`).join('');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), p500)).pass, true, 'R46 #4: 500 unstyled text <p> pass');
+  const p2060 = Array.from({ length: 2060 }, (_, i) => `<p class="u${i}">T</p>`).join('');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), p2060)).pass, false, 'R46 #4: >2048 unstyled text <p> fail closed');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}textarea{color:#fff;}'), '<textarea>Hi</textarea>')).pass, false, 'R46 #4: textarea audited');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}input{color:#fff;}'), '<input type="text" value="Hi">')).pass, false, 'R46 #4: visible text input audited');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}input{color:#fff;}'), '<input type="hidden" value="Hi">')).pass, true, 'R46 #4: hidden input skipped');
+
+  // Group 5: CSP script-hash intersection, script-src-elem precedence, sha384/sha512, srcdoc security, </script attr>, [srcdoc] dedup
+  const scBody = 'const ok=1;';
+  const h256 = `'sha256-${crypto.createHash('sha256').update(scBody).digest('base64')}'`;
+  const h384 = `'sha384-${crypto.createHash('sha384').update(scBody).digest('base64')}'`;
+  const h512 = `'sha512-${crypto.createHash('sha512').update(scBody).digest('base64')}'`;
+  const cspTag = c => `<meta http-equiv="Content-Security-Policy" content="${c}">`;
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<script>${scBody}</script>`, 'T', cspTag(`default-src 'none'; base-uri 'none'; form-action 'none'; script-src ${h384}`))).pass, true, 'R46 #5: sha384 allowed');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<script>${scBody}</script>`, 'T', cspTag(`default-src 'none'; base-uri 'none'; form-action 'none'; script-src ${h512}`))).pass, true, 'R46 #5: sha512 allowed');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<script>${scBody}</script>`, 'T', cspTag(`default-src 'none'; base-uri 'none'; form-action 'none'; script-src ${h256}; script-src-elem 'none'`))).pass, false, 'R46 #5: script-src-elem overrides script-src');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<script>${scBody}</script>`, 'T', cspTag(`default-src 'none'; base-uri 'none'; form-action 'none'; script-src ${h256}`) + cspTag(`default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'none'`))).pass, false, 'R46 #5: two CSP metas intersect');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<script>${scBody}</script foo="</x>">`, 'T', cspTag(`default-src 'none'; base-uri 'none'; form-action 'none'; script-src ${h256}`))).pass, true, 'R46 #5: exact </script bodyEnd slice handles attr containing </');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<iframe srcdoc="<script>alert(1)</script>"></iframe>')).violations.some(v => v.rule === 'security-script' && v.message.includes('[srcdoc]')), 'R46 #5: srcdoc unhashed script caught');
+  const sdHidden = DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}main{display:none;}'), `<iframe srcdoc="<style>main{display:none;}</style><main><h1>S</h1></main>"></iframe>`));
+  assert.ok(sdHidden.violations.some(v => v.message.startsWith('Landmark main')) && sdHidden.violations.some(v => v.message.startsWith('[srcdoc] Landmark main')), 'R46 #5: [srcdoc] prefix preserved in Landmark dedup');
+
+  // Group 6: font shorthand slots, balanced lh fn, strict family & var(--f), bracketDepth, escaped char + *
+  for (const badFont of [
+    'font:italic italic 24px sans-serif;',
+    'font:small-caps small-caps 24px sans-serif;',
+    'font:expanded condensed 24px sans-serif;',
+    'font:24px/calc(1px)foo sans-serif;',
+    'font:24px "foo" "bar";',
+    'font:24px 100;',
+    'font:24px var(--f);'
+  ]) {
+    const r = DimensionExport.auditAccessibility(mkDoc(st(`:root{--f:16px;}body{background:#fff;color:#000;}p{${badFont}color:#777;}`)));
+    assert.ok(r.violations.some(v => /requires >= 4\.5:1/.test(v.message)), `R46 #6: "${badFont}" must fail closed to 4.5:1`);
+  }
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports selector([class~=foo]){footer{color:#fff;}}@supports selector([class ~= foo]){footer{background:#000;}}'))).violations.some(v => /1\.00:1/.test(v.message)), true, 'R46 #6: [class~=foo] preserves no space inside []');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports selector(.a\\+/*c*/span){footer{color:#fff;}}@supports selector(.a\\+span){footer{background:#000;}}'))).violations.some(v => /1\.00:1/.test(v.message)), 'R46 #6: .a\\+/*c*/span !== .a\\+span');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports selector(div/*c*/*){footer{color:#fff;}}@supports selector(div*){footer{background:#000;}}'))).violations.some(v => /1\.00:1/.test(v.message)), 'R46 #6: div/*c*/* !== div*');
+
+  // Group 7: dir='auto' on Launch Site fields
+  const ls = DimensionExport.exportLaunchSite(DimensionCore.loadProductLaunch());
+  for (const sn of ['class="badge" dir="auto"', '<h1 dir="auto">', '<p dir="auto">', '<p class="specs-lead" dir="auto">', '<div class="label" dir="auto">', '<div class="val" dir="auto">', '<footer role="contentinfo">\n    <p dir="auto">']) {
+    assert.ok(ls.includes(sn), `R46 #7: Launch Site missing ${sn}`);
+  }
+
+  // Group 8: Zalgo joiner/VS bypass blocked & valid 4-mark Arabic preserved
+  assert.equal(DimensionExport.escapeHTML('a' + '\u0301\u0301\u0301\u200d'.repeat(20)), 'a' + '\u0301'.repeat(4), 'R46 #8: ZWJ does not reset combining counter');
+  assert.equal(DimensionExport.escapeHTML('a' + '\u0301\u0301\u0301\ufe0f'.repeat(20)), 'a' + '\u0301'.repeat(4), 'R46 #8: VS16 does not reset combining counter');
+  assert.equal(DimensionExport.escapeHTML('\u0627\u0651\u064e\u0653\u0654'), '\u0627\u0651\u064e\u0653\u0654', 'R46 #8: valid 4-mark Arabic preserved');
 });

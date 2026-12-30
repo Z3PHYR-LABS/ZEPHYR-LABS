@@ -1687,7 +1687,7 @@ test('PR #73 R41 falsification: 3 RGI flags in validateChapterText (#6), sub-1px
   s.chapters[0].title = 'UK 🏴󠁧󠁢󠁥󠁮󠁧󠁿 🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿';
   assert.doesNotThrow(() => DimensionStory.validateStory(s), 'R41 #6: 3 RGI subdivision flags allowed in chapter titles');
   s.chapters[0].title = 'Bad \u{1F3F4}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E007F}';
-  assert.throws(() => DimensionStory.validateStory(s), /prohibited control/i, 'R41 #6: arbitrary flag tag sequence rejected');
+  assert.throws(() => DimensionStory.validateStory(s), /unsupported flag tag sequence/i, 'R41 #6 / R46 #8: arbitrary flag tag sequence rejected with accurate message');
 
   const fSub = DimensionStory.computeFramingDistance({ distance: 10, fov: 45, near: 1e160 }, 0.5, 2, 0);
   assert.ok(Math.abs(fSub.aspect - 0.25) < 1e-6, `R41 #8: sub-1px aspect preserved (got ${fSub.aspect})`);
@@ -1758,7 +1758,7 @@ test('PR #73 R43 #6 falsification: Braille/Default_Ignorable rejection, escapeHT
   sOv.chapters[0].eyebrow = '\u0301\u200c\u202e';
   sOv.chapters[0].badge = '\u0301';
   const ovHtml = DimensionStory.buildStoryOverlay(sOv);
-  assert.ok(ovHtml.includes("<span class='story-badge'>STAGE 01 · 0%</span>"), 'R44 #7: blank sanitized eyebrow/badge falls back to STAGE 01 · 0%');
+  assert.ok(ovHtml.includes("<span class='story-badge' dir='auto'>STAGE 01 · 0%</span>"), 'R44 #7: blank sanitized eyebrow/badge falls back to STAGE 01 · 0%');
   sOv.chapters[0].eyebrow = '<img src=x onerror=alert(1)>';
   assert.ok(DimensionStory.buildStoryOverlay(sOv).includes('&lt;img src=x onerror=alert(1)&gt;'), 'R44 #7: buildStoryOverlay escapes eyebrow HTML');
 
@@ -1771,19 +1771,34 @@ test('PR #73 R43 #6 falsification: Braille/Default_Ignorable rejection, escapeHT
   assert.ok(fHuge.far >= 2 * (fHuge.effectiveDistance + 1e6) - 1, `R44 #7: huge far=${fHuge.far}`);
   assert.ok(fHuge.far / fHuge.near <= 1e6, `R45 #8: strict far/near <= 1e6 without 1-ULP overshoot (got ${fHuge.far / fHuge.near})`);
 
-  // R45 #8: dir='auto', invalid U+1F3F4+tag strip, Zalgo combining cap, dangling/doubled joiner & lone VS rejection
-  assert.ok(DimensionStory.buildStoryOverlay(DimensionStory.defaultStory()).includes("dir='auto'"), "R45 #8: story-card includes dir='auto'");
+  // R45/R46 #8: dir='auto' on child text nodes, invalid U+1F3F4+tag strip, Zalgo combining cap 4 + joiner/VS bypass, distinct error messages, strict far/near <= 1e6
+  const fEdge1 = DimensionStory.computeFramingDistance({ fov: 90, distance: 0, near: 10, far: 1e20 }, 0, 0, 0.001);
+  const fEdge2 = DimensionStory.computeFramingDistance({ distance: 0, fov: 1, near: 0.1, far: 1e6 }, 1, 4096, 1e-6);
+  assert.ok(fEdge1.far / fEdge1.near <= 1e6, `R46 #8 edge1 far/near=${fEdge1.far / fEdge1.near}`);
+  assert.ok(fEdge2.far / fEdge2.near <= 1e6, `R46 #8 edge2 far/near=${fEdge2.far / fEdge2.near}`);
+  const ovHtmlR46 = DimensionStory.buildStoryOverlay(DimensionStory.defaultStory());
+  assert.ok(ovHtmlR46.includes("<span class='story-badge' dir='auto'>") && ovHtmlR46.includes("<h2 dir='auto'>") && ovHtmlR46.includes("<p dir='auto'>") && !ovHtmlR46.includes("<article class='story-card' dir='auto'"), "R46 #7: dir='auto' on child text nodes, not <article>");
   assert.equal(DimensionStory.escapeHTML('\u{1f3f4}\u{e0075}\u{e0073}\u{e007f}'), '', 'R45 #8: invalid tag flag stripped completely');
-  assert.equal(DimensionStory.escapeHTML('A' + '\u0301'.repeat(20)), 'A' + '\u0301'.repeat(3), 'R45 #8: combining marks capped at 3');
-  for (const badJoin of ['\u200c', 'a\u200c', '\u200da', 'a\u200d\u200db', 'a\u200c\u200db', 'A\ufe0f', 'a\ufe0e', '\u{1f3f4}\u{e0075}\u{e0073}\u{e007f}', 'A\u0301\u0301\u0301\u0301']) {
+  assert.equal(DimensionStory.escapeHTML('A' + '\u0301'.repeat(20)), 'A' + '\u0301'.repeat(4), 'R46 #8: combining marks capped at 4');
+  assert.equal(DimensionStory.escapeHTML('a' + '\u0301\u0301\u0301\u200d'.repeat(20)), 'a' + '\u0301'.repeat(4), 'R46 #8: ZWJ does not reset combining mark counter');
+  assert.equal(DimensionStory.escapeHTML('a' + '\u0301\u0301\u0301\ufe0f'.repeat(20)), 'a' + '\u0301'.repeat(4), 'R46 #8: VS16 does not reset combining mark counter');
+  assert.equal(DimensionStory.escapeHTML('\u0627\u0651\u064e\u0653\u0654'), '\u0627\u0651\u064e\u0653\u0654', 'R46 #8: valid 4-mark Arabic preserved');
+  {
+    const sb = DimensionStory.defaultStory();
+    sb.chapters[0].title = 'A\u0301\u0301\u0301\u0301\u0301';
+    assert.throws(() => DimensionStory.validateStory(sb), /excessive combining marks/i, 'R46 #8: >4 combining marks message');
+    sb.chapters[0].title = '\u{1f3f4}\u{e0075}\u{e0073}\u{e007f}';
+    assert.throws(() => DimensionStory.validateStory(sb), /unsupported flag tag sequence/i, 'R46 #8: invalid flag message');
+  }
+  for (const badJoin of ['\u200c', 'a\u200c', '\u200da', 'a\u200d\u200db', 'a\u200c\u200db', 'A\ufe0f', 'a\ufe0e', '\u{1f3f4}\u{e0075}\u{e0073}\u{e007f}', 'A\u0301\u0301\u0301\u0301\u0301']) {
     const sb = DimensionStory.defaultStory();
     sb.chapters[0].title = badJoin;
-    assert.throws(() => DimensionStory.validateStory(sb), /prohibited|empty/i, `R45 #8: bad sequence rejected in validateStory: ${JSON.stringify(badJoin)}`);
+    assert.throws(() => DimensionStory.validateStory(sb), /prohibited|unsupported|excessive|empty/i, `R46 #8: bad sequence rejected in validateStory: ${JSON.stringify(badJoin)}`);
   }
-  for (const goodJoin of ['می\u200cخواهم', '👨‍👩‍👧‍👦', '1\ufe0f\u20e3', '\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}']) {
+  for (const goodJoin of ['می\u200cخواهم', '👨‍👩‍👧‍👦', '1\ufe0f\u20e3', '\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}', '\u0627\u0651\u064e\u0653\u0654']) {
     const sg = DimensionStory.defaultStory();
     sg.chapters[0].title = goodJoin;
-    assert.doesNotThrow(() => DimensionStory.validateStory(sg), `R45 #8: valid sequence accepted: ${JSON.stringify(goodJoin)}`);
+    assert.doesNotThrow(() => DimensionStory.validateStory(sg), `R46 #8: valid sequence accepted: ${JSON.stringify(goodJoin)}`);
   }
 });
 

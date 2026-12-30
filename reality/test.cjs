@@ -104,36 +104,82 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     assert.equal(fifo.getSnapshotCount(), 0, 'R45: truncateSnapshots(0) shrinks to 0');
   }
 
-  // --- R45 #9: spatial-core.js strict malformed/non-object/reserved-ID rejection ---
+  // --- R45/R46 #9/#11: spatial-core.js & core.js strict malformed/non-object/reserved-ID/case-dup rejection ---
   {
     const SP = require('./spatial-core.js');
+    const arrBody = [0];
+    arrBody.p = [0, 0, 0];
     for (const bad of [
+      null, [], 'foo', 42,
       { bodies: [null] },
       { bodies: [null, 'junk', 123] },
+      { bodies: [arrBody] },
       { bodies: [{}] },
       { gravity: 'abc', bodies: [{ p: [0, 0, 0] }] },
       { gravity: Infinity, bodies: [{ p: [0, 0, 0] }] },
+      { bounce: 1.5, bodies: [{ p: [0, 0, 0] }] },
+      { bodies: Array.from({ length: 33 }, () => ({ p: [0, 0, 0] })) },
+      { bodies: [{ p: [0, 0, 0], m: -1 }] },
+      { bodies: [{ p: [0, 0, 0], r: 0 }] },
+      { bodies: [{ p: [0, 0, 0], v: ['x', 0, 0] }] },
+      { bodies: [{ p: [0, 0, 0], color: 'red' }] },
+      { bodies: [{ p: [0, 0, 0] }, { p: [1, 0, 0] }], springs: [null] },
+      { bodies: [{ p: [0, 0, 0] }, { p: [1, 0, 0] }], springs: [{ a: 0, b: 0 }] },
       { bodies: [{ id: '__proto__', p: [0, 0, 0] }] },
       { bodies: [{ id: 'constructor', p: [0, 0, 0] }] },
-      { bodies: [{ id: 'Prototype', p: [0, 0, 0] }] }
+      { bodies: [{ id: 'toString', p: [0, 0, 0] }] },
+      { bodies: [{ id: 'valueOf', p: [0, 0, 0] }] },
+      { bodies: [{ id: 'hasOwnProperty', p: [0, 0, 0] }] },
+      { bodies: [{ id: '__defineGetter__', p: [0, 0, 0] }] }
     ]) {
-      assert.throws(() => SP.migrate(bad), /Invalid/i, `R45: SpatialCore.migrate rejects ${JSON.stringify(bad)}`);
+      assert.throws(() => SP.migrate(bad), /Invalid/i, `R46: SpatialCore.migrate rejects ${typeof bad === 'object' && bad ? Object.keys(bad).join(',') : String(bad)}`);
     }
-    for (const badId of ['__proto__', 'constructor', 'prototype', 'Constructor']) {
+    for (const badId of ['__proto__', 'constructor', 'prototype', 'toString', 'hasOwnProperty', '__lookupSetter__']) {
       const sc = SP.preset('oscillator');
       sc.bodies[0].id = badId;
-      assert.throws(() => SP.validate(sc), /Invalid body ID/i, `R45: SpatialCore.validate rejects reserved ID ${badId}`);
+      assert.throws(() => SP.validate(sc), /Invalid body ID/i, `R46: SpatialCore.validate rejects reserved ID ${badId}`);
     }
-    // Legacy valid schema-0 migration still works
+    {
+      const caseDup = SP.preset('oscillator');
+      caseDup.bodies[0].id = 'Orb';
+      caseDup.bodies[1].id = 'orb';
+      assert.throws(() => SP.validate(caseDup), /Invalid body ID/i, 'R46: SpatialCore.validate rejects case-insensitive duplicate IDs');
+    }
+    // RealityCore.validate rejects empty bodies & reserved prototype IDs
+    const rcEmpty = c.preset('spring'); rcEmpty.bodies = []; rcEmpty.springs = [];
+    assert.throws(() => c.validate(rcEmpty), /Invalid scene/i, 'R46: RealityCore.validate rejects empty bodies');
+    for (const badId of ['__proto__', 'constructor', 'prototype', 'toString']) {
+      const rcBad = c.preset('spring'); rcBad.bodies[0].id = badId;
+      assert.throws(() => c.validate(rcBad), /Invalid body/i, `R46: RealityCore.validate rejects ${badId}`);
+    }
+    // Legacy valid schema-0 migration still works + undefined/{} fallback
+    assert.equal(SP.migrate(undefined).schema, 1);
+    assert.equal(SP.migrate({}).schema, 1);
     const leg = SP.migrate({ gravity: 0, bounce: 1, bodies: [{ p: [0, 0, 0] }] });
     assert.equal(leg.schema, 1);
     assert.equal(leg.bodies.length, 1);
+
+    // R46 #12: Kill M14 (ghost floor), M15 (ghost ceiling), M16 (ghost pair), plus zero-v G=10 / k=100 overlap delta-U
+    for (const [label, sc] of [
+      ['M14 ghost floor', { gravity: 9.8, G: 0, bounce: 1, wall: true, springs: [], bodies: [{ id: 'a', x: 6, y: 7.7, vx: 0, vy: 0, m: 2, r: 0.4, fixed: false }] }],
+      ['M15 ghost ceiling', { gravity: 9.8, G: 0, bounce: 1, wall: true, springs: [], bodies: [{ id: 'a', x: 6, y: 0.3, vx: 0, vy: 0, m: 2, r: 0.4, fixed: false }] }],
+      ['M16 ghost pair', { gravity: 9.8, G: 0, bounce: 1, wall: false, springs: [], bodies: [{ id: 'a', x: 6, y: 4.0, vx: 0, vy: 0, m: 1, r: 0.5, fixed: true }, { id: 'b', x: 6, y: 4.8, vx: 0, vy: 0, m: 2, r: 0.5, fixed: false }] }],
+      ['ghost G=10 overlap', { gravity: 0, G: 10, bounce: 1, wall: false, springs: [], bodies: [{ id: 'a', x: 5.8, y: 4, vx: 0, vy: 0, m: 2, r: 0.4, fixed: false }, { id: 'b', x: 6.2, y: 4, vx: 0, vy: 0, m: 3, r: 0.4, fixed: false }] }],
+      ['ghost k=100 overlap', { gravity: 0, G: 0, bounce: 1, wall: false, springs: [{ a: 'a', b: 'b', length: 2, k: 100, damping: 0 }], bodies: [{ id: 'a', x: 5.8, y: 4, vx: 0, vy: 0, m: 2, r: 0.4, fixed: false }, { id: 'b', x: 6.2, y: 4, vx: 0, vy: 0, m: 3, r: 0.4, fixed: false }] }]
+    ]) {
+      const e0 = RG.computeSceneEnergy(sc).total;
+      const r = RG.stepWithWorkEnergy(JSON.parse(JSON.stringify(sc)), 1e-6);
+      const res = Math.abs((RG.computeSceneEnergy(r.scene).total - r.stepDissipatedWork) - e0);
+      assert.ok(res < 1e-4, `R46 SCI-R45-008/011: ${label} residual must be < 1e-4 J (got ${res.toExponential(3)})`);
+    }
   }
 
   // --- reality/app.js ---
   {
     const src = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
     const setStatusSrc = extractFn(src, 'function setStatus(');
+    const capTxSrc = extractFn(src, 'function captureUiTransaction(');
+    const resTxSrc = extractFn(src, 'function restoreUiTransaction(');
     const resetSceneSrc = extractFn(src, 'function resetScene(');
     const applyHistSrc = extractFn(src, 'function applyHistorySnapshot(');
     const undoSrc = extractFn(src, 'function undo()');
@@ -153,11 +199,13 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     let statusMsg = '', statusErr = false;
     const clsSet = new Set();
     const realGhost = RG.createGhostTrail({ interval: 1, maxGhosts: 3 });
+    const realTracker = RG.createWorkEnergyTracker(c.preset('spring'));
     const els = {
       status: {
         textContent: '',
         classList: { toggle: (k, on) => { if (on) clsSet.add(k); else clsSet.delete(k); } }
       },
+      'status-polite': { textContent: '' },
       'status-alert': { textContent: '' },
       ke: { textContent: '1.00 J' }, pe: { textContent: '2.00 J' }, te: { textContent: '3.00 J' }, clock: { textContent: '' },
       'we-diss': { textContent: '1.00 J' }, 'we-bal': { textContent: '0.00 J' }, 'we-drift': { textContent: '0.00%' }
@@ -192,9 +240,12 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
       G: RG,
       ghostTrail: realGhost,
       workEnergyTracker: {
-        reset: () => { if (trackerResetThrows) throw new Error('tracker-reset-fault'); },
-        record: () => { if (recordThrows) throw new Error('record-fault'); },
+        reset: (s) => { if (trackerResetThrows) throw new Error('tracker-reset-fault'); realTracker.reset(s); },
+        record: (s, tt, w) => { if (recordThrows) throw new Error('record-fault'); return realTracker.record(s, tt, w); },
         audit: () => { if (auditThrows) throw new Error('audit-fault'); return auditObj; },
+        captureCheckpoint: () => realTracker.captureCheckpoint(),
+        restoreCheckpoint: (cp) => realTracker.restoreCheckpoint(cp),
+        getHistory: () => realTracker.getHistory(),
         renderPlot: () => {}
       },
       playBtn: playEl,
@@ -208,32 +259,48 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
       },
       scheduleFrame: () => {}, $: (id) => els[id] || null
     });
-    vm.runInContext(`${setStatusSrc}; const __origSetStatus = setStatus; setStatus = (m, e) => { __setStatusHook(m, e); return __origSetStatus(m, e); }; ${resetSceneSrc}; const __origResetScene = resetScene; resetScene = (s) => { if (__shouldResetThrow()) throw new Error('reset-fault'); return __origResetScene(s); }; ${applyHistSrc}; const __origApplyHist = applyHistorySnapshot; applyHistorySnapshot = (r) => { if (__shouldApplyThrow()) throw new Error('hist-fault'); return __origApplyHist(r); }; ${undoSrc}; ${redoSrc}; ${advanceSrc}; ${drawSrc}; ${loopSrc}; ${stepIntSrc.replace('function stepWithSelectedIntegrator(', 'function realStepInt(')}; this.setStatus = setStatus; this.resetScene = resetScene; this.realResetScene = __origResetScene; this.applyHistorySnapshot = applyHistorySnapshot; this.undo = undo; this.redo = redo; this.advance = advance; this.draw = draw; this.loop = loop; this.realStepInt = realStepInt; this.pauseClick = () => ${pauseSrc}; this.rmChange = (e) => ${rmSrc}; this.loadChange = async (e) => ${loadSrc};`, Object.assign(ctx, { __setStatusHook: (m, e) => { statusMsg = m; statusErr = Boolean(e); }, __shouldApplyThrow: () => applyThrows, __shouldResetThrow: () => resetThrows }));
+    vm.runInContext(`${setStatusSrc}; const __origSetStatus = setStatus; setStatus = (m, e) => { __setStatusHook(m, e); return __origSetStatus(m, e); }; ${capTxSrc}; ${resTxSrc}; ${resetSceneSrc}; const __origResetScene = resetScene; resetScene = (s) => { if (__shouldResetThrow()) throw new Error('reset-fault'); return __origResetScene(s); }; ${applyHistSrc}; const __origApplyHist = applyHistorySnapshot; applyHistorySnapshot = (r) => { if (__shouldApplyThrow()) throw new Error('hist-fault'); return __origApplyHist(r); }; ${undoSrc}; ${redoSrc}; ${advanceSrc}; ${drawSrc}; ${loopSrc}; ${stepIntSrc.replace('function stepWithSelectedIntegrator(', 'function realStepInt(')}; this.setStatus = setStatus; this.resetScene = resetScene; this.realResetScene = __origResetScene; this.applyHistorySnapshot = applyHistorySnapshot; this.undo = undo; this.redo = redo; this.advance = advance; this.draw = draw; this.loop = loop; this.realStepInt = realStepInt; this.pauseClick = () => ${pauseSrc}; this.rmChange = (e) => ${rmSrc}; this.loadChange = async (e) => ${loadSrc};`, Object.assign(ctx, { __setStatusHook: (m, e) => { statusMsg = m; statusErr = Boolean(e); }, __shouldApplyThrow: () => applyThrows, __shouldResetThrow: () => resetThrows }));
 
-    // R45 #10: verify projectionDeltaUg bounce conservation for verlet, yoshida4, rk4 (vs semi-implicit)
+    // R46 #12: duplicate-free live regions + forced re-announcement on consecutive identical errors
+    ctx.setStatus('Info', false);
+    assert.equal(els['status-polite'].textContent, 'Info');
+    assert.equal(els['status-alert'].textContent, '');
+    ctx.setStatus('Boom', true);
+    assert.equal(els['status-polite'].textContent, '');
+    assert.equal(els['status-alert'].textContent, 'Boom');
+    ctx.setStatus('Boom', true);
+    assert.equal(els['status-alert'].textContent, 'Boom\u00a0', 'R46: consecutive identical error forces re-announcement');
+
+    // R45/R46 #10/#12: floor + ceiling (M13!) + 2-body fixed-obstacle + N-body G=10 + spring k=100 overlap delta-U
     for (const method of ['semi-implicit', 'verlet', 'yoshida4', 'rk4']) {
       ctx.integratorMethod = method;
       const sc = { schema: 1, gravity: 9.8, G: 0, bounce: 0.7, wall: true, bodies: [{ id: 'ball', x: 6, y: 7.5, vx: 0, vy: 2.0, m: 1.5, r: 0.4, fixed: false, color: '#fff' }], springs: [] };
       const e0 = c.energy(sc).total;
       let totalDiss = 0;
-      for (let step = 0; step < 240; step++) {
-        totalDiss += ctx.realStepInt(sc, 1 / 240);
-      }
+      for (let step = 0; step < 240; step++) totalDiss += ctx.realStepInt(sc, 1 / 240);
       const residual = Math.abs((c.energy(sc).total - totalDiss) - e0);
       const limit = method === 'semi-implicit' ? 0.35 : 1e-11;
-      assert.ok(residual < limit, `R45 SCI-R44-010: ${method} bounce residual must be < ${limit} J (got ${residual.toExponential(3)})`);
+      assert.ok(residual < limit, `R46: ${method} floor bounce residual < ${limit} J (got ${residual.toExponential(3)})`);
       if (method !== 'semi-implicit') {
-        const pairSc = {
-          schema: 1, gravity: 9.8, G: 0, bounce: 0.8, wall: false, springs: [],
-          bodies: [
-            { id: 'a', x: 6, y: 4.0, vx: 0, vy: 0.0, m: 1.0, r: 0.5, fixed: true, color: '#fff' },
-            { id: 'b', x: 6, y: 4.8, vx: 0, vy: -0.5, m: 2.0, r: 0.5, fixed: false, color: '#fff' }
-          ]
-        };
+        const ceilSc = { schema: 1, gravity: 9.8, G: 0, bounce: 0.8, wall: true, springs: [], bodies: [{ id: 'c', x: 6, y: 0.3, vx: 0, vy: -1.0, m: 2.0, r: 0.4, fixed: false, color: '#fff' }] };
+        const ce0 = c.energy(ceilSc).total;
+        const cDiss = ctx.realStepInt(ceilSc, 1 / 240);
+        const cRes = Math.abs((c.energy(ceilSc).total - cDiss) - ce0);
+        assert.ok(cRes < 1e-11, `R46 M13: ${method} ceiling bounce residual < 1e-11 J (got ${cRes.toExponential(3)})`);
+        const pairSc = { schema: 1, gravity: 9.8, G: 0, bounce: 0.8, wall: false, springs: [], bodies: [{ id: 'a', x: 6, y: 4.0, vx: 0, vy: 0.0, m: 1.0, r: 0.5, fixed: true, color: '#fff' }, { id: 'b', x: 6, y: 4.8, vx: 0, vy: -0.5, m: 2.0, r: 0.5, fixed: false, color: '#fff' }] };
         const pe0 = c.energy(pairSc).total;
         const pDiss = ctx.realStepInt(pairSc, 1 / 240);
-        const pRes = Math.abs((c.energy(pairSc).total - pDiss) - pe0);
-        assert.ok(pRes < 1e-11, `R45 SCI-R44-010: ${method} 2-body vertical overlap residual must be < 1e-11 J (got ${pRes.toExponential(3)})`);
+        assert.ok(Math.abs((c.energy(pairSc).total - pDiss) - pe0) < 1e-11, `R46: ${method} 2-body vertical overlap residual < 1e-11 J`);
+        if (method === 'rk4' || method === 'yoshida4') {
+          const nbSc = { gravity: 0, G: 10, bounce: 1, wall: false, springs: [], bodies: [{ id: 'a', x: 5.8, y: 4, vx: 0.5, vy: 0, m: 2, r: 0.4, fixed: false }, { id: 'b', x: 6.2, y: 4, vx: -0.5, vy: 0, m: 3, r: 0.4, fixed: false }] };
+          const ne0 = c.energy(nbSc).total;
+          const nDiss = ctx.realStepInt(nbSc, 1 / 240);
+          assert.ok(Math.abs((c.energy(nbSc).total - nDiss) - ne0) < 1e-4, `R46 SCI-R45-008: ${method} G=10 residual < 1e-4 J`);
+          const spSc = { gravity: 0, G: 0, bounce: 1, wall: false, springs: [{ a: 'a', b: 'b', length: 2, k: 100, damping: 0 }], bodies: [{ id: 'a', x: 5.8, y: 4, vx: 0.5, vy: 0, m: 2, r: 0.4, fixed: false }, { id: 'b', x: 6.2, y: 4, vx: -0.5, vy: 0, m: 3, r: 0.4, fixed: false }] };
+          const se0 = c.energy(spSc).total;
+          const sDiss = ctx.realStepInt(spSc, 1 / 240);
+          assert.ok(Math.abs((c.energy(spSc).total - sDiss) - se0) < 1e-6, `R46 SCI-R45-008: ${method} k=100 residual < 1e-6 J`);
+        }
       }
     }
 
@@ -290,7 +357,7 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     ctx.currentPreset = 'pendulum'; ctx.integratorMethod = 'semi-implicit'; presetSelectEl.value = 'pendulum';
     assert.throws(() => ctx.applyHistorySnapshot(histSnap), /reset-fault/);
     assert.equal(ctx.currentPreset, 'pendulum'); assert.equal(ctx.integratorMethod, 'semi-implicit');
-    assert.equal(presetSelectEl.value, 'pendulum'); assert.equal(syncIntCalls, 0); assert.equal(saveDraftCalls, 0);
+    assert.equal(presetSelectEl.value, 'pendulum'); assert.equal(syncIntCalls, 1); assert.equal(saveDraftCalls, 0);
     resetThrows = false;
     saveDraftThrows = true; ctx.t = 7.0;
     assert.throws(() => ctx.applyHistorySnapshot(histSnap), /draft-fault/);
@@ -323,13 +390,19 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     await ctx.loadChange(loadEv);
     assert.deepEqual(Array.from(ctx.undoStack), ['orig']);
     assert.deepEqual(Array.from(ctx.redoStack), ['rOrig']);
-    assert.equal(syncHistCalls, 0); assert.equal(saveDraftCalls, 0);
+    assert.equal(syncHistCalls, 1); assert.equal(saveDraftCalls, 0);
     assert.equal(statusErr, true); assert.equal(statusMsg, 'reset-fault');
     resetThrows = false;
+    // R46 #12: full MAX_HISTORY=20 shift preservation + tracker history checkpoint rollback on loadInput saveDraft throw
+    realTracker.reset(ctx.scene);
+    realTracker.record(ctx.scene, 0.1, 1.5);
+    const fullUndo = Array.from({ length: 20 }, (_, i) => `h${i}`);
+    ctx.undoStack = fullUndo.slice(); ctx.redoStack = ['rOrig'];
     saveDraftThrows = true; ctx.t = 3.5;
     await ctx.loadChange(loadEv);
-    assert.deepEqual(Array.from(ctx.undoStack), ['orig'], 'R45: loadInput saveDraft throw rolls back undoStack');
-    assert.deepEqual(Array.from(ctx.redoStack), ['rOrig'], 'R45: loadInput saveDraft throw rolls back redoStack');
+    assert.deepEqual(Array.from(ctx.undoStack), fullUndo, 'R46: MAX_HISTORY=20 shift rolled back including h0');
+    assert.deepEqual(Array.from(ctx.redoStack), ['rOrig'], 'R46: loadInput saveDraft throw rolls back redoStack');
+    assert.equal(realTracker.getHistory().length, 1, 'R46: tracker history preserved across saveDraft rollback');
     assert.equal(ctx.t, 3.5, 'R45: loadInput saveDraft throw rolls back t');
     assert.equal(statusErr, true); assert.equal(statusMsg, 'draft-fault');
     saveDraftThrows = false;

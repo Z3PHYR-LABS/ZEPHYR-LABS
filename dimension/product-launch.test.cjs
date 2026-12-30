@@ -145,7 +145,8 @@ test('ProductLaunch: exportLaunchSite produces self-contained HTML with strict C
 
   // Verify zero external network URLs
   assert(!/https?:\/\//i.test(html.replace(/https?:\/\/zephyr-labs\.dev\/schemas/g, '')), 'Exported launch site must contain zero external HTTP/HTTPS URLs');
-  const htmlNoCspHashes = html.replace(/'sha(?:256|384|512)-[A-Za-z0-9+/=_-]+'/gi, '');
+  const EXACT_CSP_HASH_RE = /'(?:sha256-(?:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=?|[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]=?)|sha384-(?:[A-Za-z0-9+/]{64}|[A-Za-z0-9_-]{64})|sha512-(?:[A-Za-z0-9+/]{85}[AQgw](?:==)?|[A-Za-z0-9_-]{85}[AQgw](?:==)?))'/gi;
+  const htmlNoCspHashes = html.replace(/<meta\b[^>]*http-equiv\s*=\s*["']Content-Security-Policy["'][^>]*>/gi, tag => tag.replace(EXACT_CSP_HASH_RE, "''"));
   assert(!/\/\/[a-z0-9]/i.test(htmlNoCspHashes), 'Exported launch site must contain zero protocol-relative URLs');
   assert(!/cdn\./i.test(html), 'Exported launch site must contain zero CDN references');
   assert(!/unpkg|cdnjs/i.test(html), 'Exported launch site must not reference unpkg or cdnjs');
@@ -166,8 +167,8 @@ test('ProductLaunch: exportLaunchSite enforces WCAG 2.1 AA accessibility landmar
   assert(html.includes('aria-label='), 'Canvas must have an accessible aria-label');
 
   // Headings
-  assert(html.includes('<h1>'), 'Must include h1 heading');
-  assert(html.includes('<h2>'), 'Must include h2 heading');
+  assert(/<h1\b/.test(html), 'Must include h1 heading');
+  assert(/<h2\b/.test(html), 'Must include h2 heading');
 
   // Story chapters semantic region
   assert(/role=['"]region['"]/i.test(html), 'Story chapters must have role="region"');

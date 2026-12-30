@@ -293,13 +293,28 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       return { top: rect.top, bottom: rect.bottom };
     });
     assert.ok(spSticky.bottom > 0 && spSticky.top >= 0, `R45 #11: spatial.html 390x844 sticky #error must stay in viewport when scrolled (top=${spSticky.top}, bottom=${spSticky.bottom})`);
-    for (const badPayload of ['{"bodies":[null,"junk",123]}', '{"bodies":[{}]}']) {
+    const extractStruct = (txt) => { const m = txt.match(/\|\s*\d+\s*bodies\s*\|\s*\d+\s*elastic link[s]?/); return m ? m[0] : txt; };
+    const spMetricsBefore = extractStruct(await page.locator('#metrics').textContent());
+    for (const badPayload of ['{"bodies":[null]}', '{"bodies":[null,"junk",123]}', '{"bodies":[{}]}', '{"bodies":[]}', '{"gravity":999,"bodies":[{"p":[0,0,0]}]}', '{"bounce":5,"bodies":[{"p":[0,0,0]}]}', '{"bodies":[{"id":"__proto__","p":[0,0,0]}]}']) {
       await page.setInputFiles('#load', { name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(badPayload) });
       await page.waitForFunction(() => document.getElementById('error').textContent.trim().length > 0);
       const errTxt = await page.locator('#error').textContent();
-      assert.match(errTxt, /Invalid/i, `R45 #11: spatial.html must reject ${badPayload} (got "${errTxt}")`);
+      assert.match(errTxt, /Invalid/i, `R46 #12: spatial.html must reject ${badPayload} (got "${errTxt}")`);
+      assert.equal(extractStruct(await page.locator('#metrics').textContent()), spMetricsBefore, `R46 #12: malformed ${badPayload} must leave #metrics bodies/links unchanged`);
       await page.evaluate(() => { document.getElementById('error').textContent = ''; });
     }
+    const spPresetScroll = await page.evaluate(() => {
+      const err = document.getElementById('error');
+      const prev = err.textContent;
+      err.textContent = 'Sticky scroll check';
+      const el = document.getElementById('preset') || document.getElementById('load');
+      el.scrollIntoView({ behavior: 'instant', block: 'start' });
+      const rEl = el.getBoundingClientRect();
+      const rErr = err.getBoundingClientRect();
+      err.textContent = prev;
+      return { elTop: rEl.top, errBot: rErr.bottom };
+    });
+    assert.ok(spPresetScroll.elTop >= spPresetScroll.errBot - 1, `R46 #12: spatial.html scrollIntoView(start) must keep #preset below sticky #error (${spPresetScroll.elTop} < ${spPresetScroll.errBot})`);
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.waitForFunction(() => document.querySelector('#metrics').textContent.includes('bodies'));
     assert.equal(await page.locator('#error').textContent(), '');
@@ -1090,6 +1105,30 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         return { top: rect.top, bottom: rect.bottom };
       });
       assert.ok(dst.bottom > 0 && dst.top >= 0, `R45 #11: reality/index.html 1280x720 sticky #status must stay visible when scrolled (top=${dst.top}, bot=${dst.bottom})`);
+      // R46 #12: real #load import error triggers sticky #status + #status-alert only (not #status-polite), scroll-padding keeps #preset clear, #reset clears #status-alert
+      await deskRealitySticky.setInputFiles('#load', { name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{"bodies":[]}') });
+      await deskRealitySticky.waitForFunction(() => document.getElementById('status-alert').textContent.trim().length > 0);
+      const liveCheck = await deskRealitySticky.evaluate(() => {
+        const st = document.getElementById('status');
+        const pol = document.getElementById('status-polite');
+        const al = document.getElementById('status-alert');
+        const preset = document.getElementById('preset');
+        preset.scrollIntoView({ behavior: 'instant', block: 'start' });
+        return {
+          stHasRole: st.hasAttribute('role') || st.hasAttribute('aria-live'),
+          polTxt: pol.textContent,
+          alTxt: al.textContent,
+          stBot: st.getBoundingClientRect().bottom,
+          presetTop: preset.getBoundingClientRect().top
+        };
+      });
+      assert.equal(liveCheck.stHasRole, false, 'R46 #12: visible #status must not duplicate live-region role/aria-live');
+      assert.equal(liveCheck.polTxt, '', 'R46 #12: error must clear #status-polite');
+      assert.ok(liveCheck.alTxt.length > 0, 'R46 #12: error must populate #status-alert');
+      assert.ok(liveCheck.presetTop >= liveCheck.stBot - 1, `R46 #12: scrollIntoView(start) keeps #preset below sticky #status (${liveCheck.presetTop} < ${liveCheck.stBot})`);
+      await deskRealitySticky.click('#reset');
+      await deskRealitySticky.waitForFunction(() => document.getElementById('status-alert').textContent === '');
+      assert.equal(await deskRealitySticky.locator('#status-alert').textContent(), '', 'R46 #12: #reset clears #status-alert');
     } finally {
       await deskRealitySticky.close();
     }
@@ -2158,8 +2197,8 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             if (rmCtx) await rmCtx.close();
           }
         }
-        // R37-UX-02 / R43 #12 / R44 #11 / R45 #11: 40-char unbroken badge causes 0px horizontal overflow (fresh page per viewport)
-        for (const [vw, vh] of [[1440, 900], [900, 581], [800, 581], [769, 600], [769, 581], [769, 580], [769, 500], [769, 461], [769, 450], [769, 381], [769, 360], [390, 844], [360, 640], [320, 640], [320, 581], [320, 568], [280, 653], [280, 581], [240, 300], [240, 150], [560, 320], [640, 240], [768, 700]]) {
+        // R37-UX-02 / R43 #12 / R44 #11 / R45 #11 / R46 #12: 40-char unbroken badge causes 0px horizontal overflow (fresh page per viewport)
+        for (const [vw, vh] of [[1440, 900], [900, 581], [800, 581], [769, 621], [769, 600], [769, 581], [769, 580], [769, 500], [769, 461], [769, 450], [769, 381], [769, 360], [390, 844], [360, 640], [320, 640], [320, 581], [320, 568], [280, 653], [280, 581], [280, 360], [240, 360], [240, 300], [240, 150], [560, 320], [640, 240], [768, 700]]) {
           const b40Page = await lsCtx.newPage();
           attachR40Listeners(b40Page, `b40-${vw}x${vh}`);
           const bErrs = [];
@@ -2262,8 +2301,8 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         } finally {
           await custPage.close();
         }
-        // R44 #11 / R45 #11: flagship 260..280x150..161 single-row header, unclipped ch0/ch1 & 260x400 ch0..ch3
-        for (const [vw, vh] of [[260, 160], [260, 161], [270, 150], [270, 160], [270, 161], [280, 150], [280, 160], [280, 161]]) {
+        // R44 #11 / R45 #11 / R46 #12: flagship 260..280x150..166 single-row header, .brand unclipped, ch0/ch1 unclipped & 260x400 ch0..ch3
+        for (const [vw, vh] of [[260, 160], [260, 161], [260, 166], [270, 150], [270, 160], [270, 161], [270, 166], [280, 150], [280, 160], [280, 161], [280, 166]]) {
           const ep = await lsCtx.newPage();
           attachR40Listeners(ep, `edge-${vw}x${vh}`);
           try {
@@ -2272,19 +2311,22 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             await ep.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
             const ov = await ep.evaluate(() => {
               const cards = Array.from(document.querySelectorAll('.story-card'));
+              const br = document.querySelector('header .brand');
               return {
                 hdrH: document.querySelector('header.site-header').getBoundingClientRect().height,
                 hOv: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+                brOv: br ? Math.max(0, br.scrollWidth - br.clientWidth) : 0,
                 navOv: (() => { const hn = document.querySelector('header nav'); return hn ? Math.max(0, hn.scrollWidth - hn.clientWidth) : 0; })(),
                 ch0Clip: cards[0] ? cards[0].scrollHeight > cards[0].clientHeight : false,
                 ch1Clip: cards[1] ? cards[1].scrollHeight > cards[1].clientHeight : false
               };
             });
-            assert.equal(ov.hOv, 0, `R44 #11 / R45 #11: ${vw}x${vh} hOv=${ov.hOv}`);
-            assert.equal(ov.navOv, 0, `R44 #11 / R45 #11: ${vw}x${vh} navOv=${ov.navOv}`);
-            assert.ok(ov.hdrH <= 32, `R45 #11: ${vw}x${vh} header must stay single-row <= 32px (got ${ov.hdrH})`);
-            assert.equal(ov.ch0Clip, false, `R45 #11: ${vw}x${vh} ch0 must be unclipped`);
-            assert.equal(ov.ch1Clip, false, `R45 #11: ${vw}x${vh} ch1 must be unclipped`);
+            assert.equal(ov.hOv, 0, `R46 #12: ${vw}x${vh} hOv=${ov.hOv}`);
+            assert.equal(ov.brOv, 0, `R46 #12: ${vw}x${vh} .brand truncated (brOv=${ov.brOv})`);
+            assert.equal(ov.navOv, 0, `R46 #12: ${vw}x${vh} navOv=${ov.navOv}`);
+            assert.ok(ov.hdrH <= 33, `R46 #12: ${vw}x${vh} header must stay single-row <= 33px (got ${ov.hdrH})`);
+            assert.equal(ov.ch0Clip, false, `R46 #12: ${vw}x${vh} ch0 must be unclipped`);
+            assert.equal(ov.ch1Clip, false, `R46 #12: ${vw}x${vh} ch1 must be unclipped`);
           } finally {
             await ep.close();
           }

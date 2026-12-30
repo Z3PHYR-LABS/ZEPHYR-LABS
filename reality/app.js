@@ -308,7 +308,9 @@
     try {
       if (typeof localStorage === 'undefined') return;
       localStorage.setItem(AUTOSAVE_KEY, snapshotState());
-    } catch {}
+    } catch (_) {
+      setStatus('Autosave unavailable (storage quota or disabled); export JSON to keep changes.', true);
+    }
   }
 
   function syncHistoryButtons() {
@@ -355,15 +357,26 @@
 
   function setStatus(text, isError = false) {
     const el = $('status');
+    const politeEl = $('status-polite');
     const alertEl = $('status-alert');
+    const msg = text || '';
+    const errFlag = Boolean(isError && msg);
     if (el) {
-      el.textContent = text;
+      el.textContent = msg;
       if (el.classList && typeof el.classList.toggle === 'function') {
-        el.classList.toggle('is-error', Boolean(isError && text));
+        el.classList.toggle('is-error', errFlag);
       }
     }
-    if (alertEl) {
-      alertEl.textContent = (isError && text) ? text : '';
+    if (errFlag) {
+      if (politeEl) politeEl.textContent = '';
+      if (alertEl) {
+        alertEl.textContent = alertEl.textContent === msg ? `${msg}\u00a0` : msg;
+      }
+    } else {
+      if (alertEl) alertEl.textContent = '';
+      if (politeEl) {
+        politeEl.textContent = (msg && politeEl.textContent === msg) ? `${msg}\u00a0` : msg;
+      }
     }
   }
 
@@ -400,18 +413,60 @@
     maxInput.value = String(defs.max);
   }
 
+  function captureUiTransaction() {
+    return {
+      scene,
+      initial,
+      t,
+      acc,
+      last,
+      stepCount,
+      accumulatedStepWork,
+      pendingParamSnapshot,
+      currentPreset,
+      integratorMethod,
+      undoStack: undoStack.slice(),
+      redoStack: redoStack.slice(),
+      ghostCp: (ghostTrail && typeof ghostTrail.captureCheckpoint === 'function') ? ghostTrail.captureCheckpoint() : null,
+      trackerCp: (workEnergyTracker && typeof workEnergyTracker.captureCheckpoint === 'function') ? workEnergyTracker.captureCheckpoint() : null
+    };
+  }
+
+  function restoreUiTransaction(tx) {
+    if (!tx) return;
+    scene = tx.scene;
+    initial = tx.initial;
+    t = tx.t;
+    acc = tx.acc;
+    last = tx.last;
+    stepCount = tx.stepCount;
+    accumulatedStepWork = tx.accumulatedStepWork;
+    pendingParamSnapshot = tx.pendingParamSnapshot;
+    currentPreset = tx.currentPreset;
+    integratorMethod = tx.integratorMethod;
+    undoStack.length = 0;
+    for (const u of tx.undoStack) undoStack.push(u);
+    redoStack.length = 0;
+    for (const r of tx.redoStack) redoStack.push(r);
+    if (tx.ghostCp !== null && ghostTrail && typeof ghostTrail.restoreCheckpoint === 'function') {
+      ghostTrail.restoreCheckpoint(tx.ghostCp);
+    }
+    if (tx.trackerCp !== null && workEnergyTracker && typeof workEnergyTracker.restoreCheckpoint === 'function') {
+      workEnergyTracker.restoreCheckpoint(tx.trackerCp);
+    } else if (workEnergyTracker && typeof workEnergyTracker.reset === 'function') {
+      try { workEnergyTracker.reset(tx.initial); } catch (_) {}
+    }
+    const pSel = $('preset');
+    if (pSel) pSel.value = currentPreset;
+    try { syncControls(); } catch (_) {}
+    try { if (typeof syncIntegratorUI === 'function') syncIntegratorUI(); } catch (_) {}
+    try { syncHistoryButtons(); } catch (_) {}
+  }
+
   function resetScene(newScene) {
     const nextScene = C.validate(newScene);
     const nextInitial = C.validate(newScene);
-    const prevScene = scene;
-    const prevInitial = initial;
-    const prevT = t;
-    const prevAcc = acc;
-    const prevLast = last;
-    const prevStepCount = stepCount;
-    const prevWork = accumulatedStepWork;
-    const prevPending = pendingParamSnapshot;
-    const prevGhostCp = (ghostTrail && typeof ghostTrail.captureCheckpoint === 'function') ? ghostTrail.captureCheckpoint() : null;
+    const tx = captureUiTransaction();
     try {
       scene = nextScene;
       initial = nextInitial;
@@ -427,18 +482,7 @@
       setStatus('Scene ready.');
       scheduleFrame();
     } catch (err) {
-      scene = prevScene;
-      initial = prevInitial;
-      t = prevT;
-      acc = prevAcc;
-      last = prevLast;
-      stepCount = prevStepCount;
-      accumulatedStepWork = prevWork;
-      pendingParamSnapshot = prevPending;
-      if (prevGhostCp !== null && ghostTrail && typeof ghostTrail.restoreCheckpoint === 'function') {
-        ghostTrail.restoreCheckpoint(prevGhostCp);
-      }
-      try { if (workEnergyTracker) workEnergyTracker.reset(prevInitial); } catch (_) {}
+      restoreUiTransaction(tx);
       throw err;
     }
   }
@@ -486,9 +530,7 @@
   if (presetSelect) {
     presetSelect.value = currentPreset;
     presetSelect.onchange = () => {
-      const prevPreset = currentPreset;
-      const prevUndoLen = undoStack.length;
-      const prevRedo = redoStack.slice();
+      const tx = captureUiTransaction();
       try {
         const nextPreset = VALID_PRESETS.has(presetSelect.value) ? presetSelect.value : 'pendulum';
         const nextScene = C.preset(nextPreset);
@@ -504,12 +546,7 @@
         }
         saveDraft();
       } catch (err) {
-        currentPreset = prevPreset;
-        presetSelect.value = prevPreset;
-        while (undoStack.length > prevUndoLen) undoStack.pop();
-        redoStack.length = 0;
-        for (const r of prevRedo) redoStack.push(r);
-        syncHistoryButtons();
+        restoreUiTransaction(tx);
         setStatus(err && err.message ? err.message : String(err), true);
       }
     };
@@ -529,9 +566,7 @@
   syncIntegratorUI();
   if (integratorSelect) {
     integratorSelect.onchange = () => {
-      const prevMethod = integratorMethod;
-      const prevUndoLen = undoStack.length;
-      const prevRedo = redoStack.slice();
+      const tx = captureUiTransaction();
       try {
         const next = integratorSelect.value;
         const nextMethod = Object.hasOwn(INTEGRATOR_LABELS, next) ? next : 'semi-implicit';
@@ -549,12 +584,7 @@
         setStatus(`Integrator set to ${INTEGRATOR_LABELS[integratorMethod]}.`);
         scheduleFrame();
       } catch (err) {
-        integratorMethod = prevMethod;
-        try { syncIntegratorUI(); } catch (_) {}
-        while (undoStack.length > prevUndoLen) undoStack.pop();
-        redoStack.length = 0;
-        for (const r of prevRedo) redoStack.push(r);
-        syncHistoryButtons();
+        restoreUiTransaction(tx);
         setStatus(err && err.message ? err.message : String(err), true);
       }
     };
@@ -563,18 +593,9 @@
   function applyHistorySnapshot(raw) {
     const parsed = JSON.parse(raw);
     const validScene = C.validate(parsed.scene);
-    const prevPreset = currentPreset;
-    const prevMethod = integratorMethod;
-    const prevScene = scene;
-    const prevInitial = initial;
-    const prevT = t;
-    const prevAcc = acc;
-    const prevLast = last;
-    const prevSteps = stepCount;
-    const prevWork = accumulatedStepWork;
-    const prevGhostCp = (ghostTrail && typeof ghostTrail.captureCheckpoint === 'function') ? ghostTrail.captureCheckpoint() : null;
-    resetScene(validScene);
+    const tx = captureUiTransaction();
     try {
+      resetScene(validScene);
       currentPreset = VALID_PRESETS.has(parsed.preset) ? parsed.preset : 'pendulum';
       integratorMethod = Object.hasOwn(INTEGRATOR_LABELS, parsed.integrator) ? parsed.integrator : 'semi-implicit';
       if (presetSelect) presetSelect.value = currentPreset;
@@ -582,21 +603,7 @@
       saveDraft();
       syncHistoryButtons();
     } catch (err) {
-      currentPreset = prevPreset;
-      integratorMethod = prevMethod;
-      if (presetSelect) presetSelect.value = prevPreset;
-      try { syncIntegratorUI(); } catch (_) {}
-      scene = prevScene;
-      initial = prevInitial;
-      t = prevT;
-      acc = prevAcc;
-      last = prevLast;
-      stepCount = prevSteps;
-      accumulatedStepWork = prevWork;
-      if (prevGhostCp !== null && ghostTrail && typeof ghostTrail.restoreCheckpoint === 'function') {
-        ghostTrail.restoreCheckpoint(prevGhostCp);
-      }
-      try { if (workEnergyTracker) workEnergyTracker.reset(prevInitial); } catch (_) {}
+      restoreUiTransaction(tx);
       throw err;
     }
   }
@@ -700,8 +707,7 @@
   const resetBtn = $('reset');
   if (resetBtn) {
     resetBtn.onclick = () => {
-      const prevUndoLen = undoStack.length;
-      const prevRedo = redoStack.slice();
+      const tx = captureUiTransaction();
       try {
         let prevSnap = null;
         try { prevSnap = snapshotState(); } catch (_) {}
@@ -714,10 +720,7 @@
           syncHistoryButtons();
         }
       } catch (err) {
-        while (undoStack.length > prevUndoLen) undoStack.pop();
-        redoStack.length = 0;
-        for (const r of prevRedo) redoStack.push(r);
-        syncHistoryButtons();
+        restoreUiTransaction(tx);
         setStatus(err && err.message ? err.message : String(err), true);
       }
     };
@@ -917,9 +920,37 @@
       b.vy = -nb.v[1];
     }
     let dissWork = outMetrics.stepDampingWork;
-    // Resolve 2D pair collisions and wall reflections consistent with RealityCore / RealityGhost
+    // Resolve 2D pair collisions and wall reflections consistent with RealityCore / RealityGhost (+ full delta-U)
     const bs = sc.bodies;
+    const springs = Array.isArray(sc.springs) ? sc.springs : [];
     const g = Number.isFinite(sc.gravity) ? sc.gravity : 0;
+    const Gval = Number.isFinite(sc.G) ? sc.G : 0;
+    const idxMap = new Map(bs.map((b, idx) => [b.id, idx]));
+    const computeProjU = () => {
+      let u = 0;
+      if (g !== 0) {
+        for (let bi = 0; bi < bs.length; bi++) u += bs[bi].m * g * (8 - bs[bi].y);
+      }
+      if (springs.length > 0) {
+        for (let si = 0; si < springs.length; si++) {
+          const l = springs[si];
+          const ai = idxMap.get(l.a), bj = idxMap.get(l.b);
+          if (ai === undefined || bj === undefined) continue;
+          const sa = bs[ai], sb = bs[bj];
+          u += 0.5 * l.k * (Math.hypot(sb.x - sa.x, sb.y - sa.y) - l.length) ** 2;
+        }
+      }
+      if (Gval !== 0) {
+        for (let i = 0; i < bs.length; i++) {
+          for (let j = i + 1; j < bs.length; j++) {
+            const sa = bs[i], sb = bs[j];
+            u -= (Gval * sa.m * sb.m) / Math.sqrt((sa.x - sb.x) ** 2 + (sa.y - sb.y) ** 2 + 0.01);
+          }
+        }
+      }
+      return u;
+    };
+    const hasAnyU = g !== 0 || Gval !== 0 || springs.length > 0;
     for (let i = 0; i < bs.length; i++) {
       for (let j = i + 1; j < bs.length; j++) {
         const a = bs[i], b = bs[j];
@@ -928,16 +959,13 @@
         const nx = d > 1e-8 ? dx / d : 1, ny = d > 1e-8 ? dy / d : 0;
         const ia = a.fixed ? 0 : 1 / a.m, ib = b.fixed ? 0 : 1 / b.m, sum = ia + ib;
         if (!sum) continue;
+        const uBefore = hasAnyU ? computeProjU() : 0;
         const overlap = rr - d;
-        const dyA = -ny * overlap * ia / sum;
-        const dyB = ny * overlap * ib / sum;
         a.x -= nx * overlap * ia / sum;
-        a.y += dyA;
+        a.y -= ny * overlap * ia / sum;
         b.x += nx * overlap * ib / sum;
-        b.y += dyB;
-        if (g !== 0) {
-          dissWork -= g * ((a.fixed ? 0 : a.m * dyA) + (b.fixed ? 0 : b.m * dyB));
-        }
+        b.y += ny * overlap * ib / sum;
+        if (hasAnyU) dissWork += (computeProjU() - uBefore);
         const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
         if (rel < 0) {
           const impulse = -(1 + sc.bounce) * rel / sum;
@@ -953,14 +981,18 @@
       for (const b of bs) {
         if (b.fixed) continue;
         if (b.x < b.r) {
+          const uBefore = (Gval !== 0 || springs.length > 0) ? computeProjU() : 0;
           b.x = b.r;
+          if (Gval !== 0 || springs.length > 0) dissWork += (computeProjU() - uBefore);
           if (b.vx < 0) {
             const vn = b.vx;
             b.vx = -b.vx * sc.bounce;
             if (sc.bounce < 1) dissWork -= 0.5 * b.m * vn * vn * (1 - sc.bounce * sc.bounce);
           }
         } else if (b.x > 12 - b.r) {
+          const uBefore = (Gval !== 0 || springs.length > 0) ? computeProjU() : 0;
           b.x = 12 - b.r;
+          if (Gval !== 0 || springs.length > 0) dissWork += (computeProjU() - uBefore);
           if (b.vx > 0) {
             const vn = b.vx;
             b.vx = -b.vx * sc.bounce;
@@ -968,18 +1000,18 @@
           }
         }
         if (b.y < b.r) {
-          const prevY = b.y;
+          const uBefore = hasAnyU ? computeProjU() : 0;
           b.y = b.r;
-          if (g !== 0) dissWork -= b.m * g * (b.y - prevY);
+          if (hasAnyU) dissWork += (computeProjU() - uBefore);
           if (b.vy < 0) {
             const vn = b.vy;
             b.vy = -b.vy * sc.bounce;
             if (sc.bounce < 1) dissWork -= 0.5 * b.m * vn * vn * (1 - sc.bounce * sc.bounce);
           }
         } else if (b.y > 8 - b.r) {
-          const prevY = b.y;
+          const uBefore = hasAnyU ? computeProjU() : 0;
           b.y = 8 - b.r;
-          if (g !== 0) dissWork -= b.m * g * (b.y - prevY);
+          if (hasAnyU) dissWork += (computeProjU() - uBefore);
           if (b.vy > 0) {
             const vn = b.vy;
             b.vy = -b.vy * sc.bounce;
@@ -1198,20 +1230,11 @@
         if (!f) return;
         if (f.size > 250000) throw Error('Scene too large.');
         const nextScene = C.validate(JSON.parse(await f.text()));
-        let prevSnap = null;
-        try { prevSnap = snapshotState(); } catch (_) {}
-        const prevUndoLen = undoStack.length;
-        const prevRedo = redoStack.slice();
-        const prevScene = scene;
-        const prevInitial = initial;
-        const prevT = t;
-        const prevAcc = acc;
-        const prevLast = last;
-        const prevSteps = stepCount;
-        const prevWork = accumulatedStepWork;
-        const prevGhostCp = (ghostTrail && typeof ghostTrail.captureCheckpoint === 'function') ? ghostTrail.captureCheckpoint() : null;
-        resetScene(nextScene);
+        const tx = captureUiTransaction();
         try {
+          let prevSnap = null;
+          try { prevSnap = snapshotState(); } catch (_) {}
+          resetScene(nextScene);
           if (prevSnap !== null) {
             undoStack.push(prevSnap);
             if (undoStack.length > MAX_HISTORY) undoStack.shift();
@@ -1220,21 +1243,7 @@
           saveDraft();
           syncHistoryButtons();
         } catch (saveErr) {
-          scene = prevScene;
-          initial = prevInitial;
-          t = prevT;
-          acc = prevAcc;
-          last = prevLast;
-          stepCount = prevSteps;
-          accumulatedStepWork = prevWork;
-          while (undoStack.length > prevUndoLen) undoStack.pop();
-          redoStack.length = 0;
-          for (const r of prevRedo) redoStack.push(r);
-          if (prevGhostCp !== null && ghostTrail && typeof ghostTrail.restoreCheckpoint === 'function') {
-            ghostTrail.restoreCheckpoint(prevGhostCp);
-          }
-          try { if (workEnergyTracker) workEnergyTracker.reset(prevInitial); } catch (_) {}
-          syncHistoryButtons();
+          restoreUiTransaction(tx);
           throw saveErr;
         }
       } catch (err) {
