@@ -1824,7 +1824,8 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         });
         const osMod = require('node:os');
         const fsMod = require('node:fs');
-        const tmpLsPath = path.join(osMod.tmpdir(), `zephyr-ls-destroy-${process.pid}.html`);
+        const tmpDir = fsMod.mkdtempSync(path.join(osMod.tmpdir(), 'zephyr-ls-'));
+        const tmpLsPath = path.join(tmpDir, 'launch.html');
         const lsHtml = DimExpMod.exportLaunchSite(DimCoreMod.loadProductLaunch());
         fsMod.writeFileSync(tmpLsPath, lsHtml, 'utf8');
         try {
@@ -1834,12 +1835,18 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             btns[0].focus();
             btns[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
             const afterRight = document.activeElement.getAttribute('data-stage-idx');
+            window.scrollTo({ top: 900, behavior: 'instant' });
+            window.dispatchEvent(new Event('scroll'));
+            const rovingTabAfterScroll = Array.from(btns).map(b => b.tabIndex);
             btns[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
             const afterLeft = document.activeElement.getAttribute('data-stage-idx');
-            return { afterRight, afterLeft };
+            const gapPx = parseFloat(getComputedStyle(btns[0]).columnGap || getComputedStyle(btns[0]).gap) || 0;
+            return { afterRight, afterLeft, rovingTabAfterScroll, gapPx };
           });
           assert.equal(navFocus.afterRight, '1', 'UX-R34-008: ArrowRight in .stage-nav must move focus to button 1');
+          assert.equal(navFocus.rovingTabAfterScroll[1], 0, 'ARB-R35-009: roving tabIndex must remain on focused button across scroll');
           assert.equal(navFocus.afterLeft, '0', 'UX-R34-008: ArrowLeft in .stage-nav must move focus back to button 0');
+          assert.ok(navFocus.gapPx >= 3, `UX-R35-001: .stage-btn gap must be >= 3px (got ${navFocus.gapPx})`);
           const destroyCheck = await lsPage.evaluate(() => {
             let calls = 0;
             const origScrollTo = window.scrollTo;
@@ -1861,14 +1868,14 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
           assert.equal(destroyCheck.afterJump, 0, 'UX-R32-004: saved jumpToStage() must be a no-op after destroy()');
           assert.equal(destroyCheck.afterClick, 0, 'UX-R32-004: stage button listeners must be removed on destroy()');
         } finally {
-          if (fsMod.existsSync(tmpLsPath)) fsMod.unlinkSync(tmpLsPath);
+          fsMod.rmSync(tmpDir, { recursive: true, force: true });
         }
       } finally {
         await lsCtx.close();
       }
     }
 
-    // R35: Launch Site expanded viewport + 280x653 nav fit + custom 80/295-char bounds (UX-R34-001..006, UX-R34-013)
+    // R35/R36: Launch Site expanded viewport + 280x653 nav fit + 280x400 + 1024x1024 centering + 440x360/320x320 card + custom 80/295-char bounds
     {
       const lsHtml = DimExpMod.exportLaunchSite(DimCoreMod.loadProductLaunch());
       const customScene = {
@@ -1891,12 +1898,18 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const lsCtx = await browser.newContext();
       try {
         const lsPage = await lsCtx.newPage();
-        for (const [vw, vh] of [[1024, 1024], [768, 768], [769, 770], [480, 320], [320, 320], [440, 430], [280, 653]]) {
+        for (const [vw, vh] of [[1024, 1024], [768, 768], [769, 770], [480, 320], [320, 320], [440, 430], [440, 360], [280, 653], [280, 400]]) {
           await lsPage.setViewportSize({ width: vw, height: vh });
           await lsPage.setContent(lsHtml, { waitUntil: 'load' });
           const m = await lsPage.evaluate(() => {
             const nav = document.querySelector('.stage-nav');
-            const h2 = document.querySelector('.story-card h2');
+            const card = document.querySelector('.story-card');
+            const cards = document.querySelectorAll('.story-card');
+            const h2 = card.querySelector('h2');
+            const btn = nav.querySelector('.stage-btn');
+            const c2 = cards[1] || card;
+            const c2Badge = c2.querySelector('.story-badge');
+            const c2H2 = c2.querySelector('h2');
             const range = document.createRange();
             let mwb = 0;
             if (h2 && h2.firstChild && h2.firstChild.nodeType === 3) {
@@ -1906,15 +1919,24 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
                 if (range.getClientRects().length > 1) mwb++;
               }
             }
+            const cRect = card.getBoundingClientRect();
+            const centerDelta = Math.abs((cRect.left + cRect.right) / 2 - window.innerWidth / 2);
             return {
               hOv: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
               navOverflow: nav ? Math.max(0, nav.scrollWidth - nav.clientWidth) : 0,
-              mwb
+              mwb,
+              centerDelta,
+              btnFs: btn ? parseFloat(getComputedStyle(btn).fontSize) : 0,
+              c2ClientH: c2.clientHeight,
+              c2NeedH: (c2Badge ? c2Badge.getBoundingClientRect().height : 0) + (c2H2 ? c2H2.getBoundingClientRect().height : 0)
             };
           });
-          assert.equal(m.hOv, 0, `UX-R34-013: ${vw}x${vh} horizontal overflow ${m.hOv}`);
+          assert.equal(m.hOv, 0, `UX-R34-013/UX-R35-004: ${vw}x${vh} horizontal overflow ${m.hOv}`);
           assert.equal(m.mwb, 0, `UX-R34-013: ${vw}x${vh} h2 mid-word break`);
-          if (vw === 280) assert.equal(m.navOverflow, 0, `UX-R34-006: 280x653 .stage-nav must fit without overflow (got ${m.navOverflow})`);
+          if (vw === 280 && vh === 653) assert.equal(m.navOverflow, 0, `UX-R34-006: 280x653 .stage-nav must fit without overflow (got ${m.navOverflow})`);
+          if (vw === 1024 && vh === 1024) assert.ok(m.centerDelta <= 2, `UX-R35-010: 1024x1024 .story-card must be horizontally centered (delta=${m.centerDelta})`);
+          if (vw === 440 && vh === 360) assert.ok(m.btnFs >= 12, `UX-R35-002: 440x360 .stage-btn must be >= 12px (got ${m.btnFs})`);
+          if ((vw === 320 && vh === 320) || (vw === 440 && vh === 360)) assert.ok(m.c2ClientH >= m.c2NeedH, `UX-R35-003: ${vw}x${vh} c2 clientHeight ${m.c2ClientH} < badge+h2 ${m.c2NeedH}`);
         }
         await lsPage.setViewportSize({ width: 390, height: 844 });
         await lsPage.setContent(customHtml, { waitUntil: 'load' });

@@ -49,15 +49,22 @@
 
   function isTriCanceled(a, b, c, sab, sac, eScale, sLen) {
     const bc = [sac[0] - sab[0], sac[1] - sab[1], sac[2] - sab[2]];
-    const maxX = (a[0] === b[0] && c[0] === a[0]) ? 0 : Math.max(Math.abs(a[0]), Math.abs(b[0]), Math.abs(c[0])) / eScale;
-    const maxY = (a[1] === b[1] && c[1] === a[1]) ? 0 : Math.max(Math.abs(a[1]), Math.abs(b[1]), Math.abs(c[1])) / eScale;
-    const maxZ = (a[2] === b[2] && c[2] === a[2]) ? 0 : Math.max(Math.abs(a[2]), Math.abs(b[2]), Math.abs(c[2])) / eScale;
+    const constX = a[0] === b[0] && c[0] === a[0];
+    const constY = a[1] === b[1] && c[1] === a[1];
+    const constZ = a[2] === b[2] && c[2] === a[2];
+    const maxX = constX ? 0 : Math.max(Math.abs(a[0]), Math.abs(b[0]), Math.abs(c[0])) / eScale;
+    const maxY = constY ? 0 : Math.max(Math.abs(a[1]), Math.abs(b[1]), Math.abs(c[1])) / eScale;
+    const maxZ = constZ ? 0 : Math.max(Math.abs(a[2]), Math.abs(b[2]), Math.abs(c[2])) / eScale;
+    const cMax = Math.max(maxX, maxY, maxZ);
+    const effX = constX ? 0 : (cMax > 2 ? cMax : maxX);
+    const effY = constY ? 0 : (cMax > 2 ? cMax : maxY);
+    const effZ = constZ ? 0 : (cMax > 2 ? cMax : maxZ);
     const sX = Math.hypot(sab[0], sac[0], bc[0]);
     const sY = Math.hypot(sab[1], sac[1], bc[1]);
     const sZ = Math.hypot(sab[2], sac[2], bc[2]);
-    const eX = ((maxY > 0 && sZ > 0 ? maxY * sZ : 0) + (maxZ > 0 && sY > 0 ? maxZ * sY : 0)) * Number.EPSILON;
-    const eY = ((maxZ > 0 && sX > 0 ? maxZ * sX : 0) + (maxX > 0 && sZ > 0 ? maxX * sZ : 0)) * Number.EPSILON;
-    const eZ = ((maxX > 0 && sY > 0 ? maxX * sY : 0) + (maxY > 0 && sX > 0 ? maxY * sX : 0)) * Number.EPSILON;
+    const eX = ((effY > 0 && sZ > 0 ? effY * sZ : 0) + (effZ > 0 && sY > 0 ? effZ * sY : 0)) * Number.EPSILON;
+    const eY = ((effZ > 0 && sX > 0 ? effZ * sX : 0) + (effX > 0 && sZ > 0 ? effX * sZ : 0)) * Number.EPSILON;
+    const eZ = ((effX > 0 && sY > 0 ? effX * sY : 0) + (effY > 0 && sX > 0 ? effY * sX : 0)) * Number.EPSILON;
     return sLen <= 1.5 * Math.hypot(eX, eY, eZ);
   }
 

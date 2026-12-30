@@ -403,7 +403,7 @@ function createDimensionStory() {
       const snapCam = (useMobileCam && snapCh.mobileCamera) ? snapCh.mobileCamera : snapCh.camera;
       yaw = snapCam.yaw;
       pitch = Math.max(-1.45, Math.min(1.45, snapCam.pitch));
-      distance = snapCam.distance;
+      distance = Math.max(1.0, snapCam.distance);
       fov = snapCam.fov || 45.0;
       target = snapCam.target ? snapCam.target.slice() : [0, 0, 0];
       if (explicitFocalRadius === null) {

@@ -987,7 +987,7 @@
         acc -= dt;
       }
     }
-    last = (running && Number.isFinite(now)) ? now : 0;
+    last = running ? (Number.isFinite(now) ? Math.max(last, now) : last) : 0;
     draw();
     if (running) {
       scheduleFrame();

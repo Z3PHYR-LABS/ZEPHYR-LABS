@@ -1593,6 +1593,13 @@ test('PR #73 R35 falsification: sampleCamera bounds story.focalRadius (ARB-R34-0
   assert.notEqual(asDesk.yaw, 1.5, 'useMobileCamera:false must select desktop camera even at 1:1');
 });
 
+test('PR #73 R36 falsification: reducedMotion clamps snapCam.distance >= 1.0 (SCI-R35-012)', () => {
+  const st = DimensionStory.defaultStory();
+  st.chapters[0].camera.distance = 0.2;
+  const r = DimensionStory.sampleCamera(st, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, reducedMotion: true });
+  assert.equal(r.distance, 1.0, 'SCI-R35-012: reducedMotion snapCam.distance must clamp to >= 1.0');
+});
+
 
 
 

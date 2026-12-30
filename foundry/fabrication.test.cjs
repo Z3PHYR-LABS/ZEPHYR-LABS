@@ -5621,6 +5621,32 @@ test('PR #73 R35 falsification: coordinate-ULP perturbation guard (SCI-R34-001, 
   assert.strictEqual(SlicerMod.analyzeManifoldMesh(shiftedValid).reason !== 'degenerate_triangle', true);
 });
 
+test('PR #73 R36 falsification: shifted isotropic ULP coupling (SCI-R35-007) and stl() float32-collapse/tiny normals (SCI-R35-011, ARB-R35-014)', () => {
+  const SlicerMod = require('./slicer.js');
+  const c = Math.cos(-Math.PI / 4), s = Math.sin(-Math.PI / 4);
+  const rot = ([x, y, z]) => [x * c - y * s, x * s + y * c, z];
+  const tri4c = [[rot([1e8, 0, 0]), rot([1e8 + 100, 100 * 3 / 17, 0]), rot([1e8 + 50, 50 * 3 / 17, 0])]];
+  const tri4 = [[[1e9, 0, 0], [1e9 + 100, 100 * 7 / 13, 0], [1e9 + 33, 33 * 7 / 13, 0]]];
+  for (const [lbl, tri] of [['tri4c', tri4c], ['tri4', tri4]]) {
+    assert.throws(() => EnclosureMesh.audit(tri), /Degenerate/i, `${lbl}: audit`);
+    assert.throws(() => EnclosureMesh.auditTopology(tri), /Degenerate/i, `${lbl}: auditTopology`);
+    assert.strictEqual(SlicerMod.analyzeManifoldMesh(tri).reason, 'degenerate_triangle', `${lbl}: analyzeManifoldMesh`);
+    assert.strictEqual(SlicerMod.auditOverhangs(tri).downwardFacets, 0, `${lbl}: auditOverhangs`);
+    const dv = new DataView(EnclosureMesh.stl(tri));
+    assert.deepStrictEqual([dv.getFloat32(84, true), dv.getFloat32(88, true), dv.getFloat32(92, true)], [0, 0, 0], `${lbl}: stl() normal must be [0,0,0]`);
+  }
+
+  // SCI-R35-011: float32-quantized collapse at 1e8 emits [0, 0, 0]
+  const f32Collapse = [[[1e8, 0, 0], [1e8 + 1, 0, 0], [1e8, 1, 0]]];
+  const dvC = new DataView(EnclosureMesh.stl(f32Collapse));
+  assert.deepStrictEqual([dvC.getFloat32(84, true), dvC.getFloat32(88, true), dvC.getFloat32(92, true)], [0, 0, 0], 'SCI-R35-011: float32-collapsed triangle must emit [0,0,0]');
+
+  // ARB-R35-014: tiny 1e-5 triangle (scaledLen2 <= 1e-9) emits [0, 0, 0]
+  const tiny = [[[0, 0, 0], [1e-5, 0, 0], [0, 1e-5, 0]]];
+  const dvT = new DataView(EnclosureMesh.stl(tiny));
+  assert.deepStrictEqual([dvT.getFloat32(84, true), dvT.getFloat32(88, true), dvT.getFloat32(92, true)], [0, 0, 0], 'ARB-R35-014: 1e-5 tiny triangle must emit [0,0,0]');
+});
+
 
 
 

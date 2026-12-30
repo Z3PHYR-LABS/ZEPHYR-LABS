@@ -182,7 +182,7 @@
           "yaw": 2.1,
           "pitch": -0.2,
           "distance": 7.2,
-          "target": [0.45, -0.45, 0.9],
+          "target": [0.58, -0.45, 1.05],
           "fov": 40
         },
         "mobileCamera": {
