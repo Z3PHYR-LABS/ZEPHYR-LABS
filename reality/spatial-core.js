@@ -10,6 +10,13 @@ const SpatialCore = (function spatialCore() {
   const f = (x, a, b) => typeof x === 'number' && Number.isFinite(x) && x >= a && x <= b;
   const vec = (x, lim) => Array.isArray(x) && x.length === 3 && x.every(v => f(v, -lim, lim));
   const hex = x => typeof x === 'string' && /^#[0-9a-f]{6}$/i.test(x);
+  const RESERVED_BODY_IDS = new Set([
+    '__proto__', 'constructor', 'prototype',
+    'tostring', 'valueof', 'hasownproperty', 'isprototypeof',
+    'propertyisenumerable', 'tolocalestring',
+    '__definegetter__', '__definesetter__', '__lookupgetter__', '__lookupsetter__'
+  ]);
+  const isReservedBodyId = id => typeof id === 'string' && RESERVED_BODY_IDS.has(id.toLowerCase());
 
   function safeClone(obj, depth = 0, maxDepth = 64) {
     if (depth > maxDepth) {
@@ -107,8 +114,50 @@ const SpatialCore = (function spatialCore() {
     return preset(name);
   }
 
+  function isPlainObject(o) {
+    try {
+      if (!o || typeof o !== 'object' || Array.isArray(o) || o === Object.prototype) return false;
+      const pr = Object.getPrototypeOf(o);
+      if (pr === null) {
+        const cd = Object.getOwnPropertyDescriptor(o, 'constructor');
+        const td = Object.getOwnPropertyDescriptor(o, Symbol.toStringTag);
+        return !(td && (td.get || td.set)) && !(cd && (cd.get || cd.set)) && !(cd && cd.value && cd.value.prototype === o);
+      }
+      if (pr === Object.prototype) {
+        const cd = Object.getOwnPropertyDescriptor(o, 'constructor');
+        const td = Object.getOwnPropertyDescriptor(o, Symbol.toStringTag);
+        return !(td && (td.get || td.set)) && !(cd && (cd.get || cd.set));
+      }
+      if (Object.getPrototypeOf(pr) !== null) return false;
+      const cd = Object.getOwnPropertyDescriptor(pr, 'constructor');
+      const cdO = Object.getOwnPropertyDescriptor(o, 'constructor');
+      return !(cdO && (cdO.get || cdO.set)) && !!cd && cd.enumerable === false && typeof cd.value === 'function' && cd.value.name === 'Object' && cd.value.prototype === pr && /^function Object\(\) \{[ \t\r\n]*\[native code\][ \t\r\n]*\}$/.test(Function.prototype.toString.call(cd.value)) && !Object.getOwnPropertyDescriptor(pr, Symbol.toStringTag) && !Object.getOwnPropertyDescriptor(o, Symbol.toStringTag) && Object.prototype.toString.call(o) === '[object Object]';
+    } catch {
+      return false;
+    }
+  }
+
   function migrate(s) {
-    if (!s || typeof s !== 'object' || Array.isArray(s)) return defaults();
+    if (s === undefined) return defaults();
+    if (!isPlainObject(s)) {
+      throw Error('Invalid experiment: top-level value must be a plain object.');
+    }
+    if (Object.keys(s).length === 0) return defaults();
+    const isPlainObjEarly = isPlainObject;
+    if (Array.isArray(s.bodies)) {
+      for (let i = 0; i < s.bodies.length; i++) {
+        if (!isPlainObjEarly(s.bodies[i])) {
+          throw Error('Invalid experiment: body ' + i + ' must be a plain object.');
+        }
+      }
+    }
+    if (Array.isArray(s.springs)) {
+      for (let i = 0; i < s.springs.length; i++) {
+        if (!isPlainObjEarly(s.springs[i])) {
+          throw Error('Invalid spring: spring entry must be a plain object.');
+        }
+      }
+    }
     const cloned = safeClone(s);
     const base = defaults();
 
@@ -118,90 +167,146 @@ const SpatialCore = (function spatialCore() {
     }
     const schema = 1;
 
-    const gravity = f(cloned.gravity, -50, 50) ? cloned.gravity : base.gravity;
-    const bounce = f(cloned.bounce, 0, 1) ? cloned.bounce : base.bounce;
+    if (cloned.gravity !== undefined && !f(cloned.gravity, -50, 50)) {
+      throw Error('Invalid experiment: gravity must be a finite number in [-50, 50].');
+    }
+    if (cloned.bounce !== undefined && !f(cloned.bounce, 0, 1)) {
+      throw Error('Invalid experiment: bounce must be a finite number in [0, 1].');
+    }
+    const gravity = cloned.gravity !== undefined ? cloned.gravity : base.gravity;
+    const bounce = cloned.bounce !== undefined ? cloned.bounce : base.bounce;
 
-    const rawBodies = Array.isArray(cloned.bodies) && cloned.bodies.length > 0 ? cloned.bodies : base.bodies;
+    if (cloned.bodies !== undefined) {
+      if (!Array.isArray(cloned.bodies)) {
+        throw Error('Invalid experiment: bodies must be an array.');
+      }
+      if (cloned.bodies.length === 0) {
+        throw Error('Invalid experiment: bodies array must not be empty.');
+      }
+    }
+    const rawBodies = cloned.bodies === undefined ? base.bodies : cloned.bodies;
+    if (rawBodies.length > 32) {
+      throw Error('Invalid experiment: bodies array exceeds maximum length of 32.');
+    }
     const bodyIdToIndex = new Map();
     const bodies = [];
     const usedIds = new Set();
     const reservedIds = new Set();
-    const bodyLimit = Math.min(rawBodies.length, 32);
+    const bodyLimit = rawBodies.length;
 
     const validIdRe = /^[a-zA-Z0-9_-]{1,64}$/;
     for (let idx = 0; idx < bodyLimit; idx++) {
       const b = rawBodies[idx];
-      if (!b || typeof b !== 'object') continue;
+      if (!b || typeof b !== 'object' || Array.isArray(b)) {
+        throw Error('Invalid experiment: body ' + idx + ' must be an object.');
+      }
+      if (!vec(b.p, 100)) {
+        throw Error('Invalid experiment: body ' + idx + ' requires a finite 3-element position p.');
+      }
+      if (b.v !== undefined && !vec(b.v, 100)) {
+        throw Error('Invalid experiment: body ' + idx + ' has invalid velocity v.');
+      }
+      if (b.m !== undefined && !f(b.m, 0.01, 100)) {
+        throw Error('Invalid experiment: body ' + idx + ' has invalid mass m.');
+      }
+      if (b.r !== undefined && !f(b.r, 0.02, 2.0)) {
+        throw Error('Invalid experiment: body ' + idx + ' has invalid radius r.');
+      }
+      if (b.color !== undefined && !hex(b.color)) {
+        throw Error('Invalid experiment: body ' + idx + ' has invalid color.');
+      }
+      if (b.id !== undefined && typeof b.id !== 'string') {
+        throw Error('Invalid experiment: body ' + idx + ' id must be a string.');
+      }
+      if (b.fixed !== undefined && typeof b.fixed !== 'boolean') {
+        throw Error('Invalid experiment: body ' + idx + ' fixed must be a boolean.');
+      }
+      if (isReservedBodyId(b.id)) {
+        throw Error('Invalid body ID ' + b.id);
+      }
       if (typeof b.id === 'string' && validIdRe.test(b.id)) {
-        reservedIds.add(b.id);
+        reservedIds.add(b.id.toLowerCase());
       }
     }
 
     for (let idx = 0; idx < bodyLimit; idx++) {
       const b = rawBodies[idx];
-      if (!b || typeof b !== 'object') continue;
 
-      const hasExplicitValidId = typeof b.id === 'string' && validIdRe.test(b.id);
+      const hasExplicitValidId = typeof b.id === 'string' && validIdRe.test(b.id) && !isReservedBodyId(b.id);
       const baseId = hasExplicitValidId ? b.id : 'body-' + idx;
       let id = baseId;
-      if (usedIds.has(id) || (!hasExplicitValidId && reservedIds.has(id))) {
+      if (usedIds.has(id.toLowerCase()) || (!hasExplicitValidId && reservedIds.has(id.toLowerCase()))) {
         let suffix = 1;
         do {
           const suffixStr = '-' + suffix;
           id = baseId.slice(0, Math.max(1, 64 - suffixStr.length)) + suffixStr;
           suffix++;
-        } while (usedIds.has(id) || reservedIds.has(id));
+        } while (usedIds.has(id.toLowerCase()) || reservedIds.has(id.toLowerCase()));
       }
-      usedIds.add(id);
+      usedIds.add(id.toLowerCase());
 
-      const fixed = !!b.fixed;
-      const p = vec(b.p, 100) ? [...b.p] : [0, 0, 0];
-      const v = fixed ? [0, 0, 0] : (vec(b.v, 100) ? [...b.v] : [0, 0, 0]);
-      const m = f(b.m, 0.01, 100) ? b.m : 1.0;
-      const r = f(b.r, 0.02, 2.0) ? b.r : 0.42;
-      const color = hex(b.color) ? b.color : (fixed ? '#dfb36f' : colors[idx % 4]);
+      const fixed = b.fixed === true;
+      const p = [...b.p];
+      const v = fixed ? [0, 0, 0] : (b.v !== undefined ? [...b.v] : [0, 0, 0]);
+      const m = b.m !== undefined ? b.m : 1.0;
+      const r = b.r !== undefined ? b.r : 0.42;
+      const color = b.color !== undefined ? b.color : (fixed ? '#dfb36f' : colors[idx % 4]);
 
-      bodyIdToIndex.set(id, bodies.length);
-      if (b.id && typeof b.id === 'string' && !bodyIdToIndex.has(b.id)) {
-        bodyIdToIndex.set(b.id, bodies.length);
+      bodyIdToIndex.set(id.toLowerCase(), bodies.length);
+      if (b.id && typeof b.id === 'string' && !bodyIdToIndex.has(b.id.toLowerCase())) {
+        bodyIdToIndex.set(b.id.toLowerCase(), bodies.length);
       }
 
       bodies.push({ id, p, v, m, r, fixed, color });
     }
 
     if (bodies.length === 0) {
-      return defaults();
+      throw Error('Invalid experiment: bodies array must not be empty.');
     }
 
-    const rawSprings = Array.isArray(cloned.springs) ? cloned.springs : [];
+    if (cloned.springs !== undefined && !Array.isArray(cloned.springs)) {
+      throw Error('Invalid experiment: springs must be an array.');
+    }
+    const rawSprings = cloned.springs === undefined ? [] : cloned.springs;
+    if (rawSprings.length > 64) {
+      throw Error('Invalid experiment: springs array exceeds maximum length of 64.');
+    }
     const springs = [];
 
     for (const j of rawSprings) {
-      if (!j || typeof j !== 'object') continue;
-      if (springs.length >= 64) break;
+      if (!j || typeof j !== 'object' || Array.isArray(j)) {
+        throw Error('Invalid spring: spring entry must be an object.');
+      }
 
       let a = j.a;
       let b = j.b;
 
       if (typeof a === 'string') {
-        if (!bodyIdToIndex.has(a)) throw Error('Invalid spring: dangling body ID ' + a);
-        a = bodyIdToIndex.get(a);
+        if (!bodyIdToIndex.has(a.toLowerCase())) throw Error('Invalid spring: dangling body ID ' + a);
+        a = bodyIdToIndex.get(a.toLowerCase());
       }
       if (typeof b === 'string') {
-        if (!bodyIdToIndex.has(b)) throw Error('Invalid spring: dangling body ID ' + b);
-        b = bodyIdToIndex.get(b);
+        if (!bodyIdToIndex.has(b.toLowerCase())) throw Error('Invalid spring: dangling body ID ' + b);
+        b = bodyIdToIndex.get(b.toLowerCase());
       }
 
       if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0 || a >= bodies.length || b >= bodies.length || a === b) {
-        continue;
+        throw Error('Invalid spring: invalid endpoint indices.');
+      }
+      if (j.k !== undefined && !f(j.k, 0, 500)) {
+        throw Error('Invalid spring: invalid stiffness k.');
+      }
+      if (j.damping !== undefined && !f(j.damping, 0, 50)) {
+        throw Error('Invalid spring: invalid damping.');
+      }
+      if (j.length !== undefined && !f(j.length, 0.05, 20)) {
+        throw Error('Invalid spring: invalid rest length.');
       }
 
-      const invMassSum = (bodies[a].fixed ? 0 : 1 / bodies[a].m) + (bodies[b].fixed ? 0 : 1 / bodies[b].m);
-      const maxDamping = invMassSum > 0 ? (240 / invMassSum) : 50;
       const defaultLen = mag(sub(bodies[b].p, bodies[a].p)) || 1.0;
-      const length = f(j.length, 0.05, 20) ? j.length : Math.max(0.05, Math.min(20, defaultLen));
-      const k = f(j.k, 0, 500) ? j.k : 100;
-      const damping = f(j.damping, 0, 50) ? j.damping : 0.1;
+      const length = j.length !== undefined ? j.length : Math.max(0.05, Math.min(20, defaultLen));
+      const k = j.k !== undefined ? j.k : 100;
+      const damping = j.damping !== undefined ? j.damping : 0.1;
 
       springs.push({ a, b, length, k, damping });
     }
@@ -214,8 +319,8 @@ const SpatialCore = (function spatialCore() {
     for (const j of springs) {
       const capA = bodies[j.a].fixed ? 1.0 : Math.min(1.0, (240 * bodies[j.a].m) / Math.max(1e-9, dampingOnBody[j.a]));
       const capB = bodies[j.b].fixed ? 1.0 : Math.min(1.0, (240 * bodies[j.b].m) / Math.max(1e-9, dampingOnBody[j.b]));
-      const scale = Math.min(capA, capB);
-      j.damping *= scale;
+      const rawScale = Math.min(capA, capB);
+      j.damping *= rawScale < 1.0 ? rawScale * (1 - 1e-12) : 1.0;
     }
 
     return {
@@ -232,7 +337,7 @@ const SpatialCore = (function spatialCore() {
   }
 
   function validate(s) {
-    if (!s || typeof s !== 'object' || Array.isArray(s)) throw Error('Invalid experiment');
+    if (!isPlainObject(s)) throw Error('Invalid experiment');
 
     const rawSchema = s.schema;
     if (rawSchema !== undefined) {
@@ -241,22 +346,25 @@ const SpatialCore = (function spatialCore() {
       }
     }
 
-    if (!f(s.gravity, -50, 50) || !f(s.bounce, 0, 1) || !Array.isArray(s.bodies) || s.bodies.length < 1 || s.bodies.length > 32 || !Array.isArray(s.springs ?? []) || (s.springs ?? []).length > 64) {
+    if (s.springs !== undefined && !Array.isArray(s.springs)) throw Error('Invalid experiment');
+    if (!f(s.gravity, -50, 50) || !f(s.bounce, 0, 1) || !Array.isArray(s.bodies) || s.bodies.length < 1 || s.bodies.length > 32 || (s.springs ?? []).length > 64) {
       throw Error('Invalid experiment');
     }
 
     const ids = new Set();
+    const isPlainObj = isPlainObject;
     for (let i = 0; i < s.bodies.length; i++) {
       const b = s.bodies[i];
-      if (!b || typeof b !== 'object') throw Error('Invalid body ' + i);
-      if (b.id === null || (b.id !== undefined && (typeof b.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(b.id)))) {
+      if (!isPlainObj(b)) throw Error('Invalid body ' + i);
+      if (b.id === null || (b.id !== undefined && (typeof b.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(b.id) || isReservedBodyId(b.id)))) {
         throw Error('Invalid body ID ' + b.id);
       }
       const id = b.id ?? ('body-' + i);
-      if (ids.has(id)) {
+      const idLow = id.toLowerCase();
+      if (ids.has(idLow)) {
         throw Error('Invalid body ID ' + id);
       }
-      ids.add(id);
+      ids.add(idLow);
 
       if (!vec(b.p, 100) || !vec(b.v, 100) || !f(b.m, 0.01, 100) || !f(b.r, 0.02, 2.0) || !(b.fixed === undefined || typeof b.fixed === 'boolean') || !hex(b.color)) {
         throw Error('Invalid body ' + i);
@@ -265,7 +373,7 @@ const SpatialCore = (function spatialCore() {
 
     const dampingOnBody = new Float64Array(s.bodies.length);
     for (const j of s.springs ?? []) {
-      if (!j || typeof j !== 'object' || !Number.isInteger(j.a) || !Number.isInteger(j.b) || j.a < 0 || j.b < 0 || j.a >= s.bodies.length || j.b >= s.bodies.length || j.a === j.b || !f(j.length, 0.05, 20) || !f(j.k, 0, 500) || !f(j.damping, 0, 50)) {
+      if (!isPlainObj(j) || !Number.isInteger(j.a) || !Number.isInteger(j.b) || j.a < 0 || j.b < 0 || j.a >= s.bodies.length || j.b >= s.bodies.length || j.a === j.b || !f(j.length, 0.05, 20) || !f(j.k, 0, 500) || !f(j.damping, 0, 50)) {
         throw Error('Invalid spring');
       }
       dampingOnBody[j.a] += j.damping;
@@ -305,18 +413,72 @@ const SpatialCore = (function spatialCore() {
     if (typeof dt !== 'number' || !Number.isFinite(dt) || dt <= 0 || dt > 0.1) {
       throw Error('Invalid dt: must be a positive finite number <= 0.1');
     }
+    if (!s || !Array.isArray(s.bodies) || !s.bodies.length) {
+      throw Error('Invalid experiment: bodies array must not be empty.');
+    }
+    if (s.bodies.length > 80) {
+      throw Error('Too many bodies (max 80).');
+    }
+    if (s.springs !== undefined && !Array.isArray(s.springs)) {
+      throw Error('Invalid spring: springs must be an array.');
+    }
+    if ((s.springs?.length ?? 0) > 64) {
+      throw Error('Too many springs (max 64).');
+    }
 
     const bs = s.bodies;
     for (const b of bs) {
-      if (!b.fixed && (typeof b.m !== 'number' || !Number.isFinite(b.m) || b.m <= 0)) {
-        throw Error('Invalid body mass: non-fixed body mass must be a positive finite number');
+      if (!b || typeof b !== 'object') {
+        throw Error('Invalid experiment: body must be an object.');
+      }
+      if (b.fixed !== undefined && typeof b.fixed !== 'boolean') {
+        throw Error('Invalid body fixed flag: must be a boolean.');
+      }
+      if (!b.fixed) {
+        if (typeof b.m !== 'number') {
+          throw Error('Invalid body mass: non-numeric mass.');
+        }
+        if (!Number.isFinite(b.m)) {
+          throw Error('Non-finite body mass.');
+        }
+        if (b.m <= 0) {
+          throw Error('Invalid body mass: non-fixed body mass must be a positive finite number');
+        }
+      }
+      if (!Array.isArray(b.p) || b.p.length !== 3 || !Array.isArray(b.v) || b.v.length !== 3 || ![...b.p, ...b.v].every(v => typeof v === 'number')) {
+        throw Error('Invalid body position/velocity vector.');
       }
       if (![...b.p, ...b.v].every(Number.isFinite)) {
         throw Error('Numerical instability');
       }
     }
 
+    for (const j of s.springs ?? []) {
+      if (!j || typeof j !== 'object') {
+        throw Error('Invalid spring: spring entry must be an object.');
+      }
+      if (!Number.isInteger(j.a) || !Number.isInteger(j.b) || j.a < 0 || j.b < 0 || j.a >= bs.length || j.b >= bs.length) {
+        throw Error('Invalid spring: endpoint indices a and b must be in-range integers.');
+      }
+      if (j.a === j.b) {
+        throw Error('Invalid spring: self-spring not allowed.');
+      }
+      for (const field of ['k', 'damping', 'length']) {
+        const val = j[field];
+        if (typeof val !== 'number') {
+          throw Error(`Invalid spring parameter: ${field} must be a number.`);
+        }
+        if (!Number.isFinite(val)) {
+          throw Error(`Non-finite spring parameter: ${field}.`);
+        }
+        if (val < 0) {
+          throw Error(`Invalid spring parameter: ${field} must be non-negative.`);
+        }
+      }
+    }
+
     let maxCourant = 1;
+    let maxSub = 1;
     for (let i = 0; i < bs.length; i++) {
       if (bs[i].fixed) continue;
       let cTotal = 0;
@@ -327,24 +489,47 @@ const SpatialCore = (function spatialCore() {
           kTotal += j.k;
         }
       }
-      const rate = (cTotal / bs[i].m) * dt + Math.sqrt(kTotal / bs[i].m) * dt;
+      const cRate = (cTotal / bs[i].m) * dt;
+      const kRate = Math.sqrt(kTotal / bs[i].m) * dt;
+      const rate = cRate + kRate;
+      const sub = cRate * 2 + kRate * 16;
+      if (!Number.isFinite(cTotal) || !Number.isFinite(kTotal) || !Number.isFinite(rate) || !Number.isFinite(sub)) {
+        throw Error('Body mass/spring ratio overflowed.');
+      }
       if (rate > maxCourant) maxCourant = rate;
+      if (sub > maxSub) maxSub = sub;
     }
-    const substeps = Math.min(32, Math.max(1, Math.ceil(maxCourant)));
+    if (!Number.isFinite(maxCourant) || !Number.isFinite(maxSub)) {
+      throw Error('Body mass/spring ratio overflowed.');
+    }
+    const MAX_SUBSTEPS = 2048;
+    const neededSubsteps = Math.max(1, Math.ceil(maxSub));
+    if (neededSubsteps > MAX_SUBSTEPS) {
+      throw Error(`Simulation became unstable; Courant rate ${maxCourant.toFixed(2)} exceeds stability limit for maxSubsteps=${MAX_SUBSTEPS}.`);
+    }
+    const substeps = neededSubsteps;
     const subDt = dt / substeps;
+    const work = bs.map(b => ({
+      p: [b.p[0], b.p[1], b.p[2]],
+      v: b.fixed ? [0, 0, 0] : [b.v[0], b.v[1], b.v[2]],
+      m: b.m,
+      r: b.r,
+      fixed: Boolean(b.fixed)
+    }));
 
     for (let stepIdx = 0; stepIdx < substeps; stepIdx++) {
-      const forces = bs.map(b => [0, -s.gravity * b.m, 0]);
+      const forces = work.map(b => [0, -s.gravity * b.m, 0]);
 
       for (const j of s.springs ?? []) {
-        const a = bs[j.a];
-        const b = bs[j.b];
+        if (j.k === 0 && j.damping === 0) continue;
+        const a = work[j.a];
+        const b = work[j.b];
         const d = sub(b.p, a.p);
         const l = mag(d);
         if (l < 1e-9) continue;
         const n = d.map(x => x / l);
         const invM = (a.fixed ? 0 : 1 / a.m) + (b.fixed ? 0 : 1 / b.m);
-        const effDamping = invM > 0 ? (j.damping / (1 + j.damping * invM * subDt)) : j.damping;
+        const effDamping = (j.damping > 0 && invM > 0) ? (j.damping / (1 + j.damping * invM * subDt)) : 0;
         const q = j.k * (l - j.length) + effDamping * dot(sub(b.v, a.v), n);
         for (let i = 0; i < 3; i++) {
           forces[j.a][i] += q * n[i];
@@ -352,7 +537,7 @@ const SpatialCore = (function spatialCore() {
         }
       }
 
-      bs.forEach((b, i) => {
+      work.forEach((b, i) => {
         if (b.fixed) {
           b.v = [0, 0, 0];
           return;
@@ -363,10 +548,10 @@ const SpatialCore = (function spatialCore() {
         }
       });
 
-      for (let i = 0; i < bs.length; i++) {
-        for (let j = i + 1; j < bs.length; j++) {
-          const a = bs[i];
-          const b = bs[j];
+      for (let i = 0; i < work.length; i++) {
+        for (let j = i + 1; j < work.length; j++) {
+          const a = work[i];
+          const b = work[j];
           const d = sub(b.p, a.p);
           const l = mag(d);
           const r = a.r + b.r;
@@ -386,7 +571,7 @@ const SpatialCore = (function spatialCore() {
         }
       }
 
-      for (const b of bs) {
+      for (const b of work) {
         if (b.fixed) {
           b.v = [0, 0, 0];
           continue;
@@ -409,6 +594,39 @@ const SpatialCore = (function spatialCore() {
       }
     }
 
+    for (let i = 0; i < bs.length; i++) {
+      for (const arr of [bs[i].p, bs[i].v]) {
+        if (Object.isFrozen(arr)) throw new TypeError('Body vector is frozen or read-only.');
+        for (let k = 0; k < 3; k++) {
+          const desc = Object.getOwnPropertyDescriptor(arr, k);
+          if (desc ? (typeof desc.set === 'function' ? false : (desc.get || desc.set || desc.writable === false)) : !Object.isExtensible(arr)) {
+            throw new TypeError('Body vector element is not writable.');
+          }
+        }
+      }
+    }
+
+    const prev = [];
+    try {
+      for (let i = 0; i < bs.length; i++) {
+        for (const prop of ['p', 'v']) {
+          const arr = bs[i][prop];
+          const next = work[i][prop];
+          for (let k = 0; k < 3; k++) {
+            prev.push([arr, k, arr[k]]);
+            arr[k] = next[k];
+          }
+        }
+      }
+    } catch (err) {
+      for (let j = prev.length - 1; j >= 0; j--) {
+        try {
+          prev[j][0][prev[j][1]] = prev[j][2];
+        } catch {}
+      }
+      throw err;
+    }
+
     return s;
   }
 
@@ -417,7 +635,7 @@ const SpatialCore = (function spatialCore() {
     let gravity = 0;
     let elastic = 0;
     for (const b of s.bodies) {
-      kinetic += 0.5 * b.m * dot(b.v, b.v);
+      if (!b.fixed) kinetic += 0.5 * b.m * dot(b.v, b.v);
       gravity += b.m * s.gravity * (b.p[1] + 2);
     }
     for (const j of s.springs ?? []) {

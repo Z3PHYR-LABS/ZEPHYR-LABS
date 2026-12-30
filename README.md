@@ -11,7 +11,7 @@ Free, MIT-licensed, offline-first creative and engineering tools. Build parametr
 | Project | Shipped capabilities | Distribution |
 |---|---|---|
 | [Foundry](foundry/) | Parametric ESP32/MCU electronics & 3D enclosure studio: ERC/pin rules, OBB layout & keep-outs, CSG mesh validation, STL/3MF/OpenSCAD/Python/KiCad/GLB/INO/BOM exports | Web/PWA, Windows x64, Linux x64, macOS DMG |
-| [Dimension](dimension/) | WebGL2 3D scene studio: PBR glTF 2.0 / GLB import, quaternion & cubic animation curves, scroll-driven stories, XSS-safe offline HTML & ESM exports | Web/PWA, Windows x64, Linux x64, macOS DMG |
+| [Dimension](dimension/) | WebGL 3D scene studio: PBR glTF 2.0 / GLB import, quaternion & cubic animation curves, scroll-driven stories, XSS-safe offline HTML & ESM exports | Web/PWA, Windows x64, Linux x64, macOS DMG |
 | [Reality](reality/) | 2D/3D numerical physics workbench: symplectic & adaptive integrators, 3D rigid-body rotation/contacts/joints, eval-free SI expression AST, ghost overlays & parameter sweeps | Web/PWA, Windows x64, Linux x64, macOS DMG |
 | [MotionScope](motionscope/) | Standalone Chromium MV3 motion diagnostics extension & report studio: visible rAF percentiles, hidden-tab gap detection, LoAF correlation, zero PII & zero extension network (`activeTab`/`scripting`/`storage` only) | Unpacked Chromium MV3 ZIP (Chrome, Edge, Brave) |
 

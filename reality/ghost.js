@@ -259,6 +259,10 @@
       capture,
       clear,
       getGhosts,
+      getSnapshotCount: () => snapshots.length,
+      truncateSnapshots: (n) => { if (Number.isInteger(n) && n >= 0 && n < snapshots.length) snapshots.length = n; },
+      captureCheckpoint: () => snapshots.slice(),
+      restoreCheckpoint: (cp) => { if (Array.isArray(cp)) { const start = Math.max(0, cp.length - maxGhosts); snapshots.length = 0; for (let k = start; k < cp.length; k++) snapshots.push(cp[k]); } },
       setSweepTrails,
       clearSweepTrails,
       getSweepTrails,
@@ -311,7 +315,7 @@
       }
     }
 
-    if (G > 0) {
+    if (G !== 0) {
       const bs = scene.bodies;
       for (let i = 0; i < bs.length; i++) {
         for (let j = i + 1; j < bs.length; j++) {
@@ -494,7 +498,38 @@
         b.y += b.vy * subDt;
       });
 
-      // 4. Body-to-body contacts & Inelastic impulse dissipation (+ overlap projection delta-Ug)
+      // 4. Body-to-body contacts & Inelastic impulse dissipation (+ O(N^2+S) overlap projection delta-U)
+      const Gval = Number.isFinite(scene.G) ? scene.G : 0;
+      const projSprings = Array.isArray(scene.springs) ? scene.springs : [];
+      const projIdx = new Map(bs.map((b, idx) => [b.id, idx]));
+      const computeProjectionU = () => {
+        let u = 0;
+        if (g !== 0) {
+          for (let bi = 0; bi < bs.length; bi++) u += bs[bi].m * g * (8 - bs[bi].y);
+        }
+        if (projSprings.length > 0) {
+          for (let si = 0; si < projSprings.length; si++) {
+            const l = projSprings[si];
+            if (!isFiniteNumber(l.k) || !isFiniteNumber(l.length)) throw new Error('Non-finite spring parameter.');
+            const ai = projIdx.get(l.a), bj = projIdx.get(l.b);
+            if (ai === undefined || bj === undefined) continue;
+            const sa = bs[ai], sb = bs[bj];
+            u += 0.5 * l.k * (Math.hypot(sb.x - sa.x, sb.y - sa.y) - l.length) ** 2;
+          }
+        }
+        if (Gval !== 0) {
+          for (let i = 0; i < bs.length; i++) {
+            for (let j = i + 1; j < bs.length; j++) {
+              const sa = bs[i], sb = bs[j];
+              u -= (Gval * sa.m * sb.m) / Math.sqrt((sa.x - sb.x) ** 2 + (sa.y - sb.y) ** 2 + 0.01);
+            }
+          }
+        }
+        return u;
+      };
+      const hasAnyPotential = g !== 0 || Gval !== 0 || projSprings.length > 0;
+      const uBeforeProj = hasAnyPotential ? computeProjectionU() : 0;
+      let anyProjected = false;
       for (let i = 0; i < bs.length; i++) {
         for (let j = i + 1; j < bs.length; j++) {
           const a = bs[i];
@@ -513,16 +548,11 @@
           if (!sum) continue;
 
           const overlap = rr - d;
-          const dyA = -(ny * overlap * ia) / sum;
-          const dyB = (ny * overlap * ib) / sum;
           a.x -= (nx * overlap * ia) / sum;
-          a.y += dyA;
+          a.y -= (ny * overlap * ia) / sum;
           b.x += (nx * overlap * ib) / sum;
-          b.y += dyB;
-          if (g !== 0) {
-            // Ug = m * g * (8 - y), so delta-Ug = -m * g * delta-y
-            projectionDeltaUg -= g * ((a.fixed ? 0 : a.m * dyA) + (b.fixed ? 0 : b.m * dyB));
-          }
+          b.y += (ny * overlap * ib) / sum;
+          anyProjected = true;
 
           const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
           if (rel < 0) {
@@ -541,7 +571,7 @@
         }
       }
 
-      // 5. Boundary wall collisions & Wall inelastic dissipation (+ overlap projection delta-Ug)
+      // 5. Boundary wall collisions & Wall inelastic dissipation (+ O(N^2+S) overlap projection delta-U)
       if (scene.wall) {
         for (const b of bs) {
           if (b.fixed) continue;
@@ -549,6 +579,7 @@
           // X boundaries [b.r, 12 - b.r]
           if (b.x < b.r) {
             b.x = b.r;
+            anyProjected = true;
             if (b.vx < 0) {
               const vBefore = b.vx;
               b.vx = -b.vx * bounce;
@@ -558,6 +589,7 @@
             }
           } else if (b.x > 12 - b.r) {
             b.x = 12 - b.r;
+            anyProjected = true;
             if (b.vx > 0) {
               const vBefore = b.vx;
               b.vx = -b.vx * bounce;
@@ -569,9 +601,8 @@
 
           // Y boundaries [b.r, 8 - b.r]
           if (b.y < b.r) {
-            const prevY = b.y;
             b.y = b.r;
-            if (g !== 0) projectionDeltaUg -= b.m * g * (b.y - prevY);
+            anyProjected = true;
             if (b.vy < 0) {
               const vBefore = b.vy;
               b.vy = -b.vy * bounce;
@@ -580,9 +611,8 @@
               }
             }
           } else if (b.y > 8 - b.r) {
-            const prevY = b.y;
             b.y = 8 - b.r;
-            if (g !== 0) projectionDeltaUg -= b.m * g * (b.y - prevY);
+            anyProjected = true;
             if (b.vy > 0) {
               const vBefore = b.vy;
               b.vy = -b.vy * bounce;
@@ -592,6 +622,9 @@
             }
           }
         }
+      }
+      if (anyProjected && hasAnyPotential) {
+        projectionDeltaUg += (computeProjectionU() - uBeforeProj);
       }
 
       if (bs.some(b => ![b.x, b.y, b.vx, b.vy].every(Number.isFinite))) {
@@ -608,6 +641,7 @@
       workInelasticBody,
       workInelasticWall,
       projectionDeltaUg,
+      projectionDeltaU: projectionDeltaUg,
       substeps
     };
   }
@@ -621,23 +655,47 @@
     const tolerance = Number(options.tolerance) || 1e-4;
 
     let initialEnergy = initialScene ? computeSceneEnergy(initialScene).total : 0;
+    if (!isFiniteNumber(initialEnergy)) {
+      throw new Error('Non-finite initial energy in work-energy tracker.');
+    }
     let accumulatedWork = 0;
     let history = [];
 
     function reset(scene) {
-      initialEnergy = scene ? computeSceneEnergy(scene).total : 0;
+      const nextInitial = scene ? computeSceneEnergy(scene).total : 0;
+      if (!isFiniteNumber(nextInitial)) {
+        throw new Error('Non-finite initial energy in work-energy tracker reset.');
+      }
+      initialEnergy = nextInitial;
       accumulatedWork = 0;
       history = [];
     }
 
     function record(scene, t = 0, workInStep = 0) {
       if (!scene) return null;
-      accumulatedWork += (isFiniteNumber(workInStep) ? workInStep : 0);
-
+      if (!isFiniteNumber(t)) {
+        throw new Error('Non-finite time in work-energy record.');
+      }
+      if (!isFiniteNumber(workInStep)) {
+        throw new Error('Non-finite workInStep in work-energy record.');
+      }
       const energy = computeSceneEnergy(scene);
+      if (!energy || !isFiniteNumber(energy.kinetic) || !isFiniteNumber(energy.potential) || !isFiniteNumber(energy.total)) {
+        throw new Error('Non-finite energy detected in work-energy record.');
+      }
+      const prevWork = accumulatedWork;
+      const nextWork = accumulatedWork + workInStep;
+      if (!Number.isFinite(nextWork)) {
+        throw new Error('Accumulated work overflowed finite bounds in work-energy record.');
+      }
+      accumulatedWork = nextWork;
       const balance = energy.total - accumulatedWork;
       const denom = Math.abs(initialEnergy) > 1e-6 ? Math.abs(initialEnergy) : 1.0;
       const drift = Math.abs(balance - initialEnergy) / denom;
+      if (!Number.isFinite(balance) || !Number.isFinite(drift)) {
+        accumulatedWork = prevWork;
+        throw new Error('Non-finite work-energy balance or drift detected.');
+      }
 
       const recordPoint = {
         t: Number(t) || 0,
@@ -800,6 +858,17 @@
       record,
       audit,
       renderPlot,
+      captureCheckpoint: () => ({
+        initialEnergy,
+        accumulatedWork,
+        history: history.map(h => ({ ...h }))
+      }),
+      restoreCheckpoint: (cp) => {
+        if (!cp || typeof cp !== 'object') return;
+        if (isFiniteNumber(cp.initialEnergy)) initialEnergy = cp.initialEnergy;
+        if (isFiniteNumber(cp.accumulatedWork)) accumulatedWork = cp.accumulatedWork;
+        if (Array.isArray(cp.history)) history = cp.history.map(h => ({ ...h }));
+      },
       exportCSV,
       exportJSON
     };

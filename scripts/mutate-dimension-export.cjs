@@ -80,8 +80,8 @@ const mutants = [
   {
     name: 'Mutant 10: Disable WCAG reduced-motion check in exportHTML',
     mutate: (src) => src.replace(
-      "const reduced = (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);",
-      "const reduced = false;"
+      "const isReduced = () => Boolean(rmMq ? rmMq.matches : (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches));",
+      "const isReduced = () => false;"
     )
   },
   {
@@ -94,14 +94,14 @@ const mutants = [
   {
     name: 'Mutant 12: Invert auditAccessibility skip-link check',
     mutate: (src) => src.replace(
-      "if (!/<a[^>]*href=[\"']#main[\"'][^>]*class=[\"'][^\"']*skip-link/i.test(htmlString)) {",
+      "if (!hasSkipLink) {",
       "if (false) {"
     )
   },
   {
     name: 'Mutant 13: Invert auditAccessibility canvas accessible name check',
     mutate: (src) => src.replace(
-      "if (!/<canvas[^>]*role=[\"']img[\"'][^>]*aria-label=/i.test(htmlString)) {",
+      "if (!hasCanvas) {",
       "if (false) {"
     )
   },

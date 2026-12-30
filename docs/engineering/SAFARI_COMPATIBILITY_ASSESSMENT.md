@@ -13,8 +13,8 @@ Under Zephyr Labs' strict **zero-cost** and **zero-account** policy (`HD-2026-12
 
 | Deliverable | Safari / WebKit Status | Summary & Rationale |
 |---|---|---|
-| **Zephyr Foundry** (`/foundry/index.html`) | **Feasible as Offline Web App / PWA** | Loads cleanly in Playwright WebKit 27.2 with WebGL2, Service Worker, CacheStorage, IndexedDB, zero console/page errors, and zero external requests. Blob downloads replace File System Access API. |
-| **Zephyr Dimension** (`/dimension/index.html`) | **Feasible as Offline Web App / PWA** | Loads cleanly in Playwright WebKit 27.2 with WebGL2 (`WebGL 2.0`), zero console/page errors, and offline HTML/ESM Blob export. Complex scenes remain bounded by Apple GPU memory limits on physical hardware. |
+| **Zephyr Foundry** (`/foundry/index.html`) | **Feasible as Offline Web App / PWA** | WebGL 1.0 viewport loads cleanly in Playwright WebKit 27.2 (WebGL2 browser support), with Service Worker, CacheStorage, IndexedDB, zero console/page errors, and zero external requests. Blob downloads replace File System Access API. |
+| **Zephyr Dimension** (`/dimension/index.html`) | **Feasible as Offline Web App / PWA** | WebGL studio loads cleanly in Playwright WebKit 27.2 (WebGL2 browser support), zero console/page errors, and offline HTML/ESM Blob export. Complex scenes remain bounded by Apple GPU memory limits on physical hardware. |
 | **Zephyr Reality** (`/reality/index.html`, `/reality/spatial.html`) | **Feasible as Offline Web App / PWA** | Both 2D and 3D Spatial Lab routes load cleanly in Playwright WebKit 27.2 with zero console/page errors and zero external requests. |
 | **MotionScope Report Studio** (`/motionscope/report.html`) | **Feasible as Offline Web App / PWA** | Static trace viewer, demo dataset, JSON import, A/B regression comparison, and CSV/NDJSON/ZIP Blob exports load cleanly in Playwright WebKit 27.2 without browser extension APIs. |
 | **MotionScope Live Extension (Safari Web Extension)** | **NOT SUPPORTED (Blocked by Zero-Cost Policy)** | Safari Web Extensions require packaging inside a native macOS/iOS `.app` bundle via Xcode (`xcrun safari-web-extension-converter`), signed and notarized with a paid **Apple Developer Program** membership (\$99/year). Distribution is therefore unsupported under Zephyr Labs' zero-cost policy; live MV3 tab capture remains desktop Chromium only (`release-motionscope-chromium`). |
@@ -45,8 +45,8 @@ Executed locally via `node scripts/test-safari-webkit.cjs` against a fresh `scri
 ## 3. WebKit Rendering, Offline Storage & Export Constraints
 
 ### 3.1 WebKit Rendering & WebGL2
-- WebKit supports **WebGL2** (`WebGL 2.0` confirmed in Playwright WebKit 27.2 across all 6 routes), enabling Foundry's 3D CAD viewport, Dimension's PBR glTF 2.0 renderer, and Reality's 3D Spatial Lab without external runtime CDNs.
-- On physical Apple hardware, Safari translates WebGL2 through **ANGLE over Apple Metal**. Compared to desktop Chromium/Electron, iOS/iPadOS Safari enforces tighter per-tab GPU memory budgets, stricter concurrent WebGL context limits, and potential shader precision differences on mobile GPUs. Large meshes in Foundry or Dimension can therefore reduce frame rate or trigger `webglcontextlost` on older iPhones and iPads.
+- WebKit supports **WebGL2** (`WebGL 2.0` confirmed in Playwright WebKit 27.2 across all 6 routes), while Foundry, Dimension, and Reality each create standard WebGL 1.0 (`getContext('webgl')`) contexts for Foundry's 3D CAD viewport, Dimension's PBR glTF 2.0 renderer, and Reality's 3D Spatial Lab without external runtime CDNs.
+- On physical Apple hardware, Safari translates WebGL/WebGL2 through **ANGLE over Apple Metal**. Compared to desktop Chromium/Electron, iOS/iPadOS Safari enforces tighter per-tab GPU memory budgets, stricter concurrent WebGL context limits, and potential shader precision differences on mobile GPUs. Large meshes in Foundry or Dimension can therefore reduce frame rate or trigger `webglcontextlost` on older iPhones and iPads.
 
 ### 3.2 Offline Storage, Service Worker & 7-Day ITP Eviction
 - Playwright WebKit 27.2 confirms `'serviceWorker' in navigator`, `'caches' in window` (**CacheStorage**), and `'indexedDB' in window` (**IndexedDB**) are all available on secure contexts (`https://` / `127.0.0.1`).

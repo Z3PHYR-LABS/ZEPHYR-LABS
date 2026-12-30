@@ -49,7 +49,7 @@ const mutants = [
     name: 'Mutant 4: Neutralize exploded view separation delta',
     target: 'example',
     mutate: (src) => src.replace(
-      '{ "tick": 330, "pose": [0, 1.85, 0, 0, -0.4, 0], "easing": "smooth" }',
+      '{ "tick": 330, "pose": [0, 2.35, 0, 0, -0.4, 0], "easing": "smooth" }',
       '{ "tick": 330, "pose": [0, 0.35, 0, 0, 0, 0], "easing": "smooth" }'
     ).replace(
       '{ "tick": 330, "pose": [0, -1.8, 0, 0, 0.4, 0], "easing": "smooth" }',
@@ -70,8 +70,8 @@ const mutants = [
     name: 'Mutant 6: Bypass escapeHTML on product launch title in exportLaunchSite',
     target: 'export',
     mutate: (src) => src.replace(
-      "const title = escapeHTML(options.title || s.name || 'Zephyr Dimension · 3D Showcase');",
-      "const title = (options.title || s.name || 'Zephyr Dimension · 3D Showcase');"
+      "const title = escapeHTML(cleanTextOpt(options.title, 160) || cleanTextOpt(s.name, 160) || 'Zephyr Dimension · 3D Showcase');",
+      "const title = cleanTextOpt(options.title, 160) || cleanTextOpt(s.name, 160) || 'Zephyr Dimension · 3D Showcase';"
     )
   },
   {
@@ -87,8 +87,8 @@ const mutants = [
     name: 'Mutant 8: Remove role="main" landmark from exportLaunchSite',
     target: 'export',
     mutate: (src) => src.replace(
-      '<main role="main" id="main">',
-      '<main id="main">'
+      '`  <main role="main" id="main" tabindex="-1"${isScroll ? \' data-scroll="true"\' : \'\'}>`,',
+      '`  <main id="main" tabindex="-1"${isScroll ? \' data-scroll="true"\' : \'\'}>`,'
     )
   },
   {
@@ -112,10 +112,10 @@ const mutants = [
     name: 'Mutant 11: Disable prefers-reduced-motion check in exportLaunchSite script',
     target: 'export',
     mutate: (src) => {
-      const targetStr = "const reduced = (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);";
+      const targetStr = "const isReduced = () => Boolean(rmMq ? rmMq.matches : (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches));";
       const idx = src.lastIndexOf(targetStr);
       if (idx === -1) throw new Error("Could not find reduced-motion check in exportLaunchSite");
-      return src.substring(0, idx) + "const reduced = false; /* reduced motion disabled */" + src.substring(idx + targetStr.length);
+      return src.substring(0, idx) + "const isReduced = () => false; /* reduced motion disabled */" + src.substring(idx + targetStr.length);
     }
   },
   {

@@ -3,11 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Zephyr Reality</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <a href="#workspace" class="skip-link">Skip to workspace</a>
   <header>
     <span>◉ ZEPHYR / REALITY</span>
     <div class="buttons">
@@ -17,6 +18,9 @@
     </div>
   </header>
   <main>
+    <p id="status"></p>
+    <span id="status-polite" class="sr-only" role="status" aria-live="polite"></span>
+    <span id="status-alert" class="sr-only" role="alert" aria-live="assertive"></span>
     <aside>
       <p class="eyebrow">01 / EXPERIMENT</p>
       <h1>Make physics move.</h1>
@@ -157,16 +161,15 @@
         <label class="button">Import<input type="file" id="load" accept=".json"></label>
       </div>
 
-      <p id="status" role="status"></p>
     </aside>
 
-    <section>
+    <section id="workspace" tabindex="-1">
       <div class="topline">
         <span>LIVE / SIMULATION</span>
         <span id="clock">0.00 s</span>
       </div>
 
-      <canvas id="view" width="900" height="600" aria-label="Interactive physics simulation"></canvas>
+      <canvas id="view" role="img" width="900" height="600" aria-label="Interactive physics simulation"></canvas>
 
       <div class="stats">
         <div>KINETIC<strong id="ke">0 J</strong></div>
@@ -184,7 +187,7 @@
         </div>
       </div>
 
-      <canvas id="graph" width="900" height="120" aria-label="Energy history plot"></canvas>
+      <canvas id="graph" role="img" width="900" height="120" aria-label="Energy history plot"></canvas>
       <p id="model-caption" class="hint">Rigorous two-dimensional Newtonian model · Semi-implicit Euler (240 Hz) · Work-Energy theorem conservation balance: E(t) - W_diss(t) = E(0).</p>
     </section>
   </main>

@@ -475,6 +475,193 @@ endsolid tetrahedron`;
   }
 }
 
-console.log('Passed 23 Foundry raw STL topology falsification checks.');
+// Test 24: SCI-R14-04 falsification — validateMechanical & build reject explicit NaN/non-finite button placement x/y/z instead of coercing to 0
+{
+  const FoundryCore = require('./core.js');
+  const validProject = FoundryCore.defaults();
+
+  const badPlacements = [
+    { inside: true, x: NaN, z: 0, actuatorPath: 6 },
+    { inside: true, x: 0, y: NaN, actuatorPath: 6 },
+    { inside: true, x: 0, z: NaN, actuatorPath: 6 },
+    { inside: true, x: 'bad', z: 0, actuatorPath: 6 }
+  ];
+
+  for (const placement of badPlacements) {
+    const pBad = {
+      ...validProject,
+      parts: [{ id: 'btn1', type: 'button', pin: 19, placement }]
+    };
+    const check = EnclosureMesh.validateMechanical(pBad);
+    assert.strictEqual(
+      check.ok,
+      false,
+      `SCI-R14-04: validateMechanical must reject non-finite button placement ${JSON.stringify(placement)}`
+    );
+    assert.throws(
+      () => EnclosureMesh.build(pBad),
+      /finite|placement|aperture|cavity/i,
+      `SCI-R14-04: build() must throw for non-finite button placement ${JSON.stringify(placement)}`
+    );
+  }
+}
+
+// Test 25: PR73 Advisory B falsification — validateMechanical & build reject NaN/Infinity/non-numeric secondary fields inside placement.actuatorPath/aperture
+{
+  const FoundryCore = require('./core.js');
+  const validProject = FoundryCore.defaults();
+
+  const badApertureObjects = [
+    { diameter: 6, width: 'bad' },
+    { diameter: 6, width: NaN },
+    { diameter: 6, x: NaN },
+    { diameter: 6, y: Infinity },
+    { diameter: 6, x: '22' },
+    { width: 6, y: 'bad' }
+  ];
+
+  for (const field of ['actuatorPath', 'aperture']) {
+    for (const badObj of badApertureObjects) {
+      const pBad = {
+        ...validProject,
+        parts: [{ id: 'btn1', type: 'button', pin: 19, placement: { inside: true, x: 0, z: 0, [field]: badObj } }]
+      };
+      const check = EnclosureMesh.validateMechanical(pBad);
+      assert.strictEqual(
+        check.ok,
+        false,
+        `Advisory B: validateMechanical must reject part.placement.${field}=${JSON.stringify(badObj)}`
+      );
+      assert.throws(
+        () => EnclosureMesh.build(pBad),
+        /Invalid|finite|aperture|actuatorPath/i,
+        `Advisory B: build() must throw for part.placement.${field}=${JSON.stringify(badObj)}`
+      );
+    }
+  }
+}
+
+// Test 26: ARB-PR73-R2-002 falsification — sub-epsilon (<= 1e-4 mm) shadowed or direct part.placement.aperture/actuatorPath rejected
+{
+  const FoundryCore = require('./core.js');
+  const validProject = FoundryCore.defaults();
+
+  const subEpsPlacements = [
+    { inside: true, x: 0, z: 0, actuatorPath: 6, aperture: 1e-5 },
+    { inside: true, x: 0, z: 0, actuatorPath: 1e-5 }
+  ];
+
+  for (const placement of subEpsPlacements) {
+    const pBad = {
+      ...validProject,
+      parts: [{ id: 'btn1', type: 'button', pin: 19, placement }]
+    };
+    const check = EnclosureMesh.validateMechanical(pBad);
+    assert.strictEqual(
+      check.ok,
+      false,
+      `ARB-PR73-R2-002: validateMechanical must reject sub-epsilon placement ${JSON.stringify(placement)}`
+    );
+    assert.throws(
+      () => EnclosureMesh.build(pBad),
+      /0\.0001|positive|aperture|actuatorPath/i,
+      `ARB-PR73-R2-002: build() must throw for sub-epsilon placement ${JSON.stringify(placement)}`
+    );
+  }
+}
+
+// Test 27: SCI-PR73-R6-005 falsification — EnclosureMesh.parseSTL() & auditTopology() reject disconnected shells and pinch-vertex meshes
+{
+  const makeBox = (x0, y0, z0, x1, y1, z1) => [
+    [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0]],
+    [[x0, y0, z0], [x1, y1, z0], [x1, y0, z0]],
+    [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1]],
+    [[x0, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+    [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1]],
+    [[x0, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+    [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1]],
+    [[x0, y1, z0], [x1, y1, z1], [x1, y1, z0]],
+    [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1]],
+    [[x0, y0, z0], [x0, y1, z1], [x0, y1, z0]],
+    [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1]],
+    [[x1, y0, z0], [x1, y1, z1], [x1, y0, z1]]
+  ];
+
+  // 1. Disconnected cubes (2 disjoint watertight shells)
+  const twoCubes = [...makeBox(0, 0, 0, 5, 5, 5), ...makeBox(10, 0, 0, 15, 5, 5)];
+  const twoCubesStl = EnclosureMesh.stl(twoCubes, 'disconnected');
+  assert.throws(
+    () => EnclosureMesh.parseSTL(twoCubesStl),
+    /Disconnected mesh shells/i,
+    'SCI-PR73-R6-005: parseSTL must reject disconnected cubes'
+  );
+
+  // 2. Single edge-connected, edge-manifold 2-manifold shell with a single pinch vertex at (1, 1, 1):
+  // Cells loop from (0,0,0) -> (0,-1,0) -> (1,-1,0) -> (2,-1,0) -> (2,0,0) -> (2,1,0) -> (2,1,1) -> (1,1,1),
+  // so (0,0,0) and (1,1,1) meet ONLY at corner vertex (1,1,1) while every edge has degree 2 and winding cancels!
+  const cells = new Set(['0,0,0', '0,-1,0', '1,-1,0', '2,-1,0', '2,0,0', '2,1,0', '2,1,1', '1,1,1']);
+  const pinchTris = [];
+  const q = (a, b, c, d) => { pinchTris.push([a, b, c], [a, c, d]); };
+  for (let ix = 0; ix <= 2; ix++) {
+    for (let iy = -1; iy <= 1; iy++) {
+      for (let iz = 0; iz <= 1; iz++) {
+        if (!cells.has(`${ix},${iy},${iz}`)) continue;
+        const x0 = ix, x1 = ix + 1, y0 = iy, y1 = iy + 1, z0 = iz, z1 = iz + 1;
+        if (!cells.has(`${ix - 1},${iy},${iz}`)) q([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]);
+        if (!cells.has(`${ix + 1},${iy},${iz}`)) q([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]);
+        if (!cells.has(`${ix},${iy - 1},${iz}`)) q([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]);
+        if (!cells.has(`${ix},${iy + 1},${iz}`)) q([x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]);
+        if (!cells.has(`${ix},${iy},${iz - 1}`)) q([x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]);
+        if (!cells.has(`${ix},${iy},${iz + 1}`)) q([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]);
+      }
+    }
+  }
+  assert.strictEqual(EnclosureMesh.audit(pinchTris).watertight, true, 'Pinch-vertex fixture must pass edge-only audit');
+  const pinchStl = EnclosureMesh.stl(pinchTris, 'pinch');
+  assert.throws(
+    () => EnclosureMesh.parseSTL(pinchStl),
+    /Non-manifold pinch vertex/i,
+    'SCI-PR73-R6-005: parseSTL must reject single-shell pinch-vertex mesh'
+  );
+}
+
+// Test 28: ARB-PR73-R7-009 falsification — EnclosureMesh.auditTopology() rejects NaN/Infinity coords and self-intersecting 180-deg twisted cube
+{
+  assert.throws(
+    () => EnclosureMesh.auditTopology([[[NaN, 0, 0], [1, 0, 0], [0, 1, 0]]]),
+    /Non-finite coordinate/i,
+    'ARB-PR73-R7-009: auditTopology must reject NaN vertex coordinates'
+  );
+  assert.throws(
+    () => EnclosureMesh.auditTopology([[[0, Infinity, 0], [1, 0, 0], [0, 1, 0]]]),
+    /Non-finite coordinate/i,
+    'ARB-PR73-R7-009: auditTopology must reject Infinity vertex coordinates'
+  );
+
+  // 180-deg twisted self-intersecting cube (watertight edge-wise, positive volume, single shell, vertex-manifold, BUT self-intersecting!)
+  const b0 = [0, 0, 0], b1 = [10, 0, 0], b2 = [10, 10, 0], b3 = [0, 10, 0];
+  const t0 = [10, 10, 10], t1 = [0, 10, 10], t2 = [0, 0, 10], t3 = [10, 0, 10];
+  const twistedCube = [
+    [b0, b3, b2], [b0, b2, b1],
+    [t0, t1, t2], [t0, t2, t3],
+    [b0, b1, t1], [b0, t1, t0],
+    [b1, b2, t2], [b1, t2, t1],
+    [b2, b3, t3], [b2, t3, t2],
+    [b3, b0, t0], [b3, t0, t3]
+  ];
+  const twistedStl = EnclosureMesh.stl(twistedCube, 'twisted');
+  assert.throws(
+    () => EnclosureMesh.parseSTL(twistedStl),
+    /Self-intersecting mesh/i,
+    'ARB-PR73-R7-009: parseSTL must reject 180-deg twisted self-intersecting cube'
+  );
+}
+
+console.log('Passed 28 Foundry raw STL topology falsification checks.');
+
+
+
+
+
 
 

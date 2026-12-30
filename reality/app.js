@@ -65,7 +65,7 @@
     return Number.isFinite(num) && num >= 2 ? Math.floor(num) : fallback;
   }
 
-  function createSweepUIController(doc, sweepsEngine, getScene, onStatus, getGhostTrail) {
+  function createSweepUIController(doc, sweepsEngine, getScene, onStatus, getGhostTrail, onSweepComplete) {
     const getEl = id => doc.getElementById(id);
     let activeHandle = null;
 
@@ -151,6 +151,7 @@
           sweepStatusEl.textContent = `Sweep complete (${sm.stableCount}/${sm.samples} stable${periodInfo})`;
         }
         if (typeof onStatus === 'function') onStatus(`Sweep complete: ${result.results.length} trials evaluated.`);
+        if (typeof onSweepComplete === 'function') onSweepComplete(result);
         return result;
       } catch (err) {
         if (sweepStatusEl) sweepStatusEl.textContent = `Sweep halted: ${err.message}`;
@@ -273,10 +274,18 @@
   let integratorMethod = restoredDraft ? restoredDraft.integrator : 'semi-implicit';
   let scene = restoredDraft ? C.validate(restoredDraft.scene) : C.preset(currentPreset);
   let initial = C.validate(scene);
-  let running = true;
+  const rmMq = (typeof matchMedia === 'function') ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const initReduced = Boolean(rmMq && rmMq.matches);
+  let running = !initReduced;
+  let rafId = null;
+  function scheduleFrame() {
+    if (rafId === null && typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(loop);
+    }
+  }
   let t = 0;
   let acc = 0;
-  let last = 0;
+  let last = null;
   let stepCount = 0;
   let placing = false;
   let drag = null;
@@ -297,9 +306,13 @@
 
   function saveDraft() {
     try {
-      if (typeof localStorage === 'undefined') return;
+      if (typeof localStorage === 'undefined') return true;
       localStorage.setItem(AUTOSAVE_KEY, snapshotState());
-    } catch {}
+      return true;
+    } catch (_) {
+      setStatus('Autosave unavailable (storage quota or disabled); export JSON to keep changes.', true);
+      return false;
+    }
   }
 
   function syncHistoryButtons() {
@@ -344,9 +357,29 @@
     tolerance: 1e-4
   }) : null;
 
-  function setStatus(text) {
+  function setStatus(text, isError = false) {
     const el = $('status');
-    if (el) el.textContent = text;
+    const politeEl = $('status-polite');
+    const alertEl = $('status-alert');
+    const msg = text || '';
+    const errFlag = Boolean(isError && msg);
+    if (el) {
+      el.textContent = msg;
+      if (el.classList && typeof el.classList.toggle === 'function') {
+        el.classList.toggle('is-error', errFlag);
+      }
+    }
+    if (errFlag) {
+      if (politeEl) politeEl.textContent = '';
+      if (alertEl) {
+        alertEl.textContent = alertEl.textContent === msg ? `${msg}\u00a0` : msg;
+      }
+    } else {
+      if (alertEl) alertEl.textContent = '';
+      if (politeEl) {
+        politeEl.textContent = (msg && politeEl.textContent === msg) ? `${msg}\u00a0` : msg;
+      }
+    }
   }
 
   function syncControls() {
@@ -382,20 +415,78 @@
     maxInput.value = String(defs.max);
   }
 
+  function captureUiTransaction() {
+    return {
+      scene,
+      initial,
+      t,
+      acc,
+      last,
+      stepCount,
+      accumulatedStepWork,
+      pendingParamSnapshot,
+      currentPreset,
+      integratorMethod,
+      undoStack: undoStack.slice(),
+      redoStack: redoStack.slice(),
+      ghostCp: (ghostTrail && typeof ghostTrail.captureCheckpoint === 'function') ? ghostTrail.captureCheckpoint() : null,
+      trackerCp: (workEnergyTracker && typeof workEnergyTracker.captureCheckpoint === 'function') ? workEnergyTracker.captureCheckpoint() : null
+    };
+  }
+
+  function restoreUiTransaction(tx) {
+    if (!tx) return;
+    scene = tx.scene;
+    initial = tx.initial;
+    t = tx.t;
+    acc = tx.acc;
+    last = tx.last;
+    stepCount = tx.stepCount;
+    accumulatedStepWork = tx.accumulatedStepWork;
+    pendingParamSnapshot = tx.pendingParamSnapshot;
+    currentPreset = tx.currentPreset;
+    integratorMethod = tx.integratorMethod;
+    undoStack.length = 0;
+    for (const u of tx.undoStack) undoStack.push(u);
+    redoStack.length = 0;
+    for (const r of tx.redoStack) redoStack.push(r);
+    if (tx.ghostCp !== null && ghostTrail && typeof ghostTrail.restoreCheckpoint === 'function') {
+      ghostTrail.restoreCheckpoint(tx.ghostCp);
+    }
+    if (tx.trackerCp !== null && workEnergyTracker && typeof workEnergyTracker.restoreCheckpoint === 'function') {
+      workEnergyTracker.restoreCheckpoint(tx.trackerCp);
+    } else if (workEnergyTracker && typeof workEnergyTracker.reset === 'function') {
+      try { workEnergyTracker.reset(tx.initial); } catch (_) {}
+    }
+    const pSel = $('preset');
+    if (pSel) pSel.value = currentPreset;
+    try { syncControls(); } catch (_) {}
+    try { if (typeof syncIntegratorUI === 'function') syncIntegratorUI(); } catch (_) {}
+    try { syncHistoryButtons(); } catch (_) {}
+  }
+
   function resetScene(newScene) {
-    pendingParamSnapshot = null;
-    scene = C.validate(newScene);
-    initial = C.validate(newScene);
-    t = 0;
-    acc = 0;
-    stepCount = 0;
-    accumulatedStepWork = 0;
-
-    if (ghostTrail) ghostTrail.clear();
-    if (workEnergyTracker) workEnergyTracker.reset(initial);
-
-    syncControls();
-    setStatus('Scene ready.');
+    const nextScene = C.validate(newScene);
+    const nextInitial = C.validate(newScene);
+    const tx = captureUiTransaction();
+    try {
+      scene = nextScene;
+      initial = nextInitial;
+      t = 0;
+      acc = 0;
+      last = null;
+      stepCount = 0;
+      accumulatedStepWork = 0;
+      if (ghostTrail) ghostTrail.clear();
+      if (workEnergyTracker) workEnergyTracker.reset(nextInitial);
+      syncControls();
+      pendingParamSnapshot = null;
+      setStatus('Scene ready.');
+      scheduleFrame();
+    } catch (err) {
+      restoreUiTransaction(tx);
+      throw err;
+    }
   }
 
   // --- Input Event Bindings ---
@@ -425,12 +516,14 @@
           pushHistory(pendingParamSnapshot);
         }
         saveDraft();
+        scheduleFrame();
       });
       input.addEventListener('change', () => {
         if (pendingParamSnapshot) {
           pushHistory(pendingParamSnapshot);
         }
         saveDraft();
+        scheduleFrame();
       });
     }
   }
@@ -439,10 +532,25 @@
   if (presetSelect) {
     presetSelect.value = currentPreset;
     presetSelect.onchange = () => {
-      pushHistory();
-      currentPreset = VALID_PRESETS.has(presetSelect.value) ? presetSelect.value : 'pendulum';
-      resetScene(C.preset(currentPreset));
-      saveDraft();
+      const tx = captureUiTransaction();
+      try {
+        const nextPreset = VALID_PRESETS.has(presetSelect.value) ? presetSelect.value : 'pendulum';
+        const nextScene = C.preset(nextPreset);
+        let prevSnap = null;
+        try { prevSnap = snapshotState(); } catch (_) {}
+        resetScene(nextScene);
+        currentPreset = nextPreset;
+        if (prevSnap !== null) {
+          undoStack.push(prevSnap);
+          if (undoStack.length > MAX_HISTORY) undoStack.shift();
+          redoStack.length = 0;
+          syncHistoryButtons();
+        }
+        saveDraft();
+      } catch (err) {
+        restoreUiTransaction(tx);
+        setStatus(err && err.message ? err.message : String(err), true);
+      }
     };
   }
 
@@ -460,50 +568,88 @@
   syncIntegratorUI();
   if (integratorSelect) {
     integratorSelect.onchange = () => {
-      pushHistory();
-      const next = integratorSelect.value;
-      integratorMethod = Object.hasOwn(INTEGRATOR_LABELS, next) ? next : 'semi-implicit';
-      syncIntegratorUI();
-      saveDraft();
-      setStatus(`Integrator set to ${INTEGRATOR_LABELS[integratorMethod]}.`);
+      const tx = captureUiTransaction();
+      try {
+        const next = integratorSelect.value;
+        const nextMethod = Object.hasOwn(INTEGRATOR_LABELS, next) ? next : 'semi-implicit';
+        let prevSnap = null;
+        try { prevSnap = snapshotState(); } catch (_) {}
+        integratorMethod = nextMethod;
+        syncIntegratorUI();
+        const savedOk = saveDraft() !== false;
+        if (prevSnap !== null) {
+          undoStack.push(prevSnap);
+          if (undoStack.length > MAX_HISTORY) undoStack.shift();
+          redoStack.length = 0;
+          syncHistoryButtons();
+        }
+        if (savedOk) setStatus(`Integrator set to ${INTEGRATOR_LABELS[integratorMethod]}.`);
+        scheduleFrame();
+      } catch (err) {
+        restoreUiTransaction(tx);
+        setStatus(err && err.message ? err.message : String(err), true);
+      }
     };
   }
 
   function applyHistorySnapshot(raw) {
     const parsed = JSON.parse(raw);
     const validScene = C.validate(parsed.scene);
-    currentPreset = VALID_PRESETS.has(parsed.preset) ? parsed.preset : 'pendulum';
-    integratorMethod = Object.hasOwn(INTEGRATOR_LABELS, parsed.integrator) ? parsed.integrator : 'semi-implicit';
-    if (presetSelect) presetSelect.value = currentPreset;
-    syncIntegratorUI();
-    resetScene(validScene);
-    saveDraft();
-    syncHistoryButtons();
+    const tx = captureUiTransaction();
+    try {
+      resetScene(validScene);
+      currentPreset = VALID_PRESETS.has(parsed.preset) ? parsed.preset : 'pendulum';
+      integratorMethod = Object.hasOwn(INTEGRATOR_LABELS, parsed.integrator) ? parsed.integrator : 'semi-implicit';
+      if (presetSelect) presetSelect.value = currentPreset;
+      syncIntegratorUI();
+      const savedOk = saveDraft() !== false;
+      syncHistoryButtons();
+      return savedOk;
+    } catch (err) {
+      restoreUiTransaction(tx);
+      throw err;
+    }
   }
 
   function undo() {
-    pendingParamSnapshot = null;
     if (!undoStack.length) return;
     try {
-      redoStack.push(snapshotState());
-      if (redoStack.length > MAX_HISTORY) redoStack.shift();
-      applyHistorySnapshot(undoStack.pop());
-      setStatus('Undid last change.');
+      let current = null;
+      let snapWarn = false;
+      try { current = snapshotState(); } catch (_) { current = null; snapWarn = true; }
+      const target = undoStack[undoStack.length - 1];
+      const savedOk = applyHistorySnapshot(target) !== false;
+      pendingParamSnapshot = null;
+      undoStack.pop();
+      if (current !== null) {
+        redoStack.push(current);
+        if (redoStack.length > MAX_HISTORY) redoStack.shift();
+      }
+      syncHistoryButtons();
+      if (savedOk) setStatus(snapWarn ? 'Undid last change (previous live state could not be saved for redo).' : 'Undid last change.');
     } catch (err) {
-      setStatus(err.message);
+      setStatus(err.message, true);
     }
   }
 
   function redo() {
-    pendingParamSnapshot = null;
     if (!redoStack.length) return;
     try {
-      undoStack.push(snapshotState());
-      if (undoStack.length > MAX_HISTORY) undoStack.shift();
-      applyHistorySnapshot(redoStack.pop());
-      setStatus('Redid change.');
+      let current = null;
+      let snapWarn = false;
+      try { current = snapshotState(); } catch (_) { current = null; snapWarn = true; }
+      const target = redoStack[redoStack.length - 1];
+      const savedOk = applyHistorySnapshot(target) !== false;
+      pendingParamSnapshot = null;
+      redoStack.pop();
+      if (current !== null) {
+        undoStack.push(current);
+        if (undoStack.length > MAX_HISTORY) undoStack.shift();
+      }
+      syncHistoryButtons();
+      if (savedOk) setStatus(snapWarn ? 'Redid change (previous live state could not be saved for undo).' : 'Redid change.');
     } catch (err) {
-      setStatus(err.message);
+      setStatus(err.message, true);
     }
   }
 
@@ -529,16 +675,32 @@
 
   const playBtn = $('play');
   if (playBtn) {
+    playBtn.textContent = running ? 'Pause' : 'Run';
     playBtn.onclick = () => {
       running = !running;
+      if (!running) { last = null; acc = 0; }
       playBtn.textContent = running ? 'Pause' : 'Run';
+      scheduleFrame();
     };
+  }
+  if (rmMq && typeof rmMq.addEventListener === 'function') {
+    rmMq.addEventListener('change', e => {
+      if (e.matches) {
+        running = false;
+        last = null;
+        acc = 0;
+        if (playBtn) playBtn.textContent = 'Run';
+      }
+      scheduleFrame();
+    });
   }
 
   const stepBtn = $('step');
   if (stepBtn) {
     stepBtn.onclick = () => {
       running = false;
+      last = null;
+      acc = 0;
       if (playBtn) playBtn.textContent = 'Run';
       advance();
       draw();
@@ -548,9 +710,22 @@
   const resetBtn = $('reset');
   if (resetBtn) {
     resetBtn.onclick = () => {
-      pushHistory();
-      resetScene(initial);
-      saveDraft();
+      const tx = captureUiTransaction();
+      try {
+        let prevSnap = null;
+        try { prevSnap = snapshotState(); } catch (_) {}
+        resetScene(initial);
+        saveDraft();
+        if (prevSnap !== null) {
+          undoStack.push(prevSnap);
+          if (undoStack.length > MAX_HISTORY) undoStack.shift();
+          redoStack.length = 0;
+          syncHistoryButtons();
+        }
+      } catch (err) {
+        restoreUiTransaction(tx);
+        setStatus(err && err.message ? err.message : String(err), true);
+      }
     };
   }
 
@@ -567,6 +742,7 @@
   if (ghostToggle && ghostTrail) {
     ghostToggle.onchange = () => {
       ghostTrail.enabled = ghostToggle.checked;
+      scheduleFrame();
     };
   }
 
@@ -577,6 +753,7 @@
       const val = Number(ghostLength.value);
       ghostTrail.maxGhosts = val;
       if (ghostLengthVal) ghostLengthVal.textContent = String(val);
+      scheduleFrame();
     };
   }
 
@@ -587,6 +764,7 @@
       const val = Number(ghostInterval.value);
       ghostTrail.interval = val;
       if (ghostIntervalVal) ghostIntervalVal.textContent = `${val} steps`;
+      scheduleFrame();
     };
   }
 
@@ -596,11 +774,12 @@
       ghostTrail.clear();
       ghostTrail.clearSweepTrails();
       setStatus('Ghost trails cleared.');
+      scheduleFrame();
     };
   }
 
   // Parameter Sweep UI Controller
-  const sweepController = createSweepUIController(document, S, () => scene, setStatus, () => ghostTrail);
+  const sweepController = createSweepUIController(document, S, () => scene, setStatus, () => ghostTrail, () => scheduleFrame());
 
   // Work-Energy Graph Mode Toggle & CSV Export
   const graphModeBtn = $('graph-mode');
@@ -608,6 +787,7 @@
     graphModeBtn.onclick = () => {
       graphMode = graphMode === 'work-energy' ? 'classic' : 'work-energy';
       graphModeBtn.textContent = graphMode === 'work-energy' ? 'Mode: Work-Energy' : 'Mode: Classic';
+      scheduleFrame();
     };
   }
 
@@ -664,8 +844,9 @@
         accumulatedStepWork = 0;
         if (workEnergyTracker) workEnergyTracker.reset(initial);
         placing = false;
-        saveDraft();
-        setStatus('Body added.');
+        const savedOk = saveDraft() !== false;
+        if (savedOk) setStatus('Body added.');
+        scheduleFrame();
         return;
       }
 
@@ -685,6 +866,7 @@
       drag.y = Math.max(0.1, Math.min(7.9, p.y));
       drag.vx = 0;
       drag.vy = 0;
+      scheduleFrame();
     };
 
     viewCanvas.onpointerup = viewCanvas.onpointercancel = () => {
@@ -699,6 +881,7 @@
         if (ghostTrail) ghostTrail.clear();
         if (workEnergyTracker) workEnergyTracker.reset(initial);
         saveDraft();
+        scheduleFrame();
       }
     };
   }
@@ -740,8 +923,40 @@
       b.vy = -nb.v[1];
     }
     let dissWork = outMetrics.stepDampingWork;
-    // Resolve 2D pair collisions and wall reflections consistent with RealityCore / RealityGhost
+    // Resolve 2D pair collisions and wall reflections consistent with RealityCore / RealityGhost (+ full delta-U)
     const bs = sc.bodies;
+    const springs = Array.isArray(sc.springs) ? sc.springs : [];
+    const g = Number.isFinite(sc.gravity) ? sc.gravity : 0;
+    const Gval = Number.isFinite(sc.G) ? sc.G : 0;
+    const idxMap = new Map(bs.map((b, idx) => [b.id, idx]));
+    const computeProjU = () => {
+      let u = 0;
+      if (g !== 0) {
+        for (let bi = 0; bi < bs.length; bi++) u += bs[bi].m * g * (8 - bs[bi].y);
+      }
+      if (springs.length > 0) {
+        for (let si = 0; si < springs.length; si++) {
+          const l = springs[si];
+          if (!Number.isFinite(l.k) || !Number.isFinite(l.length)) throw Error('Non-finite spring parameter.');
+          const ai = idxMap.get(l.a), bj = idxMap.get(l.b);
+          if (ai === undefined || bj === undefined) continue;
+          const sa = bs[ai], sb = bs[bj];
+          u += 0.5 * l.k * (Math.hypot(sb.x - sa.x, sb.y - sa.y) - l.length) ** 2;
+        }
+      }
+      if (Gval !== 0) {
+        for (let i = 0; i < bs.length; i++) {
+          for (let j = i + 1; j < bs.length; j++) {
+            const sa = bs[i], sb = bs[j];
+            u -= (Gval * sa.m * sb.m) / Math.sqrt((sa.x - sb.x) ** 2 + (sa.y - sb.y) ** 2 + 0.01);
+          }
+        }
+      }
+      return u;
+    };
+    const hasAnyU = g !== 0 || Gval !== 0 || springs.length > 0;
+    const uBeforeProj = hasAnyU ? computeProjU() : 0;
+    let anyProjected = false;
     for (let i = 0; i < bs.length; i++) {
       for (let j = i + 1; j < bs.length; j++) {
         const a = bs[i], b = bs[j];
@@ -755,6 +970,7 @@
         a.y -= ny * overlap * ia / sum;
         b.x += nx * overlap * ib / sum;
         b.y += ny * overlap * ib / sum;
+        anyProjected = true;
         const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
         if (rel < 0) {
           const impulse = -(1 + sc.bounce) * rel / sum;
@@ -771,6 +987,7 @@
         if (b.fixed) continue;
         if (b.x < b.r) {
           b.x = b.r;
+          anyProjected = true;
           if (b.vx < 0) {
             const vn = b.vx;
             b.vx = -b.vx * sc.bounce;
@@ -778,6 +995,7 @@
           }
         } else if (b.x > 12 - b.r) {
           b.x = 12 - b.r;
+          anyProjected = true;
           if (b.vx > 0) {
             const vn = b.vx;
             b.vx = -b.vx * sc.bounce;
@@ -786,6 +1004,7 @@
         }
         if (b.y < b.r) {
           b.y = b.r;
+          anyProjected = true;
           if (b.vy < 0) {
             const vn = b.vy;
             b.vy = -b.vy * sc.bounce;
@@ -793,6 +1012,7 @@
           }
         } else if (b.y > 8 - b.r) {
           b.y = 8 - b.r;
+          anyProjected = true;
           if (b.vy > 0) {
             const vn = b.vy;
             b.vy = -b.vy * sc.bounce;
@@ -801,7 +1021,10 @@
         }
       }
     }
-    if (bs.some(b => ![b.x, b.y, b.vx, b.vy].every(Number.isFinite))) {
+    if (anyProjected && hasAnyU) {
+      dissWork += (computeProjU() - uBeforeProj);
+    }
+    if (!Number.isFinite(dissWork) || bs.some(b => ![b.x, b.y, b.vx, b.vy].every(Number.isFinite))) {
       throw Error('Simulation became unstable; reset or lower stiffness.');
     }
     return dissWork;
@@ -809,12 +1032,20 @@
 
   // --- Physics Advance & Energy Record ---
   function advance() {
+    const prevT = t;
+    const prevSteps = stepCount;
+    const prevWork = accumulatedStepWork;
+    const prevBodies = (scene && Array.isArray(scene.bodies)) ? scene.bodies.map(b => Object.assign({}, b)) : null;
+    const prevGhostCp = (ghostTrail && typeof ghostTrail.captureCheckpoint === 'function') ? ghostTrail.captureCheckpoint() : null;
     try {
       const stepWork = stepWithSelectedIntegrator(scene, dt);
+      if (!Number.isFinite(stepWork)) throw new Error('Non-finite step work detected.');
+      const nextWork = accumulatedStepWork + stepWork;
+      if (!Number.isFinite(nextWork)) throw new Error('Accumulated step work overflowed finite bounds.');
 
       t += dt;
       stepCount++;
-      accumulatedStepWork += stepWork;
+      accumulatedStepWork = nextWork;
 
       // Capture ghost frame
       if (ghostTrail) {
@@ -827,131 +1058,158 @@
         accumulatedStepWork = 0;
       }
     } catch (e) {
+      t = prevT;
+      stepCount = prevSteps;
+      accumulatedStepWork = prevWork;
+      if (prevBodies && scene && Array.isArray(scene.bodies)) scene.bodies = prevBodies;
+      if (prevGhostCp !== null && ghostTrail && typeof ghostTrail.restoreCheckpoint === 'function') ghostTrail.restoreCheckpoint(prevGhostCp);
       running = false;
+      last = null;
+      acc = 0;
       if (playBtn) playBtn.textContent = 'Run';
-      setStatus(e.message);
+      setStatus(e && e.message ? e.message : String(e), true);
     }
   }
 
   // --- Canvas Rendering & HUD ---
   function draw() {
-    if (ctx && viewCanvas) {
-      const w = viewCanvas.width || 600;
-      const h = viewCanvas.height || 400;
-      const k = w / 12;
+    try {
+      if (ctx && viewCanvas) {
+        const w = viewCanvas.width || 600;
+        const h = viewCanvas.height || 400;
+        const k = w / 12;
 
-      ctx.clearRect(0, 0, w, h);
+        ctx.clearRect(0, 0, w, h);
 
-    // Background grid
-    ctx.strokeStyle = '#1d2f38';
-    ctx.lineWidth = 1;
-    for (let i = 0; i <= 12; i++) {
-      ctx.beginPath();
-      ctx.moveTo(i * k, 0);
-      ctx.lineTo(i * k, h);
-      ctx.stroke();
-    }
-    for (let i = 0; i <= 8; i++) {
-      ctx.beginPath();
-      ctx.moveTo(0, i * k);
-      ctx.lineTo(w, i * k);
-      ctx.stroke();
-    }
+        // Background grid
+        ctx.strokeStyle = '#1d2f38';
+        ctx.lineWidth = 1;
+        for (let i = 0; i <= 12; i++) {
+          ctx.beginPath();
+          ctx.moveTo(i * k, 0);
+          ctx.lineTo(i * k, h);
+          ctx.stroke();
+        }
+        for (let i = 0; i <= 8; i++) {
+          ctx.beginPath();
+          ctx.moveTo(0, i * k);
+          ctx.lineTo(w, i * k);
+          ctx.stroke();
+        }
 
-    // Render Ghost Trails (past trajectory snapshots)
-    if (ghostTrail) {
-      ghostTrail.render(ctx, k);
-      ghostTrail.renderSweepTrails(ctx, k);
-    }
+        // Render Ghost Trails (past trajectory snapshots)
+        if (ghostTrail) {
+          ghostTrail.render(ctx, k);
+          ghostTrail.renderSweepTrails(ctx, k);
+        }
 
-    // Render Springs
-    ctx.strokeStyle = '#a3c4cb';
-    ctx.lineWidth = 2;
-    for (const l of (scene.springs || [])) {
-      const a = scene.bodies.find(b => b.id === l.a);
-      const b = scene.bodies.find(b => b.id === l.b);
-      if (a && b) {
-        ctx.beginPath();
-        ctx.moveTo(a.x * k, a.y * k);
-        ctx.lineTo(b.x * k, b.y * k);
-        ctx.stroke();
+        // Render Springs
+        ctx.strokeStyle = '#a3c4cb';
+        ctx.lineWidth = 2;
+        for (const l of (scene.springs || [])) {
+          const a = scene.bodies.find(b => b.id === l.a);
+          const b = scene.bodies.find(b => b.id === l.b);
+          if (a && b) {
+            ctx.beginPath();
+            ctx.moveTo(a.x * k, a.y * k);
+            ctx.lineTo(b.x * k, b.y * k);
+            ctx.stroke();
+          }
+        }
+
+        // Render Active Bodies & Velocity Vectors
+        for (const b of scene.bodies) {
+          const x = b.x * k;
+          const y = b.y * k;
+          ctx.fillStyle = b.fixed ? '#f3b76a' : '#74ebcb';
+          ctx.beginPath();
+          if (b.fixed) {
+            ctx.rect(x - b.r * k, y - b.r * k, b.r * k * 2, b.r * k * 2);
+          } else {
+            ctx.arc(x, y, b.r * k, 0, Math.PI * 2);
+          }
+          ctx.fill();
+
+          // Velocity vector
+          if (!b.fixed && ((b.vx || 0) !== 0 || (b.vy || 0) !== 0)) {
+            ctx.strokeStyle = '#f4f9ff';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + (b.vx || 0) * k * 0.12, y + (b.vy || 0) * k * 0.12);
+            ctx.stroke();
+          }
+
+          ctx.fillStyle = '#d0e5ee';
+          ctx.font = '12px monospace';
+          ctx.fillText(b.id, x + 8, y - 10);
+        }
       }
-    }
 
-    // Render Active Bodies & Velocity Vectors
-    for (const b of scene.bodies) {
-      const x = b.x * k;
-      const y = b.y * k;
-      ctx.fillStyle = b.fixed ? '#f3b76a' : '#74ebcb';
-      ctx.beginPath();
-      if (b.fixed) {
-        ctx.rect(x - b.r * k, y - b.r * k, b.r * k * 2, b.r * k * 2);
-      } else {
-        ctx.arc(x, y, b.r * k, 0, Math.PI * 2);
+      // Update Energy Metrics
+      const E = C.energy(scene);
+      if (!E || !Number.isFinite(E.kinetic) || !Number.isFinite(E.potential) || !Number.isFinite(E.total)) {
+        throw new Error('Non-finite energy readout detected.');
       }
-      ctx.fill();
+      const keEl = $('ke');
+      const peEl = $('pe');
+      const teEl = $('te');
+      if (keEl) keEl.textContent = E.kinetic.toFixed(2) + ' J';
+      if (peEl) peEl.textContent = E.potential.toFixed(2) + ' J';
+      if (teEl) teEl.textContent = E.total.toFixed(2) + ' J';
 
-      // Velocity vector
-      if (!b.fixed && ((b.vx || 0) !== 0 || (b.vy || 0) !== 0)) {
-        ctx.strokeStyle = '#f4f9ff';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x + (b.vx || 0) * k * 0.12, y + (b.vy || 0) * k * 0.12);
-        ctx.stroke();
+      const clockEl = $('clock');
+      if (clockEl) clockEl.textContent = t.toFixed(2) + ' s';
+
+      // Work-Energy Invariant Readouts
+      if (workEnergyTracker) {
+        const audit = workEnergyTracker.audit(scene, accumulatedStepWork);
+        if (!audit || !Number.isFinite(audit.totalWorkDissipated) || !Number.isFinite(audit.balance) || !Number.isFinite(audit.relativeDrift)) {
+          throw new Error('Non-finite work-energy audit readout detected.');
+        }
+        const dissEl = $('we-diss');
+        const balEl = $('we-bal');
+        const driftEl = $('we-drift');
+
+        if (dissEl) dissEl.textContent = audit.totalWorkDissipated.toFixed(2) + ' J';
+        if (balEl) balEl.textContent = audit.balance.toFixed(2) + ' J';
+        if (driftEl) driftEl.textContent = (audit.relativeDrift * 100).toFixed(2) + '%';
+
+        // Render Work-Energy Plot on Graph Canvas
+        if (gc && graphCanvas) {
+          workEnergyTracker.renderPlot(gc, graphCanvas.width || 900, graphCanvas.height || 120, {
+            mode: graphMode
+          });
+        }
       }
-
-      ctx.fillStyle = '#d0e5ee';
-      ctx.font = '12px monospace';
-      ctx.fillText(b.id, x + 8, y - 10);
-    }
-  }
-
-    // Update Energy Metrics
-    const E = C.energy(scene);
-    const keEl = $('ke');
-    const peEl = $('pe');
-    const teEl = $('te');
-    if (keEl) keEl.textContent = E.kinetic.toFixed(2) + ' J';
-    if (peEl) peEl.textContent = E.potential.toFixed(2) + ' J';
-    if (teEl) teEl.textContent = E.total.toFixed(2) + ' J';
-
-    const clockEl = $('clock');
-    if (clockEl) clockEl.textContent = t.toFixed(2) + ' s';
-
-    // Work-Energy Invariant Readouts
-    if (workEnergyTracker) {
-      const audit = workEnergyTracker.audit(scene, accumulatedStepWork);
-      const dissEl = $('we-diss');
-      const balEl = $('we-bal');
-      const driftEl = $('we-drift');
-
-      if (dissEl) dissEl.textContent = audit.totalWorkDissipated.toFixed(2) + ' J';
-      if (balEl) balEl.textContent = audit.balance.toFixed(2) + ' J';
-      if (driftEl) driftEl.textContent = (audit.relativeDrift * 100).toFixed(2) + '%';
-
-      // Render Work-Energy Plot on Graph Canvas
-      if (gc && graphCanvas) {
-        workEnergyTracker.renderPlot(gc, graphCanvas.width || 900, graphCanvas.height || 120, {
-          mode: graphMode
-        });
+    } catch (e) {
+      running = false;
+      last = null;
+      acc = 0;
+      if (playBtn) playBtn.textContent = 'Run';
+      for (const id of ['ke', 'pe', 'te', 'we-diss', 'we-bal', 'we-drift']) {
+        const el = $(id);
+        if (el) el.textContent = '—';
       }
+      setStatus(e && e.message ? e.message : String(e), true);
     }
   }
 
   // Main Animation Loop
   function loop(now) {
-    if (last && running) {
-      acc += Math.min(0.05, (now - last) / 1000);
-      while (acc >= dt) {
+    rafId = null;
+    if (last !== null && running && Number.isFinite(now)) {
+      acc += Math.max(0, Math.min(0.05, (now - last) / 1000));
+      while (acc >= dt && running) {
         advance();
+        if (!running) return;
         acc -= dt;
       }
     }
-    last = now;
+    last = running ? (Number.isFinite(now) ? ((last !== null && now < last && (last - now) <= 1000) ? last : now) : last) : null;
     draw();
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(loop);
+    if (running) {
+      scheduleFrame();
     }
   }
 
@@ -976,11 +1234,24 @@
         if (!f) return;
         if (f.size > 250000) throw Error('Scene too large.');
         const nextScene = C.validate(JSON.parse(await f.text()));
-        pushHistory();
-        resetScene(nextScene);
-        saveDraft();
+        const tx = captureUiTransaction();
+        try {
+          let prevSnap = null;
+          try { prevSnap = snapshotState(); } catch (_) {}
+          resetScene(nextScene);
+          if (prevSnap !== null) {
+            undoStack.push(prevSnap);
+            if (undoStack.length > MAX_HISTORY) undoStack.shift();
+            redoStack.length = 0;
+          }
+          saveDraft();
+          syncHistoryButtons();
+        } catch (saveErr) {
+          restoreUiTransaction(tx);
+          throw saveErr;
+        }
       } catch (err) {
-        setStatus(err.message);
+        setStatus(err.message, true);
       }
       e.target.value = '';
     };
@@ -1115,10 +1386,14 @@
   }
 
   // Initial startup
+  if (root && typeof root.addEventListener === 'function') {
+    root.addEventListener('resize', scheduleFrame);
+  }
   syncControls();
   syncHistoryButtons();
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(loop);
+  draw();
+  if (running) {
+    scheduleFrame();
   }
 
   return {

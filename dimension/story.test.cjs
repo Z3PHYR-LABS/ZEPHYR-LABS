@@ -1412,6 +1412,417 @@ test('Falsification (ARB-PR58-003): validateStory/sanitizeString rejects prohibi
   );
 });
 
+test('PR #73 R17 falsification: validateStory rejects XSS in legacy ch.badge and updateChapterCopy deletes ch.badge when eyebrow is edited or cleared', () => {
+  const sBad = DimensionStory.defaultStory();
+  sBad.chapters[0].badge = '<img src=x onerror=alert(1)>';
+  assert.throws(() => DimensionStory.validateStory(sBad), /prohibited HTML markup/i);
+
+  const sLeg = DimensionStory.defaultStory();
+  sLeg.chapters[0].badge = 'LEGACY BADGE';
+  const cleared = DimensionStory.updateChapterCopy(sLeg, 0, { eyebrow: '' });
+  assert.strictEqual(cleared.chapters[0].eyebrow, undefined);
+  assert.strictEqual(cleared.chapters[0].badge, undefined, 'R17: clearing eyebrow must delete legacy ch.badge');
+  const updated = DimensionStory.updateChapterCopy(sLeg, 0, { eyebrow: 'NEW EYEBROW' });
+  assert.strictEqual(updated.chapters[0].eyebrow, 'NEW EYEBROW');
+  assert.strictEqual(updated.chapters[0].badge, undefined, 'R17: updating eyebrow must delete legacy ch.badge');
+});
+
+test('PR #73 R18 falsification: strict chapter text validation (type/length/XSS on label/badge/title) and sparse array rejection', () => {
+  for (const field of ['label', 'badge', 'eyebrow', 'title', 'description']) {
+    const sNum = DimensionStory.defaultStory();
+    sNum.chapters[0][field] = 42;
+    assert.throws(() => DimensionStory.validateStory(sNum), /must be a string/i, `R18: numeric ${field}`);
+    const sLong = DimensionStory.defaultStory();
+    const maxLen = field === 'description' ? 300 : 80;
+    sLong.chapters[0][field] = 'A'.repeat(maxLen + 1);
+    assert.throws(() => DimensionStory.validateStory(sLong), /exceeds maximum length/i, `R18: long ${field}`);
+    const sXss = DimensionStory.defaultStory();
+    sXss.chapters[0][field] = '<svg onload=alert(1)>';
+    assert.throws(() => DimensionStory.validateStory(sXss), /prohibited HTML markup/i, `R18: xss ${field}`);
+  }
+  const sSparseCh = DimensionStory.defaultStory();
+  sSparseCh.chapters = new Array(3);
+  assert.throws(() => DimensionStory.validateStory(sSparseCh), /between 2 and 12 chapters/i);
+  const sSparseTgt = DimensionStory.defaultStory();
+  sSparseTgt.chapters[0].camera.target = new Array(3);
+  assert.throws(() => DimensionStory.validateStory(sSparseTgt), /3-element finite array/i);
+});
+
+test('PR #73 R19 falsification: required non-empty title, control chars, code-point length, non-string updateChapterCopy, sparse clampCameraWaypoint, and story-card overflow-wrap', () => {
+  const sNoTitle = DimensionStory.defaultStory(); delete sNoTitle.chapters[0].title;
+  assert.throws(() => DimensionStory.validateStory(sNoTitle), /title is required/i);
+  const sBlankTitle = DimensionStory.defaultStory(); sBlankTitle.chapters[0].title = '   ';
+  assert.throws(() => DimensionStory.validateStory(sBlankTitle), /must not be empty/i);
+  const sCtrl = DimensionStory.defaultStory(); sCtrl.chapters[0].title = 'Hello\x07World';
+  assert.throws(() => DimensionStory.validateStory(sCtrl), /control characters/i);
+  const sCtrlDesc = DimensionStory.defaultStory(); sCtrlDesc.chapters[0].description = 'Line1\nLine2';
+  assert.doesNotThrow(() => DimensionStory.validateStory(sCtrlDesc));
+  // 80 astral emojis pass code-point length limit (81 throws)
+  const s80Emoji = DimensionStory.defaultStory(); s80Emoji.chapters[0].title = '🚀'.repeat(80);
+  assert.doesNotThrow(() => DimensionStory.validateStory(s80Emoji));
+  const s81Emoji = DimensionStory.defaultStory(); s81Emoji.chapters[0].title = '🚀'.repeat(81);
+  assert.throws(() => DimensionStory.validateStory(s81Emoji), /exceeds maximum length/i);
+  assert.throws(() => DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), 0, { title: 123 }), /must be a string/i);
+  assert.throws(() => DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), 0, { description: null }), /must be a string/i);
+  const sparseCamStory = DimensionStory.captureChapterCamera(DimensionStory.defaultStory(), 0, { yaw: 0, pitch: 0, distance: 8, target: new Array(3) });
+  assert.deepEqual(sparseCamStory.chapters[0].camera.target, [0, 0, 0]);
+  assert.match(DimensionStory.buildStoryCSS(DimensionStory.defaultStory()), /overflow-wrap:anywhere;word-break:break-word/);
+});
+
+test('PR #73 R20 falsification: lone surrogates, bidi/zwsp controls, non-object patch, eyebrow/label pre-trim validation, negative target preserved, activeChapterIndex override, and section-based syncStoryDOM', () => {
+  for (const bad of ['a\uD800b', 'a\u202Eb', 'a\u200Bb']) {
+    const s = DimensionStory.defaultStory(); s.chapters[0].title = bad;
+    assert.throws(() => DimensionStory.validateStory(s), /control characters/i);
+  }
+  assert.throws(() => DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), 0, null), /must be an object/i);
+  assert.throws(() => DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), 0, []), /must be an object/i);
+  assert.throws(() => DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), 0, { eyebrow: 'A'.repeat(81) }), /exceeds maximum length/i);
+  assert.throws(() => DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), 0, { label: 'Bad\x07' }), /control characters/i);
+  const blankLbl = DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), 0, { label: '   ' });
+  assert.strictEqual(blankLbl.chapters[0].label, undefined);
+
+  // ARB-PR73-R19-002: clampCameraWaypoint preserves negative target [-1, 0, 0]
+  const negCam = DimensionStory.captureChapterCamera(DimensionStory.defaultStory(), 0, { yaw: 0, pitch: 0, distance: 8, target: [-1, 0, 0] });
+  assert.deepEqual(negCam.chapters[0].camera.target, [-1, 0, 0]);
+
+  // sampleCamera honors options.activeChapterIndex under reducedMotion
+  const st = DimensionStory.defaultStory();
+  const sOv = DimensionStory.sampleCamera(st, 0, { reducedMotion: true, activeChapterIndex: 1 });
+  assert.strictEqual(sOv.activeChapterIndex, 1);
+  assert.strictEqual(sOv.yaw, st.chapters[1].camera.yaw);
+});
+
+test('PR #73 R21 falsification: strict integer bounds in updateChapterCopy/captureChapterCamera, invalid activeChapterIndex fallback in syncStoryDOM, bidi/BOM/LS/PS controls, and .story-card color', () => {
+  const st = DimensionStory.defaultStory();
+  for (const badIdx of ['__proto__', 'constructor', 'toString', '0', -1, 1.5, NaN]) {
+    assert.throws(() => DimensionStory.updateChapterCopy(st, badIdx, { title: 'Hi' }), RangeError, `R21 updateChapterCopy badIdx=${String(badIdx)}`);
+    assert.throws(() => DimensionStory.captureChapterCamera(st, badIdx, { yaw: 0, pitch: 0, distance: 8 }), RangeError, `R21 captureChapterCamera badIdx=${String(badIdx)}`);
+  }
+  for (const badCh of ['\u061c', '\u200e', '\u200f', '\u2028', '\u2029', '\u2060', '\ufeff']) {
+    const s = DimensionStory.defaultStory(); s.chapters[0].title = 'A' + badCh + 'B';
+    assert.throws(() => DimensionStory.validateStory(s), /control characters/i);
+  }
+  assert.match(DimensionStory.buildStoryCSS(st), /\.story-card\{[^}]*color:#f2eefc;/);
+  // syncStoryDOM ignores invalid activeChapterIndex values and falls back cleanly
+  const cards = st.chapters.map(() => ({ style: { setProperty() {} }, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, classList: { add() {}, remove() {}, toggle() {} } }));
+  const mockDom = { querySelectorAll: sel => sel === '[data-story-chapter]' ? cards : [] };
+  DimensionStory.syncStoryDOM(mockDom, st, 0, { activeChapterIndex: -1 });
+  assert.strictEqual(cards[0].attrs['aria-current'], 'step');
+});
+
+test('PR #73 R22 falsification: Array camera/mobileCamera rejected, Symbol index throws RangeError, reducedMotion pitch clamped, and expanded invisibles rejected', () => {
+  const sArrCam = DimensionStory.defaultStory(); sArrCam.chapters[0].camera = [];
+  assert.throws(() => DimensionStory.validateStory(sArrCam), /camera object/i);
+  const sArrMob = DimensionStory.defaultStory(); sArrMob.chapters[0].mobileCamera = [];
+  assert.throws(() => DimensionStory.validateStory(sArrMob), /mobileCamera must be an object/i);
+  assert.throws(() => DimensionStory.updateChapterCopy(DimensionStory.defaultStory(), Symbol('x'), { title: 'Hi' }), RangeError);
+  assert.throws(() => DimensionStory.captureChapterCamera(DimensionStory.defaultStory(), Symbol('x'), { yaw: 0, pitch: 0, distance: 8 }), RangeError);
+  const sPitch = DimensionStory.defaultStory(); sPitch.chapters[0].camera.pitch = 1.5;
+  assert.strictEqual(DimensionStory.sampleCamera(sPitch, 0, { reducedMotion: true }).pitch, 1.45);
+  for (const ch of ['\u00ad', '\u034f', '\u180e', '\u2061', '\ufff9', '\uffff']) {
+    const s = DimensionStory.defaultStory(); s.chapters[0].title = 'X' + ch + 'Y';
+    assert.throws(() => DimensionStory.validateStory(s), /control characters/i);
+  }
+});
+
+test('PR #73 R23 falsification: Symbol ch.id throws Error (not TypeError) and buildStoryOverlay strips bidi/control/LS/PS', () => {
+  const s = DimensionStory.defaultStory(); s.chapters[0].id = Symbol('s');
+  assert.throws(() => DimensionStory.validateStory(s), e => e instanceof Error && !(e instanceof TypeError) && /invalid id/i.test(e.message));
+  const rawSt = DimensionStory.defaultStory();
+  rawSt.chapters[0].title = 'Hi\u202e\u00ad\u2028There';
+  const html = DimensionStory.buildStoryOverlay(rawSt);
+  assert.ok(!html.includes('\u202e') && !html.includes('\u00ad') && !html.includes('\u2028'));
+});
+
+test('PR #73 R24 falsification: addChapter null/Symbol options.id safe, removeChapter Symbol RangeError, and U+E0001 tag char blocked/stripped', () => {
+  const st = DimensionStory.defaultStory();
+  assert.doesNotThrow(() => DimensionStory.addChapter(st, null));
+  assert.doesNotThrow(() => DimensionStory.addChapter(st, { id: Symbol('c') }));
+  assert.throws(() => DimensionStory.removeChapter(st, Symbol('r')), RangeError);
+  const badTag = DimensionStory.defaultStory();
+  badTag.chapters[0].title = 'A\u{E0001}B';
+  assert.throws(() => DimensionStory.validateStory(badTag), /control characters/i);
+  assert.ok(!DimensionStory.buildStoryOverlay(badTag).includes('\u{E0001}'));
+});
+
+test('PR #73 R25 falsification: addChapter rejects reserved prototype IDs (__proto__, constructor, prototype)', () => {
+  const st = DimensionStory.defaultStory();
+  for (const reserved of ['__proto__', 'constructor', 'prototype']) {
+    const res = DimensionStory.addChapter(st, { id: reserved });
+    assert.ok(/^stage-\d+$/.test(res.story.chapters[res.index].id), `Expected safe fallback for ${reserved}`);
+  }
+});
+
+test('PR #73 R26 falsification: case-insensitive reserved IDs rejected in validateStory/addChapter and lone surrogates stripped in escapeHTML', () => {
+  const st = DimensionStory.defaultStory();
+  for (const reserved of ['CONSTRUCTOR', 'toString', 'hasOwnProperty', 'ValueOf']) {
+    const res = DimensionStory.addChapter(st, { id: reserved });
+    assert.ok(/^stage-\d+$/.test(res.story.chapters[res.index].id));
+    const bad = DimensionStory.defaultStory();
+    bad.chapters[0].id = reserved;
+    assert.throws(() => DimensionStory.validateStory(bad), /invalid id/i);
+  }
+  assert.equal(DimensionStory.escapeHTML('A\uD800B\uDC00C'), 'ABC');
+});
+
+test('PR #73 R34 falsification: sampleCamera ignores out-of-range options.focalRadius 0 and 999 (SCI-R33-011)', () => {
+  const st = DimensionStory.defaultStory();
+  const base = DimensionStory.sampleCamera(st, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0 });
+  const fr0 = DimensionStory.sampleCamera(st, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, focalRadius: 0 });
+  const fr999 = DimensionStory.sampleCamera(st, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, focalRadius: 999 });
+  assert.equal(fr0.effectiveDistance, base.effectiveDistance, 'focalRadius=0 must be ignored');
+  assert.equal(fr999.effectiveDistance, base.effectiveDistance, 'focalRadius=999 must be ignored');
+});
+
+test('PR #73 R35 falsification: sampleCamera bounds story.focalRadius (ARB-R34-014) and honors options.useMobileCamera', () => {
+  const stHigh = DimensionStory.defaultStory();
+  stHigh.focalRadius = 999;
+  const stZero = DimensionStory.defaultStory();
+  stZero.focalRadius = 0;
+  const stDef = DimensionStory.defaultStory();
+  stDef.focalRadius = 2.0;
+  const dDef = DimensionStory.sampleCamera(stDef, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0 }).effectiveDistance;
+  assert.equal(DimensionStory.sampleCamera(stHigh, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0 }).effectiveDistance, dDef);
+  assert.equal(DimensionStory.sampleCamera(stZero, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0 }).effectiveDistance, dDef);
+
+  const stMob = DimensionStory.defaultStory();
+  stMob.chapters[0].mobileCamera = { yaw: 1.5, pitch: -0.2, distance: 18, target: [0, -2, 0], fov: 45 };
+  const asMob = DimensionStory.sampleCamera(stMob, 0, { viewportWidth: 1024, viewportHeight: 1024, activeChapterIndex: 0, useMobileCamera: true });
+  const asDesk = DimensionStory.sampleCamera(stMob, 0, { viewportWidth: 1024, viewportHeight: 1024, activeChapterIndex: 0, useMobileCamera: false });
+  assert.equal(asMob.yaw, 1.5, 'useMobileCamera:true must select mobileCamera even at 1:1');
+  assert.notEqual(asDesk.yaw, 1.5, 'useMobileCamera:false must select desktop camera even at 1:1');
+});
+
+test('PR #73 R36 falsification: reducedMotion clamps snapCam.distance >= 1.0 (SCI-R35-012)', () => {
+  const st = DimensionStory.defaultStory();
+  st.chapters[0].camera.distance = 0.2;
+  const r = DimensionStory.sampleCamera(st, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, reducedMotion: true });
+  assert.equal(r.distance, 1.0, 'SCI-R35-012: reducedMotion snapCam.distance must clamp to >= 1.0');
+});
+
+test('PR #73 R37 falsification: sampleCamera guards non-finite/undefined distance across all branches (R37-UX-07)', () => {
+  for (const bad of [NaN, Infinity, -Infinity, undefined]) {
+    const s1 = DimensionStory.defaultStory();
+    s1.chapters[0].camera.distance = bad;
+    const rRm = DimensionStory.sampleCamera(s1, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, reducedMotion: true });
+    assert.ok(Number.isFinite(rRm.distance) && Number.isFinite(rRm.effectiveDistance) && rRm.distance >= 1.0);
+    const rNorm = DimensionStory.sampleCamera(s1, 0.1, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, reducedMotion: false });
+    assert.ok(Number.isFinite(rNorm.distance) && Number.isFinite(rNorm.effectiveDistance) && rNorm.distance >= 1.0);
+    s1.chapters[0].mobileCamera = { yaw: 0.4, pitch: -0.2, distance: bad, target: [0, 0, 0], fov: 45 };
+    const rMob = DimensionStory.sampleCamera(s1, 0.1, { viewportWidth: 390, viewportHeight: 844, activeChapterIndex: 0, reducedMotion: false, useMobileCamera: true });
+    assert.ok(Number.isFinite(rMob.distance) && Number.isFinite(rMob.effectiveDistance) && rMob.distance >= 1.0);
+  }
+});
+
+test('PR #73 R38 falsification: sampleCamera and computeFramingDistance guard fov [1,179] and s.camera.distance >= 1.0 (R38-UX-06)', () => {
+  for (const badFov of [Infinity, -Infinity, -5, 0, NaN]) {
+    const f = DimensionStory.computeFramingDistance({ distance: 10, fov: badFov }, 1280, 720, 3.0);
+    assert.ok(Number.isFinite(f.effectiveDistance) && f.effectiveDistance > 0, `bad fov ${badFov} in computeFramingDistance`);
+    const s = DimensionStory.defaultStory();
+    s.chapters[0].camera.fov = badFov;
+    const rRm = DimensionStory.sampleCamera(s, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, reducedMotion: true });
+    assert.equal(rRm.fov, 45.0, `bad fov ${badFov} reducedMotion`);
+    const rNorm = DimensionStory.sampleCamera(s, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, reducedMotion: false });
+    assert.equal(rNorm.fov, 45.0, `bad fov ${badFov} normal`);
+    s.chapters[0].mobileCamera = { yaw: 0.4, pitch: -0.2, distance: 12, target: [0, 0, 0], fov: badFov };
+    const rMob = DimensionStory.sampleCamera(s, 0, { viewportWidth: 390, viewportHeight: 844, activeChapterIndex: 0, reducedMotion: false, useMobileCamera: true });
+    assert.equal(rMob.fov, 45.0, `bad fov ${badFov} mobile`);
+  }
+  const sLow = DimensionStory.defaultStory();
+  sLow.camera = { distance: 0.5 };
+  sLow.chapters[0].camera.distance = NaN;
+  assert.equal(DimensionStory.sampleCamera(sLow, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, reducedMotion: true }).distance, 1.0);
+  assert.equal(DimensionStory.sampleCamera(sLow, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, reducedMotion: false }).distance, 1.0);
+});
+
+test('PR #73 R39 falsification: computeFramingDistance null/bad inputs, near >= 0.01, mobileCamera.fov inheritance, and pre-interp distance clamp (R39-UX-04)', () => {
+  for (const badCam of [null, undefined, { distance: NaN, fov: 50, near: -1 }, { distance: -5, fov: 50, near: 0 }]) {
+    const f = DimensionStory.computeFramingDistance(badCam, 1280, 720, NaN);
+    assert.ok(Number.isFinite(f.effectiveDistance) && f.near >= 0.01 && Number.isFinite(f.far), 'null/bad camera & focalRadius must yield finite framing');
+  }
+  const s = DimensionStory.defaultStory();
+  s.chapters[0].camera.fov = 62;
+  s.chapters[0].mobileCamera = { yaw: 0.4, pitch: -0.2, distance: 12, target: [0, 0, 0] };
+  assert.equal(DimensionStory.sampleCamera(s, 0, { viewportWidth: 390, viewportHeight: 844, activeChapterIndex: 0, reducedMotion: true, useMobileCamera: true }).fov, 62);
+  assert.equal(DimensionStory.sampleCamera(s, 0, { viewportWidth: 390, viewportHeight: 844, activeChapterIndex: 0, reducedMotion: false, useMobileCamera: true }).fov, 62);
+  const sClamp = DimensionStory.defaultStory();
+  sClamp.chapters[0].camera.distance = 0.2;
+  sClamp.chapters[1].camera.distance = 5.0;
+  const rMid = DimensionStory.sampleCamera(sClamp, 0.25, { viewportWidth: 1280, viewportHeight: 720, reducedMotion: false });
+  assert.ok(rMid.distance >= 3.0, `Expected pre-clamped endpoint interp >= 3.0 (got ${rMid.distance})`);
+});
+
+test('PR #73 R40 falsification: computeFramingDistance finite w/h & rawFocalRadius=2.0 & far>near, mobileCamera inheritance/yaw/pitch guards', () => {
+  for (const [w, h] of [[Infinity, Infinity], [NaN, 720], [0, -10], [1280, Infinity]]) {
+    const f = DimensionStory.computeFramingDistance({ distance: 10, fov: 45, near: 500, far: 100 }, w, h, NaN);
+    assert.ok(Number.isFinite(f.aspect) && f.aspect > 0, `non-finite aspect for ${w}x${h}`);
+    assert.ok(Number.isFinite(f.requiredDistance) && f.requiredDistance > 0, 'invalid rawFocalRadius must default to 2.0 (>0 requiredDistance)');
+    assert.ok(f.far > f.near, `far (${f.far}) must exceed near (${f.near})`);
+  }
+  const fBigNear = DimensionStory.computeFramingDistance({ distance: 10, fov: 45, near: 1e6, far: 100 }, 1280, 720, 2);
+  assert.ok(fBigNear.far > fBigNear.near, 'far must strictly exceed huge near');
+
+  const s = DimensionStory.defaultStory();
+  s.chapters[0].camera = { yaw: 0.5, pitch: -0.2, distance: 8, target: [1, 2, 3], fov: 50 };
+  s.chapters[1].camera = { yaw: 1.0, pitch: 0.1, distance: 14, target: [4, 5, 6], fov: 55 };
+  s.chapters[0].mobileCamera = { yaw: NaN, pitch: NaN };
+  s.chapters[1].mobileCamera = { yaw: 1.2, pitch: 0.2 };
+  const rRm = DimensionStory.sampleCamera(s, 0, { viewportWidth: 390, viewportHeight: 844, activeChapterIndex: 0, reducedMotion: true, useMobileCamera: true });
+  assert.equal(rRm.yaw, 0.5);
+  assert.equal(rRm.pitch, -0.2);
+  assert.equal(rRm.distance, 8);
+  assert.deepEqual(rRm.target, [1, 2, 3]);
+  const rMid = DimensionStory.sampleCamera(s, 0.25, { viewportWidth: 390, viewportHeight: 844, activeChapterIndex: 0, reducedMotion: false, useMobileCamera: true });
+  assert.ok(Number.isFinite(rMid.yaw) && Number.isFinite(rMid.pitch));
+  assert.ok(rMid.distance > 8 && rMid.distance < 14, `mobileCamera omitted distance must inherit dA=8..dB=14 (got ${rMid.distance})`);
+  assert.ok(rMid.target[0] > 1 && rMid.target[0] < 4, 'mobileCamera omitted target must inherit chapter target');
+  s.chapters[0].mobileCamera = { yaw: 0.5, pitch: -0.2, distance: 0.2 };
+  s.chapters[1].mobileCamera = { yaw: 1.0, pitch: 0.1, distance: 5.0 };
+  const rMobClamp = DimensionStory.sampleCamera(s, 0.25, { viewportWidth: 390, viewportHeight: 844, activeChapterIndex: 0, reducedMotion: false, useMobileCamera: true });
+  assert.ok(rMobClamp.distance >= 3.0, `mobileCamera distance must pre-clamp >= 1.0 before lerp (got ${rMobClamp.distance})`);
+});
+
+test('PR #73 R41 falsification: 3 RGI flags in validateChapterText (#6), sub-1px aspect/focalRadius/huge-near/empty-chapters/NaN-target/pitch (#8)', () => {
+  const s = DimensionStory.defaultStory();
+  s.chapters[0].title = 'UK 🏴󠁧󠁢󠁥󠁮󠁧󠁿 🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿';
+  assert.doesNotThrow(() => DimensionStory.validateStory(s), 'R41 #6: 3 RGI subdivision flags allowed in chapter titles');
+  s.chapters[0].title = 'Bad \u{1F3F4}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E007F}';
+  assert.throws(() => DimensionStory.validateStory(s), /unsupported flag tag sequence/i, 'R41 #6 / R46 #8: arbitrary flag tag sequence rejected with accurate message');
+
+  const fSub = DimensionStory.computeFramingDistance({ distance: 10, fov: 45, near: 1e160 }, 0.5, 2, 0);
+  assert.ok(Math.abs(fSub.aspect - 0.25) < 1e-6, `R41 #8: sub-1px aspect preserved (got ${fSub.aspect})`);
+  assert.ok(fSub.requiredDistance > 0, 'R41 #8: focalRadius=0 defaults to 2.0');
+  assert.ok(Number.isFinite(fSub.far) && fSub.far > fSub.near, 'R41 #8: huge near capped so far stays finite > near');
+
+  const rEmpty = DimensionStory.sampleCamera({ chapters: [] }, 0, { viewportWidth: -10, viewportHeight: NaN });
+  assert.ok(Number.isFinite(rEmpty.distance) && rEmpty.fov > 0, 'R41 #8: empty chapters & bad w/h handled safely');
+
+  const sBad = DimensionStory.defaultStory();
+  sBad.chapters[0].camera = { yaw: 0, pitch: 2e6, distance: 10, target: [NaN, 1, 2], fov: 45 };
+  sBad.chapters[1].camera = { yaw: 0, pitch: 0.2, distance: 12, target: [3, 4, 5], fov: 45 };
+  const rRm = DimensionStory.sampleCamera(sBad, 0, { activeChapterIndex: 0, reducedMotion: true });
+  assert.equal(rRm.pitch, 0, 'R41 #8: reducedMotion pitch >1e6 falls back to 0');
+  assert.deepEqual(rRm.target, [0, 0, 0], 'R41 #8: invalid NaN target falls back to [0,0,0]');
+  const rNorm = DimensionStory.sampleCamera(sBad, 0.25, { reducedMotion: false });
+  assert.ok(rNorm.pitch >= 0 && rNorm.pitch <= 0.2, `R41 #8: normal pitch >1e6 uses sanitized pA=0 (got ${rNorm.pitch})`);
+  assert.ok(Number.isFinite(rNorm.target[0]), 'R41 #8: invalid NaN target sanitized before lerp');
+});
+
+test('PR #73 R42 #9 falsification: zero visible base rejected, near<=1e18, opts=null, null chapters, overflow-safe lerp, escapeHTML 3-RGI flags', () => {
+  const s = DimensionStory.defaultStory();
+  for (const bad of ['\u0301', '\u20dd', '\u200d\u200c', '\ufe0f']) {
+    s.chapters[0].title = bad;
+    assert.throws(() => DimensionStory.validateStory(s), /must not be empty|prohibited|misplaced/i, `R42 #9: zero-visible title U+${bad.codePointAt(0).toString(16)} rejected`);
+  }
+  const fHuge = DimensionStory.computeFramingDistance({ distance: 10, fov: 45, near: 1e35, far: 1e36 }, 1280, 720, 2);
+  assert.ok(fHuge.near <= 1e18 && Number.isFinite(Math.fround(fHuge.near)) && Number.isFinite(Math.fround(fHuge.far)) && fHuge.far > fHuge.near, 'R42 #9: near/far finite in float32');
+  assert.doesNotThrow(() => DimensionStory.sampleCamera({ chapters: [null, { progress: NaN, camera: null }] }, 0.5, null), 'R42 #9: null options/chapters/camera safe');
+  const sOv = DimensionStory.defaultStory();
+  sOv.chapters[0].camera = { yaw: 0, pitch: 0, distance: 10, target: [1e308, 0, 0], fov: 45 };
+  sOv.chapters[1].camera = { yaw: 0, pitch: 0, distance: 10, target: [-1e308, 0, 0], fov: 45 };
+  const rOv = DimensionStory.sampleCamera(sOv, 0.25, { reducedMotion: false });
+  assert.ok(Number.isFinite(rOv.target[0]), `R42 #9: overflow-safe lerp on +-1e308 (got ${rOv.target[0]})`);
+  const esc = DimensionStory.escapeHTML('UK 🏴󠁧󠁢󠁥󠁮󠁧󠁿 🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿 <b>');
+  assert.equal(esc, 'UK 🏴󠁧󠁢󠁥󠁮󠁧󠁿 🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿 &lt;b&gt;', 'R42 #9: escapeHTML preserves 3 RGI flags while escaping HTML');
+});
+
+test('PR #73 R43 #6 falsification: Braille/Default_Ignorable rejection, escapeHTML seenBase, near/far depth ratio, null opts guards, mobileCamera pitch clamp', () => {
+  const s = DimensionStory.defaultStory();
+  for (const ch of ['\u2800', '\u{1d159}', '\u2065', '\u180b']) {
+    s.chapters[0].title = ch;
+    assert.throws(() => DimensionStory.validateStory(s), /prohibited|empty/i, `R43 #6: filler U+${ch.codePointAt(0).toString(16)} rejected`);
+  }
+  assert.equal(DimensionStory.escapeHTML('\u0301AB'), 'AB', 'R43 #6: escapeHTML strips leading orphan combining mark');
+  assert.equal(DimensionStory.escapeHTML('\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}\u200b\u0301'), '\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}', 'R44 #7: stripUnsafeChars parity resets seenBase on U+200B');
+  const f = DimensionStory.computeFramingDistance({ distance: 10, fov: 45, near: 50, far: 1e30 }, 1280, 720, 2);
+  assert.ok(f.near <= f.effectiveDistance * 0.9, `R43 #6: near clamped <= 0.9*effectiveDistance (got ${f.near} vs ${f.effectiveDistance})`);
+  assert.ok(f.far / f.near <= 1e6 + 1, `R43 #6: far/near <= 1e6 (got ${f.far / f.near})`);
+  assert.doesNotThrow(() => DimensionStory.syncStoryDOM({ querySelectorAll: () => [] }, null, 0, null), 'R43 #6: syncStoryDOM null options safe');
+  assert.doesNotThrow(() => DimensionStory.captureChapterCamera(DimensionStory.defaultStory(), 0, { yaw: 0, pitch: 0, distance: 10 }, null), 'R43 #6: captureChapterCamera null options safe');
+  const sMobHi = DimensionStory.defaultStory();
+  sMobHi.chapters[0].mobileCamera = { yaw: 0, pitch: 5, distance: 10, fov: 45, target: [0, 0, 0] };
+  sMobHi.chapters[1].mobileCamera = { yaw: 0, pitch: 5, distance: 10, fov: 45, target: [0, 0, 0] };
+  assert.equal(DimensionStory.sampleCamera(sMobHi, 0.25, { viewportWidth: 390, viewportHeight: 844 }).pitch, 1.45, 'R43 #6 (Mutant 3b): mobileCamera pitch >1.45 clamped');
+  const sMobLo = DimensionStory.defaultStory();
+  sMobLo.chapters[0].mobileCamera = { yaw: 0, pitch: -5, distance: 10, fov: 45, target: [0, 0, 0] };
+  sMobLo.chapters[1].mobileCamera = { yaw: 0, pitch: -5, distance: 10, fov: 45, target: [0, 0, 0] };
+  assert.equal(DimensionStory.sampleCamera(sMobLo, 0.25, { viewportWidth: 390, viewportHeight: 844 }).pitch, -1.45, 'R43 #6 (Mutant 3b): mobileCamera pitch <-1.45 clamped');
+
+  // R44 #7: \p{Cf} rejection, buildStoryOverlay eyebrow/badge fallback & escaping, extreme computeFramingDistance
+  const sCf = DimensionStory.defaultStory();
+  for (const cf of ['\u0600', '\u0890', '\u06dd']) {
+    sCf.chapters[0].title = 'A' + cf + 'B';
+    assert.throws(() => DimensionStory.validateStory(sCf), /prohibited/i, `R44 #7: Cf U+${cf.codePointAt(0).toString(16)} rejected`);
+  }
+  const sOv = DimensionStory.defaultStory();
+  sOv.chapters[0].eyebrow = '\u0301\u200c\u202e';
+  sOv.chapters[0].badge = '\u0301';
+  const ovHtml = DimensionStory.buildStoryOverlay(sOv);
+  assert.ok(ovHtml.includes("<span class='story-badge' dir='auto'>STAGE 01 · 0%</span>"), 'R44 #7: blank sanitized eyebrow/badge falls back to STAGE 01 · 0%');
+  sOv.chapters[0].eyebrow = '<img src=x onerror=alert(1)>';
+  assert.ok(DimensionStory.buildStoryOverlay(sOv).includes('&lt;img src=x onerror=alert(1)&gt;'), 'R44 #7: buildStoryOverlay escapes eyebrow HTML');
+
+  const fTiny = DimensionStory.computeFramingDistance({ distance: 0.005, fov: 45, near: 0.1, far: 100 }, 1280, 720, 1e-4);
+  assert.ok(fTiny.near > 0 && fTiny.near < fTiny.effectiveDistance - 1e-4 && fTiny.near <= 0.9 * fTiny.effectiveDistance, `R44 #7: tiny near=${fTiny.near} eff=${fTiny.effectiveDistance}`);
+  assert.ok(fTiny.far / fTiny.near <= 1e6 + 1, `R44 #7: tiny far/near=${fTiny.far / fTiny.near}`);
+
+  const fHuge = DimensionStory.computeFramingDistance({ distance: 10, fov: 1, near: 0.1, far: 100 }, 1280, 720, 1e6);
+  assert.ok(fHuge.near <= 0.9 * fHuge.effectiveDistance && fHuge.near < fHuge.effectiveDistance - 1e6, `R44 #7: huge near=${fHuge.near} eff=${fHuge.effectiveDistance}`);
+  assert.ok(fHuge.far >= 2 * (fHuge.effectiveDistance + 1e6) - 1, `R44 #7: huge far=${fHuge.far}`);
+  assert.ok(fHuge.far / fHuge.near <= 1e6, `R45 #8: strict far/near <= 1e6 without 1-ULP overshoot (got ${fHuge.far / fHuge.near})`);
+
+  // R45/R46 #8: dir='auto' on child text nodes, invalid U+1F3F4+tag strip, Zalgo combining cap 4 + joiner/VS bypass, distinct error messages, strict far/near <= 1e6
+  const fEdge1 = DimensionStory.computeFramingDistance({ fov: 90, distance: 0, near: 10, far: 1e20 }, 0, 0, 0.001);
+  const fEdge2 = DimensionStory.computeFramingDistance({ distance: 0, fov: 1, near: 0.1, far: 1e6 }, 1, 4096, 1e-6);
+  assert.ok(fEdge1.far / fEdge1.near <= 1e6, `R46 #8 edge1 far/near=${fEdge1.far / fEdge1.near}`);
+  assert.ok(fEdge2.far / fEdge2.near <= 1e6, `R46 #8 edge2 far/near=${fEdge2.far / fEdge2.near}`);
+  const ovHtmlR46 = DimensionStory.buildStoryOverlay(DimensionStory.defaultStory());
+  assert.ok(ovHtmlR46.includes("<span class='story-badge' dir='auto'>") && ovHtmlR46.includes("<h2 dir='auto'>") && ovHtmlR46.includes("<p dir='auto'>") && !ovHtmlR46.includes("<article class='story-card' dir='auto'"), "R46 #7: dir='auto' on child text nodes, not <article>");
+  assert.equal(DimensionStory.escapeHTML('\u{1f3f4}\u{e0075}\u{e0073}\u{e007f}'), '', 'R45 #8: invalid tag flag stripped completely');
+  assert.equal(DimensionStory.escapeHTML('A' + '\u0301'.repeat(20)), 'A' + '\u0301'.repeat(4), 'R46 #8: combining marks capped at 4');
+  assert.equal(DimensionStory.escapeHTML('a' + '\u0301\u0301\u0301\u200d'.repeat(20)), 'a' + '\u0301'.repeat(4), 'R46 #8: ZWJ does not reset combining mark counter');
+  assert.equal(DimensionStory.escapeHTML('a' + '\u0301\u0301\u0301\ufe0f'.repeat(20)), 'a' + '\u0301'.repeat(4), 'R46 #8: VS16 does not reset combining mark counter');
+  assert.equal(DimensionStory.escapeHTML('\u0627\u0651\u064e\u0653\u0654'), '\u0627\u0651\u064e\u0653\u0654', 'R46 #8: valid 4-mark Arabic preserved');
+  {
+    const sb = DimensionStory.defaultStory();
+    sb.chapters[0].title = 'A\u0301\u0301\u0301\u0301\u0301';
+    assert.throws(() => DimensionStory.validateStory(sb), /excessive combining marks/i, 'R46 #8: >4 combining marks message');
+    sb.chapters[0].title = '\u{1f3f4}\u{e0075}\u{e0073}\u{e007f}';
+    assert.throws(() => DimensionStory.validateStory(sb), /unsupported flag tag sequence/i, 'R46 #8: invalid flag message');
+  }
+  for (const badJoin of ['\u200c', 'a\u200c', '\u200da', 'a\u200d\u200db', 'a\u200c\u200db', 'A\ufe0f', 'a\ufe0e', '\u{1f3f4}\u{e0075}\u{e0073}\u{e007f}', 'A\u0301\u0301\u0301\u0301\u0301']) {
+    const sb = DimensionStory.defaultStory();
+    sb.chapters[0].title = badJoin;
+    assert.throws(() => DimensionStory.validateStory(sb), /prohibited|unsupported|excessive|misplaced|empty/i, `R46 #8: bad sequence rejected in validateStory: ${JSON.stringify(badJoin)}`);
+  }
+  // R47 #8: joiner before invalid U+1F3F4 tag stripped, keycap initializes combCount=2 (max 4 \p{M}), distinct misplaced error message
+  assert.equal(DimensionStory.escapeHTML('a\u200d\u{1f3f4}\u{e0061}'), 'a', 'R47 #8: joiner before invalid tag flag dropped');
+  assert.equal(DimensionStory.escapeHTML('1\ufe0f\u20e3\u0301\u0301\u0301\u0301'), '1\ufe0f\u20e3\u0301\u0301', 'R47 #8: keycap starts combCount=2 capping total marks at 4');
+  {
+    const sb = DimensionStory.defaultStory();
+    sb.chapters[0].title = 'A\u200d\u200dB';
+    assert.throws(() => DimensionStory.validateStory(sb), /misplaced combining mark, joiner, or variation selector/i, 'R47 #8: misplaced joiner message');
+    sb.chapters[0].title = '1\ufe0f\u20e3\u0301\u0301\u0301';
+    assert.throws(() => DimensionStory.validateStory(sb), /excessive combining marks/i, 'R47 #8: keycap + 3 marks = 5 > 4');
+    sb.chapters[0].title = 'a\ufe0f\u0301\u0301\u0301\u0301';
+    assert.throws(() => DimensionStory.validateStory(sb), /misplaced combining mark, joiner, or variation selector/i, 'R48 #6: a+VS16+4 marks throws misplaced');
+    sb.chapters[0].title = 'a\u0301\u0301\u0301\u0301\ufe0f';
+    assert.throws(() => DimensionStory.validateStory(sb), /misplaced combining mark, joiner, or variation selector/i, 'R48 #6: a+4 marks+VS16 throws misplaced');
+    for (const excVs of ['\u2600\ufe0f\u0301\u0301\u0301\u0301', '\u2764\ufe0f\u0301\u0301\u0301\u0301', '\u2600\ufe0e\u0301\u0301\u0301\u0301']) {
+      sb.chapters[0].title = excVs;
+      assert.throws(() => DimensionStory.validateStory(sb), /excessive combining marks/i, `R49 #8: valid-base VS + 4 marks = 5 > 4 throws excessive`);
+    }
+  }
+  assert.equal(DimensionStory.escapeHTML('a\u200d\u{1f3f4}b'), 'a\u200d\u{1f3f4}b', 'R48 #6: standalone black flag after ZWJ allowed');
+  assert.equal(DimensionStory.escapeHTML('a\u200d\u{1f3f4}\u200d\u2620\ufe0fb'), 'a\u200d\u{1f3f4}\u200d\u2620\ufe0fb', 'R48 #6: pirate flag after ZWJ allowed');
+  assert.equal(DimensionStory.escapeHTML('\u2600\ufe0f\u0301\u0301\u0301\u0301'), '\u2600\ufe0f\u0301\u0301\u0301', 'R48 #6: VS16 counts as 1 \\p{M} capping total marks at 4');
+  for (const goodJoin of ['می\u200cخواهم', '👨‍👩‍👧‍👦', '1\ufe0f\u20e3', '\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}', '\u0627\u0651\u064e\u0653\u0654']) {
+    const sg = DimensionStory.defaultStory();
+    sg.chapters[0].title = goodJoin;
+    assert.doesNotThrow(() => DimensionStory.validateStory(sg), `R46 #8: valid sequence accepted: ${JSON.stringify(goodJoin)}`);
+  }
+});
+
 
 
 

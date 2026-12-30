@@ -666,13 +666,10 @@ assert.throws(() => {
   const zeroLenJpeg = Buffer.from([
     0xff, 0xd8,             // SOI
     0xff, 0xe0, 0x00, 0x00, // APP0 with invalid segmentLen = 0
-    0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x20, 0x01, 0x01
+    0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x20, 0x01, 0x01, 0x11, 0x00
   ]);
   const view0 = new DataView(zeroLenJpeg.buffer, zeroLenJpeg.byteOffset, zeroLenJpeg.byteLength);
-  const info0 = ImageValidator.inspectImage(view0, 0, zeroLenJpeg.byteLength);
-  assert.equal(info0.mimeType, 'image/jpeg');
-  assert.equal(info0.width, 0);
-  assert.equal(info0.height, 0);
+  assert.throws(() => ImageValidator.inspectImage(view0, 0, zeroLenJpeg.byteLength), /Invalid JPEG segment length/i);
 
   const oneLenJpeg = Buffer.from([
     0xff, 0xd8,             // SOI
@@ -680,10 +677,7 @@ assert.throws(() => {
     0xff, 0xd9              // EOI
   ]);
   const view1 = new DataView(oneLenJpeg.buffer, oneLenJpeg.byteOffset, oneLenJpeg.byteLength);
-  const info1 = ImageValidator.inspectImage(view1, 0, oneLenJpeg.byteLength);
-  assert.equal(info1.mimeType, 'image/jpeg');
-  assert.equal(info1.width, 0);
-  assert.equal(info1.height, 0);
+  assert.throws(() => ImageValidator.inspectImage(view1, 0, oneLenJpeg.byteLength), /Invalid JPEG segment length/i);
 }
 
 // Check 25: Mirrored node (negative determinant) preserves normal direction sign
@@ -740,7 +734,7 @@ assert.throws(() => {
 
 // Check 27 (AUD-PR38-056b2ffa-004): JPEG 0xFF fill bytes, standalone markers, and SOF0-SOF3 dimension enforcement
 {
-  const fillOversized = Buffer.from([0xff, 0xd8, 0xff, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x10, 0x00, 0x10, 0x00, 0x01, 0x01]);
+  const fillOversized = Buffer.from([0xff, 0xd8, 0xff, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x10, 0x00, 0x10, 0x00, 0x01, 0x01, 0x11, 0x00]);
   const vFill = new DataView(fillOversized.buffer, fillOversized.byteOffset, fillOversized.byteLength);
   assert.throws(() => ImageValidator.inspectImage(vFill, 0, fillOversized.byteLength), /exceed limit of 2048/);
 
@@ -917,5 +911,408 @@ for (const badVal of [NaN, Infinity, -Infinity]) {
   assert.ok(appSrc.includes('zephyr:dimension:story-stage'), 'dimension/app.js must emit zephyr:dimension:story-stage mark');
 }
 
-console.log('Passed all 32 Dimension glTF 2.0 falsification checks cleanly.');
+// Check 33 (PR #73 R17): truncated JPEG SOF, bv.buffer !== 0, 256 aliasing bufferViews dedup, dual bufferView+uri, RFC 2397 MIME params, strict base64
+{
+  // Truncated JPEG SOF throws
+  const truncSof = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x05, 0x08, 0x00]);
+  const vTrunc = new DataView(truncSof.buffer, truncSof.byteOffset, truncSof.byteLength);
+  assert.throws(() => ImageValidator.inspectImage(vTrunc, 0, truncSof.byteLength), /Truncated JPEG SOF/i);
+
+  // Non-zero bv.buffer rejected
+  const validPng = Buffer.alloc(24);
+  validPng.writeUInt32BE(0x89504e47, 0); validPng.writeUInt32BE(0x0d0a1a0a, 4); validPng.writeUInt32BE(13, 8); validPng.writeUInt32BE(0x49484452, 12); validPng.writeUInt32BE(16, 16); validPng.writeUInt32BE(16, 20);
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const fullBin = Buffer.concat([baseBin, validPng]);
+  const makeDoc = (extra) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: fullBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }, { buffer: 0, byteOffset: 44, byteLength: validPng.length }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }],
+    ...extra
+  });
+  assert.throws(() => parseGLB(createGLB(makeDoc({
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }, { buffer: 1, byteOffset: 44, byteLength: validPng.length }],
+    images: [{ bufferView: 2 }]
+  }), fullBin)), /buffer 0/i);
+
+  // 256 aliasing bufferViews over identical range scan once quickly
+  const aliasBvs = [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }];
+  const aliasImgs = [];
+  for (let i = 0; i < 256; i++) {
+    aliasBvs.push({ buffer: 0, byteOffset: 44, byteLength: validPng.length });
+    aliasImgs.push({ bufferView: i + 2 });
+  }
+  const tStart = performance.now();
+  const aliasRes = parseGLB(createGLB(makeDoc({ bufferViews: aliasBvs, images: aliasImgs }), fullBin));
+  assert.ok(performance.now() - tStart < 150);
+  assert.ok(aliasRes.warnings.some(w => /textures\/images/i.test(w)));
+
+  // Dual bufferView + uri validates BOTH
+  const badPng = Buffer.from(validPng); badPng.writeUInt32BE(4096, 16); badPng.writeUInt32BE(4096, 20);
+  const badUri = `data:image/png;charset=utf-8;base64,${badPng.toString('base64')}`;
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ bufferView: 2, uri: badUri }] }), fullBin)), /4096x4096/i);
+
+  // RFC 2397 MIME param, invalid base64, missing comma
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: badUri }] }), fullBin)), /4096x4096/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: 'data:image/png;base64,not!base64' }] }), fullBin)), /Invalid base64/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: 'data:image/png;base64,AA=A' }] }), fullBin)), /Invalid base64/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: 'data:image/png' }] }), fullBin)), /missing comma/i);
+}
+
+// Check 34 (PR #73 R18): RFC 2397 data URIs, unsafe schemes, canonical base64 padding, percent-encoding, bv.buffer===undefined, JPEG SOF truncation, sparse node.matrix
+{
+  const validPng = Buffer.alloc(24);
+  validPng.writeUInt32BE(0x89504e47, 0); validPng.writeUInt32BE(0x0d0a1a0a, 4); validPng.writeUInt32BE(13, 8); validPng.writeUInt32BE(0x49484452, 12); validPng.writeUInt32BE(16, 16); validPng.writeUInt32BE(16, 20);
+  const bigPng = Buffer.from(validPng); bigPng.writeUInt32BE(4096, 16); bigPng.writeUInt32BE(4096, 20);
+  const bigB64 = bigPng.toString('base64');
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const makeDoc = (extra) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: baseBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }],
+    ...extra
+  });
+  for (const [label, uri, re] of [
+    ['leading ws/C0 before data:', ` \x01data:image/png;base64,${bigB64}`, /Only embedded raster/i],
+    ['leading ASCII spaces before data:', `   data:image/png;base64,${bigB64}`, /4096x4096/i],
+    ['space after data:', `data: image/png;base64,${bigB64}`, /4096x4096/i],
+    ['image/x-png alias', `data:image/x-png;base64,${bigB64}`, /4096x4096/i],
+    ['malformed base64 param', `data:image/png;base64;foo,${bigB64}`, /malformed base64/i],
+    ['empty param', `data:image/png;;base64,${bigB64}`, /empty parameter/i],
+    ['percent-encoded big PNG', `data:image/png,${Array.from(bigPng).map(b => '%' + b.toString(16).padStart(2, '0')).join('')}`, /4096x4096/i],
+    ['non-zero == padding bits', 'data:image/png;base64,AB==', /padding bits/i],
+    ['non-zero = padding bits', 'data:image/png;base64,AAB=', /padding bits/i],
+    ['https scheme', 'https://evil.example/x.png', /Only embedded raster/i],
+    ['javascript scheme', 'javascript:alert(1)', /Only embedded raster/i]
+  ]) {
+    assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri }] }), baseBin)), re, `R18 Check 34: ${label}`);
+  }
+  // bv.buffer === undefined rejected on accessor _accessBuffer
+  assert.throws(() => parseGLB(createGLB(makeDoc({
+    bufferViews: [{ byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }]
+  }), baseBin)), /buffer 0/i);
+  // Truncated JPEG SOF cur + segmentLen > end
+  const truncSof2 = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01]);
+  assert.throws(() => ImageValidator.inspectImage(new DataView(truncSof2.buffer, truncSof2.byteOffset, truncSof2.byteLength), 0, truncSof2.byteLength), /Truncated JPEG SOF/i);
+  // 256 repeated valid data URIs deduplicated quickly
+  const okUri = `data:image/png;base64,${validPng.toString('base64')}`;
+  const tDup = performance.now();
+  const rDup = parseGLB(createGLB(makeDoc({ images: Array.from({ length: 256 }, () => ({ uri: okUri })) }), baseBin));
+  assert.ok(performance.now() - tDup < 150);
+  assert.ok(rDup.warnings.some(w => /textures\/images/i.test(w)));
+  // Sparse node.matrix throws
+  const sparseMat = new Array(16); sparseMat[0] = 1;
+  assert.throws(() => {
+    const parser = new (require('./gltf.js').GLTFParser)(makeDoc({ nodes: [{ mesh: 0, matrix: sparseMat }] }), new DataView(baseBin.buffer, baseBin.byteOffset, baseBin.byteLength));
+    parser.flatten();
+  }, /Invalid non-finite matrix/i);
+}
+
+// Check 35 (PR #73 R19): pure-JS fatal UTF-8 & base64 fallbacks, strict offline URI allowlist, ISO JPEG nf/Lf, buffers.uri, dense TRS/material/scenes, alphaMode warning
+{
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const gltfSrc = fs.readFileSync(path.join(__dirname, 'gltf.js'), 'utf8');
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const validPng = Buffer.alloc(24);
+  validPng.writeUInt32BE(0x89504e47, 0); validPng.writeUInt32BE(0x0d0a1a0a, 4); validPng.writeUInt32BE(13, 8); validPng.writeUInt32BE(0x49484452, 12); validPng.writeUInt32BE(16, 16); validPng.writeUInt32BE(16, 20);
+  const bigPng = Buffer.from(validPng); bigPng.writeUInt32BE(4096, 16); bigPng.writeUInt32BE(4096, 20);
+  const makeDoc = (extra) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: baseBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }],
+    ...extra
+  });
+
+  // 1. Pure-JS fatal UTF-8 ('café-日本語' round-trip + invalid 0xFF) and pure-JS base64 fallback
+  const pureCtxObj = { console, Math, Number, String, Boolean, Array, Object, JSON, DataView, Uint8Array, Int16Array, ArrayBuffer, Error, TypeError, Set, Map, RegExp, Infinity, NaN, TextDecoder: undefined, Buffer: undefined, atob: undefined };
+  pureCtxObj.globalThis = pureCtxObj;
+  const pureCtx = vm.createContext(pureCtxObj);
+  vm.runInContext(gltfSrc, pureCtx);
+  const uniDoc = makeDoc({ extras: { zephyr: { schema: 'zephyr.interop.v1', label: 'café-日本語' } } });
+  const uniRes = pureCtx.DimensionGLTF.parseGLB(createGLB(uniDoc, baseBin));
+  assert.equal(uniRes.extras.zephyr.label, 'café-日本語');
+  assert.throws(() => pureCtx.DimensionGLTF.parseGLB(createGLB(makeDoc({ images: [{ uri: `data:image/png;base64,${bigPng.toString('base64')}` }] }), baseBin)), /4096x4096/i);
+  const badUtf8Buf = Buffer.from(createGLB(makeDoc({}), baseBin));
+  const jsonLen = badUtf8Buf.readUInt32LE(12);
+  badUtf8Buf[20 + jsonLen - 1] = 0xff;
+  assert.throws(() => pureCtx.DimensionGLTF.parseGLB(badUtf8Buf.buffer.slice(badUtf8Buf.byteOffset, badUtf8Buf.byteOffset + badUtf8Buf.byteLength)), /Invalid UTF-8/i);
+
+  // 2. Strict offline URI allowlist, interior control chars, MIME/mimeType mismatch, non-ASCII percent reject
+  for (const [label, img, re] of [
+    ['interior tab in scheme', { uri: 'ht\ttp://evil.example/a.png' }, /Only embedded raster/i],
+    ['interior CR in scheme', { uri: 'jav\rascript:alert(1)' }, /Only embedded raster/i],
+    ['relative path', { uri: 'images/tex.png' }, /Only embedded raster/i],
+    ['ws:// scheme', { uri: 'ws://evil.example' }, /Only embedded raster/i],
+    ['data:base64,', { uri: 'data:base64,AAAA' }, /missing raster image MIME/i],
+    ['data:image/svg+xml', { uri: 'data:image/svg+xml;base64,PHN2Zz4=' }, /Unsupported embedded image MIME/i],
+    ['data:text/html', { uri: 'data:text/html,<h1>x</h1>' }, /Unsupported embedded image MIME/i],
+    ['data:image/webp', { uri: 'data:image/webp;base64,AAAA' }, /Unsupported embedded image MIME/i],
+    ['empty MIME data:,', { uri: 'data:,AAAA' }, /Unsupported embedded image MIME/i],
+    ['mimeType svg', { mimeType: 'image/svg+xml', uri: `data:image/png;base64,${validPng.toString('base64')}` }, /Unsupported image mimeType/i],
+    ['mimeType mismatch', { mimeType: 'image/jpeg', uri: `data:image/png;base64,${validPng.toString('base64')}` }, /does not match/i],
+    ['non-ASCII percent payload', { uri: 'data:image/png,\u00ff' }, /non-ASCII/i]
+  ]) {
+    assert.throws(() => parseGLB(createGLB(makeDoc({ images: [img] }), baseBin)), re, `R19 Check 35: ${label}`);
+  }
+
+  // 3. ISO JPEG nf===0, mismatched Lf, non-SOF truncation
+  for (const badJpg of [
+    [0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x10, 0x00, 0x01, 0x11, 0x00],
+    [0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0c, 0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00, 0x00],
+    [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]
+  ]) {
+    const b = Buffer.from(badJpg);
+    assert.throws(() => ImageValidator.inspectImage(new DataView(b.buffer, b.byteOffset, b.byteLength), 0, b.byteLength), /Truncated JPEG/i);
+  }
+
+  // 4. buffers[].uri, node.matrix len 15, sparse arrays, and translucent alpha warning
+  assert.throws(() => parseGLB(createGLB(makeDoc({ buffers: [{ byteLength: baseBin.length, uri: 'https://evil.example/a.bin' }] }), baseBin)), /External buffer URIs/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ nodes: [{ mesh: 0, matrix: new Array(15).fill(0) }] }), baseBin)), /Invalid non-finite matrix/i);
+  const sparseBcf = [1, 1, 1, 1]; delete sparseBcf[1];
+  assert.throws(() => {
+    const parser = new (require('./gltf.js').GLTFParser)(makeDoc({
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+      materials: [{ pbrMetallicRoughness: { baseColorFactor: sparseBcf } }]
+    }), new DataView(baseBin.buffer, baseBin.byteOffset, baseBin.byteLength));
+    parser.flatten();
+  }, /baseColorFactor/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    materials: [{ pbrMetallicRoughness: { baseColorFactor: [1, 1, 1] } }]
+  }), baseBin)), /baseColorFactor/i);
+  const alphaRes = parseGLB(createGLB(makeDoc({
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    materials: [{ alphaMode: 'BLEND', pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 0.5] } }]
+  }), baseBin));
+  assert.ok(alphaRes.warnings.some(w => /Translucent\/masked/i.test(w)));
+}
+
+// Check 36 (PR #73 R20): Map MIME cross-check, signature mismatch/garbage reject, strict doc.images & header params, JPEG marker/truncation, material:'toString', non-finite NORMAL, flatten() guards
+{
+  const GLTFParser = require('./gltf.js').GLTFParser;
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const validPng = Buffer.alloc(24);
+  validPng.writeUInt32BE(0x89504e47, 0); validPng.writeUInt32BE(0x0d0a1a0a, 4); validPng.writeUInt32BE(13, 8); validPng.writeUInt32BE(0x49484452, 12); validPng.writeUInt32BE(16, 16); validPng.writeUInt32BE(16, 20);
+  const validJpg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9]);
+  const makeDoc = (extra) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: baseBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }],
+    ...extra
+  });
+  const pngUri = `data:image/png;base64,${validPng.toString('base64')}`;
+  const jpgUri = `data:image/jpeg;base64,${validJpg.toString('base64')}`;
+  // seenRawUris cross-checks mimeType on cache hit
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ mimeType: 'image/png', uri: pngUri }, { mimeType: 'image/jpeg', uri: pngUri }] }), baseBin)), /does not match/i);
+  // JPEG-in-PNG and garbage-in-PNG rejected
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: `data:image/png;base64,${validJpg.toString('base64')}` }] }), baseBin)), /does not match/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: `data:image/png;base64,${Buffer.from('not a png').toString('base64')}` }] }), baseBin)), /unrecognized embedded raster/i);
+  // Non-object doc.images / entry, ;evil=param;, Unicode ws in header
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: 'nope' }), baseBin)), /Invalid glTF images/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [null] }), baseBin)), /Invalid glTF image entry/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: `data:image/png;evil=param;base64,${validPng.toString('base64')}` }] }), baseBin)), /unsupported MIME parameter/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: `data:image/png;\u00a0base64,${validPng.toString('base64')}` }] }), baseBin)), /Only embedded raster/i);
+  // validatedRanges cache hit cross-checks mimeType
+  const bvBin = Buffer.concat([baseBin, validPng]);
+  assert.throws(() => parseGLB(createGLB(makeDoc({
+    buffers: [{ byteLength: bvBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }, { buffer: 0, byteOffset: 44, byteLength: validPng.length }],
+    images: [{ mimeType: 'image/png', bufferView: 2 }, { mimeType: 'image/jpeg', bufferView: 2 }]
+  }), bvBin)), /does not match/i);
+  // Valid charset=binary param passes
+  assert.doesNotThrow(() => parseGLB(createGLB(makeDoc({ images: [{ uri: `data:image/jpeg;charset=binary;base64,${validJpg.toString('base64')}` }] }), baseBin)));
+  // JPEG invalid non-0xFF marker and truncated marker length throw
+  for (const [bArr, re] of [
+    [[0xff, 0xd8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], /Invalid JPEG marker/i],
+    [[0xff, 0xd8, 0xff, 0xe0, 0x00, 0x03, 0x00, 0xff, 0xc0, 0x00], /Truncated JPEG SOF/i],
+    [[0xff, 0xd8, 0xff, 0xe0, 0x00, 0x03, 0x00, 0xff, 0xe0, 0x00], /Truncated JPEG segment/i]
+  ]) {
+    const b = Buffer.from(bArr);
+    assert.throws(() => ImageValidator.inspectImage(new DataView(b.buffer, b.byteOffset, b.byteLength), 0, b.byteLength), re);
+  }
+  // material: 'toString' prototype lookup rejected
+  assert.throws(() => parseGLB(createGLB(makeDoc({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 'toString' }] }] }), baseBin)), /Invalid material index/i);
+  // Non-finite NORMAL rejected
+  const nBin = Buffer.alloc(44 + 36); baseBin.copy(nBin, 0);
+  nBin.writeFloatLE(NaN, 44); nBin.writeFloatLE(1, 48); nBin.writeFloatLE(0, 52);
+  assert.throws(() => parseGLB(createGLB(makeDoc({
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 2 }, indices: 1 }] }],
+    buffers: [{ byteLength: nBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }, { buffer: 0, byteOffset: 44, byteLength: 36 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }, { bufferView: 2, componentType: 5126, count: 3, type: 'VEC3' }]
+  }), nBin)), /Invalid normals/i);
+  // Direct GLTFParser.flatten() checks extensionsRequired and invalid doc.scene
+  assert.throws(() => new GLTFParser(makeDoc({ extensionsRequired: ['KHR_draco_mesh_compression'] }), new DataView(baseBin.buffer, baseBin.byteOffset, baseBin.byteLength)).flatten(), /Unsupported required extension/i);
+  assert.throws(() => new GLTFParser(makeDoc({ scene: 9 }), new DataView(baseBin.buffer, baseBin.byteOffset, baseBin.byteLength)).flatten(), /Invalid glTF scene index/i);
+}
+
+// Check 37 (PR #73 R21): SOF-less JPEG -> null, doc.buffers strict, node.mesh strict, no scenes[0] fallback, plain-object materials/pbr/extensions, zero-ReDoS 50k-space URI, dup charset=, dual bv+uri mismatch
+{
+  const GLTFParser = require('./gltf.js').GLTFParser;
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const validPng = Buffer.alloc(24);
+  validPng.writeUInt32BE(0x89504e47, 0); validPng.writeUInt32BE(0x0d0a1a0a, 4); validPng.writeUInt32BE(13, 8); validPng.writeUInt32BE(0x49484452, 12); validPng.writeUInt32BE(16, 16); validPng.writeUInt32BE(16, 20);
+  const validJpg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9]);
+  const makeDoc = (extra) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: baseBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }],
+    ...extra
+  });
+  // 1. SOF-less JPEG returns null
+  const sofLess = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xd9]);
+  assert.strictEqual(ImageValidator.inspectImage(new DataView(sofLess.buffer, sofLess.byteOffset, sofLess.byteLength), 0, sofLess.byteLength), null);
+  // 2. 50k-space data URI rejects in < 50ms (zero ReDoS)
+  const t50k = performance.now();
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: 'data:image/png;base64' + ' '.repeat(50000) + '!' }] }), baseBin)), /header exceeds|missing comma/i);
+  assert.ok(performance.now() - t50k < 50, 'R21: 50k-space data URI must finish in < 50ms');
+  // 3. Leading/trailing C0/CRLF/NBSP/BOM on header rejected even for valid image
+  const pngUri = `data:image/png;base64,${validPng.toString('base64')}`;
+  for (const pre of ['\r\n', '\t', '\x00', '\u00a0', '\ufeff']) {
+    assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: pre + pngUri }] }), baseBin)), /Only embedded raster/i);
+  }
+  // 4. Duplicate charset= rejected
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: `data:image/png;charset=utf-8;charset=binary;base64,${validPng.toString('base64')}` }] }), baseBin)), /duplicate charset/i);
+  // 5. Dual bufferView + uri signature mismatch rejected
+  const dualBin = Buffer.concat([baseBin, validPng]);
+  assert.throws(() => parseGLB(createGLB(makeDoc({
+    buffers: [{ byteLength: dualBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }, { buffer: 0, byteOffset: 44, byteLength: validPng.length }],
+    images: [{ bufferView: 2, uri: `data:image/jpeg;base64,${validJpg.toString('base64')}` }]
+  }), dualBin)), /bufferView and data URI signatures do not match/i);
+  // 6. buffers:[[]], node.mesh:'toString', scenes:[valid,null] scene:1, materials:[[]], unsupported mat.extensions
+  assert.throws(() => parseGLB(createGLB(makeDoc({ buffers: [[]] }), baseBin)), /plain object/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ nodes: [{ mesh: 'toString' }] }), baseBin)), /Invalid mesh index/i);
+  assert.throws(() => new GLTFParser(makeDoc({ scenes: [{ nodes: [0] }, null], scene: 1 }), new DataView(baseBin.buffer, baseBin.byteOffset, baseBin.byteLength)).flatten(), /No scene defined/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }], materials: [[]] }), baseBin)), /Invalid material entry/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }], materials: [{ extensions: { KHR_materials_transmission: {} } }] }), baseBin)), /Unsupported material extension/i);
+}
+
+// Check 38 (PR #73 R22): empty images:[{}], prim.material:null, KHR_materials_unlit:null, prim.extensions/targets, normalized float, sparse accessor, bad node index, 256-byte data: header cap
+{
+  const GLTFParser = require('./gltf.js').GLTFParser;
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const makeDoc = (extra) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: baseBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }],
+    ...extra
+  });
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{}] }), baseBin)), /missing bufferView or uri/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: null }] }] }), baseBin)), /Invalid material index/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }], materials: [{ extensions: { KHR_materials_unlit: null } }] }), baseBin)), /Invalid material extension object/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, extensions: { KHR_draco_mesh_compression: {} } }] }] }), baseBin)), /Unsupported primitive extension/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, targets: [{}] }] }] }), baseBin)), /Morph targets/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', normalized: true }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }] }), baseBin)), /Normalized accessor/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', sparse: {} }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }] }), baseBin)), /Sparse accessors/i);
+  assert.throws(() => new GLTFParser(makeDoc({ scenes: [{ nodes: [99] }] }), new DataView(baseBin.buffer, baseBin.byteOffset, baseBin.byteLength)).flatten(), /Invalid node index/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ images: [{ uri: 'data:image/png;' + ' '.repeat(260) + 'base64,AAAA' }] }), baseBin)), /header exceeds 256/i);
+  assert.throws(() => parseGLB(createGLB(makeDoc({ nodes: [{ mesh: null }] }), baseBin)), /Invalid mesh index/i);
+}
+
+// Check 39 (PR #73 R23): non-boolean normalized flag rejected
+{
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const doc = {
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: baseBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', normalized: 'yes' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }]
+  };
+  assert.throws(() => parseGLB(createGLB(doc, baseBin)), /normalized flag/i);
+}
+
+// Check 40 (PR #73 R24): null prim.mode, byteOffset, byteStride, and scene rejected
+{
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const mk = (extra) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: baseBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }],
+    ...extra
+  });
+  assert.throws(() => parseGLB(createGLB(mk({ scene: null }), baseBin)), /scene/i);
+  assert.throws(() => parseGLB(createGLB(mk({ meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, mode: null }] }] }), baseBin)), /primitive mode/i);
+  assert.throws(() => parseGLB(createGLB(mk({ bufferViews: [{ buffer: 0, byteOffset: null, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }] }), baseBin)), /byteOffset/i);
+  assert.throws(() => parseGLB(createGLB(mk({ bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36, byteStride: null }, { buffer: 0, byteOffset: 36, byteLength: 6 }] }), baseBin)), /stride/i);
+  assert.throws(() => parseGLB(createGLB(mk({ accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', byteOffset: null }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }] }), baseBin)), /byteOffset/i);
+}
+
+// Check 41 (PR #73 R25): explicit null material factors fail closed
+{
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const mk = (mat) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    materials: [mat],
+    buffers: [{ byteLength: baseBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }]
+  });
+  assert.throws(() => parseGLB(createGLB(mk({ pbrMetallicRoughness: { metallicFactor: null } }), baseBin)), /metallicFactor/i);
+  assert.throws(() => parseGLB(createGLB(mk({ pbrMetallicRoughness: { roughnessFactor: null } }), baseBin)), /roughnessFactor/i);
+  assert.throws(() => parseGLB(createGLB(mk({ pbrMetallicRoughness: { baseColorFactor: [1, null, 1, 1] } }), baseBin)), /baseColorFactor/i);
+  assert.throws(() => parseGLB(createGLB(mk({ emissiveFactor: [0, null, 0] }), baseBin)), /emissiveFactor/i);
+}
+
+// Check 42 (PR #73 R26): non-number material factors rejected; out-of-range finite numbers clamped
+{
+  const baseBin = Buffer.alloc(44);
+  [0,0,0, 1,0,0, 0,1,0].forEach((v, i) => baseBin.writeFloatLE(v, i * 4));
+  [0, 1, 2].forEach((v, i) => baseBin.writeUInt16LE(v, 36 + i * 2));
+  const mk = (mat) => ({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    materials: [mat],
+    buffers: [{ byteLength: baseBin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }]
+  });
+  for (const bad of ['bad', true, {}]) {
+    assert.throws(() => parseGLB(createGLB(mk({ pbrMetallicRoughness: { metallicFactor: bad } }), baseBin)), /metallicFactor/i);
+    assert.throws(() => parseGLB(createGLB(mk({ pbrMetallicRoughness: { roughnessFactor: bad } }), baseBin)), /roughnessFactor/i);
+    assert.throws(() => parseGLB(createGLB(mk({ pbrMetallicRoughness: { baseColorFactor: [bad, 0, 0, 1] } }), baseBin)), /baseColorFactor/i);
+    assert.throws(() => parseGLB(createGLB(mk({ emissiveFactor: [bad, 0, 0] }), baseBin)), /emissiveFactor/i);
+  }
+  const ok = parseGLB(createGLB(mk({ pbrMetallicRoughness: { baseColorFactor: [-1, 0.5, 2, 1], metallicFactor: 2, roughnessFactor: -1 }, emissiveFactor: [-1, 0.5, 2] }), baseBin));
+  assert.deepEqual(ok.submeshes[0].material.baseColorFactor, [0, 0.5, 1, 1]);
+  assert.equal(ok.submeshes[0].material.metalness, 1);
+  assert.equal(ok.submeshes[0].material.roughness, 0.08);
+}
+
+console.log('Passed all 42 Dimension glTF 2.0 falsification checks cleanly.');
 

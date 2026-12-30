@@ -11,7 +11,7 @@ const ROOT = path.resolve(__dirname, '..');
 const ALLOWED_DIRS = new Set(['reality', 'foundry', 'dimension']);
 const ALLOWED_FILES = new Set([
   'index.html', 'core.js', 'app.js', 'style.css',
-  'spatial.html', 'spatial.js', 'spatial-renderer.js', 'spatial-core.js', 'integrators.js', 'rotation.js', 'contacts.js', 'expressions.js',
+  'spatial.html', 'spatial.css', 'spatial.js', 'spatial-renderer.js', 'spatial-core.js', 'integrators.js', 'rotation.js', 'contacts.js', 'expressions.js',
   'ghost.js', 'sweep.js', 'sweep-worker.js', 'verification.js',
   'assembly.js', 'assembly-renderer.js', 'enclosure-mesh.js', 'layout.js', 'csg.js', 'board-rules.js', 'fabrication.js', 'slicer.js', 'renderer.js', 'gltf.js', 'curves.js', 'story.js', 'export.js'
 ]);
@@ -400,6 +400,14 @@ async function verifyDimensionOfflineExport(browser, baseUrl, tmpDir) {
     }
     const testScene = window.scene || window.__dimensionScene;
 
+    {
+      const wc = document.createElement('canvas');
+      wc.width = 320; wc.height = 240;
+      wc.style.cssText = 'width:320px;height:240px;position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;';
+      document.body.appendChild(wc);
+      const wp = playerFactory(wc, { scene: testScene, autoPlay: false });
+      wp.draw(0.5); wp.destroy(); wc.remove();
+    }
     const initialHeap = (performance.memory && performance.memory.usedJSHeapSize) || 0;
     let minDrawingBufferWidth = Infinity;
     let minDrawingBufferHeight = Infinity;

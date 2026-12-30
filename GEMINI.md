@@ -3,7 +3,7 @@
 ## Objectives & Four Products
 Zephyr Labs builds four standalone, MIT-licensed, offline-first tools with zero required accounts, paid services, or external repos:
 - `foundry/`: Parametric ESP32/MCU electronics & 3D enclosure studio (ERC, OBB layout, CSG, STL/3MF/SCAD/Python/KiCad/GLB/INO/BOM).
-- `dimension/`: WebGL2/Three.js 3D scene studio (PBR glTF 2.0, quaternion/cubic curves, scroll story, XSS-safe offline HTML/ESM export).
+- `dimension/`: WebGL 3D scene studio (PBR glTF 2.0, quaternion/cubic curves, scroll story, XSS-safe offline HTML/ESM export).
 - `reality/`: 2D/3D numerical physics workbench (symplectic/adaptive integrators, 3D rotation/contacts/joints, eval-free SI AST, ghost/sweeps).
 - `motionscope/`: Standalone Chromium MV3 motion diagnostics extension & report studio (`activeTab`/`scripting`/`storage` only, zero PII/network).
 

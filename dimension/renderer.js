@@ -385,7 +385,7 @@
             ? !!globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches
             : false));
       let objectProgress = progress;
-      if (scene.story && storyEngine) {
+      if (scene.mode === 'scroll' && scene.story && storyEngine) {
         cam = storyEngine.sampleCamera(scene.story, progress, {
           viewportWidth: w,
           viewportHeight: h,
@@ -395,7 +395,7 @@
           const snapCh = scene.story.chapters && scene.story.chapters[cam.activeChapterIndex];
           objectProgress = snapCh ? snapCh.progress : 0;
         }
-      } else if (reducedMotion) {
+      } else if (reducedMotion && !(options && options.respectProgress === true)) {
         objectProgress = 0;
       }
       const effDist = cam.effectiveDistance || cam.distance;
@@ -732,7 +732,7 @@
             ? !!globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches
             : false));
       let objectProgress = progress;
-      if (scene.story && storyEngine) {
+      if (scene.mode === 'scroll' && scene.story && storyEngine) {
         cam = storyEngine.sampleCamera(scene.story, progress, {
           viewportWidth: w,
           viewportHeight: h,
@@ -742,7 +742,7 @@
           const snapCh = scene.story.chapters && scene.story.chapters[cam.activeChapterIndex];
           objectProgress = snapCh ? snapCh.progress : 0;
         }
-      } else if (reducedMotion) {
+      } else if (reducedMotion && !(options && options.respectProgress === true)) {
         objectProgress = 0;
       }
       const effDist = cam.effectiveDistance || cam.distance;
