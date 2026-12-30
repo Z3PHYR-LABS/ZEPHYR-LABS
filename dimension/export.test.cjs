@@ -2915,3 +2915,54 @@ test('PR #73 R48 falsification: calc L4 grammar + font-weight IACVT + bare hyphe
   assert.equal(DimensionExport.escapeHTML('a\u200d\u{1f3f4}b'), 'a\u200d\u{1f3f4}b', 'R48 #6: standalone black flag after ZWJ allowed');
   assert.equal(DimensionExport.escapeHTML('\u2600\ufe0f\u0301\u0301\u0301\u0301'), '\u2600\ufe0f\u0301\u0301\u0301', 'R48 #6: VS16 combCount=1 caps total marks at 4');
 });
+
+test('PR #73 R49 falsification: sha512 trailing lone surrogate (#1), lenPow CSS L4 math + nested var() + raw comment +/- (#2), curWeight=inhWeight (#3), 7 phrasing void AAA elements (#4), temporal inputs (#5), single-<main> inline visibility (#6)', () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const crypto = require('node:crypto');
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">`;
+  const mkDoc = (css, extra = '', title = 'T', csp = null) => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">${csp ? csp : cspMeta}<title>${title}</title>${css}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+
+  // #1: require-less vm trailing lone high surrogates + block boundary lengths 56/64/112/120/128
+  const code = fs.readFileSync(path.join(__dirname, 'export.js'), 'utf8');
+  const sb = { console, Math, Date, Number, String, Array, Object, Set, Map, RegExp, JSON, Error, Symbol, BigInt, Uint8Array, Int32Array };
+  sb.globalThis = sb; sb.DimensionStory = require('./story.js');
+  vm.runInNewContext(code, sb);
+  for (const s of ['//\ud800', '//a\ud800', '//\udc00\ud800', '//😀\ud83d', '//' + 'x'.repeat(54), '//' + 'x'.repeat(62), '//' + 'x'.repeat(110), '//' + 'x'.repeat(118), '//' + 'x'.repeat(126)]) {
+    for (const alg of ['sha384', 'sha512']) {
+      const h = `'${alg}-${crypto.createHash(alg).update(s, 'utf8').digest('base64')}'`;
+      assert.equal(sb.DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<script>${s}</script>`, 'T', `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src ${h}">`)).pass, true, `R49 #1: ${alg} UTF-8 match len=${s.length}`);
+    }
+  }
+  const cesu512 = `'sha512-${crypto.createHash('sha512').update(Buffer.from([0x2f, 0x2f, 0xed, 0xa0, 0x80])).digest('base64')}'`;
+  assert.equal(sb.DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<script>//\ud800</script>', 'T', `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src ${cesu512}">`)).pass, false, 'R49 #1: CESU-8 digest rejected');
+
+  // #2: exact lenPow math, trig/abs/dvh, nested var(), raw comment abutting +/-
+  for (const badLh of ['calc(10px * 2%)', 'calc(10% * 20%)', 'calc(10 / 2%)', 'calc(10% * 2 + 1)', 'calc(10px / 2% + 1px)', 'calc(1. + 2)', 'min(10px, 20px', 'clamp(1, 2, 3', 'calc(var(--nope) + 2px)', 'calc(var(bogus) + 2px)']) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}p{font:24px/${badLh} sans-serif;color:#777;}`))).violations.some(v => /requires >= 4\.5:1|unclosed quote, parenthesis/i.test(v.message)), `R49 #2: bad math "${badLh}" fails closed`);
+  }
+  for (const goodLh of ['calc(10px / 2px)', 'calc(10px / 2%)', 'calc(10px * 2px / 2px)', 'calc(100% + 10px)', 'calc(10% * 2 + 5%)', 'calc(sin(0) + 1.5)', 'calc(abs(-1.5))', 'calc(10dvh)', 'calc(var(--a) + 2px)', 'calc(10px * var(--p))']) {
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(st(`:root{--a:10px;--p:2;}body{background:#fff;color:#000;}p{font:24px/${goodLh} sans-serif;color:#777;}`))).pass, true, `R49 #2: valid math "${goodLh}" passes`);
+  }
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}p{font:24px/calc(1/*c*/+/*c*/2) sans-serif;color:#777;}'))).violations.some(v => /comment token/i.test(v.message)), 'R49 #2: raw comment abutting +/- caught');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}p{font:24px/calc(1px/*c*/+ 2px) sans-serif;color:#777;}'))).violations.some(v => /comment token/i.test(v.message)), 'R49 #2: raw comment before + caught');
+
+  // #3: IACVT font-weight resets to inhWeight (700 inherited from parent keeps 19px bold large-text!)
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st(':root{--f:16px;}body{background:#fff;color:#000;}div.bld{font-weight:700;}div.bld>p{font:normal 19px var(--f);font-size:19px;color:#777;}'), '<div class="bld"><p>B</p></div>')).pass, true, 'R49 #3: IACVT font-weight inherits 700');
+
+  // #4: phrasing void elements br/wbr/embed/area/keygen reconstruct activeFmt
+  for (const tag of ['br', 'wbr', 'embed', 'area', 'keygen']) {
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}b>i>${tag}#t{color:#fff;}`), `<b><p><i>1</p><${tag} id="t" style="opacity:1">`)).pass, false, `R49 #4: void <${tag}> reconstructs activeFmt`);
+  }
+
+  // #5: empty temporal <input> audited for low contrast
+  for (const ty of ['date', 'time', 'month', 'week', 'datetime-local']) {
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), `<input type="${ty}" style="color:#eee">`)).pass, false, `R49 #5: empty <input type=${ty}> audited`);
+  }
+
+  // #6: single-<main> inline style="visibility:visible" overrides stylesheet main{visibility:hidden;}
+  const singleMainDoc = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">${cspMeta}<title>T</title>${st('body{background:#fff;color:#000;}main{visibility:hidden;}')}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1" style="visibility:visible"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`;
+  assert.equal(DimensionExport.auditAccessibility(singleMainDoc).pass, true, 'R49 #6: single-<main> inline visibility:visible overrides stylesheet hidden');
+});

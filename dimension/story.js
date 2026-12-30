@@ -111,15 +111,25 @@ function createDimensionStory() {
       throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
     }
     if (stripUnsafeChars(val) !== val) {
-      let cc = 0, hasExcessComb = false;
+      let cc = 0, hasExcessComb = false, prevVsBaseV = false;
       const vCps = Array.from(val);
       for (let vi = 0; vi < vCps.length; vi++) {
         const chCp = vCps[vi];
         if (isKeycapBase(chCp) && vi + 2 < vCps.length && vCps[vi + 1] === '\ufe0f' && vCps[vi + 2] === '\u20e3') {
-          cc = 2; vi += 2; continue;
+          cc = 2; prevVsBaseV = false; vi += 2; continue;
         }
-        if (COMBINING_MARK_RE.test(chCp) && !isVsCp(chCp)) { if (++cc > 4) { hasExcessComb = true; break; } }
-        else if (!isJoinerCp(chCp) && !isVsCp(chCp)) cc = 0;
+        if (isVsCp(chCp)) {
+          if (prevVsBaseV) { cc = 1; prevVsBaseV = false; }
+          continue;
+        }
+        if (isJoinerCp(chCp)) { prevVsBaseV = false; continue; }
+        if (COMBINING_MARK_RE.test(chCp)) {
+          prevVsBaseV = false;
+          if (++cc > 4) { hasExcessComb = true; break; }
+        } else {
+          cc = 0;
+          prevVsBaseV = VS_BASE_RE.test(chCp);
+        }
       }
       if (hasExcessComb) {
         throw new Error(`Chapter ${ch.id} ${field} contains excessive combining marks.`);

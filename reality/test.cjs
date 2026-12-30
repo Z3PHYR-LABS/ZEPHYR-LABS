@@ -211,6 +211,34 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     assert.throws(() => SP.validate(arrSpSc), /Invalid spring/i, 'R48 #7: Array spring entry rejected');
     assert.throws(() => SP.migrate({ bodies: 'not-an-array' }), /bodies must be an array/i, 'R48 #7: distinct non-array bodies message');
     assert.throws(() => RG.stepWithWorkEnergy({ gravity: 9.8, G: 0, bounce: 1, wall: false, bodies: [{ id: 'a', x: 5.8, y: 4, vx: 0, vy: 0, m: 1, r: 0.4, fixed: false }, { id: 'b', x: 6.2, y: 4, vx: 0, vy: 0, m: 1, r: 0.4, fixed: false }], springs: [{ a: 'a', b: 'b', length: 1, k: NaN, damping: 0 }] }, 1e-4), /Non-finite spring/i, 'R48 M14: ghost non-finite k throws');
+
+    // R49 #9: SpatialCore fixed-anchor zero velocity, 64-spring Courant stability & extreme stiffness throw, RealityCore/SpatialCore non-plain/Array
+    const fxSc = { schema: 1, gravity: 9.8, bounce: 1, springs: [], bodies: [{ id: 'f', p: [0, 2, 0], v: [5, -3, 2], m: 1, r: 0.3, fixed: true, color: '#fff' }] };
+    SP.step(fxSc, 1 / 60);
+    assert.deepEqual(fxSc.bodies[0].v, [0, 0, 0], 'R49 #9: SpatialCore.step zeroes fixed body velocity before substepping');
+    const stBodies = Array.from({ length: 16 }, (_, i) => ({ id: 'b' + i, p: [(i % 4 - 1.5) * 0.8, (Math.floor(i / 4) - 1.5) * 0.6, 0], v: [0, 0, 0], m: 0.01, r: 0.1, fixed: i === 0, color: '#fff' }));
+    const stSprings = Array.from({ length: 64 }, (_, i) => {
+      const a = i % 16, b = (i + 1 + Math.floor(i / 16)) % 16;
+      const len = Math.max(0.05, Math.min(20, Math.hypot(stBodies[b].p[0] - stBodies[a].p[0], stBodies[b].p[1] - stBodies[a].p[1], stBodies[b].p[2] - stBodies[a].p[2])));
+      return { a, b, length: len, k: 500, damping: 0 };
+    });
+    const stiffSc = { schema: 1, gravity: 0, bounce: 1, bodies: stBodies, springs: stSprings };
+    stiffSc.bodies[1].p[0] += 0.05;
+    const dampedSc = { schema: 1, gravity: 0, bounce: 1, bodies: [{ id: 'a', p: [0, 2, 0], v: [0, 0, 0], m: 0.01, r: 0.2, fixed: false, color: '#fff' }, { id: 'b', p: [1, 2, 0], v: [0, 0, 0], m: 1, r: 0.2, fixed: true, color: '#fff' }], springs: [{ a: 0, b: 1, length: 1, k: 500, damping: 50 }, { a: 0, b: 1, length: 1, k: 500, damping: 50 }] };
+    assert.throws(() => SP.step(dampedSc, 0.1), /unstable|Courant/i, 'R49 #9: extreme Courant rate > maxSubsteps throws honestly');
+    const modSc = JSON.parse(JSON.stringify(stiffSc));
+    const eM0 = SP.energy(modSc).total;
+    SP.step(modSc, 0.1);
+    assert.ok(Math.abs(SP.energy(modSc).total / eM0 - 1) < 0.05, 'R49 #9: Courant-substepped 64-spring (k=500, m=0.01, dt=0.1) energy drift < 5%');
+    const npB = SP.preset('oscillator'); npB.bodies[0] = Object.assign(new CustomBody(), npB.bodies[0]);
+    assert.throws(() => SP.migrate(npB), /plain object/i, 'R49 #9: SpatialCore.migrate rejects non-plain body before safeClone');
+    const npS = SP.preset('oscillator'); npS.springs[0] = Object.assign(new CustomBody(), npS.springs[0]);
+    assert.throws(() => SP.migrate(npS), /plain object/i, 'R49 #9: SpatialCore.migrate rejects non-plain spring before safeClone');
+    assert.throws(() => c.validate(Object.assign(new CustomBody(), c.preset('spring'))), /Invalid scene/i, 'R49 #9: RealityCore.validate rejects non-plain scene');
+    const rcNpB = c.preset('spring'); rcNpB.bodies[0] = Object.assign(new CustomBody(), rcNpB.bodies[0]);
+    assert.throws(() => c.validate(rcNpB), /Invalid body/i, 'R49 #9: RealityCore.validate rejects non-plain body');
+    const rcNpS = c.preset('spring'); rcNpS.springs[0] = Object.assign([], { a: rcNpS.springs[0].a, b: rcNpS.springs[0].b, length: 1, k: 10, damping: 0 });
+    assert.throws(() => c.validate(rcNpS), /Invalid spring/i, 'R49 #9: RealityCore.validate rejects Array spring');
   }
 
   // --- reality/app.js ---
@@ -309,6 +337,19 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     assert.equal(els['status-alert'].textContent, 'Boom');
     ctx.setStatus('Boom', true);
     assert.equal(els['status-alert'].textContent, 'Boom\u00a0', 'R46: consecutive identical error forces re-announcement');
+
+    // R49 #9 SCI-R48-009: direct app.js stepWithSelectedIntegrator non-finite spring k/length & non-finite stepDampingWork guards
+    {
+      const savedIntStep = ctx.INT.step;
+      ctx.integratorMethod = 'rk4';
+      ctx.INT.step = (st, _h, opts) => { if (opts && opts.outMetrics) opts.outMetrics.stepDampingWork = 0; return { bodies: st.bodies }; };
+      for (const badSp of [{ a: 'a', b: 'b', length: 1, k: NaN, damping: 0 }, { a: 'a', b: 'b', length: Infinity, k: 10, damping: 0 }]) {
+        assert.throws(() => ctx.realStepInt({ schema: 1, gravity: 0, G: 0, bounce: 1, wall: false, bodies: [{ id: 'a', x: 5.8, y: 4, vx: 0, vy: 0, m: 1, r: 0.4, fixed: false }, { id: 'b', x: 6.2, y: 4, vx: 0, vy: 0, m: 1, r: 0.4, fixed: false }], springs: [badSp] }, 1 / 240), /Non-finite spring parameter/i, 'R49 SCI-R48-009: app.js non-finite spring throws');
+      }
+      ctx.INT.step = (st, _h, opts) => { if (opts && opts.outMetrics) opts.outMetrics.stepDampingWork = NaN; return { bodies: st.bodies }; };
+      assert.throws(() => ctx.realStepInt({ schema: 1, gravity: 0, G: 0, bounce: 1, wall: false, bodies: [{ id: 'a', x: 5, y: 4, vx: 0, vy: 0, m: 1, r: 0.4, fixed: false }], springs: [] }, 1 / 240), /Simulation became unstable/i, 'R49 SCI-R48-009: app.js non-finite dissWork throws');
+      ctx.INT.step = savedIntStep;
+    }
 
     // R45/R46 #10/#12: floor + ceiling (M13!) + 2-body fixed-obstacle + N-body G=10 + spring k=100 overlap delta-U
     for (const method of ['semi-implicit', 'verlet', 'yoshida4', 'rk4']) {

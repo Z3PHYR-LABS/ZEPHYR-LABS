@@ -1808,6 +1808,10 @@ test('PR #73 R43 #6 falsification: Braille/Default_Ignorable rejection, escapeHT
     assert.throws(() => DimensionStory.validateStory(sb), /misplaced combining mark, joiner, or variation selector/i, 'R48 #6: a+VS16+4 marks throws misplaced');
     sb.chapters[0].title = 'a\u0301\u0301\u0301\u0301\ufe0f';
     assert.throws(() => DimensionStory.validateStory(sb), /misplaced combining mark, joiner, or variation selector/i, 'R48 #6: a+4 marks+VS16 throws misplaced');
+    for (const excVs of ['\u2600\ufe0f\u0301\u0301\u0301\u0301', '\u2764\ufe0f\u0301\u0301\u0301\u0301', '\u2600\ufe0e\u0301\u0301\u0301\u0301']) {
+      sb.chapters[0].title = excVs;
+      assert.throws(() => DimensionStory.validateStory(sb), /excessive combining marks/i, `R49 #8: valid-base VS + 4 marks = 5 > 4 throws excessive`);
+    }
   }
   assert.equal(DimensionStory.escapeHTML('a\u200d\u{1f3f4}b'), 'a\u200d\u{1f3f4}b', 'R48 #6: standalone black flag after ZWJ allowed');
   assert.equal(DimensionStory.escapeHTML('a\u200d\u{1f3f4}\u200d\u2620\ufe0fb'), 'a\u200d\u{1f3f4}\u200d\u2620\ufe0fb', 'R48 #6: pirate flag after ZWJ allowed');

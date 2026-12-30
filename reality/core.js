@@ -10,10 +10,11 @@ const RealityCore=(function makeCore(){
  function validate(s){
   const finite=(v,min,max)=>typeof v==="number"&&Number.isFinite(v)&&v>=min&&v<=max;
   const reserved=new Set(["__proto__","constructor","prototype","tostring","valueof","hasownproperty","isprototypeof","propertyisenumerable","tolocalestring","__definegetter__","__definesetter__","__lookupgetter__","__lookupsetter__"]);
-  if(!s||!finite(s.gravity,-30,30)||!finite(s.G,0,20)||!finite(s.bounce,0,1)||typeof s.wall!=="boolean"||!Array.isArray(s.bodies)||s.bodies.length<1||!Array.isArray(s.springs)||s.bodies.length>80||s.springs.length>160)throw Error("Invalid scene parameters.");
+  const isPlain=(o)=>{if(!o||typeof o!=="object"||Array.isArray(o))return false;const pr=Object.getPrototypeOf(o);return pr===null||Object.getPrototypeOf(pr)===null;};
+  if(!isPlain(s)||!finite(s.gravity,-30,30)||!finite(s.G,0,20)||!finite(s.bounce,0,1)||typeof s.wall!=="boolean"||!Array.isArray(s.bodies)||s.bodies.length<1||!Array.isArray(s.springs)||s.bodies.length>80||s.springs.length>160)throw Error("Invalid scene parameters.");
   const ids=new Set(),exactIds=new Set();
-  for(const b of s.bodies){if(!b||Array.isArray(b)||typeof b.id!=="string"||!/^[a-zA-Z0-9_-]{1,60}$/.test(b.id)||reserved.has(b.id.toLowerCase())||ids.has(b.id.toLowerCase())||!finite(b.x,-100,100)||!finite(b.y,-100,100)||!finite(b.vx,-100,100)||!finite(b.vy,-100,100)||!finite(b.m,.01,100)||!finite(b.r,.02,1)||typeof b.fixed!=="boolean")throw Error("Invalid body.");ids.add(b.id.toLowerCase());exactIds.add(b.id);}
-  for(const l of s.springs)if(!l||typeof l.a!=="string"||typeof l.b!=="string"||!exactIds.has(l.a)||!exactIds.has(l.b)||l.a.toLowerCase()===l.b.toLowerCase()||!finite(l.length,.05,20)||!finite(l.k,0,250)||!finite(l.damping,0,20))throw Error("Invalid spring.");
+  for(const b of s.bodies){if(!isPlain(b)||typeof b.id!=="string"||!/^[a-zA-Z0-9_-]{1,60}$/.test(b.id)||reserved.has(b.id.toLowerCase())||ids.has(b.id.toLowerCase())||!finite(b.x,-100,100)||!finite(b.y,-100,100)||!finite(b.vx,-100,100)||!finite(b.vy,-100,100)||!finite(b.m,.01,100)||!finite(b.r,.02,1)||typeof b.fixed!=="boolean")throw Error("Invalid body.");ids.add(b.id.toLowerCase());exactIds.add(b.id);}
+  for(const l of s.springs)if(!isPlain(l)||typeof l.a!=="string"||typeof l.b!=="string"||!exactIds.has(l.a)||!exactIds.has(l.b)||l.a.toLowerCase()===l.b.toLowerCase()||!finite(l.length,.05,20)||!finite(l.k,0,250)||!finite(l.damping,0,20))throw Error("Invalid spring.");
   return {gravity:s.gravity,G:s.G,bounce:s.bounce,wall:s.wall,bodies:s.bodies.map(b=>({id:b.id,x:b.x,y:b.y,vx:b.vx,vy:b.vy,m:b.m,r:b.r,fixed:b.fixed})),springs:s.springs.map(l=>({a:l.a,b:l.b,length:l.length,k:l.k,damping:l.damping}))};
  }
  function step(s,dt=1/240){

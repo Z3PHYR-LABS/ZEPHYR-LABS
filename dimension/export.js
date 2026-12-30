@@ -1652,7 +1652,7 @@ function createDimensionExport() {
         const inBodyOrIp = headState === 2 || domStack.length > 0 || nsStack.length > 0;
         if (!isForeignNow && inBodyOrIp && name !== 'html' && name !== 'body' && name !== 'head') {
           if (inlineDomOverflow) return null;
-          if (needsFmtReconstruct && nsStack.length === 0 && (name === 'input' || name === 'img' || (!VOID_TAGS.has(name) && !FURTHEST_BLOCK_TAGS.has(name) && !RAWTEXT_TAGS.has(name)))) {
+          if (needsFmtReconstruct && nsStack.length === 0 && (name === 'input' || name === 'img' || name === 'br' || name === 'wbr' || name === 'embed' || name === 'area' || name === 'keygen' || (!VOID_TAGS.has(name) && !FURTHEST_BLOCK_TAGS.has(name) && !RAWTEXT_TAGS.has(name)))) {
             reconstructActiveFmt();
             if (inlineDomOverflow) return null;
           }
@@ -1693,9 +1693,10 @@ function createDimensionExport() {
           if (name === 'input') {
             const inType = toAsciiLower(trimAsciiWs(attrs.type || 'text'));
             const SKIP_INPUT_TYPES = new Set(['hidden', 'checkbox', 'radio', 'range', 'color', 'image', 'file']);
+            const TEMPORAL_INPUT_TYPES = new Set(['date', 'time', 'month', 'week', 'datetime-local']);
             const valStr = typeof attrs.value === 'string' ? attrs.value.trim() : '';
             const isDefaultBtn = (inType === 'submit' || inType === 'reset') && attrs.value === undefined;
-            if (!SKIP_INPUT_TYPES.has(inType) && (valStr.length > 0 || isDefaultBtn)) {
+            if (!SKIP_INPUT_TYPES.has(inType) && (valStr.length > 0 || isDefaultBtn || TEMPORAL_INPUT_TYPES.has(inType))) {
               node.hasDirectText = true;
               registerDomBucket(node);
             }
@@ -2652,19 +2653,7 @@ function createDimensionExport() {
     // 7b. SEC-R44-009 / R46 #5 / R47 #6: CSP3 first-directive-wins, hash intersection, BigInt FIPS 180-4 SHA-384/512 browser fallback
     const nodeCrypto = (typeof require === 'function') ? (() => { try { return require('node:crypto'); } catch { return null; } })() : null;
     const sha512FamilyBase64 = (alg, str) => {
-      const bytes = [];
-      for (let i = 0; i < str.length; i++) {
-        let cp = str.charCodeAt(i);
-        if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < str.length) {
-          const lo = str.charCodeAt(i + 1);
-          if (lo >= 0xdc00 && lo <= 0xdfff) { cp = ((cp - 0xd800) << 10) + (lo - 0xdc00) + 0x10000; i++; }
-          else cp = 0xfffd;
-        } else if (cp >= 0xdc00 && cp <= 0xdfff) cp = 0xfffd;
-        if (cp < 0x80) bytes.push(cp);
-        else if (cp < 0x800) bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
-        else if (cp < 0x10000) bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
-        else bytes.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
-      }
+      const bytes = Array.from(utf8Bytes(str));
       const K64 = [
         0x428a2f98d728ae22n,0x7137449123ef65cdn,0xb5c0fbcfec4d3b2fn,0xe9b5dba58189dbbcn,0x3956c25bf348b538n,0x59f111f1b605d019n,0x923f82a4af194f9bn,0xab1c5ed5da6d8118n,
         0xd807aa98a3030242n,0x12835b0145706fben,0x243185be4ee4b28cn,0x550c7dc3d5ffb4e2n,0x72be5d74f27b896fn,0x80deb1fe3b1696b1n,0x9bdc06a725c71235n,0xc19bf174cf692694n,
@@ -3291,14 +3280,19 @@ function createDimensionExport() {
       }
       return true;
     };
+    const CSS_LEN_UNIT_RE = '(?:%|px|pt|rem|em|ex|ch|ic|cap|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pc)';
+    const CSS_LH_NUM_RE = new RegExp(`^[+]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?${CSS_LEN_UNIT_RE}?$`, 'i');
+    const CSS_CALC_NUM_RE = new RegExp(`^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?(${CSS_LEN_UNIT_RE})?`, 'i');
     const isValidCalcExpr = (s) => {
+      if (!s || /\bvar\(/i.test(s)) return false;
       let pos = 0;
       const n = s.length;
       const skipWs = () => { while (pos < n && isAsciiWs(s.charCodeAt(pos))) pos++; };
+      // Returns integer length-power (0 = number, 1 = length/pct) or null if invalid
       const parseSum = (depth) => {
         if (depth > 32) return null;
         let left = parseProduct(depth);
-        if (!left) return null;
+        if (left === null) return null;
         while (pos < n) {
           const wsBeforeStart = pos;
           skipWs();
@@ -3311,15 +3305,13 @@ function createDimensionExport() {
           pos++;
           skipWs();
           const right = parseProduct(depth);
-          if (!right) return null;
-          if (left !== 'any' && right !== 'any' && left !== right) return null;
-          left = left === 'any' ? right : left;
+          if (right === null || left !== right) return null;
         }
         return left;
       };
       const parseProduct = (depth) => {
         let left = parseValue(depth);
-        if (!left) return null;
+        if (left === null) return null;
         while (pos < n) {
           const savedP = pos;
           skipWs();
@@ -3329,14 +3321,8 @@ function createDimensionExport() {
           pos++;
           skipWs();
           const right = parseValue(depth);
-          if (!right) return null;
-          if (op === '*') {
-            if (left === 'len' && right === 'len') return null;
-            left = (left === 'len' || right === 'len') ? 'len' : ((left === 'any' || right === 'any') ? 'any' : 'num');
-          } else {
-            if (right === 'len') return null;
-            left = left === 'any' ? 'any' : left;
-          }
+          if (right === null) return null;
+          left = op === '*' ? (left + right) : (left - right);
         }
         return left;
       };
@@ -3347,74 +3333,74 @@ function createDimensionExport() {
           pos++;
           const res = parseSum(depth + 1);
           skipWs();
-          if (!res || s[pos] !== ')') return null;
+          if (res === null || s[pos] !== ')') return null;
           pos++;
           return res;
         }
-        const fm = s.slice(pos).match(/^(calc|clamp|min|max|var)\(/i);
+        const fm = s.slice(pos).match(/^(calc|clamp|min|max|abs|sign|round|sin|cos|tan|sqrt|pow|exp|log|hypot)\(/i);
         if (fm) {
           const fn = fm[1].toLowerCase();
           pos += fm[0].length;
-          if (fn === 'var') {
-            let d = 1;
-            while (pos < n && d > 0) {
-              if (s[pos] === '(') d++;
-              else if (s[pos] === ')') d--;
-              pos++;
-            }
-            return d === 0 ? 'any' : null;
-          }
           if (fn === 'calc') {
             const inner = parseSum(depth + 1);
             skipWs();
-            if (!inner || s[pos] !== ')') return null;
+            if (inner === null || s[pos] !== ')') return null;
             pos++;
             return inner;
           }
           const argDims = [];
+          let sawCloseParen = false;
           while (pos < n) {
             skipWs();
             if (s[pos] === ',') return null;
             const ad = parseSum(depth + 1);
-            if (!ad) return null;
+            if (ad === null) return null;
             argDims.push(ad);
             skipWs();
-            if (s[pos] === ')') { pos++; break; }
+            if (s[pos] === ')') { pos++; sawCloseParen = true; break; }
             if (s[pos] !== ',') return null;
             pos++;
           }
-          if (fn === 'clamp' && argDims.length !== 3) return null;
-          if ((fn === 'min' || fn === 'max') && argDims.length < 1) return null;
-          let acc = argDims[0];
-          for (let ai = 1; ai < argDims.length; ai++) {
-            const d2 = argDims[ai];
-            if (acc !== 'any' && d2 !== 'any' && acc !== d2) return null;
-            if (acc === 'any') acc = d2;
+          if (!sawCloseParen || argDims.length < 1) return null;
+          if (fn === 'clamp') {
+            if (argDims.length !== 3 || argDims[0] !== argDims[1] || argDims[1] !== argDims[2]) return null;
+            return argDims[0];
           }
-          return acc;
+          if (fn === 'min' || fn === 'max' || fn === 'hypot' || fn === 'round') {
+            if (fn === 'round' && argDims.length > 2) return null;
+            const d0 = argDims[0];
+            for (let ai = 1; ai < argDims.length; ai++) if (argDims[ai] !== d0) return null;
+            return d0;
+          }
+          if (fn === 'abs') return argDims.length === 1 ? argDims[0] : null;
+          if (fn === 'sign') return argDims.length === 1 ? 0 : null;
+          if (fn === 'pow') return (argDims.length === 2 && argDims[0] === 0 && argDims[1] === 0) ? 0 : null;
+          if (fn === 'sin' || fn === 'cos' || fn === 'tan' || fn === 'sqrt' || fn === 'exp' || fn === 'log') {
+            return (argDims.length === 1 && argDims[0] === 0) ? 0 : null;
+          }
+          return null;
         }
-        const nm = s.slice(pos).match(/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(%|px|pt|rem|em|ex|ch|lh|rlh|vw|vh|vmin|vmax)?/i);
+        const nm = s.slice(pos).match(CSS_CALC_NUM_RE);
         if (!nm) return null;
         const endAfter = pos + nm[0].length;
         if (endAfter < n && isCssIdentChar(s.charCodeAt(endAfter))) return null;
         pos = endAfter;
-        if (nm[1]) return nm[1] === '%' ? 'pct' : 'len';
-        return 'num';
+        return nm[1] ? 1 : 0;
       };
       skipWs();
-      const top = s.slice(pos).match(/^(calc|clamp|min|max)\(/i);
+      const top = s.slice(pos).match(/^(calc|clamp|min|max|abs|sign|round|sin|cos|tan|sqrt|pow|exp|log|hypot)\(/i);
       if (!top) return false;
       const res = parseValue(0);
       skipWs();
-      return Boolean(res && pos === n);
+      return (res === 0 || res === 1) && pos === n;
     };
-    const isValidLineHeightStr = (lh) => {
+    const isValidLineHeightStr = (lh, allowUnexpandedVar = false) => {
       if (!lh) return false;
       const t = trimAsciiWs(lh);
       if (!t) return false;
       if (/^normal$/i.test(t)) return true;
-      if (/^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|px|pt|rem|em|ex|ch|lh|rlh|vw|vh|vmin|vmax)?$/i.test(t)) return true;
-      if (/^(?:var|calc|clamp|min|max)\(/i.test(t)) {
+      if (CSS_LH_NUM_RE.test(t)) return true;
+      if (/^(?:var|calc|clamp|min|max|abs|sign|round|sin|cos|tan|sqrt|pow|exp|log|hypot)\(/i.test(t)) {
         const oi = t.indexOf('(');
         if (oi < 0 || !t.endsWith(')')) return false;
         let d = 0, q2 = 0;
@@ -3426,7 +3412,7 @@ function createDimensionExport() {
           else if (sc === 41) { d--; if (d === 0 && si !== t.length - 1) return false; if (d < 0) return false; }
         }
         if (d !== 0 || q2 !== 0) return false;
-        if (/^var\(/i.test(t)) return true;
+        if (allowUnexpandedVar && /\bvar\(/i.test(t)) return true;
         return isValidCalcExpr(t);
       }
       return false;
@@ -3481,7 +3467,7 @@ function createDimensionExport() {
         }
         return d === 0 && q2 === 0;
       };
-      const isValidLineHeight = isValidLineHeightStr;
+      const isValidLineHeight = (lh) => isValidLineHeightStr(lh, true);
       const isValidFamList = (famToks) => {
         if (famToks.length === 0) return null;
         const famStr = trimAsciiWs(famToks.join(' '));
@@ -4194,10 +4180,19 @@ function createDimensionExport() {
             flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
           }
         };
+        const RAW_CALC_CMT_OP_RE = /\bfont\s*:[^;{}]*?\b(?:calc|clamp|min|max|abs|sign|round|sin|cos|tan|sqrt|pow|exp|log|hypot)\([^;{}]*?(?:\/\*[\s\S]*?\*\/[+-]|[+-]\/\*[\s\S]*?\*\/)/i;
         for (let si = 0; si < cleanSheets.length; si++) {
           if (cssComplexityFailed) break;
+          if (rawSheets && rawSheets[si] && RAW_CALC_CMT_OP_RE.test(rawSheets[si])) {
+            findings.push({ rule: 'color-contrast', message: `${modeLabel}Malformed font math comment token (missing whitespace around +/-)` });
+          }
           const rawHdrs = (rawSheets && rawSheets[si] && rawSheets[si].includes('/*')) ? extractRawRuleHeaders(rawSheets[si]) : { supports: [], selectors: [] };
           parseSheet(cleanSheets[si], baseRules, condGroups, rawHdrs.supports, rawHdrs.selectors);
+        }
+        for (const entry of modeDoc.inlineStyles) {
+          if (RAW_CALC_CMT_OP_RE.test(entry.style)) {
+            findings.push({ rule: 'color-contrast', message: `${modeLabel}Malformed font math comment token (missing whitespace around +/-)` });
+          }
         }
 
         const hasFootnoteEl = (modeDoc.tags.get('p') || []).some(a => typeof a.class === 'string' && a.class.split(/[ \t\n\f\r]+/).includes('footnote'));
@@ -4309,8 +4304,13 @@ function createDimensionExport() {
             }
             return child;
           };
+          const realMainCount = (modeDoc.tags.get('main') || []).length;
           for (let iei = 0; iei < uniqueInlineEls.length; iei++) {
             const ie = uniqueInlineEls[iei];
+            if (realMainCount === 1 && ie.ancestors.length === 0 && ie.tag === 'main' && (ie.ns === 'html' || !ie.ns)) {
+              if (ie.style) mergeInlineInto(elMain, ie.style, INLINE_ORDER + iei + 512);
+              continue;
+            }
             let curParent = elBody;
             for (const anc of ie.ancestors) {
               curParent = getOrMountAnc(curParent, anc);
@@ -4811,6 +4811,45 @@ function createDimensionExport() {
             }
             return null;
           };
+          const resolveNestedVars = (raw, depth = 0) => {
+            if (!raw || typeof raw !== 'string') return raw;
+            if (depth > 32) return DEPTH_FAIL;
+            if (!/var\(/i.test(raw)) return trimAsciiWs(raw);
+            let out = '';
+            let i = 0;
+            while (i < raw.length) {
+              if (matchAsciiAt(raw, i, 'var(')) {
+                let d = 1, k = i + 4, comma = -1, q = 0;
+                while (k < raw.length && d > 0) {
+                  const ch = raw.charCodeAt(k);
+                  if (q) { const nxt = advanceQuote(raw, k, q); k = nxt.i; q = nxt.quote; continue; }
+                  if (ch === 34 || ch === 39) q = ch;
+                  else if (ch === 40) d++;
+                  else if (ch === 41) d--;
+                  else if (ch === 44 && d === 1 && comma < 0) comma = k;
+                  if (d > 0) k++;
+                }
+                if (d !== 0) return DEPTH_FAIL;
+                const vName = trimAsciiWs(raw.slice(i + 4, comma >= 0 ? comma : k));
+                if (!vName.startsWith('--') || /\s/.test(vName)) return null;
+                let val = evalVar(vName);
+                if (val === DEPTH_FAIL) return DEPTH_FAIL;
+                if (val === null) {
+                  if (comma < 0) return null;
+                  val = resolveNestedVars(raw.slice(comma + 1, k), depth + 1);
+                  if (val === DEPTH_FAIL || val === null) return val;
+                } else {
+                  val = resolveNestedVars(val, depth + 1);
+                  if (val === DEPTH_FAIL || val === null) return val;
+                }
+                out += val;
+                i = k + 1;
+              } else {
+                out += raw[i++];
+              }
+            }
+            return trimAsciiWs(out);
+          };
           const evalVar = (name) => {
             if (tooManyVars || cyclic.has(name) || !varsMap.has(name)) return null;
             if (varMemo.has(name)) return varMemo.get(name);
@@ -4824,7 +4863,9 @@ function createDimensionExport() {
             DEPTH_FAIL,
             resolveRaw(raw) {
               if (tooManyVars) return DEPTH_FAIL;
-              return resolveExpr(raw);
+              const top = resolveExpr(raw);
+              if (top === DEPTH_FAIL || !top) return top;
+              return /var\(/i.test(top) ? resolveNestedVars(top, 0) : top;
             },
             resolveColor(raw, isBg = false, allowNone = false) {
               if (tooManyVars) return null;
@@ -5097,7 +5138,7 @@ function createDimensionExport() {
             }
             return true;
           };
-          if (st['font-weight'] && !validateShorthandMeta(st['font-weight'])) curWeight = 400;
+          if (st['font-weight'] && !validateShorthandMeta(st['font-weight'])) curWeight = inhWeight;
           if (st['font-size'] && !validateShorthandMeta(st['font-size'])) curFontPx = null;
 
           const isSvgText = el.ns === 'svg' && (SVG_TEXT_TAGS.has(el.tag) || (el.tag === 'a' && inSvgTextCtx));
@@ -6564,8 +6605,8 @@ function createDimensionExport() {
       '    @media (max-width: 294px) and (max-height: 265px) { header.site-header { flex-wrap: nowrap; padding: 1px 2px; gap: 2px; overflow: hidden; } header .brand { flex: 0 0 auto; font-size: 12px; letter-spacing: 0; white-space: nowrap; } header nav { flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; gap: 1px; } header nav a { font-size: 12px; padding: 1px 2px; min-height: 24px; white-space: nowrap; letter-spacing: -0.02em; } .story-badge { display: none; } .story-card h2 { line-height: 1.12; } .story-card p { line-height: 1.18; } }',
       '    @media (max-width: 277px) and (max-height: 620px) { header.site-header { padding: 1px 2px; gap: 1px; } header .brand { font-size: 12px; letter-spacing: -0.04em; } header nav { gap: 2px; } header nav a { font-size: 12px; padding: 1px 1px; letter-spacing: -0.045em; } }',
       '    @media (max-width: 256px) and (max-height: 620px) { header.site-header { padding: 1px 1px; gap: 0; } header .brand { font-size: 12px; letter-spacing: -0.055em; } header nav { gap: 1px; } header nav a { font-size: 12px; padding: 1px 0; letter-spacing: -0.055em; } }',
-      '    @media (max-width: 249px) and (min-height: 266px) and (max-height: 620px) { header.site-header { flex-wrap: wrap; padding: 1px 3px; gap: 0 4px; } header nav { flex-wrap: nowrap; gap: 4px; } header nav a { letter-spacing: -0.02em; min-height: 24px; padding: 1px 2px; } }',
-      '    @media (max-width: 249px) and (max-height: 265px) { header.site-header { flex-wrap: nowrap; padding: 1px 1px; gap: 2px; overflow: hidden; } header .brand { font-size: 12px; letter-spacing: -0.06em; } header nav { gap: 2px; } header nav a { font-size: 12px; padding: 1px 0; letter-spacing: -0.06em; } }',
+      '    @media (max-width: 249px) and (min-height: 306px) and (max-height: 620px) { header.site-header { flex-wrap: wrap; padding: 1px 3px; gap: 0 4px; } header nav { flex-wrap: nowrap; gap: 4px; } header nav a { letter-spacing: -0.02em; min-height: 24px; padding: 1px 2px; } }',
+      '    @media (max-width: 249px) and (max-height: 305px) { header.site-header { flex-wrap: nowrap; padding: 1px 1px; gap: 2px; overflow: hidden; } header .brand { font-size: 12px; letter-spacing: -0.06em; } header nav { gap: 2px; } header nav a { font-size: 12px; padding: 1px 0; letter-spacing: -0.06em; } }',
       '    @media (max-width: 310px) and (max-height: 158px) { .story-badge { display: none; } .story-card h2 { font-size: 0.78rem; line-height: 1.08; } .story-card p { font-size: 0.75rem; line-height: 1.12; } }',
       '    @media (max-width: 248px) and (max-height: 155px) { .story-card, .story-chapter-section:first-child .story-card { border-width: 0; padding: 0 3px; max-height: max(0px, calc(100vh - var(--header-h, 29px) - var(--nav-clear, 28px) - 2px)); } .story-card h2 { font-size: 0.75rem; line-height: 1.05; } .story-card p { line-height: 1.08; } }',
       '    @media (max-height: 150px) { .story-badge { display: none; } .story-card p { display: none; } .story-card, .story-chapter-section:first-child .story-card { width: 100%; padding: 0 6px; border-width: 0; max-width: min(388px, calc(100vw - 12px)); max-height: max(0px, calc(100vh - var(--header-h, 32px) - var(--nav-clear, 28px) - 4px)); } .story-card h2 { font-size: 0.8rem; line-height: 1.18; white-space: normal; overflow-wrap: break-word; } }',

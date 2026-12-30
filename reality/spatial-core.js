@@ -120,10 +120,29 @@ const SpatialCore = (function spatialCore() {
       throw Error('Invalid experiment: top-level value must be a plain object.');
     }
     const proto = Object.getPrototypeOf(s);
-    if (proto !== Object.prototype && proto !== null) {
+    if (proto !== null && Object.getPrototypeOf(proto) !== null) {
       throw Error('Invalid experiment: top-level value must be a plain object.');
     }
     if (Object.keys(s).length === 0) return defaults();
+    const isPlainObjEarly = (o) => {
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return false;
+      const pr = Object.getPrototypeOf(o);
+      return pr === null || Object.getPrototypeOf(pr) === null;
+    };
+    if (Array.isArray(s.bodies)) {
+      for (let i = 0; i < s.bodies.length; i++) {
+        if (!isPlainObjEarly(s.bodies[i])) {
+          throw Error('Invalid experiment: body ' + i + ' must be a plain object.');
+        }
+      }
+    }
+    if (Array.isArray(s.springs)) {
+      for (let i = 0; i < s.springs.length; i++) {
+        if (!isPlainObjEarly(s.springs[i])) {
+          throw Error('Invalid spring: spring entry must be a plain object.');
+        }
+      }
+    }
     const cloned = safeClone(s);
     const base = defaults();
 
@@ -305,7 +324,7 @@ const SpatialCore = (function spatialCore() {
   function validate(s) {
     if (!s || typeof s !== 'object' || Array.isArray(s)) throw Error('Invalid experiment');
     const sProto = Object.getPrototypeOf(s);
-    if (sProto !== Object.prototype && sProto !== null) throw Error('Invalid experiment');
+    if (sProto !== null && Object.getPrototypeOf(sProto) !== null) throw Error('Invalid experiment');
 
     const rawSchema = s.schema;
     if (rawSchema !== undefined) {
@@ -323,7 +342,7 @@ const SpatialCore = (function spatialCore() {
     const isPlainObj = (o) => {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return false;
       const pr = Object.getPrototypeOf(o);
-      return pr === Object.prototype || pr === null;
+      return pr === null || Object.getPrototypeOf(pr) === null;
     };
     for (let i = 0; i < s.bodies.length; i++) {
       const b = s.bodies[i];
@@ -396,6 +415,10 @@ const SpatialCore = (function spatialCore() {
       }
     }
 
+    for (const b of bs) {
+      if (b.fixed) b.v = [0, 0, 0];
+    }
+
     let maxCourant = 1;
     for (let i = 0; i < bs.length; i++) {
       if (bs[i].fixed) continue;
@@ -410,7 +433,12 @@ const SpatialCore = (function spatialCore() {
       const rate = (cTotal / bs[i].m) * dt + Math.sqrt(kTotal / bs[i].m) * dt;
       if (rate > maxCourant) maxCourant = rate;
     }
-    const substeps = Math.min(32, Math.max(1, Math.ceil(maxCourant)));
+    const MAX_SUBSTEPS = 2048;
+    const neededSubsteps = Math.max(1, Math.ceil(maxCourant * 16));
+    if (neededSubsteps > MAX_SUBSTEPS) {
+      throw Error(`Simulation became unstable; Courant rate ${maxCourant.toFixed(2)} exceeds stability limit for maxSubsteps=${MAX_SUBSTEPS}.`);
+    }
+    const substeps = neededSubsteps;
     const subDt = dt / substeps;
 
     for (let stepIdx = 0; stepIdx < substeps; stepIdx++) {
