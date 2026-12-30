@@ -33,6 +33,9 @@ const DEFAULT_OUT_DIR = path.join(REPO_ROOT, 'dist-pages');
 const PORTAL_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'";
 
+const MOTIONSCOPE_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+
 const MOTIONSCOPE_STUDIO_ASSETS = [
   'report.html',
   'report.css',
@@ -772,7 +775,7 @@ function renderSwRegisterJs() {
 `;
 }
 
-function injectPwaIntoStagedHtml(html) {
+function injectPwaIntoStagedHtml(html, { csp = null } = {}) {
   const headTags = [
     '<meta name="apple-mobile-web-app-capable" content="yes">',
     '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
@@ -781,6 +784,16 @@ function injectPwaIntoStagedHtml(html) {
   ].join('');
   const swTag = '<script src="../sw-register.js" defer></script>';
   let out = html;
+  if (csp && !/http-equiv=["']Content-Security-Policy["']/i.test(out)) {
+    const cspTag = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
+    if (/<meta\s+charset=["'][^"']+["'][^>]*>/i.test(out)) {
+      out = out.replace(/(<meta\s+charset=["'][^"']+["'][^>]*>)/i, '$1' + cspTag);
+    } else if (/<head\b[^>]*>/i.test(out)) {
+      out = out.replace(/(<head\b[^>]*>)/i, '$1' + cspTag);
+    } else {
+      out = cspTag + out;
+    }
+  }
   if (/<\/head>/i.test(out)) {
     out = out.replace(/<\/head>/i, headTags + '</head>');
   } else if (/<link\b[^>]*rel=["']stylesheet["'][^>]*>/i.test(out)) {
@@ -941,12 +954,20 @@ function buildPagesSite({ repoRoot = REPO_ROOT, outDir = DEFAULT_OUT_DIR } = {})
   fs.writeFileSync(path.join(absOut, 'portal.js'), renderPortalJs(), 'utf8');
   fs.writeFileSync(path.join(absOut, 'sw-register.js'), renderSwRegisterJs(), 'utf8');
 
-  // Inject PWA metadata & sw-register.js into staged app HTML copies only (source HTML stays pure for file:///Electron)
-  for (const rel of ['foundry/index.html', 'dimension/index.html', 'reality/index.html', 'reality/spatial.html']) {
+  // Inject PWA metadata & sw-register.js into staged app HTML copies only (source HTML stays pure for file:///Electron/MV3)
+  const stagedAppEntries = [
+    { rel: 'foundry/index.html' },
+    { rel: 'dimension/index.html' },
+    { rel: 'reality/index.html' },
+    { rel: 'reality/spatial.html' },
+    { rel: 'motionscope/index.html', csp: MOTIONSCOPE_CSP },
+    { rel: 'motionscope/report.html', csp: MOTIONSCOPE_CSP }
+  ];
+  for (const { rel, csp } of stagedAppEntries) {
     const stagedHtmlPath = path.join(absOut, rel);
     if (fs.existsSync(stagedHtmlPath)) {
       const origHtml = fs.readFileSync(stagedHtmlPath, 'utf8');
-      fs.writeFileSync(stagedHtmlPath, injectPwaIntoStagedHtml(origHtml), 'utf8');
+      fs.writeFileSync(stagedHtmlPath, injectPwaIntoStagedHtml(origHtml, { csp }), 'utf8');
     }
   }
 
@@ -1008,6 +1029,7 @@ function buildPagesSite({ repoRoot = REPO_ROOT, outDir = DEFAULT_OUT_DIR } = {})
 module.exports = {
   DEFAULT_OUT_DIR,
   PORTAL_CSP,
+  MOTIONSCOPE_CSP,
   MOTIONSCOPE_STUDIO_ASSETS,
   buildPagesSite,
   listStagedFiles,

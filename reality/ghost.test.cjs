@@ -1034,3 +1034,72 @@ test('ARB-PR37-R2-001 falsification: damped-spring work-energy balance holds for
     );
   }
 });
+
+test('ARB-MAIN-01360490-001 / ARB-MAIN-01360490-002: WorkEnergyTracker rejects invalid tolerance and non-finite/overflowing audit pendingWork', () => {
+  const scene = RealityCore.preset('pendulum');
+  assert.doesNotThrow(() => RealityGhost.createWorkEnergyTracker(scene, {}));
+  assert.doesNotThrow(() => RealityGhost.createWorkEnergyTracker(scene, { tolerance: undefined }));
+
+  for (const badTol of [0, -1, -1e-6, NaN, Infinity, -Infinity, '1e-4', null]) {
+    assert.throws(
+      () => RealityGhost.createWorkEnergyTracker(scene, { tolerance: badTol }),
+      /tolerance/i,
+      `Must reject invalid tolerance=${String(badTol)}`
+    );
+  }
+
+  const tracker = RealityGhost.createWorkEnergyTracker(scene, { tolerance: 1e-4 });
+  assert.doesNotThrow(() => tracker.audit(scene));
+  assert.doesNotThrow(() => tracker.audit(scene, undefined));
+
+  for (const badWork of [NaN, Infinity, -Infinity, null, '0']) {
+    assert.throws(
+      () => tracker.audit(scene, badWork),
+      /pendingWork/i,
+      `Must reject non-finite pendingWork=${String(badWork)}`
+    );
+  }
+
+  tracker.record(scene, 0.1, 1e308);
+  assert.throws(
+    () => tracker.audit(scene, 1e308),
+    /overflow/i,
+    'Must reject accumulatedWork + pendingWork overflow'
+  );
+});
+
+test('ARB-PR76-001 / ARB-PR76-002: computeSceneEnergy rejects NaN/non-finite body fields and audit rejects overflow balance/drift', () => {
+  const base = () => RealityCore.preset('collision');
+  const tracker = RealityGhost.createWorkEnergyTracker(base());
+
+  for (const [label, mutate] of [
+    ['NaN vx', s => { s.bodies[0].vx = NaN; }],
+    ['Infinity vy', s => { s.bodies[0].vy = Infinity; }],
+    ['NaN x', s => { s.bodies[0].x = NaN; }],
+    ['Infinity y', s => { s.bodies[0].y = -Infinity; }],
+    ['NaN m', s => { s.bodies[0].m = NaN; }],
+    ['negative m', s => { s.bodies[0].m = -1; }]
+  ]) {
+    const bad = base();
+    mutate(bad);
+    assert.throws(() => RealityGhost.computeSceneEnergy(bad), /energy input/i, `computeSceneEnergy must reject ${label}`);
+    assert.throws(() => tracker.audit(bad), /energy input/i, `audit must reject ${label}`);
+  }
+
+  const undefVel = base();
+  delete undefVel.bodies[0].vx;
+  delete undefVel.bodies[0].vy;
+  assert.doesNotThrow(() => RealityGhost.computeSceneEnergy(undefVel), 'undefined vx/vy default to 0');
+
+  const balTracker = RealityGhost.createWorkEnergyTracker(base());
+  balTracker.record(base(), 0.1, -1e308);
+  const hugeE = base();
+  hugeE.bodies[0].m = 2;
+  hugeE.bodies[0].vx = 1e154;
+  assert.throws(() => balTracker.audit(hugeE), /balance|drift|non-finite/i, 'audit must reject overflowing balance');
+
+  const overflowE = base();
+  overflowE.bodies[0].vx = 1e200;
+  assert.throws(() => tracker.audit(overflowE), /non-finite energy/i, 'audit must reject overflowing currentEnergy');
+});
+

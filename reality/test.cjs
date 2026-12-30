@@ -890,6 +890,42 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     }
     const scUndefSp = c.preset('collision'); delete scUndefSp.springs;
     assert.doesNotThrow(() => c.step(scUndefSp, 1 / 240), 'ARB-PR74-003: allow undefined s.springs');
+
+    // R17 SCI-MAIN-01360490-001: RealityCore.step validates bounce, G, gravity, and b.r upfront
+    for (const badBounce of [-0.1, 1.1, NaN, Infinity, '0.5', undefined]) {
+      const sc = c.preset('collision'); sc.bounce = badBounce;
+      assert.throws(() => c.step(sc, 1 / 240), /bounce/i, 'SCI-MAIN-01360490-001: reject bad s.bounce=' + badBounce);
+    }
+    for (const badGConst of [-1, NaN, Infinity, '4', undefined]) {
+      const sc = c.preset('collision'); sc.G = badGConst;
+      assert.throws(() => c.step(sc, 1 / 240), /Invalid G/i, 'SCI-MAIN-01360490-001: reject bad s.G=' + badGConst);
+    }
+    for (const badGrav of [NaN, Infinity, -Infinity, '9.8', undefined]) {
+      const sc = c.preset('collision'); sc.gravity = badGrav;
+      assert.throws(() => c.step(sc, 1 / 240), /gravity/i, 'SCI-MAIN-01360490-001: reject bad s.gravity=' + badGrav);
+    }
+    for (const badR of [0, -0.1, NaN, Infinity, 4, 4.5, '0.3', undefined]) {
+      const sc = c.preset('collision'); sc.bodies[0].r = badR;
+      assert.throws(() => c.step(sc, 1 / 240), /radius/i, 'SCI-MAIN-01360490-001: reject bad b.r=' + badR);
+    }
+
+    // R17 SCI-MAIN-01360490-002: SpatialCore.step enforces gravity in [-50, 50]
+    for (const badG of [51, -51]) {
+      const sc = spValid(); sc.gravity = badG;
+      assert.throws(() => rscMod.step(sc, 1 / 60), /gravity/i, 'SCI-MAIN-01360490-002: reject out-of-range s.gravity=' + badG);
+    }
+    for (const okG of [-50, 50]) {
+      const sc = spValid(); sc.gravity = okG;
+      assert.doesNotThrow(() => rscMod.step(sc, 1 / 60), 'SCI-MAIN-01360490-002: allow boundary s.gravity=' + okG);
+    }
+
+    // R2 ARB-PR76-003: RealityCore.step gates b.r < 4 on s.wall
+    {
+      const noWall = c.preset('collision'); noWall.wall = false; noWall.bodies[0].r = 5;
+      assert.doesNotThrow(() => c.step(noWall, 1 / 240), 'ARB-PR76-003: allow wall:false, r:5');
+      const withWall = c.preset('collision'); withWall.wall = true; withWall.bodies[0].r = 4;
+      assert.throws(() => c.step(withWall, 1 / 240), /radius/i, 'ARB-PR76-003: reject wall:true, r:4');
+    }
 }
   console.log('Passed R45 comprehensive real RealityGhost + atomic rollback + projectionDeltaUg + mutant checks');
 })().catch(err => { console.error(err); process.exit(1); });

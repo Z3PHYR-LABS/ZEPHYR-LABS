@@ -20,7 +20,10 @@ const RealityCore=(function makeCore(){
  function step(s,dt=1/240){
   if(typeof dt!=="number"||!Number.isFinite(dt)||dt<=0||dt>1)throw Error("Invalid dt: must be a positive finite number <= 1.");
   if(!s||!Array.isArray(s.bodies))throw Error("Invalid scene.");
-  for(const b of s.bodies){if(!b.fixed&&(typeof b.m!=="number"||!Number.isFinite(b.m)||b.m<=0))throw Error("Invalid body mass: non-fixed body mass must be a positive finite number.");}
+  if(typeof s.gravity!=="number"||!Number.isFinite(s.gravity))throw Error("Invalid gravity: must be a finite number.");
+  if(typeof s.G!=="number"||!Number.isFinite(s.G)||s.G<0)throw Error("Invalid G: must be a non-negative finite number.");
+  if(typeof s.bounce!=="number"||!Number.isFinite(s.bounce)||s.bounce<0||s.bounce>1)throw Error("Invalid bounce: must be a finite number in [0, 1].");
+  for(const b of s.bodies){if(typeof b.r!=="number"||!Number.isFinite(b.r)||b.r<=0||(s.wall&&b.r>=4))throw Error(s.wall?"Invalid body radius: must be a positive finite number < 4.":"Invalid body radius: must be a positive finite number.");if(!b.fixed&&(typeof b.m!=="number"||!Number.isFinite(b.m)||b.m<=0))throw Error("Invalid body mass: non-fixed body mass must be a positive finite number.");}
   if(s.springs!==undefined&&!Array.isArray(s.springs))throw Error("Invalid springs");
   const bs=s.bodies, springs=Array.isArray(s.springs)?s.springs:[], f=bs.map(b=>({x:0,y:b.m*s.gravity})), ix=new Map(bs.map((b,i)=>[b.id,i]));
   const omegaSq=new Array(bs.length).fill(0), gamma=new Array(bs.length).fill(0);

@@ -3385,10 +3385,22 @@
   ],
   "reconciledMaintenancePrs": [
     {
+      "prNumber": 73,
+      "headSha": "59ffec0490e8f3c13cb7b79db79257136a78f320",
+      "mergeCommit": "590c0609fd4dc18ec2dc4cf4c55ff55b687e4b70",
+      "scope": "HD-2026-12-26-02 Round 14 zero-deferral remediation (SCI-R14-01..04, SEC-R14-001) and R13 accounting reconciliation"
+    },
+    {
       "prNumber": 74,
       "headSha": "109211a788de0a16e58ee55c43566b7d3d57a42b",
       "mergeCommit": "093362e12da79aa15f7134b7c5a3a61a0f0014c7",
       "scope": "HD-2026-12-26-02 R15 consolidated P2/P3 remediation (ARB-CR1-001/002, UX-CR1-001/002, UX-R15-01..05, ARB-001..003, SCI-R15-02-001/002, SCI-R15-001/002, ARB-R15-001/003, SEC-0001/0002, ARB-PR74-001..003, SCI-PR74-001/002) and R14 register closure (SCI-R14-01..04, SEC-R14-001)"
+    },
+    {
+      "prNumber": 75,
+      "headSha": "ddfc8e44dd5c7d50eb1acb75c7889513f8623b89",
+      "mergeCommit": "0136049062f080d888d27e5ff7ca4835ddb06e86",
+      "scope": "HD-2026-12-26-02 R16 post-merge reconciliation of PR #73/#74 SHAs and closure of CR1 P3 findings (ARB-001, ARB-003, UX-CR1-002)"
     }
   ],
   "unattendedScheduledExecutions": []

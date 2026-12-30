@@ -7,4 +7,4 @@ This is an educational and prototyping numerical solver, not a general finite-el
 Packaging & offline access: desktop builds target Windows x64, Linux x64 (`.AppImage` / `.deb`), and macOS Intel x64 (`.dmg`; Apple Silicon arm64 gated pending native verification), plus the offline GitHub Pages web suite. No server, account, or paid API required.
 
 ## Spatial 3D Laboratory
-Use the link in the main page to open `spatial.html`, the separate XYZ rigid/particle physics laboratory with Courant-substepped springs, contacts, joints, and verification labs. See [SPATIAL.md](SPATIAL.md).
+Use the link in the main page to open `spatial.html`, the separate XYZ particle/sphere spring-damper & impulse-contact laboratory (Courant-substepped elastic rod links, no angular rigid-body dynamics). See [SPATIAL.md](SPATIAL.md).

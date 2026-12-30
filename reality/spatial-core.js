@@ -426,8 +426,8 @@ const SpatialCore = (function spatialCore() {
       throw Error('Too many springs (max 64).');
     }
 
-    if (typeof s.gravity !== 'number' || !Number.isFinite(s.gravity)) {
-      throw Error('Invalid gravity: must be a finite number.');
+    if (typeof s.gravity !== 'number' || !Number.isFinite(s.gravity) || s.gravity < -50 || s.gravity > 50) {
+      throw Error('Invalid gravity: must be a finite number in [-50, 50].');
     }
     if (typeof s.bounce !== 'number' || !Number.isFinite(s.bounce) || s.bounce < 0 || s.bounce > 1) {
       throw Error('Invalid bounce: must be a finite number in [0, 1].');

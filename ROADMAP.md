@@ -10,7 +10,7 @@
 
 Independent folders, licenses, versioned packages and tests. Core 28-milestone feature development (Phases 0–4 in `docs/engineering/ROADMAP_DAG.json`) completes first without Windows-specific coupling.
 
-Deferred final cross-platform release phase (Phase 5, `HD-2026-12-24-01`, tracked separately from original feature completion, strictly zero-cost via public GitHub Actions, GitHub Releases, and GitHub Pages):
+Completed cross-platform release phase (Phase 5, `HD-2026-12-24-01` / `HD-2026-12-26-01`, 6/6 milestones complete; continuous final audit program `HD-2026-12-26-02` active; strictly zero-cost via public GitHub Actions, GitHub Releases, and GitHub Pages; native Apple Silicon `arm64` gated pending native verification):
 - Windows x64 EXE distribution
 - macOS Intel (`x64`) and Apple Silicon (`arm64`) unsigned or ad-hoc-signed DMG distribution with documented installation limitations
 - Linux x64 AppImage and DEB distribution
