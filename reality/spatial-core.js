@@ -115,13 +115,26 @@ const SpatialCore = (function spatialCore() {
   }
 
   function isPlainObject(o) {
-    if (!o || typeof o !== 'object' || Array.isArray(o) || o === Object.prototype) return false;
-    const pr = Object.getPrototypeOf(o);
-    if (pr === null) return !(Object.getOwnPropertyDescriptor(o, 'constructor')?.value?.prototype === o);
-    if (pr === Object.prototype) return true;
-    if (Object.getPrototypeOf(pr) !== null) return false;
-    const cd = Object.getOwnPropertyDescriptor(pr, 'constructor');
-    return !!cd && cd.enumerable === false && typeof cd.value === 'function' && cd.value.name === 'Object' && cd.value.prototype === pr && !Object.getOwnPropertyDescriptor(pr, Symbol.toStringTag) && !Object.getOwnPropertyDescriptor(o, Symbol.toStringTag) && Object.prototype.toString.call(o) === '[object Object]';
+    try {
+      if (!o || typeof o !== 'object' || Array.isArray(o) || o === Object.prototype) return false;
+      const pr = Object.getPrototypeOf(o);
+      if (pr === null) {
+        const cd = Object.getOwnPropertyDescriptor(o, 'constructor');
+        const td = Object.getOwnPropertyDescriptor(o, Symbol.toStringTag);
+        return !(td && (td.get || td.set)) && !(cd && (cd.get || cd.set)) && !(cd && cd.value && cd.value.prototype === o);
+      }
+      if (pr === Object.prototype) {
+        const cd = Object.getOwnPropertyDescriptor(o, 'constructor');
+        const td = Object.getOwnPropertyDescriptor(o, Symbol.toStringTag);
+        return !(td && (td.get || td.set)) && !(cd && (cd.get || cd.set));
+      }
+      if (Object.getPrototypeOf(pr) !== null) return false;
+      const cd = Object.getOwnPropertyDescriptor(pr, 'constructor');
+      const cdO = Object.getOwnPropertyDescriptor(o, 'constructor');
+      return !(cdO && (cdO.get || cdO.set)) && !!cd && cd.enumerable === false && typeof cd.value === 'function' && cd.value.name === 'Object' && cd.value.prototype === pr && /^function Object\(\) \{ \[native code\] \}$/.test(Function.prototype.toString.call(cd.value)) && !Object.getOwnPropertyDescriptor(pr, Symbol.toStringTag) && !Object.getOwnPropertyDescriptor(o, Symbol.toStringTag) && Object.prototype.toString.call(o) === '[object Object]';
+    } catch {
+      return false;
+    }
   }
 
   function migrate(s) {
@@ -403,6 +416,9 @@ const SpatialCore = (function spatialCore() {
     if (!s || !Array.isArray(s.bodies) || !s.bodies.length) {
       throw Error('Invalid experiment: bodies array must not be empty.');
     }
+    if (s.bodies.length > 80) {
+      throw Error('Too many bodies (max 80).');
+    }
     if (s.springs !== undefined && !Array.isArray(s.springs)) {
       throw Error('Invalid spring: springs must be an array.');
     }
@@ -415,6 +431,9 @@ const SpatialCore = (function spatialCore() {
       if (!b || typeof b !== 'object') {
         throw Error('Invalid experiment: body must be an object.');
       }
+      if (b.fixed !== undefined && typeof b.fixed !== 'boolean') {
+        throw Error('Invalid body fixed flag: must be a boolean.');
+      }
       if (!b.fixed) {
         if (typeof b.m !== 'number') {
           throw Error('Invalid body mass: non-numeric mass.');
@@ -426,7 +445,10 @@ const SpatialCore = (function spatialCore() {
           throw Error('Invalid body mass: non-fixed body mass must be a positive finite number');
         }
       }
-      if (!Array.isArray(b.p) || b.p.length !== 3 || !Array.isArray(b.v) || b.v.length !== 3 || ![...b.p, ...b.v].every(v => typeof v === 'number' && Number.isFinite(v))) {
+      if (!Array.isArray(b.p) || b.p.length !== 3 || !Array.isArray(b.v) || b.v.length !== 3 || ![...b.p, ...b.v].every(v => typeof v === 'number')) {
+        throw Error('Invalid body position/velocity vector.');
+      }
+      if (![...b.p, ...b.v].every(Number.isFinite)) {
         throw Error('Numerical instability');
       }
     }
@@ -437,6 +459,9 @@ const SpatialCore = (function spatialCore() {
       }
       if (!Number.isInteger(j.a) || !Number.isInteger(j.b) || j.a < 0 || j.b < 0 || j.a >= bs.length || j.b >= bs.length) {
         throw Error('Invalid spring: endpoint indices a and b must be in-range integers.');
+      }
+      if (j.a === j.b) {
+        throw Error('Invalid spring: self-spring not allowed.');
       }
       for (const field of ['k', 'damping', 'length']) {
         const val = j[field];
@@ -450,10 +475,6 @@ const SpatialCore = (function spatialCore() {
           throw Error(`Invalid spring parameter: ${field} must be non-negative.`);
         }
       }
-    }
-
-    for (const b of bs) {
-      if (b.fixed) b.v = [0, 0, 0];
     }
 
     let maxCourant = 1;
@@ -473,13 +494,13 @@ const SpatialCore = (function spatialCore() {
       const rate = cRate + kRate;
       const sub = cRate * 2 + kRate * 16;
       if (!Number.isFinite(cTotal) || !Number.isFinite(kTotal) || !Number.isFinite(rate) || !Number.isFinite(sub)) {
-        throw Error('Non-finite spring parameter.');
+        throw Error('Body mass/spring ratio overflowed.');
       }
       if (rate > maxCourant) maxCourant = rate;
       if (sub > maxSub) maxSub = sub;
     }
     if (!Number.isFinite(maxCourant) || !Number.isFinite(maxSub)) {
-      throw Error('Non-finite spring parameter.');
+      throw Error('Body mass/spring ratio overflowed.');
     }
     const MAX_SUBSTEPS = 2048;
     const neededSubsteps = Math.max(1, Math.ceil(maxSub));
@@ -488,13 +509,20 @@ const SpatialCore = (function spatialCore() {
     }
     const substeps = neededSubsteps;
     const subDt = dt / substeps;
+    const work = bs.map(b => ({
+      p: [b.p[0], b.p[1], b.p[2]],
+      v: b.fixed ? [0, 0, 0] : [b.v[0], b.v[1], b.v[2]],
+      m: b.m,
+      r: b.r,
+      fixed: Boolean(b.fixed)
+    }));
 
     for (let stepIdx = 0; stepIdx < substeps; stepIdx++) {
-      const forces = bs.map(b => [0, -s.gravity * b.m, 0]);
+      const forces = work.map(b => [0, -s.gravity * b.m, 0]);
 
       for (const j of s.springs ?? []) {
-        const a = bs[j.a];
-        const b = bs[j.b];
+        const a = work[j.a];
+        const b = work[j.b];
         const d = sub(b.p, a.p);
         const l = mag(d);
         if (l < 1e-9) continue;
@@ -508,7 +536,7 @@ const SpatialCore = (function spatialCore() {
         }
       }
 
-      bs.forEach((b, i) => {
+      work.forEach((b, i) => {
         if (b.fixed) {
           b.v = [0, 0, 0];
           return;
@@ -519,10 +547,10 @@ const SpatialCore = (function spatialCore() {
         }
       });
 
-      for (let i = 0; i < bs.length; i++) {
-        for (let j = i + 1; j < bs.length; j++) {
-          const a = bs[i];
-          const b = bs[j];
+      for (let i = 0; i < work.length; i++) {
+        for (let j = i + 1; j < work.length; j++) {
+          const a = work[i];
+          const b = work[j];
           const d = sub(b.p, a.p);
           const l = mag(d);
           const r = a.r + b.r;
@@ -542,7 +570,7 @@ const SpatialCore = (function spatialCore() {
         }
       }
 
-      for (const b of bs) {
+      for (const b of work) {
         if (b.fixed) {
           b.v = [0, 0, 0];
           continue;
@@ -563,6 +591,15 @@ const SpatialCore = (function spatialCore() {
           throw Error('Numerical instability');
         }
       }
+    }
+
+    for (let i = 0; i < bs.length; i++) {
+      bs[i].p[0] = work[i].p[0];
+      bs[i].p[1] = work[i].p[1];
+      bs[i].p[2] = work[i].p[2];
+      bs[i].v[0] = work[i].v[0];
+      bs[i].v[1] = work[i].v[1];
+      bs[i].v[2] = work[i].v[2];
     }
 
     return s;

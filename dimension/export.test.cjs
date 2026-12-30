@@ -3046,7 +3046,7 @@ test('PR #73 R51 polish: multi-<main> selector visibility, DEPTH_FAIL cap messag
     ['font-size', 'font-size:calc(16px/*c*/+ 2px);'],
     ['font-size', 'font-size:calc(16px +/*c*/2px);'],
     ['font-size', 'font-size:calc(10px + -/*c*/2px);'],
-    ['font-size', 'font-size:var(--x, 16px+/*c*/2px);'],
+    ['font-size', 'font-size:var(--x, calc(16px+/*c*/2px));'],
     ['font-size', 'font-size:calc(var(--x, 16px+/*c*/2px));'],
     ['font-size', 'font-size:mod(16px+/*c*/2px, 5px);'],
     ['font-size', 'font-size:atan2(16px+/*c*/2px, 1px);']
@@ -3059,3 +3059,39 @@ test('PR #73 R51 polish: multi-<main> selector visibility, DEPTH_FAIL cap messag
     assert.ok(!res.violations.some(v => /comment token/i.test(v.message)), `R51: CSS L3 valid "${ok}" NOT flagged`);
   }
 });
+
+test('PR #73 R52 polish: top-level var() font names, --* math comment scan, real main ancestor/display override, max vars 512 message', () => {
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">`;
+  const mkDoc = (css, bodyExtra = '', mainTag = '<main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>') =>
+    `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">${cspMeta}<title>T</title>${css}</head><body><a href="#main" class="skip-link">S</a>${mainTag}${bodyExtra}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+
+  // ARB-R51-001/002 & SCI-R51-001: top-level var() font names not false-flagged; --* math comments flagged with prop name
+  for (const ok of ['font:var(--f, 16px /*c*/-apple-system);', 'font:var(--f, 16px /*c*/-webkit-standard);', '--font:calc(16px + 2px) /*c*/-1;']) {
+    const res = DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}p{${ok}}`), '<p>X</p>'));
+    assert.ok(!res.violations.some(v => /comment token/i.test(v.message)), `R52: NOT flagged "${ok}"`);
+  }
+  const badVar = DimensionExport.auditAccessibility(mkDoc(st(':root{--sz:calc(16px+/*c*/2px);}body{background:#fff;color:#000;}')));
+  assert.ok(badVar.violations.some(v => v.message.includes('Malformed --sz math comment token')), 'R52: flags --sz math comment token');
+  const badVarCase = DimensionExport.auditAccessibility(mkDoc(st(':root{--Sz:calc(16px+/*c*/2px);}body{background:#fff;color:#000;}')));
+  assert.ok(badVarCase.violations.some(v => v.message.includes('Malformed --Sz math comment token')), 'R52: preserves custom property casing');
+
+  // UX-R51-01: realMainProbes uses real ancestor scoped vars & display override (keeps 64 cap fail-closed)
+  const scopedTwo = '<div class="wrap"><main id="main" class="v" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></div><div class="wrap"><main id="m2" class="v"><p>2</p></main></div>';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.wrap{--vis:visible;}main{visibility:hidden;}.v{visibility:var(--vis);}'), '', scopedTwo)).pass, true, 'R52 UX-R51-01: real ancestor scoped --vis passes');
+  const halfScoped = '<div class="wrap"><main id="main" class="v" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></div><main id="m2" class="v"><p>2</p></main>';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.wrap{--vis:visible;}main{visibility:hidden;}.v{visibility:var(--vis);}'), '', halfScoped)).pass, false, 'R52 UX-R51-01: missing ancestor --vis stays hidden');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}.v{display:block;}'), '', scopedTwo)).pass, true, 'R52 UX-R51-01: display:none overridden by .v{display:block} passes');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none !important;}.v{display:block;}'), '', scopedTwo)).pass, false, 'R52 UX-R51-01: !important display:none beats .v');
+  const many65 = Array.from({ length: 65 }, (_, i) => `<main${i === 0 ? ' id="main" tabindex="-1"' : ''} class="v">${i === 0 ? '<h1>H</h1><canvas role="img" aria-label="3D"></canvas>' : ''}</main>`).join('');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}.v{display:block;}'), '', many65)).pass, false, 'R52 UX-R51-01: >64 main cap stays fail-closed');
+
+  // UX-R51-02: tooManyVars reports max vars 512 and suppresses spurious Unparseable #fff on Body
+  const vars513 = Array.from({ length: 513 }, (_, i) => `--x${i}:1px;`).join('');
+  const overRes = DimensionExport.auditAccessibility(mkDoc(st(`:root{${vars513}}body{background:#fff;color:#000;}`)));
+  assert.equal(overRes.pass, false);
+  assert.ok(overRes.violations.some(v => /max vars 512/i.test(v.message)), 'R52 UX-R51-02: reports max vars 512');
+  assert.ok(!overRes.violations.some(v => /Unparseable background color "#fff" on Body/i.test(v.message)), 'R52 UX-R51-02: suppresses spurious Unparseable bg #fff');
+  assert.ok(!overRes.violations.some(v => /Unparseable foreground color "#000" on Body/i.test(v.message)), 'R52 UX-R51-02: suppresses spurious Unparseable fg #000');
+});
+

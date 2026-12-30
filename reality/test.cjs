@@ -299,6 +299,43 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     assert.throws(() => SP.step({ ...spBase(), springs: [{ a: 0, b: 1, length: -1, k: 1, damping: 0 }] }, 0.01), /length must be non-negative/i, 'R51 ARB-R50-004: negative length rejected and named');
     assert.throws(() => SP.step({ ...spBase(), springs: [{ a: 0, b: 9, length: 1, k: 1, damping: 0 }] }, 0.01), /in-range integers/i, 'R51 ARB-R50-004: out-of-range spring endpoint rejected cleanly');
     assert.throws(() => SP.step({ ...spBase(), springs: [{ a: 0.5, b: 1, length: 1, k: 1, damping: 0 }] }, 0.01), /in-range integers/i, 'R51 ARB-R50-004: non-integer spring endpoint rejected cleanly');
+
+    // R52 SEC-R51-001/SCI-R51-002/ARB-R51-003: forged native-name Object, vm class Object, same-realm/null-proto throwing getters
+    const fakeObj2 = Object.defineProperty(function Object() { /* [native code] */ }, 'name', { value: 'Object' });
+    const fakePr2 = Object.create(null);
+    Object.defineProperty(fakePr2, 'constructor', { value: fakeObj2, enumerable: false });
+    const fakeInst2 = Object.create(fakePr2);
+    const vmClassInst = vmMod.runInNewContext('class Object {} new Object()');
+    const sameTagBoom = {};
+    Object.defineProperty(sameTagBoom, Symbol.toStringTag, { get() { throw Error('boom'); } });
+    const sameCtorBoom = {};
+    Object.defineProperty(sameCtorBoom, 'constructor', { get() { throw Error('boom'); } });
+    const nullTagBoom = Object.create(null);
+    Object.defineProperty(nullTagBoom, Symbol.toStringTag, { get() { throw Error('boom'); } });
+    const nullCtorBoom = Object.create(null);
+    Object.defineProperty(nullCtorBoom, 'constructor', { get() { throw Error('boom'); } });
+    for (const bad of [fakeInst2, vmClassInst, sameTagBoom, sameCtorBoom, nullTagBoom, nullCtorBoom]) {
+      assert.throws(() => c.validate(bad), /Invalid scene/i, 'R52: RealityCore rejects forged/throwing object without throwing boom');
+      assert.throws(() => SP.validate(bad), /Invalid experiment/i, 'R52: SpatialCore.validate rejects forged/throwing object without throwing boom');
+      assert.throws(() => SP.migrate(bad), /plain object/i, 'R52: SpatialCore.migrate rejects forged/throwing object without throwing boom');
+    }
+
+    // R52 SEC-R51-002/UX-R51-03/SCI-R51-003/SCI-R51-004: SpatialCore.step fixed boolean, max 80 bodies, vector msg, self-spring, overflow msg, atomic rollback
+    const badFixed = spBase(); badFixed.bodies[0].fixed = 'yes';
+    assert.throws(() => SP.step(badFixed, 0.01), /fixed flag|boolean/i, 'R52: rejects non-boolean fixed');
+    const tooMany81 = { schema: 1, gravity: 0, bounce: 1, bodies: Array.from({ length: 81 }, (_, i) => ({ id: 'b' + i, p: [0, 0, 0], v: [0, 0, 0], m: 1, r: 0.1, fixed: true, color: '#fff' })), springs: [] };
+    assert.throws(() => SP.step(tooMany81, 0.01), /Too many bodies \(max 80\)\./, 'R52: rejects >80 bodies');
+    const badVec = spBase(); badVec.bodies[0].p = [0, 0];
+    assert.throws(() => SP.step(badVec, 0.01), /Invalid body position\/velocity vector\./, 'R52: wrong-length vector gets distinct message');
+    const strVec = spBase(); strVec.bodies[0].v = ['x', 0, 0];
+    assert.throws(() => SP.step(strVec, 0.01), /Invalid body position\/velocity vector\./, 'R52: non-numeric vector gets distinct message');
+    assert.throws(() => SP.step({ ...spBase(), springs: [{ a: 0, b: 0, length: 1, k: 10, damping: 0 }] }, 0.01), /Invalid spring: self-spring not allowed\./, 'R52: rejects self-spring before stepping');
+    const tinyM = spBase(); tinyM.bodies[0].m = 1e-320;
+    assert.throws(() => SP.step(tinyM, 0.01), /Body mass\/spring ratio overflowed\./, 'R52: tiny mass overflow reports distinct message');
+    const atomicSc = { schema: 1, gravity: 0, bounce: 1, bodies: [{ id: 'a', p: [0, 0, 0], v: [1e308, 0, 0], m: 1, r: 0.2, fixed: false, color: '#fff' }, { id: 'b', p: [0.1, 0, 0], v: [-1e308, 0, 0], m: 1, r: 0.2, fixed: false, color: '#fff' }], springs: [{ a: 0, b: 1, length: 1, k: 100, damping: 10 }] };
+    assert.throws(() => SP.step(atomicSc, 0.01), /Numerical instability/i, 'R52: failing substep throws');
+    assert.deepEqual(atomicSc.bodies[0].p, [0, 0, 0], 'R52: atomic rollback preserves caller p');
+    assert.deepEqual(atomicSc.bodies[0].v, [1e308, 0, 0], 'R52: atomic rollback preserves caller v');
   }
 
   // --- reality/app.js ---

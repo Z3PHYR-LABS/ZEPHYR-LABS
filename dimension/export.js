@@ -1416,6 +1416,7 @@ function createDimensionExport() {
         return true;
       };
       const domStack = [];
+      const mainEls = [];
       let openP = 0, openLi = 0, openDtDd = 0, openTdTh = 0, openTable = 0, openForeignStyleCount = 0, headingDepth = 0, svgTextDepth = 0;
       const popDomTo = (newLen) => {
         while (domStack.length > newLen) {
@@ -1701,6 +1702,7 @@ function createDimensionExport() {
               registerDomBucket(node);
             }
           }
+          if (name === 'main' && mainEls.length <= 64) mainEls.push(node);
           if (styleVal || (nsStack.length > 0 && !VOID_TAGS.has(name)) || (!isForeignNow && name === 'main' && domStack.length > 0)) {
             registerDomBucket(node);
           }
@@ -2541,7 +2543,28 @@ function createDimensionExport() {
           }
         }
       }
-      return { tags, styles, srcdocDocs, srcdocCssBytes, inlineStyles, inlineEls, inlineScripts, eventHandlerAttrs, htmlNode, bodyNode, inlineDomOverflow, foreignNestingOverflow, titleText, hasDoctype, resourceUrls, extraCspMetas, headCspMetas };
+      const mainNodes = mainEls.map(nd => {
+        const ancestors = [];
+        let cur = nd.parent;
+        while (cur) {
+          ancestors.push({
+            tag: cur.tag, ns: cur.ns || 'html', id: cur.id, classes: cur.classes, attrs: cur.attrs,
+            canonAttrs: getCanonAttrs(cur), style: cur.style,
+            hasDirectText: Boolean(cur.hasDirectText),
+            isFirstChild: cur.isFirstChild, isLastChild: cur.isLastChild
+          });
+          cur = cur.parent;
+        }
+        ancestors.reverse();
+        return {
+          tag: nd.tag, ns: nd.ns || 'html', id: nd.id, classes: nd.classes, attrs: nd.attrs,
+          canonAttrs: getCanonAttrs(nd), style: nd.style,
+          hasDirectText: Boolean(nd.hasDirectText),
+          isFirstChild: nd.isFirstChild, isLastChild: nd.isLastChild,
+          ancestors
+        };
+      });
+      return { tags, styles, srcdocDocs, srcdocCssBytes, inlineStyles, inlineEls, inlineScripts, eventHandlerAttrs, htmlNode, bodyNode, inlineDomOverflow, foreignNestingOverflow, titleText, hasDoctype, resourceUrls, extraCspMetas, headCspMetas, mainNodes };
     };
 
     const parsedDoc = scanHtml(htmlString, 0, false);
@@ -4187,6 +4210,7 @@ function createDimensionExport() {
           const n = rawCss.length;
           let i = 0;
           let prop = '';
+          let propRaw = '';
           let propName = '';
           let inValue = false;
           let inTargetProp = false;
@@ -4199,6 +4223,7 @@ function createDimensionExport() {
           let afterHyphen = false;
           const resetDecl = () => {
             prop = '';
+            propRaw = '';
             propName = '';
             inValue = false;
             inTargetProp = false;
@@ -4227,7 +4252,7 @@ function createDimensionExport() {
               const ce = rawCss.indexOf('*/', i + 2);
               i = ce < 0 ? n : ce + 2;
               if (!inValue) {
-                if (prop.length < 64) prop += ' ';
+                if (prop.length < 64) { prop += ' '; propRaw += ' '; }
               } else if (parenStack.length > 0 && parenStack[parenStack.length - 1]) {
                 sawComment = true;
               }
@@ -4243,7 +4268,9 @@ function createDimensionExport() {
             if (!inValue) {
               if (ch === 58) {
                 propName = trimAsciiWs(prop);
-                inTargetProp = RAW_MATH_PROPS.has(propName);
+                const isCustom = propName.startsWith('--');
+                inTargetProp = RAW_MATH_PROPS.has(propName) || isCustom;
+                if (isCustom) propName = trimAsciiWs(propRaw);
                 inValue = true;
                 prevKind = 'open';
                 sawComment = false;
@@ -4255,13 +4282,15 @@ function createDimensionExport() {
               }
               if (ch === 40) {
                 prop = '';
+                propRaw = '';
                 i++;
                 continue;
               }
               if (isAsciiWs(ch)) {
-                if (prop && prop.length < 64) prop += ' ';
+                if (prop && prop.length < 64) { prop += ' '; propRaw += ' '; }
               } else if (prop.length < 64) {
                 prop += (ch >= 65 && ch <= 90) ? String.fromCharCode(ch + 32) : rawCss[i];
+                propRaw += rawCss[i];
               }
               i++;
               continue;
@@ -4276,7 +4305,7 @@ function createDimensionExport() {
             }
             const topIsMath = parenStack.length > 0 && parenStack[parenStack.length - 1];
             if (ch === 40) {
-              const isMath = RAW_MATH_FUNCS.has(lastIdent) || lastIdent === 'var' || (topIsMath && lastIdent === '' && !afterHyphen);
+              const isMath = RAW_MATH_FUNCS.has(lastIdent) || (topIsMath && (lastIdent === 'var' || (lastIdent === '' && !afterHyphen)));
               parenStack.push(isMath);
               prevKind = 'open';
               sawComment = false;
@@ -4504,13 +4533,25 @@ function createDimensionExport() {
           };
           const realMains = modeDoc.tags.get('main') || [];
           const realMainCount = realMains.length;
-          if (realMainCount > 1 && realMainCount <= 64) {
+          const realMainNodes = Array.isArray(modeDoc.mainNodes) ? modeDoc.mainNodes : null;
+          if (realMainCount >= 1 && realMainCount <= 64) {
             for (let pIdx = 0; pIdx < realMainCount; pIdx++) {
-              const attrs = realMains[pIdx] || {};
-              const id = typeof attrs.id === 'string' ? attrs.id : '';
-              const classes = typeof attrs.class === 'string' ? attrs.class.split(/[ \t\n\f\r]+/).filter(Boolean) : [];
+              const mNode = realMainNodes && realMainNodes[pIdx] ? realMainNodes[pIdx] : null;
+              const attrs = mNode ? (mNode.attrs || {}) : (realMains[pIdx] || {});
+              const id = mNode ? mNode.id : (typeof attrs.id === 'string' ? attrs.id : '');
+              const classes = mNode ? mNode.classes : (typeof attrs.class === 'string' ? attrs.class.split(/[ \t\n\f\r]+/).filter(Boolean) : []);
               const effAttrs = Object.assign(Object.create(null), attrs);
-              const probe = { tag: 'main', id, classes: new Set(classes), attrs: effAttrs, parent: elBody, children: [], prevSibling: null, nextSibling: null, ns: 'html' };
+              let curParent = elBody;
+              if (mNode && Array.isArray(mNode.ancestors)) {
+                for (const anc of mNode.ancestors) {
+                  curParent = getOrMountAnc(curParent, anc);
+                }
+              }
+              const probe = { tag: 'main', id, classes: new Set(classes), attrs: effAttrs, parent: curParent, children: [], prevSibling: null, nextSibling: null, ns: 'html' };
+              if (mNode) {
+                probe.realFirstChild = mNode.isFirstChild;
+                probe.realLastChild = mNode.isLastChild;
+              }
               if (typeof attrs.style === 'string' && attrs.style) {
                 probe.inlineDecls = parseDecls(getCleanCss(attrs.style), INLINE_ORDER + 512 + pIdx, () => {});
               }
@@ -4955,12 +4996,16 @@ function createDimensionExport() {
           varScopeCache.set(el, m);
           return m;
         };
+        const MAX_CSS_VARS = 512;
         const DEPTH_FAIL = Symbol('DEPTH_FAIL');
         let varLimitFlagged = false;
         const flagVarLimit = (reason = 'depth/length/calls') => {
           if (!varLimitFlagged) {
             varLimitFlagged = true;
-            findings.push({ rule: 'color-contrast', message: `${ctxLabel}Custom-property expansion exceeded safety cap (${reason} limit; max depth 32, length 4096, calls 128).` });
+            const detail = reason === 'count'
+              ? `count limit; max vars ${MAX_CSS_VARS}`
+              : `${reason} limit; max depth 32, length 4096, calls 128`;
+            findings.push({ rule: 'color-contrast', message: `${ctxLabel}Custom-property expansion exceeded safety cap (${detail}).` });
           }
         };
         const getResolver = (el) => {
@@ -4968,7 +5013,7 @@ function createDimensionExport() {
           if (api) return api;
           const varsMap = getEffectiveVars(el);
           const cyclic = new Set();
-          const tooManyVars = varsMap.size > 512;
+          const tooManyVars = varsMap.size > MAX_CSS_VARS;
           if (!tooManyVars && varsMap.size > 0) {
             let nextIdx = 0;
             const indices = new Map(), lowlink = new Map(), onStack = new Set(), tarjanStack = [];
@@ -5105,6 +5150,7 @@ function createDimensionExport() {
           };
           api = {
             DEPTH_FAIL,
+            tooManyVars,
             resolveRaw(raw) {
               if (tooManyVars) { flagVarLimit('count'); return DEPTH_FAIL; }
               const top = resolveExpr(raw);
@@ -5203,6 +5249,51 @@ function createDimensionExport() {
         let useExpansions = 0;
         const MAX_USE_EXPANSIONS = 256;
         let useBudgetExceeded = false;
+        const NON_NONE_DISPLAY = new Set(['block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'flow-root', 'table', 'list-item', 'contents', 'initial']);
+        const allRealMainsOverride = (prop) => {
+          if (realMainProbes.length === 0) return false;
+          for (const probe of realMainProbes) {
+            const pst = Object.create(null);
+            for (const r of rules) {
+              if (cssComplexityFailed) return false;
+              const hasRelevant = Boolean(r.decls[prop]) || Object.keys(r.decls).some(k => k.startsWith('--'));
+              if (!hasRelevant) continue;
+              if (++totalEvals > MAX_TOTAL_EVALS) {
+                flagComplexity('CSS rule evaluation budget exceeded.');
+                return false;
+              }
+              const mr = evalSelector(r.selector, probe, 0, { steps: 0, maxSteps: 512 });
+              if (mr.fail) {
+                flagSelComplexity('Unsupported or overly complex CSS selector on color/background rule.');
+                return false;
+              }
+              if (mr.invalid) continue;
+              if (mr.ok) {
+                for (const [k, d] of Object.entries(r.decls)) {
+                  if (k === prop || k.startsWith('--')) mergeProp(pst, k, d, mr.spec);
+                }
+              }
+            }
+            if (probe.inlineDecls) {
+              for (const [k, d] of Object.entries(probe.inlineDecls)) {
+                if (k === prop || k.startsWith('--')) mergeProp(pst, k, d, [1, 0, 0, 0]);
+              }
+            }
+            if (!pst[prop]) return false;
+            stylesByEl.set(probe, pst);
+            varScopeCache.delete(probe);
+            resolverCache.delete(probe);
+            const pRes = getResolver(probe);
+            const pvRaw = pRes.resolveRaw(pst[prop].value);
+            const pvLow = (pvRaw !== pRes.DEPTH_FAIL && pvRaw) ? toAsciiLower(trimAsciiWs(pvRaw)) : '';
+            if (prop === 'visibility') {
+              if (pvLow !== 'visible' && pvLow !== 'initial') return false;
+            } else if (!NON_NONE_DISPLAY.has(pvLow)) {
+              return false;
+            }
+          }
+          return true;
+        };
         const walkNode = (el, parentBgValid, inhColor, bgChangedSinceColor, parentOpacity, parentLayers, parentOwnBg, parentOwnOpacity, inhSvgFill, inhWeight, inhFontPx, inSvgTextCtx, inDefs = false, activeUseIds = null, inhVis = 'visible', inhVisSource = '') => {
           if (cssComplexityFailed || docBudgetExceeded) return;
           if (++docNodeVisits > MAX_DOC_NODE_VISITS) {
@@ -5230,12 +5321,14 @@ function createDimensionExport() {
           if (st.display) {
             const dispRaw = resolver.resolveRaw(st.display.value);
             if (dispRaw !== resolver.DEPTH_FAIL && dispRaw && toAsciiLower(trimAsciiWs(dispRaw)) === 'none') {
-              if (el === elHtml || el === elBody || isMainSelf) {
-                findings.push({ rule: 'color-contrast', message: `${ctxLabel}Landmark ${elLabel} has display: none (hidden primary content)` });
-              } else if (wrapsMain) {
-                findings.push({ rule: 'color-contrast', message: `${ctxLabel}Landmark main hidden via ${elLabel} (display: none)` });
+              if (!(el === elMain && realMainProbes.length > 0 && allRealMainsOverride('display'))) {
+                if (el === elHtml || el === elBody || isMainSelf) {
+                  findings.push({ rule: 'color-contrast', message: `${ctxLabel}Landmark ${elLabel} has display: none (hidden primary content)` });
+                } else if (wrapsMain) {
+                  findings.push({ rule: 'color-contrast', message: `${ctxLabel}Landmark main hidden via ${elLabel} (display: none)` });
+                }
+                return;
               }
-              return;
             }
           }
 
@@ -5252,49 +5345,8 @@ function createDimensionExport() {
             }
             // unset, inherit, revert, revert-layer, IACVT (''), DEPTH_FAIL, invalid -> inherit inhVis/inhVisSource
           }
-          if (el === elMain && curVis !== 'visible' && realMainProbes.length > 1) {
-            let allProbesVis = true;
-            for (const probe of realMainProbes) {
-              const pst = Object.create(null);
-              for (const r of rules) {
-                if (cssComplexityFailed) { allProbesVis = false; break; }
-                const hasRelevant = Boolean(r.decls.visibility) || Object.keys(r.decls).some(k => k.startsWith('--'));
-                if (!hasRelevant) continue;
-                if (++totalEvals > MAX_TOTAL_EVALS) {
-                  flagComplexity('CSS rule evaluation budget exceeded.');
-                  allProbesVis = false;
-                  break;
-                }
-                const mr = evalSelector(r.selector, probe, 0, { steps: 0, maxSteps: 512 });
-                if (mr.fail) {
-                  flagSelComplexity('Unsupported or overly complex CSS selector on color/background rule.');
-                  allProbesVis = false;
-                  break;
-                }
-                if (mr.invalid) continue;
-                if (mr.ok) {
-                  for (const [k, d] of Object.entries(r.decls)) {
-                    if (k === 'visibility' || k.startsWith('--')) mergeProp(pst, k, d, mr.spec);
-                  }
-                }
-              }
-              if (!allProbesVis) break;
-              if (probe.inlineDecls) {
-                for (const [k, d] of Object.entries(probe.inlineDecls)) {
-                  if (k === 'visibility' || k.startsWith('--')) mergeProp(pst, k, d, [1, 0, 0, 0]);
-                }
-              }
-              if (!pst.visibility) { allProbesVis = false; break; }
-              stylesByEl.set(probe, pst);
-              varScopeCache.delete(probe);
-              resolverCache.delete(probe);
-              const pvRaw = getResolver(probe).resolveRaw(pst.visibility.value);
-              const pvLow = (pvRaw !== resolver.DEPTH_FAIL && pvRaw) ? toAsciiLower(trimAsciiWs(pvRaw)) : '';
-              if (pvLow !== 'visible' && pvLow !== 'initial') { allProbesVis = false; break; }
-            }
-            if (allProbesVis) {
-              curVis = 'visible'; curVisSource = ''; hasOwnVis = false;
-            }
+          if (el === elMain && curVis !== 'visible' && realMainProbes.length > 0 && allRealMainsOverride('visibility')) {
+            curVis = 'visible'; curVisSource = ''; hasOwnVis = false;
           }
           if (curVis !== 'visible' && (el === elHtml || el === elBody || isMainSelf)) {
             const msg = hasOwnVis
@@ -5311,7 +5363,7 @@ function createDimensionExport() {
             } else {
               const ov = (opRaw === resolver.DEPTH_FAIL || !opRaw) ? null : parseAlpha(opRaw, false);
               if (ov === null) {
-                findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable opacity "${st.opacity.value}" on ${elLabel}` });
+                if (!resolver.tooManyVars) findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable opacity "${st.opacity.value}" on ${elLabel}` });
               } else {
                 ownOpacity = ov;
               }
@@ -5335,7 +5387,7 @@ function createDimensionExport() {
               curColor = { parsed: inhColor.parsed, raw: st.color.value, explicit: true, valid: inhColor.valid };
             } else {
               const parsedFg = (colRaw !== resolver.DEPTH_FAIL && colRaw) ? parseLiteralColor(colRaw) : null;
-              if (!parsedFg && parentBgValid) {
+              if (!parsedFg && parentBgValid && !resolver.tooManyVars) {
                 findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable foreground color "${st.color.value}" on ${elLabel}` });
               }
               curColor = { parsed: parsedFg, raw: st.color.value, explicit: true, valid: Boolean(parsedFg) };
@@ -5360,7 +5412,7 @@ function createDimensionExport() {
               curSvgFill = inhSvgFill;
             } else {
               const pf = (fillVal !== resolver.DEPTH_FAIL && fillVal) ? parseLiteralColor(fillVal) : null;
-              if (!pf && parentBgValid) {
+              if (!pf && parentBgValid && !resolver.tooManyVars) {
                 findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable SVG fill "${fillRaw}" on ${elLabel}` });
               }
               curSvgFill = pf ? { parsed: pf, raw: fillVal, valid: true, isCurrentColor: false } : { parsed: null, raw: fillRaw, valid: false, isCurrentColor: false };
@@ -5446,7 +5498,9 @@ function createDimensionExport() {
                 parsedOwnBg = (bgRaw !== resolver.DEPTH_FAIL && bgRaw) ? parseLiteralColor(bgRaw) : null;
               }
               if (!parsedOwnBg) {
-                findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable background color "${st.bg.value}" on ${elLabel}` });
+                if (!resolver.tooManyVars) {
+                  findings.push({ rule: 'color-contrast', message: `${ctxLabel}Unparseable background color "${st.bg.value}" on ${elLabel}` });
+                }
                 bgValid = false;
               }
             } else {
