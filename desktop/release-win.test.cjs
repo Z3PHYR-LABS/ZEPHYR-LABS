@@ -467,6 +467,51 @@ test('SEC-R2-002 falsification: after-pack.cjs rejects path traversal in product
   }
 });
 
+test('ARB-CR1-002 falsification: after-pack.cjs rejects symlinked binaries, app bundles, and darwin executables', async () => {
+  const afterPack = require('./after-pack.cjs');
+  const tmp = makeTempDir('zephyr-arb-cr1-002-');
+  try {
+    const appOutDir = path.join(tmp, 'out');
+    const outsideFile = path.join(tmp, 'outside-bin');
+    const outsideDir = path.join(tmp, 'outside-app');
+    fs.mkdirSync(appOutDir, { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.writeFileSync(outsideFile, 'outside');
+
+    // Symlinked win32 .exe
+    const winSym = path.join(appOutDir, 'Zephyr.exe');
+    fs.symlinkSync(outsideFile, winSym);
+    assert.throws(
+      () => afterPack.resolveTargetBinary({ electronPlatformName: 'win32', appOutDir, packager: { appInfo: { productFilename: 'Zephyr' } } }),
+      /symlink/i,
+      'win32 symlinked binary must be rejected'
+    );
+    fs.unlinkSync(winSym);
+
+    // Symlinked darwin .app bundle
+    const appSym = path.join(appOutDir, 'Zephyr.app');
+    fs.symlinkSync(outsideDir, appSym, 'dir');
+    assert.throws(
+      () => afterPack.resolveTargetBinary({ electronPlatformName: 'darwin', appOutDir, packager: { appInfo: { productFilename: 'Zephyr' } } }),
+      /symlink/i,
+      'darwin symlinked .app bundle must be rejected'
+    );
+    fs.unlinkSync(appSym);
+
+    // Symlinked darwin executable inside real .app bundle
+    const macosDir = path.join(appOutDir, 'Zephyr.app', 'Contents', 'MacOS');
+    fs.mkdirSync(macosDir, { recursive: true });
+    fs.symlinkSync(outsideFile, path.join(macosDir, 'Zephyr'));
+    assert.throws(
+      () => afterPack.resolveDarwinExecutable({ electronPlatformName: 'darwin', appOutDir, packager: { appInfo: { productFilename: 'Zephyr' } } }),
+      /symlink/i,
+      'darwin symlinked executable must be rejected'
+    );
+  } finally {
+    rmrf(tmp);
+  }
+});
+
 test('SEC-R8-003 falsification: verifyNoWaivedPackagesInResources fails closed on symlinked directories inside resources/app.asar.unpacked', () => {
   const afterPack = require('./after-pack.cjs');
   const tmp = makeTempDir('zephyr-sec-r8-003-');

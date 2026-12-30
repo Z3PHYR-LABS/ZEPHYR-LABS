@@ -21,12 +21,15 @@ const RealityCore=(function makeCore(){
   if(typeof dt!=="number"||!Number.isFinite(dt)||dt<=0||dt>1)throw Error("Invalid dt: must be a positive finite number <= 1.");
   if(!s||!Array.isArray(s.bodies))throw Error("Invalid scene.");
   for(const b of s.bodies){if(!b.fixed&&(typeof b.m!=="number"||!Number.isFinite(b.m)||b.m<=0))throw Error("Invalid body mass: non-fixed body mass must be a positive finite number.");}
-  const bs=s.bodies, f=bs.map(b=>({x:0,y:b.m*s.gravity})), ix=new Map(bs.map((b,i)=>[b.id,i]));
+  const bs=s.bodies, springs=Array.isArray(s.springs)?s.springs:[], f=bs.map(b=>({x:0,y:b.m*s.gravity})), ix=new Map(bs.map((b,i)=>[b.id,i]));
+  const omegaSq=new Array(bs.length).fill(0), gamma=new Array(bs.length).fill(0);
+  for(const l of springs){const i=ix.get(l.a),j=ix.get(l.b),a=bs[i],b=bs[j];if(!a||!b)continue;if(typeof l.k!=="number"||!Number.isFinite(l.k)||l.k<0||typeof l.damping!=="number"||!Number.isFinite(l.damping)||l.damping<0)throw Error("Invalid spring parameter.");const ia=a.fixed?0:1/a.m,ib=b.fixed?0:1/b.m,mf=ia+ib;if(!a.fixed){omegaSq[i]+=l.k*mf;gamma[i]+=l.damping*mf;}if(!b.fixed){omegaSq[j]+=l.k*mf;gamma[j]+=l.damping*mf;}}
+  for(let i=0;i<bs.length;i++){if(!bs[i].fixed&&(gamma[i]+Math.sqrt(omegaSq[i]))*dt>=2)throw Error("Simulation became unstable; lower stiffness or dt.");}
   for(let i=0;i<bs.length;i++)for(let j=i+1;j<bs.length;j++){if(!s.G)continue;const a=bs[i],b=bs[j],dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy+.01,q=s.G*a.m*b.m/Math.pow(d2,1.5);f[i].x+=q*dx;f[i].y+=q*dy;f[j].x-=q*dx;f[j].y-=q*dy;}
-  for(const l of s.springs){const i=ix.get(l.a),j=ix.get(l.b),a=bs[i],b=bs[j];if(!a||!b)continue;const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);if(d<1e-8)continue;const nx=dx/d,ny=dy/d,q=l.k*(d-l.length)+l.damping*((b.vx-a.vx)*nx+(b.vy-a.vy)*ny);f[i].x+=q*nx;f[i].y+=q*ny;f[j].x-=q*nx;f[j].y-=q*ny;}
+  for(const l of springs){const i=ix.get(l.a),j=ix.get(l.b),a=bs[i],b=bs[j];if(!a||!b)continue;const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);if(d<1e-8)continue;const nx=dx/d,ny=dy/d,q=l.k*(d-l.length)+l.damping*((b.vx-a.vx)*nx+(b.vy-a.vy)*ny);f[i].x+=q*nx;f[i].y+=q*ny;f[j].x-=q*nx;f[j].y-=q*ny;}
   bs.forEach((b,i)=>{if(b.fixed)return;b.vx+=f[i].x/b.m*dt;b.vy+=f[i].y/b.m*dt;b.x+=b.vx*dt;b.y+=b.vy*dt;});
   for(let i=0;i<bs.length;i++)for(let j=i+1;j<bs.length;j++){const a=bs[i],b=bs[j],dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy),rr=a.r+b.r;if(d>=rr)continue;const nx=d>1e-8?dx/d:1,ny=d>1e-8?dy/d:0,ia=a.fixed?0:1/a.m,ib=b.fixed?0:1/b.m,sum=ia+ib;if(!sum)continue;const overlap=rr-d;a.x-=nx*overlap*ia/sum;a.y-=ny*overlap*ia/sum;b.x+=nx*overlap*ib/sum;b.y+=ny*overlap*ib/sum;const rel=(b.vx-a.vx)*nx+(b.vy-a.vy)*ny;if(rel<0){const impulse=-(1+s.bounce)*rel/sum;a.vx-=impulse*nx*ia;a.vy-=impulse*ny*ia;b.vx+=impulse*nx*ib;b.vy+=impulse*ny*ib;}}
-  if(s.wall)for(const b of bs){if(b.fixed)continue;if(b.x<b.r||b.x>12-b.r){b.x=clamp(b.x,b.r,12-b.r);b.vx=-b.vx*s.bounce;}if(b.y<b.r||b.y>8-b.r){b.y=clamp(b.y,b.r,8-b.r);b.vy=-b.vy*s.bounce;}}
+  if(s.wall)for(const b of bs){if(b.fixed)continue;if(b.x<b.r){b.x=b.r;if(b.vx<0)b.vx=-b.vx*s.bounce;}else if(b.x>12-b.r){b.x=12-b.r;if(b.vx>0)b.vx=-b.vx*s.bounce;}if(b.y<b.r){b.y=b.r;if(b.vy<0)b.vy=-b.vy*s.bounce;}else if(b.y>8-b.r){b.y=8-b.r;if(b.vy>0)b.vy=-b.vy*s.bounce;}}
   if(bs.some(b=>![b.x,b.y,b.vx,b.vy].every(Number.isFinite)))throw Error("Simulation became unstable; reset or lower stiffness.");
   return s;
  }

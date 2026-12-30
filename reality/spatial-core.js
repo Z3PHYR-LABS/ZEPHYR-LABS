@@ -426,6 +426,13 @@ const SpatialCore = (function spatialCore() {
       throw Error('Too many springs (max 64).');
     }
 
+    if (typeof s.gravity !== 'number' || !Number.isFinite(s.gravity)) {
+      throw Error('Invalid gravity: must be a finite number.');
+    }
+    if (typeof s.bounce !== 'number' || !Number.isFinite(s.bounce) || s.bounce < 0 || s.bounce > 1) {
+      throw Error('Invalid bounce: must be a finite number in [0, 1].');
+    }
+
     const bs = s.bodies;
     for (const b of bs) {
       if (!b || typeof b !== 'object') {
@@ -433,6 +440,9 @@ const SpatialCore = (function spatialCore() {
       }
       if (b.fixed !== undefined && typeof b.fixed !== 'boolean') {
         throw Error('Invalid body fixed flag: must be a boolean.');
+      }
+      if (typeof b.r !== 'number' || !Number.isFinite(b.r) || b.r <= 0) {
+        throw Error('Invalid body radius: must be a positive finite number.');
       }
       if (!b.fixed) {
         if (typeof b.m !== 'number') {

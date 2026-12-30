@@ -2385,6 +2385,15 @@ test('Regression (HD-2026-12-26-02): parsePrCommentsSnapshot and executeGatedMer
   });
   assert.equal(blockedMerge.blocked, true);
   assert.equal(mergeCalled, false);
+
+  const missingBase = orch.executeGatedMerge(56, {
+    allowTriadArbiterAttestation: true,
+    gateCheckFn: () => ({ prNumber: 56, prState: 'OPEN', baseRefName: undefined, headRefName: 'zephyr/test', title: 'fix: test', headSha: HEAD_SHA, currentHeadSha: HEAD_SHA, ciPassed: true, gatePassed: true }),
+    mergeExecFn: () => { mergeCalled = true; return 'merged'; }
+  });
+  assert.equal(missingBase.blocked, true, 'ARB-R15-003: executeGatedMerge must reject undefined baseRefName');
+  assert.equal(missingBase.reason, 'REVIEW_GATE_FAILED');
+  assert.equal(mergeCalled, false);
 });
 
 console.log(`\nOrchestration validation summary: ${passed} passed, ${process.exitCode ? 'FAILURES DETECTED' : '0 failed'}.`);

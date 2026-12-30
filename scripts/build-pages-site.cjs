@@ -20,6 +20,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const {
   PRODUCT_ASSETS,
   parseHtmlReferences,
@@ -150,6 +151,108 @@ function renderIconSvg() {
   ].join('\n');
 }
 
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const typeBuf = Buffer.from(type, 'ascii');
+  const lenBuf = Buffer.alloc(4);
+  lenBuf.writeUInt32BE(data.length, 0);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+  return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
+}
+
+function encodeRgbPng(width, height, rgb) {
+  const stride = width * 3;
+  const raw = Buffer.alloc((stride + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (stride + 1)] = 0;
+    rgb.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB (strictly opaque)
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return Buffer.concat([
+    signature,
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', zlib.deflateSync(raw, { level: 9 })),
+    pngChunk('IEND', Buffer.alloc(0))
+  ]);
+}
+
+function renderIconPng(size, { fullBleed = false, maskable = false } = {}) {
+  const rgb = Buffer.alloc(size * size * 3);
+  const scale = maskable ? 0.62 : 1.0;
+  const inRoundedBorder = (gx, gy) => {
+    const cx = Math.abs(gx - 256) - (228 - 88);
+    const cy = Math.abs(gy - 256) - (228 - 88);
+    const ox = Math.max(cx, 0);
+    const oy = Math.max(cy, 0);
+    const dist = Math.hypot(ox, oy) + Math.min(Math.max(cx, cy), 0) - 88;
+    return Math.abs(dist) <= 5;
+  };
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const gx0 = ((x + 0.5) / size) * 512;
+      const gy0 = ((y + 0.5) / size) * 512;
+      const gx = (gx0 - 256) / scale + 256;
+      const gy = (gy0 - 256) / scale + 256;
+      let r = 11;
+      let g = 16;
+      let b = 24;
+      if (!fullBleed && !maskable && inRoundedBorder(gx0, gy0)) {
+        r = 36;
+        g = 53;
+        b = 72;
+      }
+      const inTopBar = gx >= 132 && gx <= 380 && gy >= 152 && gy <= 196;
+      const inBotBar = gx >= 132 && gx <= 380 && gy >= 316 && gy <= 360;
+      let inDiag = false;
+      if (gy >= 196 && gy <= 316) {
+        const t = (gy - 196) / 120;
+        const left = 308 - 176 * t;
+        const right = 380 - 176 * t;
+        inDiag = gx >= left && gx <= right;
+      }
+      if (inTopBar || inBotBar || inDiag) {
+        r = 104;
+        g = 225;
+        b = 189;
+      }
+      if (Math.hypot(gx - 376, gy - 144) <= 20) {
+        r = 122;
+        g = 184;
+        b = 255;
+      }
+      const idx = (y * size + x) * 3;
+      rgb[idx] = r;
+      rgb[idx + 1] = g;
+      rgb[idx + 2] = b;
+    }
+  }
+  return encodeRgbPng(size, size, rgb);
+}
+
 function renderManifest() {
   return JSON.stringify(
     {
@@ -168,7 +271,25 @@ function renderManifest() {
           src: './icon.svg',
           sizes: 'any',
           type: 'image/svg+xml',
-          purpose: 'any maskable'
+          purpose: 'any'
+        },
+        {
+          src: './icon-192.png',
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'any'
+        },
+        {
+          src: './icon-512.png',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any'
+        },
+        {
+          src: './icon-maskable-512.png',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'maskable'
         }
       ]
     },
@@ -207,6 +328,25 @@ html, body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   line-height: 1.5;
   -webkit-text-size-adjust: 100%;
+}
+
+.skip-link {
+  position: fixed;
+  top: -60px;
+  left: 12px;
+  z-index: 100;
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: 10px;
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
 }
 
 .topbar {
@@ -449,9 +589,11 @@ function renderPortalHtml() {
   <title>Zephyr Labs — Offline Web Suite</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
   <header class="topbar">
     <a class="brand" href="./index.html">
       <img src="./icon.svg" alt="" width="28" height="28">
@@ -460,7 +602,7 @@ function renderPortalHtml() {
     <span id="offline-status" class="status-pill" role="status" aria-live="polite">Checking offline cache…</span>
   </header>
 
-  <main class="container">
+  <main id="main" class="container" tabindex="-1">
     <section class="hero">
       <p class="eyebrow">OFFLINE-FIRST · ZERO ACCOUNTS · ZERO TELEMETRY · MIT LICENSED</p>
       <h1>Zephyr Labs Web Suite</h1>
@@ -490,9 +632,9 @@ function renderPortalHtml() {
           <div>
             <div class="card-header">
               <h3>Zephyr Dimension</h3>
-              <span class="badge">WebGL2 3D Studio</span>
+              <span class="badge">WebGL 1.0 3D Studio</span>
             </div>
-            <p>WebGL2 PBR glTF 2.0 scene studio, quaternion &amp; cubic animation curves, scroll stories, and offline HTML/ESM export.</p>
+            <p>WebGL 1.0 scene studio with approximate untextured PBR shading, glTF 2.0 import, quaternion &amp; cubic animation curves, scroll stories, and offline HTML/ESM export.</p>
           </div>
           <div class="card-actions">
             <a class="btn btn-primary" href="./dimension/index.html">Open Dimension</a>
@@ -549,7 +691,7 @@ function renderPortalHtml() {
       <ul>
         <li><strong>Add to Home Screen:</strong> In iOS/iPadOS Safari, tap <em>Share</em> &rarr; <em>Add to Home Screen</em> for standalone full-screen launch and more durable offline cache retention.</li>
         <li><strong>7-Day ITP Cache Eviction:</strong> Regular Safari tabs that are not added to the Home Screen may have Service Worker caches and script-writable storage cleared by WebKit after 7 days without user interaction.</li>
-        <li><strong>WebGL2 &amp; Memory Bounds:</strong> iPhone and iPad GPUs enforce tighter WebGL2 memory limits than desktop GPUs; very large meshes in Foundry or Dimension may reduce frame rate or trigger context loss on older devices.</li>
+        <li><strong>WebGL &amp; Memory Bounds:</strong> iPhone and iPad GPUs enforce tighter WebGL memory limits than desktop GPUs; very large meshes in Foundry or Dimension may reduce frame rate or trigger context loss on older devices.</li>
         <li><strong>File Exports on iOS:</strong> Exports use standard Blob downloads saved to the iOS Files app rather than the desktop File System Access API.</li>
         <li><strong>MotionScope Scope on iOS:</strong> The Report Studio viewer, demo data, JSON import, and A/B comparison work fully offline on iOS/iPadOS, while live Manifest V3 tab capture is only available on desktop Chromium (iOS Safari extensions require a paid Apple Developer membership and Xcode wrapper).</li>
       </ul>
@@ -613,6 +755,45 @@ function renderPortalJs() {
   }
 })();
 `;
+}
+
+function renderSwRegisterJs() {
+  return `'use strict';
+
+(function registerZephyrServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  const proto = window.location && window.location.protocol;
+  if (proto !== 'http:' && proto !== 'https:') return;
+  const scriptSrc = (document.currentScript && document.currentScript.src) || '';
+  const swUrl = scriptSrc ? new URL('./sw.js', scriptSrc) : new URL('../sw.js', window.location.href);
+  const scopeUrl = new URL('./', swUrl);
+  navigator.serviceWorker.register(swUrl.href, { scope: scopeUrl.pathname }).catch(() => {});
+})();
+`;
+}
+
+function injectPwaIntoStagedHtml(html) {
+  const headTags = [
+    '<meta name="apple-mobile-web-app-capable" content="yes">',
+    '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
+    '<link rel="manifest" href="../manifest.webmanifest">',
+    '<link rel="apple-touch-icon" sizes="180x180" href="../apple-touch-icon.png">'
+  ].join('');
+  const swTag = '<script src="../sw-register.js" defer></script>';
+  let out = html;
+  if (/<\/head>/i.test(out)) {
+    out = out.replace(/<\/head>/i, headTags + '</head>');
+  } else if (/<link\b[^>]*rel=["']stylesheet["'][^>]*>/i.test(out)) {
+    out = out.replace(/(<link\b[^>]*rel=["']stylesheet["'][^>]*>)/i, '$1' + headTags);
+  }
+  if (/<\/body>/i.test(out)) {
+    out = out.replace(/<\/body>/i, swTag + '</body>');
+  } else if (/<\/html>/i.test(out)) {
+    out = out.replace(/<\/html>/i, swTag + '</html>');
+  } else {
+    out += swTag;
+  }
+  return out;
 }
 
 function renderServiceWorker(cacheName, precacheAssets) {
@@ -747,13 +928,27 @@ function buildPagesSite({ repoRoot = REPO_ROOT, outDir = DEFAULT_OUT_DIR } = {})
   );
   verifyMotionScopeStudioAssets(motionScopeDest);
 
-  // 3. Write Portal static files (before sw.js so we can hash them deterministically)
+  // 3. Write Portal static files & PNG icons (before sw.js so we can hash them deterministically)
   fs.writeFileSync(path.join(absOut, '.nojekyll'), '');
   fs.writeFileSync(path.join(absOut, 'icon.svg'), renderIconSvg(), 'utf8');
+  fs.writeFileSync(path.join(absOut, 'apple-touch-icon.png'), renderIconPng(180, { fullBleed: true }));
+  fs.writeFileSync(path.join(absOut, 'icon-192.png'), renderIconPng(192));
+  fs.writeFileSync(path.join(absOut, 'icon-512.png'), renderIconPng(512));
+  fs.writeFileSync(path.join(absOut, 'icon-maskable-512.png'), renderIconPng(512, { fullBleed: true, maskable: true }));
   fs.writeFileSync(path.join(absOut, 'manifest.webmanifest'), renderManifest(), 'utf8');
   fs.writeFileSync(path.join(absOut, 'style.css'), renderPortalCss(), 'utf8');
   fs.writeFileSync(path.join(absOut, 'index.html'), renderPortalHtml(), 'utf8');
   fs.writeFileSync(path.join(absOut, 'portal.js'), renderPortalJs(), 'utf8');
+  fs.writeFileSync(path.join(absOut, 'sw-register.js'), renderSwRegisterJs(), 'utf8');
+
+  // Inject PWA metadata & sw-register.js into staged app HTML copies only (source HTML stays pure for file:///Electron)
+  for (const rel of ['foundry/index.html', 'dimension/index.html', 'reality/index.html', 'reality/spatial.html']) {
+    const stagedHtmlPath = path.join(absOut, rel);
+    if (fs.existsSync(stagedHtmlPath)) {
+      const origHtml = fs.readFileSync(stagedHtmlPath, 'utf8');
+      fs.writeFileSync(stagedHtmlPath, injectPwaIntoStagedHtml(origHtml), 'utf8');
+    }
+  }
 
   // 4. Compute deterministic precache list & versioned cache name
   const preSwFiles = listStagedFiles(absOut).filter(

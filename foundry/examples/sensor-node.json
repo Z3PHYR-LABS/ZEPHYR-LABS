@@ -1,7 +1,7 @@
 {
   "$schema": "https://zephyr-labs.dev/schemas/foundry-project.v1.json",
-  "name": "Measured IoT Environmental Sensor Node",
-  "description": "Production-grade measured ESP32 IoT environmental sensor node with BME280 I2C sensor, status LED, tactile wake button, calibrated enclosure, port aperture clearance, and keepout verification.",
+  "name": "Reference IoT Environmental Sensor Node",
+  "description": "Reference unverified ESP32 IoT environmental sensor node starter with BME280 I2C sensor, status LED, tactile wake button, schematic enclosure defaults, port aperture clearance, and keepout checks. Not physically measured, slicer-printed, or hardware-verified.",
   "schema": 1,
   "board": "esp32-devkit-classic",
   "boardWidth": 28,
@@ -86,14 +86,14 @@
   ],
   "metadata": {
     "version": "1.0.0",
-    "measuredBy": "Zephyr Labs Caliper & Slicer Verification Harness",
+    "referenceSource": "Zephyr Labs illustrative starter defaults (not physically caliper-measured)",
     "printOrientation": "Z-up",
     "recommendedFilament": "PLA / PETG",
     "recommendedLayerHeight": 0.2,
     "recommendedNozzle": 0.4,
     "humanFitVerified": "lid_off_service_only",
     "externalActuationDisclaimer": "No physical external button actuation certified under unperforated lid (lid-off service access only; external actuation unverified).",
-    "slicerVerified": true,
-    "firmwareVerified": true
+    "slicerVerified": false,
+    "firmwareVerified": false
   }
 }

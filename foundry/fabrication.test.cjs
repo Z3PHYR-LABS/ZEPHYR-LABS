@@ -1021,7 +1021,8 @@ test('AUD-PR35-001 falsification: exportCadQuery strictly validates numeric dime
   assert(!zeroClearanceCode.includes('CLEARANCE = 6\n'), 'exportCadQuery must not coerce clearance: 0 to 6');
 });
 
-test('AUD-PR35-005 falsification: escapeXml strips XML 1.0 control chars and exportKiCad validates part id/pin without FoundryCore', () => {
+test('AUD-PR35-005 / ARB-CR1-001 falsification: escapeXml strips XML 1.0 control chars and exportKiCad fails closed without FoundryCore or non-array parts', () => {
+  const vm = require('node:vm');
   const tri = [[[0, 0, 0], [10, 0, 0], [0, 10, 0]], [[0, 0, 0], [0, 10, 0], [0, 0, 10]]];
   const zipBuf = FoundryFabrication.export3MF(tri, { name: 'Bad\x00\x08\x0B\x0C\x1FName' });
   const files = FoundryFabrication.extractZip(zipBuf);
@@ -1029,7 +1030,14 @@ test('AUD-PR35-005 falsification: escapeXml strips XML 1.0 control chars and exp
   assert(!/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(xml), '3MF XML must strip illegal XML 1.0 control characters');
   assert(xml.includes('BadName'), '3MF XML must preserve valid characters after stripping control chars');
 
-  // Test exportKiCad standalone fallback (with FoundryCore absent)
+  const base = FoundryCore.defaults();
+  assert.throws(
+    () => FoundryFabrication.exportKiCad({ ...base, parts: 'not-an-array' }),
+    /parts must be an array/i,
+    'exportKiCad must reject non-array project.parts explicitly'
+  );
+
+  // Test exportKiCad fails closed when FoundryCore is unavailable (require cache)
   const corePath = require.resolve('./core.js');
   const fabPath = require.resolve('./fabrication.js');
   const origCore = require.cache[corePath];
@@ -1040,21 +1048,10 @@ test('AUD-PR35-005 falsification: escapeXml strips XML 1.0 control chars and exp
     delete require.cache[fabPath];
     require.cache[corePath] = { id: corePath, filename: corePath, loaded: true, exports: {} };
     const standaloneFab = require('./fabrication.js');
-    const base = FoundryCore.defaults();
     assert.throws(
       () => standaloneFab.exportKiCad({ ...base, parts: [{ id: 'led1" )(bad', type: 'led', pin: 18, resistance: 330 }] }),
-      /invalid part/i,
-      'exportKiCad must reject malformed part id in standalone fallback'
-    );
-    assert.throws(
-      () => standaloneFab.exportKiCad({ ...base, parts: [{ id: 'led1', type: 'led', pin: '18) (bad', resistance: 330 }] }),
-      /invalid.*pin/i,
-      'exportKiCad must reject non-integer pin in standalone fallback'
-    );
-    assert.throws(
-      () => standaloneFab.exportKiCad({ ...base, parts: [{ id: 'btn1', type: 'button', pin: 99 }] }),
-      /invalid.*pin/i,
-      'exportKiCad must reject out-of-range pin in standalone fallback'
+      /FoundryCore|electrical validation unavailable/i,
+      'exportKiCad must fail closed when FoundryCore.inspect() is absent'
     );
   } finally {
     if (origGlobalCore === undefined) delete globalThis.FoundryCore;
@@ -1062,6 +1059,18 @@ test('AUD-PR35-005 falsification: escapeXml strips XML 1.0 control chars and exp
     require.cache[corePath] = origCore;
     require.cache[fabPath] = origFab;
   }
+
+  // VM-isolation falsification: browser-like sandbox with no FoundryCore and no require
+  const fs = require('node:fs');
+  const fabSrc = fs.readFileSync(fabPath, 'utf8');
+  const sandbox = { console, Math, Number, String, Array, Object, Map, Set, RegExp, Error, TypeError, Uint8Array, DataView, ArrayBuffer, TextEncoder, TextDecoder };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fabSrc, sandbox, { filename: 'foundry/fabrication.js' });
+  assert.throws(
+    () => sandbox.FoundryFabrication.exportKiCad({ boardWidth: 28, boardLength: 52, parts: [{ id: 'led1', type: 'led', pin: 99, resistance: 10 }] }),
+    /FoundryCore|electrical validation unavailable/i,
+    'VM-isolated exportKiCad must throw when FoundryCore is unavailable'
+  );
 });
 
 test('SYS-025 falsification: calibrationCoupon has real 10mm through-bore, 8mm cylindrical boss, genus 1, and analytical volume', () => {

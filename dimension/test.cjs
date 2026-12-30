@@ -461,3 +461,49 @@ console.log("Passed",(function r26Checks(){
   }
   return 10;
 })(),"R26 core cleanText, reserved IDs, and strict finite factors");
+
+(() => {
+  const assert = require("node:assert/strict");
+  const DimensionCore = require("./core.js");
+  const listeners = new Map();
+  let drawCalls = 0, shaderCompiles = 0;
+  const mockGl = {
+    VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
+    DEPTH_TEST: 5, ARRAY_BUFFER: 6, ELEMENT_ARRAY_BUFFER: 7, STATIC_DRAW: 8,
+    COLOR_BUFFER_BIT: 16, DEPTH_BUFFER_BIT: 32, FLOAT: 9, TRIANGLES: 10, UNSIGNED_SHORT: 11,
+    createShader: () => ({}), shaderSource() {}, compileShader() { shaderCompiles++; },
+    getShaderParameter: () => true, getShaderInfoLog: () => "",
+    createProgram: () => ({}), attachShader() {}, linkProgram() {},
+    getProgramParameter: () => true, getProgramInfoLog: () => "",
+    useProgram() {}, enable() {}, disable() {}, depthMask() {},
+    getUniformLocation: () => ({}), getAttribLocation: () => 0, enableVertexAttribArray() {},
+    createBuffer: () => ({}), bindBuffer() {}, bufferData() {}, deleteBuffer() {},
+    detachShader() {}, deleteShader() {}, deleteProgram() {},
+    viewport() {}, clearColor() {}, clear() {}, uniform1f() {}, uniform3fv() {},
+    vertexAttribPointer() {}, drawElements() { drawCalls++; },
+    isContextLost: () => false
+  };
+  const canvas = {
+    width: 100, height: 100,
+    getBoundingClientRect: () => ({ width: 100, height: 100 }),
+    getContext: () => mockGl,
+    addEventListener: (t, fn) => listeners.set(t, fn),
+    removeEventListener: (t, fn) => { if (listeners.get(t) === fn) listeners.delete(t); }
+  };
+  const draw = DimensionCore.renderer(canvas);
+  assert.equal(listeners.has("webglcontextlost"), true);
+  assert.equal(listeners.has("webglcontextrestored"), true);
+  draw(DimensionCore.defaults(), 0);
+  const drawsBefore = drawCalls, compilesBefore = shaderCompiles;
+  let prevented = false;
+  listeners.get("webglcontextlost")({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  draw(DimensionCore.defaults(), 0);
+  assert.equal(drawCalls, drawsBefore, "draw must no-op while context is lost");
+  listeners.get("webglcontextrestored")();
+  assert.ok(shaderCompiles > compilesBefore, "restore must reinitialize shaders");
+  assert.ok(drawCalls > drawsBefore, "restore must redraw last scene");
+  draw.dispose();
+  assert.equal(listeners.size, 0, "dispose must remove both context listeners");
+  console.log("Passed ARB-003 webglcontextlost/webglcontextrestored listener cleanup & restore check");
+})();

@@ -1312,6 +1312,7 @@ for (const badVal of [NaN, Infinity, -Infinity]) {
   assert.deepEqual(ok.submeshes[0].material.baseColorFactor, [0, 0.5, 1, 1]);
   assert.equal(ok.submeshes[0].material.metalness, 1);
   assert.equal(ok.submeshes[0].material.roughness, 0.08);
+  assert.ok(ok.warnings.some(w => /roughnessFactor.*0\.08/i.test(w)), 'clamped roughnessFactor must emit a diagnostic warning');
 }
 
 console.log('Passed all 42 Dimension glTF 2.0 falsification checks cleanly.');
