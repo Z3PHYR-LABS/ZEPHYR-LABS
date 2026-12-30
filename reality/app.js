@@ -353,9 +353,17 @@
     tolerance: 1e-4
   }) : null;
 
-  function setStatus(text) {
+  function setStatus(text, isError = false) {
     const el = $('status');
-    if (el) el.textContent = text;
+    const inlineEl = $('status-inline');
+    if (el) {
+      el.textContent = text;
+      el.classList.toggle('is-error', Boolean(isError && text));
+      el.setAttribute('role', (isError && text) ? 'alert' : 'status');
+    }
+    if (inlineEl) {
+      inlineEl.textContent = (isError && text) ? text : '';
+    }
   }
 
   function syncControls() {
@@ -847,8 +855,12 @@
 
   // --- Physics Advance & Energy Record ---
   function advance() {
+    const prevT = t;
+    const prevSteps = stepCount;
+    const prevWork = accumulatedStepWork;
     try {
       const stepWork = stepWithSelectedIntegrator(scene, dt);
+      if (!Number.isFinite(stepWork)) throw new Error('Non-finite step work detected.');
 
       t += dt;
       stepCount++;
@@ -865,91 +877,97 @@
         accumulatedStepWork = 0;
       }
     } catch (e) {
+      t = prevT;
+      stepCount = prevSteps;
+      accumulatedStepWork = prevWork;
       running = false;
       last = null;
       acc = 0;
       if (playBtn) playBtn.textContent = 'Run';
-      setStatus(e.message);
+      setStatus(e && e.message ? e.message : String(e), true);
     }
   }
 
   // --- Canvas Rendering & HUD ---
   function draw() {
-    if (ctx && viewCanvas) {
-      const w = viewCanvas.width || 600;
-      const h = viewCanvas.height || 400;
-      const k = w / 12;
-
-      ctx.clearRect(0, 0, w, h);
-
-    // Background grid
-    ctx.strokeStyle = '#1d2f38';
-    ctx.lineWidth = 1;
-    for (let i = 0; i <= 12; i++) {
-      ctx.beginPath();
-      ctx.moveTo(i * k, 0);
-      ctx.lineTo(i * k, h);
-      ctx.stroke();
-    }
-    for (let i = 0; i <= 8; i++) {
-      ctx.beginPath();
-      ctx.moveTo(0, i * k);
-      ctx.lineTo(w, i * k);
-      ctx.stroke();
-    }
-
-    // Render Ghost Trails (past trajectory snapshots)
-    if (ghostTrail) {
-      ghostTrail.render(ctx, k);
-      ghostTrail.renderSweepTrails(ctx, k);
-    }
-
-    // Render Springs
-    ctx.strokeStyle = '#a3c4cb';
-    ctx.lineWidth = 2;
-    for (const l of (scene.springs || [])) {
-      const a = scene.bodies.find(b => b.id === l.a);
-      const b = scene.bodies.find(b => b.id === l.b);
-      if (a && b) {
-        ctx.beginPath();
-        ctx.moveTo(a.x * k, a.y * k);
-        ctx.lineTo(b.x * k, b.y * k);
-        ctx.stroke();
-      }
-    }
-
-    // Render Active Bodies & Velocity Vectors
-    for (const b of scene.bodies) {
-      const x = b.x * k;
-      const y = b.y * k;
-      ctx.fillStyle = b.fixed ? '#f3b76a' : '#74ebcb';
-      ctx.beginPath();
-      if (b.fixed) {
-        ctx.rect(x - b.r * k, y - b.r * k, b.r * k * 2, b.r * k * 2);
-      } else {
-        ctx.arc(x, y, b.r * k, 0, Math.PI * 2);
-      }
-      ctx.fill();
-
-      // Velocity vector
-      if (!b.fixed && ((b.vx || 0) !== 0 || (b.vy || 0) !== 0)) {
-        ctx.strokeStyle = '#f4f9ff';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x + (b.vx || 0) * k * 0.12, y + (b.vy || 0) * k * 0.12);
-        ctx.stroke();
-      }
-
-      ctx.fillStyle = '#d0e5ee';
-      ctx.font = '12px monospace';
-      ctx.fillText(b.id, x + 8, y - 10);
-    }
-  }
-
-    // Update Energy Metrics
     try {
+      if (ctx && viewCanvas) {
+        const w = viewCanvas.width || 600;
+        const h = viewCanvas.height || 400;
+        const k = w / 12;
+
+        ctx.clearRect(0, 0, w, h);
+
+        // Background grid
+        ctx.strokeStyle = '#1d2f38';
+        ctx.lineWidth = 1;
+        for (let i = 0; i <= 12; i++) {
+          ctx.beginPath();
+          ctx.moveTo(i * k, 0);
+          ctx.lineTo(i * k, h);
+          ctx.stroke();
+        }
+        for (let i = 0; i <= 8; i++) {
+          ctx.beginPath();
+          ctx.moveTo(0, i * k);
+          ctx.lineTo(w, i * k);
+          ctx.stroke();
+        }
+
+        // Render Ghost Trails (past trajectory snapshots)
+        if (ghostTrail) {
+          ghostTrail.render(ctx, k);
+          ghostTrail.renderSweepTrails(ctx, k);
+        }
+
+        // Render Springs
+        ctx.strokeStyle = '#a3c4cb';
+        ctx.lineWidth = 2;
+        for (const l of (scene.springs || [])) {
+          const a = scene.bodies.find(b => b.id === l.a);
+          const b = scene.bodies.find(b => b.id === l.b);
+          if (a && b) {
+            ctx.beginPath();
+            ctx.moveTo(a.x * k, a.y * k);
+            ctx.lineTo(b.x * k, b.y * k);
+            ctx.stroke();
+          }
+        }
+
+        // Render Active Bodies & Velocity Vectors
+        for (const b of scene.bodies) {
+          const x = b.x * k;
+          const y = b.y * k;
+          ctx.fillStyle = b.fixed ? '#f3b76a' : '#74ebcb';
+          ctx.beginPath();
+          if (b.fixed) {
+            ctx.rect(x - b.r * k, y - b.r * k, b.r * k * 2, b.r * k * 2);
+          } else {
+            ctx.arc(x, y, b.r * k, 0, Math.PI * 2);
+          }
+          ctx.fill();
+
+          // Velocity vector
+          if (!b.fixed && ((b.vx || 0) !== 0 || (b.vy || 0) !== 0)) {
+            ctx.strokeStyle = '#f4f9ff';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + (b.vx || 0) * k * 0.12, y + (b.vy || 0) * k * 0.12);
+            ctx.stroke();
+          }
+
+          ctx.fillStyle = '#d0e5ee';
+          ctx.font = '12px monospace';
+          ctx.fillText(b.id, x + 8, y - 10);
+        }
+      }
+
+      // Update Energy Metrics
       const E = C.energy(scene);
+      if (!E || !Number.isFinite(E.kinetic) || !Number.isFinite(E.potential) || !Number.isFinite(E.total)) {
+        throw new Error('Non-finite energy readout detected.');
+      }
       const keEl = $('ke');
       const peEl = $('pe');
       const teEl = $('te');
@@ -963,6 +981,9 @@
       // Work-Energy Invariant Readouts
       if (workEnergyTracker) {
         const audit = workEnergyTracker.audit(scene, accumulatedStepWork);
+        if (!audit || !Number.isFinite(audit.totalWorkDissipated) || !Number.isFinite(audit.balance) || !Number.isFinite(audit.relativeDrift)) {
+          throw new Error('Non-finite work-energy audit readout detected.');
+        }
         const dissEl = $('we-diss');
         const balEl = $('we-bal');
         const driftEl = $('we-drift');
@@ -983,7 +1004,13 @@
       last = null;
       acc = 0;
       if (playBtn) playBtn.textContent = 'Run';
-      setStatus(e && e.message ? e.message : String(e));
+      const dissEl = $('we-diss');
+      const balEl = $('we-bal');
+      const driftEl = $('we-drift');
+      if (dissEl) dissEl.textContent = '—';
+      if (balEl) balEl.textContent = '—';
+      if (driftEl) driftEl.textContent = '—';
+      setStatus(e && e.message ? e.message : String(e), true);
     }
   }
 

@@ -5736,6 +5736,7 @@ test('PR #73 R38 falsification: rotation-invariant 8.0*ULP isTriCanceled (R38-FO
   const a15 = EnclosureMesh.audit(tri15);
   assert.ok(Number.isFinite(a15.area) && Math.abs(a15.area - 1.125e+308) < 1e293, `R40: 1.5e154 audit area expected ~1.125e+308, got ${a15.area}`);
   assert.throws(() => EnclosureMesh.auditTopology(tri15), /Open boundary edges/i, 'R40: 1.5e154 passes finite area computation in auditTopology() before open-edge check');
+  assert.throws(() => EnclosureMesh.auditTopology([[[0, 0, 0], [2e154, 0, 0], [0, 2e154, 0]]]), /overflowed finite float64 bounds/i, 'R41 #11: open 2e154 triangle throws overflow in auditTopology() before open-edge check');
 });
 
 

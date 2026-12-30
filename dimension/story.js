@@ -93,10 +93,17 @@ function createDimensionStory() {
     if (required && val.trim().length === 0) {
       throw new Error(`Chapter ${ch.id} ${field} must not be empty.`);
     }
+    const RGI_FLAGS = new Set(['gbeng', 'gbsct', 'gbwls']);
+    // Strip well-formed 3-RGI subdivision flag sequences before checking prohibited control/tag characters
+    const valForCtrlCheck = val.replace(/\u{1F3F4}([\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{1,16})\u{E007F}/gu, (m, payload) => {
+      let code = '';
+      for (const ch of payload) code += String.fromCharCode(ch.codePointAt(0) - 0xe0000);
+      return RGI_FLAGS.has(code) ? '\u{1F3F4}' : m;
+    });
     const ctrlRe = allowNewlines
       ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/u
       : /[\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/u;
-    if (ctrlRe.test(val)) {
+    if (ctrlRe.test(valForCtrlCheck)) {
       throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
     }
     for (let si = 0; si < val.length; si++) {
@@ -313,12 +320,12 @@ function createDimensionStory() {
    */
   function computeFramingDistance(camera, width, height, rawFocalRadius = 2.0) {
     const cam = (camera && typeof camera === 'object') ? camera : {};
-    const w = (typeof width === 'number' && Number.isFinite(width) && width > 0) ? Math.max(1, width) : 1280;
-    const h = (typeof height === 'number' && Number.isFinite(height) && height > 0) ? Math.max(1, height) : 720;
-    const aspect = w / h;
+    const w = (typeof width === 'number' && Number.isFinite(width) && width > 0) ? width : 1280;
+    const h = (typeof height === 'number' && Number.isFinite(height) && height > 0) ? height : 720;
+    const aspect = Math.max(1e-4, Math.min(1e4, w / h));
     const fov = isFiniteNum(cam.fov, 1, 179) ? cam.fov : 45.0;
     const fovRad = (fov * Math.PI) / 180.0;
-    const focalRadius = isFiniteNum(rawFocalRadius, 0, 1e6) ? rawFocalRadius : 2.0;
+    const focalRadius = isFiniteNum(rawFocalRadius, 1e-6, 1e6) ? rawFocalRadius : 2.0;
 
     // Half vertical angle
     const halfV = fovRad * 0.5;
@@ -332,12 +339,11 @@ function createDimensionStory() {
     const baseDist = isFiniteNum(cam.distance, 0, 1e6) ? cam.distance : requiredDistance;
     const effectiveDistance = Math.max(baseDist, requiredDistance);
 
-    // Dynamic depth clipping range: near plane >= 0.01, far plane > near
-    // and expanded to enclose the required effective distance and focal radius
-    const near = Math.max(0.01, (typeof cam.near === 'number' && Number.isFinite(cam.near)) ? cam.near : 0.1);
+    // Dynamic depth clipping range: near plane >= 0.01 (capped <= 1e150), far > near
+    const near = Math.min(1e150, Math.max(0.01, (typeof cam.near === 'number' && Number.isFinite(cam.near)) ? cam.near : 0.1));
     const baseFar = (typeof cam.far === 'number' && Number.isFinite(cam.far)) ? cam.far : 100.0;
     const far = Math.max(baseFar, (effectiveDistance + focalRadius) * 2.0);
-    const safeFar = Math.max(far, near + Math.max(1.0, near * 0.01));
+    const safeFar = Math.min(Number.MAX_VALUE, Math.max(far, near + Math.max(1.0, near * 0.01)));
 
     return {
       aspect,
@@ -354,11 +360,12 @@ function createDimensionStory() {
    */
   function sampleCamera(story, progress, options = {}) {
     const s = story || defaultStory();
-    const chapters = s.chapters;
+    const chapters = (Array.isArray(s.chapters) && s.chapters.length > 0) ? s.chapters : defaultStory().chapters;
+    const isValidTarget = (tg) => Array.isArray(tg) && tg.length >= 3 && Number.isFinite(tg[0]) && Number.isFinite(tg[1]) && Number.isFinite(tg[2]);
     const t = Math.max(0, Math.min(1, typeof progress === 'number' && Number.isFinite(progress) ? progress : 0));
     const reducedMotion = !!options.reducedMotion;
-    const width = options.viewportWidth || 1280;
-    const height = options.viewportHeight || 720;
+    const width = (typeof options.viewportWidth === 'number' && Number.isFinite(options.viewportWidth) && options.viewportWidth > 0) ? options.viewportWidth : 1280;
+    const height = (typeof options.viewportHeight === 'number' && Number.isFinite(options.viewportHeight) && options.viewportHeight > 0) ? options.viewportHeight : 720;
     const baseFocalRadius = isFiniteNum(s.focalRadius, 0.1, 20) ? s.focalRadius : 2.0;
     const explicitFocalRadius = isFiniteNum(options.focalRadius, 0.1, 20) ? options.focalRadius : null;
     let focalRadius = explicitFocalRadius !== null ? explicitFocalRadius : baseFocalRadius;
@@ -381,6 +388,8 @@ function createDimensionStory() {
 
     const chA = chapters[idxA];
     const chB = chapters[idxB];
+    const camA = (chA && chA.camera && typeof chA.camera === 'object') ? chA.camera : { yaw: 0, pitch: 0, distance: 10, fov: 45, target: [0, 0, 0] };
+    const camB = (chB && chB.camera && typeof chB.camera === 'object') ? chB.camera : camA;
 
     // Identify active chapter index (explicit override or closest chapter center)
     let activeChapterIndex = idxA;
@@ -404,14 +413,15 @@ function createDimensionStory() {
       // WCAG 2.1 SC 2.3.3: Clamps directly to the active chapter's canonical framing
       // eliminating continuous rotational fly-throughs that induce vestibular motion sickness.
       const snapCh = chapters[activeChapterIndex];
-      const snapCam = (useMobileCam && snapCh.mobileCamera) ? snapCh.mobileCamera : snapCh.camera;
-      const fallbackYaw = isFiniteNum(snapCh.camera?.yaw, -1e6, 1e6) ? snapCh.camera.yaw : 0;
-      const fallbackPitch = isFiniteNum(snapCh.camera?.pitch, -1.45, 1.45) ? snapCh.camera.pitch : 0;
+      const baseSnapCam = (snapCh && snapCh.camera && typeof snapCh.camera === 'object') ? snapCh.camera : camA;
+      const snapCam = (useMobileCam && snapCh.mobileCamera && typeof snapCh.mobileCamera === 'object') ? snapCh.mobileCamera : baseSnapCam;
+      const fallbackYaw = isFiniteNum(baseSnapCam.yaw, -1e6, 1e6) ? baseSnapCam.yaw : 0;
+      const fallbackPitch = isFiniteNum(baseSnapCam.pitch, -1e6, 1e6) ? baseSnapCam.pitch : 0;
       yaw = isFiniteNum(snapCam.yaw, -1e6, 1e6) ? snapCam.yaw : fallbackYaw;
       pitch = Math.max(-1.45, Math.min(1.45, isFiniteNum(snapCam.pitch, -1e6, 1e6) ? snapCam.pitch : fallbackPitch));
-      distance = isFiniteNum(snapCam.distance, 0, 1e6) ? Math.max(1.0, snapCam.distance) : (isFiniteNum(snapCh.camera?.distance, 0, 1e6) ? Math.max(1.0, snapCh.camera.distance) : (isFiniteNum(s.camera?.distance, 0, 1e6) ? Math.max(1.0, s.camera.distance) : 10.0));
-      fov = isFiniteNum(snapCam.fov, 1, 179) ? snapCam.fov : (isFiniteNum(snapCh.camera?.fov, 1, 179) ? snapCh.camera.fov : 45.0);
-      target = Array.isArray(snapCam.target) ? snapCam.target.slice() : (Array.isArray(snapCh.camera?.target) ? snapCh.camera.target.slice() : [0, 0, 0]);
+      distance = isFiniteNum(snapCam.distance, 0, 1e6) ? Math.max(1.0, snapCam.distance) : (isFiniteNum(baseSnapCam.distance, 0, 1e6) ? Math.max(1.0, baseSnapCam.distance) : (isFiniteNum(s.camera?.distance, 0, 1e6) ? Math.max(1.0, s.camera.distance) : 10.0));
+      fov = isFiniteNum(snapCam.fov, 1, 179) ? snapCam.fov : (isFiniteNum(baseSnapCam.fov, 1, 179) ? baseSnapCam.fov : 45.0);
+      target = isValidTarget(snapCam.target) ? snapCam.target.slice(0, 3) : (isValidTarget(baseSnapCam.target) ? baseSnapCam.target.slice(0, 3) : [0, 0, 0]);
       if (explicitFocalRadius === null) {
         focalRadius = isFiniteNum(snapCh.focalRadius, 0.1, 20) ? snapCh.focalRadius : baseFocalRadius;
       }
@@ -422,30 +432,32 @@ function createDimensionStory() {
       const cu = curve(u, easeMode);
 
       // Shortest-arc spherical interpolation for Yaw
-      const yA = isFiniteNum(chA.camera.yaw, -1e6, 1e6) ? chA.camera.yaw : 0;
-      const yB = isFiniteNum(chB.camera.yaw, -1e6, 1e6) ? chB.camera.yaw : yA;
+      const yA = isFiniteNum(camA.yaw, -1e6, 1e6) ? camA.yaw : 0;
+      const yB = isFiniteNum(camB.yaw, -1e6, 1e6) ? camB.yaw : yA;
       const dYaw = shortestAngleDelta(yA, yB);
       yaw = yA + dYaw * cu;
 
       // Pitch interpolation clamped to avoid polar singularity
-      const pA = isFiniteNum(chA.camera.pitch, -1e6, 1e6) ? chA.camera.pitch : 0;
-      const pB = isFiniteNum(chB.camera.pitch, -1e6, 1e6) ? chB.camera.pitch : pA;
+      const pA = isFiniteNum(camA.pitch, -1e6, 1e6) ? camA.pitch : 0;
+      const pB = isFiniteNum(camB.pitch, -1e6, 1e6) ? camB.pitch : pA;
       pitch = Math.max(-1.45, Math.min(1.45, chA.camera.pitch + (chB.camera.pitch - chA.camera.pitch) * cu));
-      if (!Number.isFinite(pitch)) pitch = Math.max(-1.45, Math.min(1.45, pA + (pB - pA) * cu));
+      if (!Number.isFinite(pitch) || !isFiniteNum(camA.pitch, -1e6, 1e6) || !isFiniteNum(camB.pitch, -1e6, 1e6)) {
+        pitch = Math.max(-1.45, Math.min(1.45, pA + (pB - pA) * cu));
+      }
 
       // Distance interpolation (clamp each endpoint >= 1.0 before interpolation)
-      const dA = isFiniteNum(chA.camera.distance, 0, 1e6) ? Math.max(1.0, chA.camera.distance) : (isFiniteNum(s.camera?.distance, 0, 1e6) ? Math.max(1.0, s.camera.distance) : 10.0);
-      const dB = isFiniteNum(chB.camera.distance, 0, 1e6) ? Math.max(1.0, chB.camera.distance) : dA;
+      const dA = isFiniteNum(camA.distance, 0, 1e6) ? Math.max(1.0, camA.distance) : (isFiniteNum(s.camera?.distance, 0, 1e6) ? Math.max(1.0, s.camera.distance) : 10.0);
+      const dB = isFiniteNum(camB.distance, 0, 1e6) ? Math.max(1.0, camB.distance) : dA;
       distance = dA + (dB - dA) * cu;
 
       // FOV interpolation
-      const fovA = isFiniteNum(chA.camera.fov, 1, 179) ? chA.camera.fov : 45.0;
-      const fovB = isFiniteNum(chB.camera.fov, 1, 179) ? chB.camera.fov : 45.0;
+      const fovA = isFiniteNum(camA.fov, 1, 179) ? camA.fov : 45.0;
+      const fovB = isFiniteNum(camB.fov, 1, 179) ? camB.fov : 45.0;
       fov = fovA + (fovB - fovA) * cu;
 
       // Target interpolation
-      const tgtA = Array.isArray(chA.camera.target) ? chA.camera.target : [0, 0, 0];
-      const tgtB = Array.isArray(chB.camera.target) ? chB.camera.target : [0, 0, 0];
+      const tgtA = isValidTarget(camA.target) ? camA.target : [0, 0, 0];
+      const tgtB = isValidTarget(camB.target) ? camB.target : [0, 0, 0];
       target = [
         tgtA[0] + (tgtB[0] - tgtA[0]) * cu,
         tgtA[1] + (tgtB[1] - tgtA[1]) * cu,
@@ -459,8 +471,8 @@ function createDimensionStory() {
 
       // Optional portrait/mobile camera waypoint override
       if (useMobileCam && (chA.mobileCamera || chB.mobileCamera)) {
-        const mA = chA.mobileCamera || chA.camera;
-        const mB = chB.mobileCamera || chB.camera;
+        const mA = (chA.mobileCamera && typeof chA.mobileCamera === 'object') ? chA.mobileCamera : camA;
+        const mB = (chB.mobileCamera && typeof chB.mobileCamera === 'object') ? chB.mobileCamera : camB;
         const myA = isFiniteNum(mA.yaw, -1e6, 1e6) ? mA.yaw : yA;
         const myB = isFiniteNum(mB.yaw, -1e6, 1e6) ? mB.yaw : yB;
         yaw = myA + shortestAngleDelta(myA, myB) * cu;
@@ -473,8 +485,8 @@ function createDimensionStory() {
         const mfA = isFiniteNum(mA.fov, 1, 179) ? mA.fov : fovA;
         const mfB = isFiniteNum(mB.fov, 1, 179) ? mB.fov : fovB;
         fov = mfA + (mfB - mfA) * cu;
-        const mtA = Array.isArray(mA.target) ? mA.target : tgtA;
-        const mtB = Array.isArray(mB.target) ? mB.target : tgtB;
+        const mtA = isValidTarget(mA.target) ? mA.target : tgtA;
+        const mtB = isValidTarget(mB.target) ? mB.target : tgtB;
         target = [
           mtA[0] + (mtB[0] - mtA[0]) * cu,
           mtA[1] + (mtB[1] - mtA[1]) * cu,

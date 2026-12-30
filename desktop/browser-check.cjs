@@ -1933,7 +1933,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const customHtml = DimExpMod.exportLaunchSite(customScene);
       const lsCtx = await browser.newContext();
       try {
-        for (const [vw, vh] of [[1024, 1024], [768, 768], [769, 770], [768, 241], [768, 150], [600, 250], [560, 320], [560, 241], [480, 320], [400, 211], [400, 150], [320, 320], [440, 430], [440, 360], [280, 653], [280, 400], [280, 241], [279, 241], [270, 400], [260, 400], [260, 241], [259, 241], [240, 300], [240, 241], [440, 240], [440, 200], [320, 240], [280, 240], [640, 240], [1000, 150], [1000, 100]]) {
+        for (const [vw, vh] of [[1440, 900], [1024, 1024], [1000, 261], [769, 261], [768, 768], [769, 770], [768, 241], [768, 150], [600, 250], [560, 320], [560, 241], [480, 320], [440, 230], [440, 216], [400, 211], [400, 150], [320, 320], [440, 430], [440, 360], [280, 653], [280, 520], [280, 400], [280, 300], [280, 241], [279, 241], [270, 400], [260, 400], [260, 241], [259, 241], [240, 300], [240, 241], [440, 240], [440, 200], [320, 240], [280, 240], [640, 240], [1000, 150], [1000, 100]]) {
           const lsPage = await lsCtx.newPage();
           const pageErrs = [];
           const consoleErrs = [];
@@ -1975,6 +1975,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
               window.scrollTo({ top: 0, behavior: 'instant' });
               return {
                 hOv: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+                hdrNavOv: (() => { const hn = document.querySelector('header nav'); return hn ? Math.max(0, hn.scrollWidth - hn.clientWidth) : 0; })(),
                 navOverflow: nav ? Math.max(0, nav.scrollWidth - nav.clientWidth) : 0,
                 mwb,
                 centerDelta,
@@ -1987,6 +1988,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             assert.equal(consoleErrs.length, 0, `R40 #10: ${vw}x${vh} console errors: ${consoleErrs.join('; ')}`);
             assert.equal(reqFails.length, 0, `R40 #10: ${vw}x${vh} requestfailed: ${reqFails.join('; ')}`);
             assert.equal(m.hOv, 0, `R39-UX-01/UX-05: ${vw}x${vh} horizontal overflow ${m.hOv}`);
+            assert.equal(m.hdrNavOv, 0, `R41 #12: ${vw}x${vh} header nav overflow ${m.hdrNavOv}`);
             assert.equal(m.mwb, 0, `R38-UX-05: ${vw}x${vh} h2 mid-word break`);
             assert.ok(m.badgeFs >= 12, `R40 #6: ${vw}x${vh} .story-badge must be >= 12px (got ${m.badgeFs})`);
             for (let ci = 0; ci < m.cardsRect.length; ci++) {
@@ -1995,7 +1997,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             if ((vw === 280 && vh === 653) || (vw === 240 && vh === 300)) assert.equal(m.navOverflow, 0, `UX-R34-006/R38-UX-04: ${vw}x${vh} .stage-nav must fit without overflow (got ${m.navOverflow})`);
             if (vw === 1024 && vh === 1024) assert.ok(m.centerDelta <= 2, `UX-R35-010: 1024x1024 .story-card must be horizontally centered (delta=${m.centerDelta})`);
             assert.ok(m.btnFs >= 12, `R37-UX-05/R38-UX-04: ${vw}x${vh} .stage-btn must be >= 12px (got ${m.btnFs})`);
-            if ((vw === 320 && vh === 320) || (vw === 440 && vh === 360) || (vw === 280 && vh === 400) || (vw === 480 && vh === 320) || (vw === 440 && vh === 240) || (vw === 640 && vh === 240) || (vw === 440 && vh === 200) || (vw === 240 && vh === 300) || (vw === 560 && vh === 320) || (vw === 1000 && vh === 100) || (vw === 240 && vh === 241) || (vw === 259 && vh === 241) || (vw === 260 && vh === 241) || (vw === 279 && vh === 241) || (vw === 400 && vh === 211) || (vw === 560 && vh === 241) || (vw === 600 && vh === 250) || (vw === 768 && vh === 241)) {
+            if ((vw === 320 && vh === 320) || (vw === 440 && vh === 360) || (vw === 280 && vh === 400) || (vw === 480 && vh === 320) || (vw === 440 && vh === 240) || (vw === 440 && vh === 230) || (vw === 440 && vh === 216) || (vw === 640 && vh === 240) || (vw === 440 && vh === 200) || (vw === 240 && vh === 300) || (vw === 560 && vh === 320) || (vw === 1000 && vh === 100) || (vw === 240 && vh === 241) || (vw === 259 && vh === 241) || (vw === 260 && vh === 241) || (vw === 279 && vh === 241) || (vw === 400 && vh === 211) || (vw === 560 && vh === 241) || (vw === 600 && vh === 250) || (vw === 768 && vh === 241) || (vw === 769 && vh === 261) || (vw === 1000 && vh === 261)) {
               for (let ci = 0; ci < m.cardsRect.length; ci++) {
                 const cc = m.cardsRect[ci];
                 assert.ok(cc.cl >= cc.sc - 1, `R40 #6: ${vw}x${vh} ch${ci} clipped (${cc.cl} < ${cc.sc})`);
@@ -2041,7 +2043,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
           }
         }
         // R37-UX-02 / R40 #10: 40-char unbroken badge causes 0px horizontal overflow (fresh page per viewport)
-        for (const [vw, vh] of [[390, 844], [360, 640], [320, 640], [280, 653], [240, 300], [560, 320], [640, 240], [768, 700]]) {
+        for (const [vw, vh] of [[1440, 900], [390, 844], [360, 640], [320, 640], [280, 653], [240, 300], [560, 320], [640, 240], [768, 700]]) {
           const b40Page = await lsCtx.newPage();
           const bErrs = [];
           const bConErrs = [];
@@ -2052,11 +2054,21 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
           try {
             await b40Page.setViewportSize({ width: vw, height: vh });
             await b40Page.setContent(badge40Html, { waitUntil: 'load' });
-            const bOv = await b40Page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
+            const bInfo = await b40Page.evaluate(() => {
+              const hdr = document.querySelector('header.site-header');
+              const bdg = document.querySelector('header .badge');
+              return {
+                hOv: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+                hdrPct: hdr ? hdr.getBoundingClientRect().height / window.innerHeight * 100 : 0,
+                bdgH: bdg && getComputedStyle(bdg).display !== 'none' ? bdg.getBoundingClientRect().height : 0
+              };
+            });
             assert.equal(bErrs.length, 0, `R38-UX-05: badge40 ${vw}x${vh} pageerrors: ${bErrs.join('; ')}`);
             assert.equal(bConErrs.length, 0, `R40 #10: badge40 ${vw}x${vh} console errors: ${bConErrs.join('; ')}`);
             assert.equal(bReqFails.length, 0, `R40 #10: badge40 ${vw}x${vh} requestfailed: ${bReqFails.join('; ')}`);
-            assert.equal(bOv, 0, `R37-UX-02: 40-char badge overflowed at ${vw}x${vh} (${bOv}px)`);
+            assert.equal(bInfo.hOv, 0, `R37-UX-02: 40-char badge overflowed at ${vw}x${vh} (${bInfo.hOv}px)`);
+            if (vw === 1440 && vh === 900) assert.ok(bInfo.bdgH <= 28, `R41 #12: 1440x900 badge40 must stay 1 line (got ${bInfo.bdgH}px)`);
+            if (vw === 280 && vh === 653) assert.ok(bInfo.hdrPct <= 16, `R41 #12: 280x653 badge40 header must be <= 16% (got ${bInfo.hdrPct.toFixed(1)}%)`);
           } finally {
             await b40Page.close();
           }

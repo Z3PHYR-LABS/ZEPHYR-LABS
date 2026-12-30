@@ -1682,6 +1682,32 @@ test('PR #73 R40 falsification: computeFramingDistance finite w/h & rawFocalRadi
   assert.ok(rMobClamp.distance >= 3.0, `mobileCamera distance must pre-clamp >= 1.0 before lerp (got ${rMobClamp.distance})`);
 });
 
+test('PR #73 R41 falsification: 3 RGI flags in validateChapterText (#6), sub-1px aspect/focalRadius/huge-near/empty-chapters/NaN-target/pitch (#8)', () => {
+  const s = DimensionStory.defaultStory();
+  s.chapters[0].title = 'UK 🏴󠁧󠁢󠁥󠁮󠁧󠁿 🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿';
+  assert.doesNotThrow(() => DimensionStory.validateStory(s), 'R41 #6: 3 RGI subdivision flags allowed in chapter titles');
+  s.chapters[0].title = 'Bad \u{1F3F4}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E007F}';
+  assert.throws(() => DimensionStory.validateStory(s), /prohibited control/i, 'R41 #6: arbitrary flag tag sequence rejected');
+
+  const fSub = DimensionStory.computeFramingDistance({ distance: 10, fov: 45, near: 1e160 }, 0.5, 2, 0);
+  assert.ok(Math.abs(fSub.aspect - 0.25) < 1e-6, `R41 #8: sub-1px aspect preserved (got ${fSub.aspect})`);
+  assert.ok(fSub.requiredDistance > 0, 'R41 #8: focalRadius=0 defaults to 2.0');
+  assert.ok(Number.isFinite(fSub.far) && fSub.far > fSub.near, 'R41 #8: huge near capped so far stays finite > near');
+
+  const rEmpty = DimensionStory.sampleCamera({ chapters: [] }, 0, { viewportWidth: -10, viewportHeight: NaN });
+  assert.ok(Number.isFinite(rEmpty.distance) && rEmpty.fov > 0, 'R41 #8: empty chapters & bad w/h handled safely');
+
+  const sBad = DimensionStory.defaultStory();
+  sBad.chapters[0].camera = { yaw: 0, pitch: 2e6, distance: 10, target: [NaN, 1, 2], fov: 45 };
+  sBad.chapters[1].camera = { yaw: 0, pitch: 0.2, distance: 12, target: [3, 4, 5], fov: 45 };
+  const rRm = DimensionStory.sampleCamera(sBad, 0, { activeChapterIndex: 0, reducedMotion: true });
+  assert.equal(rRm.pitch, 0, 'R41 #8: reducedMotion pitch >1e6 falls back to 0');
+  assert.deepEqual(rRm.target, [0, 0, 0], 'R41 #8: invalid NaN target falls back to [0,0,0]');
+  const rNorm = DimensionStory.sampleCamera(sBad, 0.25, { reducedMotion: false });
+  assert.ok(rNorm.pitch >= 0 && rNorm.pitch <= 0.2, `R41 #8: normal pitch >1e6 uses sanitized pA=0 (got ${rNorm.pitch})`);
+  assert.ok(Number.isFinite(rNorm.target[0]), 'R41 #8: invalid NaN target sanitized before lerp');
+});
+
 
 
 
