@@ -4181,27 +4181,31 @@ function createDimensionExport() {
           }
         };
         const RAW_MATH_PROPS = new Set(['font', 'font-size', 'line-height']);
-        const RAW_MATH_FUNCS = new Set(['calc', 'clamp', 'min', 'max', 'abs', 'sign', 'round', 'sin', 'cos', 'tan', 'sqrt', 'pow', 'exp', 'log', 'hypot']);
+        const RAW_MATH_FUNCS = new Set(['calc', 'clamp', 'min', 'max', 'abs', 'sign', 'round', 'mod', 'rem', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'pow', 'exp', 'log', 'hypot']);
         const hasRawCalcCommentAbuttingOp = (rawCss) => {
-          if (!rawCss || !rawCss.includes('/*') || !rawCss.includes('(')) return false;
+          if (!rawCss || !rawCss.includes('/*') || !rawCss.includes('(')) return null;
           const n = rawCss.length;
           let i = 0;
           let prop = '';
+          let propName = '';
           let inValue = false;
           let inTargetProp = false;
           let quote = 0;
           const parenStack = [];
           let prevKind = 'open';
-          let lastWasComment = false;
+          let sawComment = false;
+          let sawWs = false;
           let lastIdent = '';
           let afterHyphen = false;
           const resetDecl = () => {
             prop = '';
+            propName = '';
             inValue = false;
             inTargetProp = false;
             parenStack.length = 0;
             prevKind = 'open';
-            lastWasComment = false;
+            sawComment = false;
+            sawWs = false;
             lastIdent = '';
             afterHyphen = false;
           };
@@ -4211,7 +4215,7 @@ function createDimensionExport() {
               const nxt = advanceQuote(rawCss, i, quote);
               i = nxt.i;
               quote = nxt.quote;
-              if (!quote) { prevKind = 'value'; lastWasComment = false; lastIdent = ''; afterHyphen = false; }
+              if (!quote) { prevKind = 'value'; sawComment = false; sawWs = false; lastIdent = ''; afterHyphen = false; }
               continue;
             }
             if (ch === 34 || ch === 39) {
@@ -4225,7 +4229,7 @@ function createDimensionExport() {
               if (!inValue) {
                 if (prop.length < 64) prop += ' ';
               } else if (parenStack.length > 0 && parenStack[parenStack.length - 1]) {
-                lastWasComment = true;
+                sawComment = true;
               }
               lastIdent = '';
               afterHyphen = false;
@@ -4238,10 +4242,12 @@ function createDimensionExport() {
             }
             if (!inValue) {
               if (ch === 58) {
-                inTargetProp = RAW_MATH_PROPS.has(trimAsciiWs(prop));
+                propName = trimAsciiWs(prop);
+                inTargetProp = RAW_MATH_PROPS.has(propName);
                 inValue = true;
                 prevKind = 'open';
-                lastWasComment = false;
+                sawComment = false;
+                sawWs = false;
                 lastIdent = '';
                 afterHyphen = false;
                 i++;
@@ -4262,7 +4268,7 @@ function createDimensionExport() {
             }
             if (!inTargetProp) { i++; continue; }
             if (isAsciiWs(ch)) {
-              lastWasComment = false;
+              sawWs = true;
               lastIdent = '';
               afterHyphen = false;
               i++;
@@ -4270,10 +4276,11 @@ function createDimensionExport() {
             }
             const topIsMath = parenStack.length > 0 && parenStack[parenStack.length - 1];
             if (ch === 40) {
-              const isMath = RAW_MATH_FUNCS.has(lastIdent) || (topIsMath && lastIdent === '' && !afterHyphen);
+              const isMath = RAW_MATH_FUNCS.has(lastIdent) || lastIdent === 'var' || (topIsMath && lastIdent === '' && !afterHyphen);
               parenStack.push(isMath);
               prevKind = 'open';
-              lastWasComment = false;
+              sawComment = false;
+              sawWs = false;
               lastIdent = '';
               afterHyphen = false;
               i++;
@@ -4282,7 +4289,8 @@ function createDimensionExport() {
             if (ch === 41) {
               if (parenStack.length > 0) parenStack.pop();
               prevKind = 'value';
-              lastWasComment = false;
+              sawComment = false;
+              sawWs = false;
               lastIdent = '';
               afterHyphen = false;
               i++;
@@ -4290,28 +4298,43 @@ function createDimensionExport() {
             }
             if (ch === 44) {
               prevKind = 'comma';
-              lastWasComment = false;
+              sawComment = false;
+              sawWs = false;
               lastIdent = '';
               afterHyphen = false;
               i++;
               continue;
             }
             if (ch === 43 || ch === 45) {
-              if (topIsMath && prevKind === 'value') {
-                if (lastWasComment || (rawCss.charCodeAt(i + 1) === 47 && rawCss.charCodeAt(i + 2) === 42)) {
-                  return true;
+              if (topIsMath) {
+                if (prevKind === 'value') {
+                  let rj = i + 1, sawCR = false, sawWR = false;
+                  while (rj < n) {
+                    const rc = rawCss.charCodeAt(rj);
+                    if (isAsciiWs(rc)) { sawWR = true; rj++; }
+                    else if (rc === 47 && rawCss.charCodeAt(rj + 1) === 42) {
+                      sawCR = true;
+                      const rce = rawCss.indexOf('*/', rj + 2);
+                      rj = rce < 0 ? n : rce + 2;
+                    } else break;
+                  }
+                  if ((sawComment || sawCR) && (!sawWs || (!sawWR && rj < n))) return propName;
+                } else if (rawCss.charCodeAt(i + 1) === 47 && rawCss.charCodeAt(i + 2) === 42) {
+                  return propName;
                 }
               }
               afterHyphen = ch === 45 && lastIdent !== '';
               prevKind = 'op';
-              lastWasComment = false;
+              sawComment = false;
+              sawWs = false;
               lastIdent = '';
               i++;
               continue;
             }
             if (ch === 42 || ch === 47) {
               prevKind = 'op';
-              lastWasComment = false;
+              sawComment = false;
+              sawWs = false;
               lastIdent = '';
               afterHyphen = false;
               i++;
@@ -4320,7 +4343,8 @@ function createDimensionExport() {
             if (ch === 92 && i + 1 < n) {
               i += 2;
               prevKind = 'value';
-              lastWasComment = false;
+              sawComment = false;
+              sawWs = false;
               lastIdent = '';
               afterHyphen = false;
               continue;
@@ -4338,29 +4362,33 @@ function createDimensionExport() {
               lastIdent = afterHyphen ? '-blocked' : id;
               afterHyphen = false;
               prevKind = 'value';
-              lastWasComment = false;
+              sawComment = false;
+              sawWs = false;
               i = j;
               continue;
             }
             prevKind = 'other';
-            lastWasComment = false;
+            sawComment = false;
+            sawWs = false;
             lastIdent = '';
             afterHyphen = false;
             i++;
           }
-          return false;
+          return null;
         };
         for (let si = 0; si < cleanSheets.length; si++) {
           if (cssComplexityFailed) break;
-          if (rawSheets && rawSheets[si] && hasRawCalcCommentAbuttingOp(rawSheets[si])) {
-            findings.push({ rule: 'color-contrast', message: `${modeLabel}Malformed font math comment token (missing whitespace around +/-)` });
+          const rawMathBadProp = (rawSheets && rawSheets[si]) ? hasRawCalcCommentAbuttingOp(rawSheets[si]) : null;
+          if (rawMathBadProp) {
+            findings.push({ rule: 'color-contrast', message: `${modeLabel}Malformed ${rawMathBadProp} math comment token (missing whitespace around +/-)` });
           }
           const rawHdrs = (rawSheets && rawSheets[si] && rawSheets[si].includes('/*')) ? extractRawRuleHeaders(rawSheets[si]) : { supports: [], selectors: [] };
           parseSheet(cleanSheets[si], baseRules, condGroups, rawHdrs.supports, rawHdrs.selectors);
         }
         for (const entry of modeDoc.inlineStyles) {
-          if (hasRawCalcCommentAbuttingOp(entry.style)) {
-            findings.push({ rule: 'color-contrast', message: `${modeLabel}Malformed font math comment token (missing whitespace around +/-)` });
+          const rawMathBadProp = hasRawCalcCommentAbuttingOp(entry.style);
+          if (rawMathBadProp) {
+            findings.push({ rule: 'color-contrast', message: `${modeLabel}Malformed ${rawMathBadProp} math comment token (missing whitespace around +/-)` });
           }
         }
 
@@ -4436,6 +4464,7 @@ function createDimensionExport() {
       applyRootNode(elBody, modeDoc.bodyNode, INLINE_ORDER + 1);
 
       // Mount inline-styled elements (and deduplicated HTML ancestor subtrees) into the DOM
+      const realMainProbes = [];
       if (modeDoc.inlineDomOverflow) {
         flagComplexity('Inline style DOM complexity exceeded audit budget.');
       } else {
@@ -4475,19 +4504,17 @@ function createDimensionExport() {
           };
           const realMains = modeDoc.tags.get('main') || [];
           const realMainCount = realMains.length;
-          if (realMainCount > 1) {
-            let allTopMainsVis = true;
-            let allTopMainsImp = true;
-            for (const attrs of realMains) {
-              const stRaw = attrs && typeof attrs.style === 'string' ? attrs.style : '';
-              if (!stRaw) { allTopMainsVis = false; break; }
-              const visDecl = parseDecls(getCleanCss(stRaw), INLINE_ORDER, () => {}).visibility;
-              const visLow = visDecl && typeof visDecl.value === 'string' ? trimAsciiWs(toAsciiLower(visDecl.value)) : '';
-              if (visLow !== 'visible') { allTopMainsVis = false; break; }
-              if (!visDecl.important) allTopMainsImp = false;
-            }
-            if (allTopMainsVis) {
-              mergeInlineInto(elMain, allTopMainsImp ? 'visibility:visible !important' : 'visibility:visible', INLINE_ORDER + 511);
+          if (realMainCount > 1 && realMainCount <= 64) {
+            for (let pIdx = 0; pIdx < realMainCount; pIdx++) {
+              const attrs = realMains[pIdx] || {};
+              const id = typeof attrs.id === 'string' ? attrs.id : '';
+              const classes = typeof attrs.class === 'string' ? attrs.class.split(/[ \t\n\f\r]+/).filter(Boolean) : [];
+              const effAttrs = Object.assign(Object.create(null), attrs);
+              const probe = { tag: 'main', id, classes: new Set(classes), attrs: effAttrs, parent: elBody, children: [], prevSibling: null, nextSibling: null, ns: 'html' };
+              if (typeof attrs.style === 'string' && attrs.style) {
+                probe.inlineDecls = parseDecls(getCleanCss(attrs.style), INLINE_ORDER + 512 + pIdx, () => {});
+              }
+              realMainProbes.push(probe);
             }
           }
           for (let iei = 0; iei < uniqueInlineEls.length; iei++) {
@@ -4929,6 +4956,13 @@ function createDimensionExport() {
           return m;
         };
         const DEPTH_FAIL = Symbol('DEPTH_FAIL');
+        let varLimitFlagged = false;
+        const flagVarLimit = (reason = 'depth/length/calls') => {
+          if (!varLimitFlagged) {
+            varLimitFlagged = true;
+            findings.push({ rule: 'color-contrast', message: `${ctxLabel}Custom-property expansion exceeded safety cap (${reason} limit; max depth 32, length 4096, calls 128).` });
+          }
+        };
         const getResolver = (el) => {
           let api = resolverCache.get(el);
           if (api) return api;
@@ -4984,7 +5018,7 @@ function createDimensionExport() {
             let cur = raw;
             let inlineSteps = 0;
             while (cur) {
-              if (++inlineSteps > 32) return DEPTH_FAIL;
+              if (++inlineSteps > 32) { flagVarLimit('depth'); return DEPTH_FAIL; }
               const trimmed = trimAsciiWs(cur);
               const vc = parseVarCall(trimmed);
               if (!vc) return trimmed;
@@ -5002,10 +5036,12 @@ function createDimensionExport() {
           let nestedVarCalls = 0;
           const resolveNestedVars = (raw, depth = 0) => {
             if (!raw || typeof raw !== 'string') return raw;
-            if (depth > 32 || raw.length > MAX_NESTED_VAR_LEN || nestedVarCalls > MAX_NESTED_VAR_CALLS) return DEPTH_FAIL;
+            if (depth > 32) { flagVarLimit('depth'); return DEPTH_FAIL; }
+            if (raw.length > MAX_NESTED_VAR_LEN) { flagVarLimit('length'); return DEPTH_FAIL; }
+            if (nestedVarCalls > MAX_NESTED_VAR_CALLS) { flagVarLimit('calls'); return DEPTH_FAIL; }
             if (nestedMemo.has(raw)) return nestedMemo.get(raw);
             if (!/var\(/i.test(raw)) return trimAsciiWs(raw);
-            if (++nestedVarCalls > MAX_NESTED_VAR_CALLS) return DEPTH_FAIL;
+            if (++nestedVarCalls > MAX_NESTED_VAR_CALLS) { flagVarLimit('calls'); return DEPTH_FAIL; }
             let out = '';
             let i = 0;
             while (i < raw.length) {
@@ -5034,6 +5070,7 @@ function createDimensionExport() {
                   if (val === DEPTH_FAIL || val === null) return val;
                 }
                 if (out.length + val.length > MAX_NESTED_VAR_LEN) {
+                  flagVarLimit('length');
                   nestedMemo.set(raw, DEPTH_FAIL);
                   return DEPTH_FAIL;
                 }
@@ -5041,6 +5078,7 @@ function createDimensionExport() {
                 i = k + 1;
               } else {
                 if (out.length >= MAX_NESTED_VAR_LEN) {
+                  flagVarLimit('length');
                   nestedMemo.set(raw, DEPTH_FAIL);
                   return DEPTH_FAIL;
                 }
@@ -5049,6 +5087,7 @@ function createDimensionExport() {
             }
             const res = trimAsciiWs(out);
             if (res.length > MAX_NESTED_VAR_LEN) {
+              flagVarLimit('length');
               nestedMemo.set(raw, DEPTH_FAIL);
               return DEPTH_FAIL;
             }
@@ -5067,7 +5106,7 @@ function createDimensionExport() {
           api = {
             DEPTH_FAIL,
             resolveRaw(raw) {
-              if (tooManyVars) return DEPTH_FAIL;
+              if (tooManyVars) { flagVarLimit('count'); return DEPTH_FAIL; }
               const top = resolveExpr(raw);
               if (top === DEPTH_FAIL || !top) return top;
               return /var\(/i.test(top) ? resolveNestedVars(top, 0) : top;
@@ -5212,6 +5251,50 @@ function createDimensionExport() {
               curVis = visLow; curVisSource = elLabel; hasOwnVis = true;
             }
             // unset, inherit, revert, revert-layer, IACVT (''), DEPTH_FAIL, invalid -> inherit inhVis/inhVisSource
+          }
+          if (el === elMain && curVis !== 'visible' && realMainProbes.length > 1) {
+            let allProbesVis = true;
+            for (const probe of realMainProbes) {
+              const pst = Object.create(null);
+              for (const r of rules) {
+                if (cssComplexityFailed) { allProbesVis = false; break; }
+                const hasRelevant = Boolean(r.decls.visibility) || Object.keys(r.decls).some(k => k.startsWith('--'));
+                if (!hasRelevant) continue;
+                if (++totalEvals > MAX_TOTAL_EVALS) {
+                  flagComplexity('CSS rule evaluation budget exceeded.');
+                  allProbesVis = false;
+                  break;
+                }
+                const mr = evalSelector(r.selector, probe, 0, { steps: 0, maxSteps: 512 });
+                if (mr.fail) {
+                  flagSelComplexity('Unsupported or overly complex CSS selector on color/background rule.');
+                  allProbesVis = false;
+                  break;
+                }
+                if (mr.invalid) continue;
+                if (mr.ok) {
+                  for (const [k, d] of Object.entries(r.decls)) {
+                    if (k === 'visibility' || k.startsWith('--')) mergeProp(pst, k, d, mr.spec);
+                  }
+                }
+              }
+              if (!allProbesVis) break;
+              if (probe.inlineDecls) {
+                for (const [k, d] of Object.entries(probe.inlineDecls)) {
+                  if (k === 'visibility' || k.startsWith('--')) mergeProp(pst, k, d, [1, 0, 0, 0]);
+                }
+              }
+              if (!pst.visibility) { allProbesVis = false; break; }
+              stylesByEl.set(probe, pst);
+              varScopeCache.delete(probe);
+              resolverCache.delete(probe);
+              const pvRaw = getResolver(probe).resolveRaw(pst.visibility.value);
+              const pvLow = (pvRaw !== resolver.DEPTH_FAIL && pvRaw) ? toAsciiLower(trimAsciiWs(pvRaw)) : '';
+              if (pvLow !== 'visible' && pvLow !== 'initial') { allProbesVis = false; break; }
+            }
+            if (allProbesVis) {
+              curVis = 'visible'; curVisSource = ''; hasOwnVis = false;
+            }
           }
           if (curVis !== 'visible' && (el === elHtml || el === elBody || isMainSelf)) {
             const msg = hasOwnVis

@@ -121,7 +121,7 @@ const SpatialCore = (function spatialCore() {
     if (pr === Object.prototype) return true;
     if (Object.getPrototypeOf(pr) !== null) return false;
     const cd = Object.getOwnPropertyDescriptor(pr, 'constructor');
-    return !!cd && !cd.enumerable && typeof cd.value === 'function' && cd.value.name === 'Object' && Object.prototype.toString.call(o) === '[object Object]' && !Object.getOwnPropertyDescriptor(pr, Symbol.toStringTag);
+    return !!cd && cd.enumerable === false && typeof cd.value === 'function' && cd.value.name === 'Object' && cd.value.prototype === pr && !Object.getOwnPropertyDescriptor(pr, Symbol.toStringTag) && !Object.getOwnPropertyDescriptor(o, Symbol.toStringTag) && Object.prototype.toString.call(o) === '[object Object]';
   }
 
   function migrate(s) {
@@ -400,35 +400,55 @@ const SpatialCore = (function spatialCore() {
     if (typeof dt !== 'number' || !Number.isFinite(dt) || dt <= 0 || dt > 0.1) {
       throw Error('Invalid dt: must be a positive finite number <= 0.1');
     }
-    if (!s || !Array.isArray(s.bodies)) {
-      throw Error('Invalid experiment');
+    if (!s || !Array.isArray(s.bodies) || !s.bodies.length) {
+      throw Error('Invalid experiment: bodies array must not be empty.');
     }
     if (s.springs !== undefined && !Array.isArray(s.springs)) {
-      throw Error('Invalid spring');
+      throw Error('Invalid spring: springs must be an array.');
     }
     if ((s.springs?.length ?? 0) > 64) {
-      throw Error('Too many springs.');
+      throw Error('Too many springs (max 64).');
     }
 
     const bs = s.bodies;
     for (const b of bs) {
-      if (!b.fixed && (typeof b.m !== 'number' || !Number.isFinite(b.m))) {
-        throw Error('Non-finite body mass.');
+      if (!b || typeof b !== 'object') {
+        throw Error('Invalid experiment: body must be an object.');
       }
-      if (!b.fixed && b.m <= 0) {
-        throw Error('Invalid body mass: non-fixed body mass must be a positive finite number');
+      if (!b.fixed) {
+        if (typeof b.m !== 'number') {
+          throw Error('Invalid body mass: non-numeric mass.');
+        }
+        if (!Number.isFinite(b.m)) {
+          throw Error('Non-finite body mass.');
+        }
+        if (b.m <= 0) {
+          throw Error('Invalid body mass: non-fixed body mass must be a positive finite number');
+        }
       }
-      if (![...b.p, ...b.v].every(Number.isFinite)) {
+      if (!Array.isArray(b.p) || b.p.length !== 3 || !Array.isArray(b.v) || b.v.length !== 3 || ![...b.p, ...b.v].every(v => typeof v === 'number' && Number.isFinite(v))) {
         throw Error('Numerical instability');
       }
     }
 
     for (const j of s.springs ?? []) {
-      if (!j || typeof j.k !== 'number' || !Number.isFinite(j.k) || typeof j.damping !== 'number' || !Number.isFinite(j.damping) || typeof j.length !== 'number' || !Number.isFinite(j.length)) {
-        throw Error('Non-finite spring parameter.');
+      if (!j || typeof j !== 'object') {
+        throw Error('Invalid spring: spring entry must be an object.');
       }
-      if (j.k < 0 || j.damping < 0) {
-        throw Error('Invalid spring');
+      if (!Number.isInteger(j.a) || !Number.isInteger(j.b) || j.a < 0 || j.b < 0 || j.a >= bs.length || j.b >= bs.length) {
+        throw Error('Invalid spring: endpoint indices a and b must be in-range integers.');
+      }
+      for (const field of ['k', 'damping', 'length']) {
+        const val = j[field];
+        if (typeof val !== 'number') {
+          throw Error(`Invalid spring parameter: ${field} must be a number.`);
+        }
+        if (!Number.isFinite(val)) {
+          throw Error(`Non-finite spring parameter: ${field}.`);
+        }
+        if (val < 0) {
+          throw Error(`Invalid spring parameter: ${field} must be non-negative.`);
+        }
       }
     }
 

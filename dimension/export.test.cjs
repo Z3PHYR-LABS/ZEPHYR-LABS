@@ -3015,3 +3015,47 @@ test('PR #73 R50 regression: resolveNestedVars DoS (#1), O(N) raw calc comment o
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{visibility:hidden !important;}'), '', twoVis)).pass, false, 'R50 #3: non-important multi-<main> loses to !important hidden');
 });
 
+test('PR #73 R51 polish: multi-<main> selector visibility, DEPTH_FAIL cap message, named math comment token, CSS L3 whitespace/var()/unary guards', () => {
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">`;
+  const mkDoc = (css, bodyExtra = '', mainTag = '<main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>') =>
+    `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">${cspMeta}<title>T</title>${css}</head><body><a href="#main" class="skip-link">S</a>${mainTag}${bodyExtra}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+
+  // UX-R50-01: multi-<main> class/id/inline override vs partial and !important hidden
+  const twoCls = '<main id="main" class="v" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main><main id="m2" class="v"><p>2</p></main>';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{visibility:hidden;}.v{visibility:visible;}'), '', twoCls)).pass, true, 'R51 UX-R50-01: all multi-<main> .v visible passes');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{visibility:hidden !important;}.v{visibility:visible;}'), '', twoCls)).pass, false, 'R51 UX-R50-01: !important hidden beats .v');
+  const oneCls = '<main id="main" class="v" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main><main id="m2"><p>2</p></main>';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{visibility:hidden;}.v{visibility:visible;}'), '', oneCls)).pass, false, 'R51 UX-R50-01: partial multi-<main> .v stays hidden');
+
+  // UX-R50-02: explicit custom-property safety cap message on font-size, body color, and main visibility
+  const depthVars = [':root{--v0:1px;'];
+  for (let i = 1; i <= 18; i++) depthVars.push(`--v${i}:var(--v${i - 1}) var(--v${i - 1});`);
+  depthVars.push('}');
+  for (const decl of ['p{font-size:calc(16px + var(--v18));color:#777;}', 'body{color:var(--v18);}', 'main{visibility:var(--v18);}']) {
+    const res = DimensionExport.auditAccessibility(mkDoc(st(`${depthVars.join('')}body{background:#fff;color:#000;}${decl}`), '<p>X</p>'));
+    assert.equal(res.pass, false, `R51 UX-R50-02: fails closed for ${decl}`);
+    assert.ok(res.violations.some(v => /custom-property expansion exceeded safety cap/i.test(v.message)), `R51 UX-R50-02: explicit cap message for ${decl}`);
+  }
+
+  // UX-R50-03 & ARB-R50-001/002: prop-named comment token, CSS L3 outer ws allowed, abutting/unary/var()/new funcs rejected
+  for (const [prop, decl] of [
+    ['font', 'font:calc(16px+/*c*/2px) sans-serif;'],
+    ['font-size', 'font-size:calc(16px+/*c*/2px);'],
+    ['line-height', 'line-height:calc(1+/*c*/0.5);'],
+    ['font-size', 'font-size:calc(16px/*c*/+ 2px);'],
+    ['font-size', 'font-size:calc(16px +/*c*/2px);'],
+    ['font-size', 'font-size:calc(10px + -/*c*/2px);'],
+    ['font-size', 'font-size:var(--x, 16px+/*c*/2px);'],
+    ['font-size', 'font-size:calc(var(--x, 16px+/*c*/2px));'],
+    ['font-size', 'font-size:mod(16px+/*c*/2px, 5px);'],
+    ['font-size', 'font-size:atan2(16px+/*c*/2px, 1px);']
+  ]) {
+    const res = DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}p{${decl}}`), '<p>X</p>'));
+    assert.ok(res.violations.some(v => v.message.includes(`Malformed ${prop} math comment token`)), `R51: flagged "${decl}" naming ${prop}`);
+  }
+  for (const ok of ['font-size:calc(16px +/*c*/ 2px);', 'font-size:calc(16px /*c*/+ 2px);', 'font-size:calc(16px + /*c*/-2px);', 'font-size:calc(16px -/*c*/ 2px);']) {
+    const res = DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}p{${ok}}`), '<p>X</p>'));
+    assert.ok(!res.violations.some(v => /comment token/i.test(v.message)), `R51: CSS L3 valid "${ok}" NOT flagged`);
+  }
+});

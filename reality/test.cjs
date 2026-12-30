@@ -273,6 +273,32 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     const modDamped = spBase(); modDamped.bodies[0].p[0] = -0.2;
     SP.step(modDamped, 0.1);
     assert.ok(modDamped.bodies[0].p.every(Number.isFinite) && modDamped.bodies[0].v.every(Number.isFinite), 'R50 #4: m=0.01, k=250, damping=20, dt=0.1 steps cleanly');
+
+    // R51 ARB-R50-003, UX-R50-04/05, ARB-R50-004: Symbol.toStringTag throwing getter, FakeObj bypass, explicit step() errors & endpoint guards
+    function FakeObj() {} Object.defineProperty(FakeObj, 'name', { value: 'Object' });
+    const fakePr = Object.create(null); Object.defineProperty(fakePr, 'constructor', { value: FakeObj, enumerable: false });
+    const fakeInst = Object.create(fakePr);
+    const boomTagProto = Object.create(null);
+    Object.defineProperty(boomTagProto, 'constructor', { value: vmMod.runInNewContext('Object'), enumerable: false });
+    Object.defineProperty(boomTagProto, Symbol.toStringTag, { get() { throw Error('boom'); } });
+    const boomOnPr = Object.create(boomTagProto);
+    const boomOnObj = vmMod.runInNewContext('JSON.parse("{}")');
+    Object.defineProperty(boomOnObj, Symbol.toStringTag, { get() { throw Error('boom'); } });
+    for (const bad of [fakeInst, boomOnPr, boomOnObj]) {
+      assert.throws(() => c.validate(bad), /Invalid scene/i, 'R51 ARB-R50-003: RealityCore rejects without throwing boom');
+      assert.throws(() => SP.validate(bad), /Invalid experiment/i, 'R51 ARB-R50-003: SpatialCore.validate rejects without throwing boom');
+      assert.throws(() => SP.migrate(bad), /plain object/i, 'R51 ARB-R50-003: SpatialCore.migrate rejects without throwing boom');
+    }
+    assert.throws(() => SP.step({ ...spBase(), springs: Array.from({ length: 65 }, () => ({ a: 0, b: 1, length: 1, k: 1, damping: 0 })) }, 0.01), /Too many springs \(max 64\)\./, 'R51 UX-R50-04: max 64 message');
+    assert.throws(() => SP.step({ ...spBase(), bodies: [] }, 0.01), /bodies array must not be empty/i, 'R51 ARB-R50-004: empty bodies rejected cleanly');
+    const nullM = spBase(); nullM.bodies[0].m = null;
+    assert.throws(() => SP.step(nullM, 0.01), /non-numeric mass/i, 'R51 UX-R50-05: null mass distinguished from non-finite');
+    assert.throws(() => SP.step({ ...spBase(), springs: [{ a: 0, b: 1, length: 1, k: null, damping: 0 }] }, 0.01), /k must be a number/i, 'R51 UX-R50-05: null k distinguished from non-finite');
+    assert.throws(() => SP.step({ ...spBase(), springs: [{ a: 0, b: 1, length: 1, k: -1, damping: 0 }] }, 0.01), /k must be non-negative/i, 'R51 UX-R50-04: negative k named');
+    assert.throws(() => SP.step({ ...spBase(), springs: [{ a: 0, b: 1, length: 1, k: 1, damping: -1 }] }, 0.01), /damping must be non-negative/i, 'R51 UX-R50-04: negative damping named');
+    assert.throws(() => SP.step({ ...spBase(), springs: [{ a: 0, b: 1, length: -1, k: 1, damping: 0 }] }, 0.01), /length must be non-negative/i, 'R51 ARB-R50-004: negative length rejected and named');
+    assert.throws(() => SP.step({ ...spBase(), springs: [{ a: 0, b: 9, length: 1, k: 1, damping: 0 }] }, 0.01), /in-range integers/i, 'R51 ARB-R50-004: out-of-range spring endpoint rejected cleanly');
+    assert.throws(() => SP.step({ ...spBase(), springs: [{ a: 0.5, b: 1, length: 1, k: 1, damping: 0 }] }, 0.01), /in-range integers/i, 'R51 ARB-R50-004: non-integer spring endpoint rejected cleanly');
   }
 
   // --- reality/app.js ---
