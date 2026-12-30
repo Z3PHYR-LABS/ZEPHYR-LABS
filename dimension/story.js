@@ -118,7 +118,7 @@ function createDimensionStory() {
         if (isKeycapBase(chCp) && vi + 2 < vCps.length && vCps[vi + 1] === '\ufe0f' && vCps[vi + 2] === '\u20e3') {
           cc = 2; vi += 2; continue;
         }
-        if (COMBINING_MARK_RE.test(chCp)) { if (++cc > 4) { hasExcessComb = true; break; } }
+        if (COMBINING_MARK_RE.test(chCp) && !isVsCp(chCp)) { if (++cc > 4) { hasExcessComb = true; break; } }
         else if (!isJoinerCp(chCp) && !isVsCp(chCp)) cc = 0;
       }
       if (hasExcessComb) {
@@ -128,16 +128,6 @@ function createDimensionStory() {
     }
     if (required && valForCtrlCheck.replace(/[\u200c\u200d\ufe0e\ufe0f\u2800\u{1d159}]|\p{M}|\p{Z}|\p{C}/gu, '').length === 0) {
       throw new Error(`Chapter ${ch.id} ${field} must not be empty.`);
-    }
-    for (let si = 0; si < val.length; si++) {
-      const code = val.charCodeAt(si);
-      if (code >= 0xd800 && code <= 0xdbff) {
-        const nxt = si + 1 < val.length ? val.charCodeAt(si + 1) : 0;
-        if (nxt < 0xdc00 || nxt > 0xdfff) throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
-        si++;
-      } else if (code >= 0xdc00 && code <= 0xdfff) {
-        throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
-      }
     }
     sanitizeString(val, maxLen);
     let cpLen = 0;
@@ -758,8 +748,14 @@ function createDimensionStory() {
       if (isJoiner(ch)) {
         let j = i;
         while (j < cps.length && isJoiner(cps[j])) j++;
-        // Drop repeated or mixed joiner runs (j - i > 1) and joiners before invalid U+1F3F4 tag sequences
-        const nextOk = j < cps.length && isVisibleForJoiner(cps[j]) && (cps[j] !== '\u{1f3f4}' || isValidRgiFlagStart(cps, j));
+        // Allow standalone U+1F3F4 (e.g. pirate flag) after ZWJ; only reject U+1F3F4 followed by tag chars not forming a valid 3-RGI subdivision flag
+        let nextOk = j < cps.length && isVisibleForJoiner(cps[j]);
+        if (nextOk && cps[j] === '\u{1f3f4}' && j + 1 < cps.length) {
+          const nextTagCp = cps[j + 1].codePointAt(0);
+          if (nextTagCp >= 0xe0020 && nextTagCp <= 0xe007f) {
+            nextOk = isValidRgiFlagStart(cps, j);
+          }
+        }
         if (j - i === 1 && prevVis && nextOk) {
           out.push(ch);
         }
@@ -774,6 +770,7 @@ function createDimensionStory() {
         if (prevVsBase) {
           out.push(ch);
           prevVis = true;
+          combCount = 1;
         } else {
           prevVis = false;
         }

@@ -937,6 +937,7 @@
       if (springs.length > 0) {
         for (let si = 0; si < springs.length; si++) {
           const l = springs[si];
+          if (!Number.isFinite(l.k) || !Number.isFinite(l.length)) throw Error('Non-finite spring parameter.');
           const ai = idxMap.get(l.a), bj = idxMap.get(l.b);
           if (ai === undefined || bj === undefined) continue;
           const sa = bs[ai], sb = bs[bj];
@@ -1023,7 +1024,7 @@
     if (anyProjected && hasAnyU) {
       dissWork += (computeProjU() - uBeforeProj);
     }
-    if (bs.some(b => ![b.x, b.y, b.vx, b.vy].every(Number.isFinite))) {
+    if (!Number.isFinite(dissWork) || bs.some(b => ![b.x, b.y, b.vx, b.vy].every(Number.isFinite))) {
       throw Error('Simulation became unstable; reset or lower stiffness.');
     }
     return dissWork;

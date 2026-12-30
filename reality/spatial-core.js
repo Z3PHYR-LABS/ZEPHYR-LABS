@@ -142,8 +142,13 @@ const SpatialCore = (function spatialCore() {
     const gravity = cloned.gravity !== undefined ? cloned.gravity : base.gravity;
     const bounce = cloned.bounce !== undefined ? cloned.bounce : base.bounce;
 
-    if (cloned.bodies !== undefined && (!Array.isArray(cloned.bodies) || cloned.bodies.length === 0)) {
-      throw Error('Invalid experiment: bodies array must not be empty.');
+    if (cloned.bodies !== undefined) {
+      if (!Array.isArray(cloned.bodies)) {
+        throw Error('Invalid experiment: bodies must be an array.');
+      }
+      if (cloned.bodies.length === 0) {
+        throw Error('Invalid experiment: bodies array must not be empty.');
+      }
     }
     const rawBodies = cloned.bodies === undefined ? base.bodies : cloned.bodies;
     if (rawBodies.length > 32) {
@@ -315,9 +320,14 @@ const SpatialCore = (function spatialCore() {
     }
 
     const ids = new Set();
+    const isPlainObj = (o) => {
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return false;
+      const pr = Object.getPrototypeOf(o);
+      return pr === Object.prototype || pr === null;
+    };
     for (let i = 0; i < s.bodies.length; i++) {
       const b = s.bodies[i];
-      if (!b || typeof b !== 'object' || Array.isArray(b)) throw Error('Invalid body ' + i);
+      if (!isPlainObj(b)) throw Error('Invalid body ' + i);
       if (b.id === null || (b.id !== undefined && (typeof b.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(b.id) || isReservedBodyId(b.id)))) {
         throw Error('Invalid body ID ' + b.id);
       }
@@ -335,7 +345,7 @@ const SpatialCore = (function spatialCore() {
 
     const dampingOnBody = new Float64Array(s.bodies.length);
     for (const j of s.springs ?? []) {
-      if (!j || typeof j !== 'object' || !Number.isInteger(j.a) || !Number.isInteger(j.b) || j.a < 0 || j.b < 0 || j.a >= s.bodies.length || j.b >= s.bodies.length || j.a === j.b || !f(j.length, 0.05, 20) || !f(j.k, 0, 500) || !f(j.damping, 0, 50)) {
+      if (!isPlainObj(j) || !Number.isInteger(j.a) || !Number.isInteger(j.b) || j.a < 0 || j.b < 0 || j.a >= s.bodies.length || j.b >= s.bodies.length || j.a === j.b || !f(j.length, 0.05, 20) || !f(j.k, 0, 500) || !f(j.damping, 0, 50)) {
         throw Error('Invalid spring');
       }
       dampingOnBody[j.a] += j.damping;
@@ -487,7 +497,7 @@ const SpatialCore = (function spatialCore() {
     let gravity = 0;
     let elastic = 0;
     for (const b of s.bodies) {
-      kinetic += 0.5 * b.m * dot(b.v, b.v);
+      if (!b.fixed) kinetic += 0.5 * b.m * dot(b.v, b.v);
       gravity += b.m * s.gravity * (b.p[1] + 2);
     }
     for (const j of s.springs ?? []) {

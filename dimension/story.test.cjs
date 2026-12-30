@@ -1804,7 +1804,14 @@ test('PR #73 R43 #6 falsification: Braille/Default_Ignorable rejection, escapeHT
     assert.throws(() => DimensionStory.validateStory(sb), /misplaced combining mark, joiner, or variation selector/i, 'R47 #8: misplaced joiner message');
     sb.chapters[0].title = '1\ufe0f\u20e3\u0301\u0301\u0301';
     assert.throws(() => DimensionStory.validateStory(sb), /excessive combining marks/i, 'R47 #8: keycap + 3 marks = 5 > 4');
+    sb.chapters[0].title = 'a\ufe0f\u0301\u0301\u0301\u0301';
+    assert.throws(() => DimensionStory.validateStory(sb), /misplaced combining mark, joiner, or variation selector/i, 'R48 #6: a+VS16+4 marks throws misplaced');
+    sb.chapters[0].title = 'a\u0301\u0301\u0301\u0301\ufe0f';
+    assert.throws(() => DimensionStory.validateStory(sb), /misplaced combining mark, joiner, or variation selector/i, 'R48 #6: a+4 marks+VS16 throws misplaced');
   }
+  assert.equal(DimensionStory.escapeHTML('a\u200d\u{1f3f4}b'), 'a\u200d\u{1f3f4}b', 'R48 #6: standalone black flag after ZWJ allowed');
+  assert.equal(DimensionStory.escapeHTML('a\u200d\u{1f3f4}\u200d\u2620\ufe0fb'), 'a\u200d\u{1f3f4}\u200d\u2620\ufe0fb', 'R48 #6: pirate flag after ZWJ allowed');
+  assert.equal(DimensionStory.escapeHTML('\u2600\ufe0f\u0301\u0301\u0301\u0301'), '\u2600\ufe0f\u0301\u0301\u0301', 'R48 #6: VS16 counts as 1 \\p{M} capping total marks at 4');
   for (const goodJoin of ['می\u200cخواهم', '👨‍👩‍👧‍👦', '1\ufe0f\u20e3', '\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}', '\u0627\u0651\u064e\u0653\u0654']) {
     const sg = DimensionStory.defaultStory();
     sg.chapters[0].title = goodJoin;

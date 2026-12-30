@@ -191,6 +191,26 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     const t80 = performance.now();
     RG.stepWithWorkEnergy({ gravity: 0, G: 10, bounce: 1, wall: true, bodies: bs80, springs: sp160 }, 1 / 240);
     assert.ok(performance.now() - t80 < 500, `R47: 80-body G=10 160-spring O(N^2+S) took ${performance.now() - t80}ms`);
+
+    // R48 #1/#7/#8: RealityCore exact-case spring lookup, SpatialCore fixed KE=0 / non-plain / array spring / non-array bodies, and M14/M16/M23 mutant killers
+    const colSc = c.preset('collision');
+    colSc.springs = [{ a: 'A', b: 'B', length: 1, k: 50, damping: 0 }];
+    assert.doesNotThrow(() => c.validate(colSc), 'R48 #1: collision uppercase spring {a:A,b:B} validates');
+    assert.ok(c.energy(colSc).potential > 0, 'R48 #1: spring potential preserved');
+    colSc.springs = [{ a: 'a', b: 'b', length: 1, k: 50, damping: 0 }];
+    assert.throws(() => c.validate(colSc), /Invalid spring/i, 'R48 #1: lowercase mismatch throws Invalid spring');
+    colSc.springs = [{ a: 'A', b: 'a', length: 1, k: 50, damping: 0 }];
+    assert.throws(() => c.validate(colSc), /Invalid spring/i, 'R48 #1: case-insensitive self-loop rejected');
+    assert.throws(() => c.validate({ gravity: 0, G: 0, bounce: 1, wall: false, springs: [], bodies: [{ id: 'orb', x: 0, y: 0, vx: 0, vy: 0, m: 1, r: 0.3, fixed: false }, { id: 'Orb', x: 1, y: 0, vx: 0, vy: 0, m: 1, r: 0.3, fixed: false }] }), /Invalid body/i, 'R48 M16: [orb, Orb] duplicate rejected');
+    assert.equal(SP.energy({ gravity: 0, bounce: 1, springs: [], bodies: [{ id: 'f', p: [0, 0, 0], v: [5, 5, 5], m: 3, r: 0.3, fixed: true, color: '#ffffff' }] }).kinetic, 0, 'R48 #7: SpatialCore fixed body KE === 0');
+    class CustomBody {}
+    const cb = Object.assign(new CustomBody(), SP.preset('oscillator').bodies[0]);
+    const nonPlainSc = SP.preset('oscillator'); nonPlainSc.bodies[0] = cb;
+    assert.throws(() => SP.validate(nonPlainSc), /Invalid body/i, 'R48 M23: class instance body rejected');
+    const arrSpSc = SP.preset('oscillator'); arrSpSc.springs = [Object.assign([], { a: 0, b: 1, length: 1, k: 10, damping: 0 })];
+    assert.throws(() => SP.validate(arrSpSc), /Invalid spring/i, 'R48 #7: Array spring entry rejected');
+    assert.throws(() => SP.migrate({ bodies: 'not-an-array' }), /bodies must be an array/i, 'R48 #7: distinct non-array bodies message');
+    assert.throws(() => RG.stepWithWorkEnergy({ gravity: 9.8, G: 0, bounce: 1, wall: false, bodies: [{ id: 'a', x: 5.8, y: 4, vx: 0, vy: 0, m: 1, r: 0.4, fixed: false }, { id: 'b', x: 6.2, y: 4, vx: 0, vy: 0, m: 1, r: 0.4, fixed: false }], springs: [{ a: 'a', b: 'b', length: 1, k: NaN, damping: 0 }] }, 1e-4), /Non-finite spring/i, 'R48 M14: ghost non-finite k throws');
   }
 
   // --- reality/app.js ---

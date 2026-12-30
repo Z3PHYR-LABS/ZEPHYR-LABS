@@ -610,7 +610,7 @@ test('PR #73 R22 falsification: hash-pinned style-src, zero-ReDoS auditAccessibi
   const t50 = performance.now();
   const redosRes = DimensionExport.auditAccessibility('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>T</title></head><body>' + '<a href="#main" '.repeat(50000) + '<main id="main"><canvas role="img" aria-label="3D"></canvas><h1>Hi</h1></main></body></html>');
   assert.equal(redosRes.pass, false);
-  assert.ok(performance.now() - t50 < 1000, 'R22: 50k-attr auditAccessibility must finish linearly');
+  assert.ok(performance.now() - t50 < 450, 'R22: 50k-attr auditAccessibility must finish linearly');
 
   // Unparseable color fails closed; var() cycle with fallback resolves; tbody does not match body
   const badRgb = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>Bad</title><style>body{background:#fff;color:rgb(1.2.3 0 0);}</style></head><body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3"></canvas></main></body></html>';
@@ -744,7 +744,7 @@ test('PR #73 R25 falsification: global budgets, fail-closed CSS escapes/nesting/
   const bomb = Array.from({ length: 64 }, () => '@media (min-width:1px){' + 'body{color:#fff;}'.repeat(10000) + '}').join('');
   const tb = performance.now();
   assert.equal(DimensionExport.auditAccessibility(mkDoc(bomb)).pass, false);
-  assert.ok(performance.now() - tb < 1000, `R25: 64x10k @media bomb took ${performance.now() - tb}ms`);
+  assert.ok(performance.now() - tb < 300, `R25: 64x10k @media bomb took ${performance.now() - tb}ms`);
 
   // 2. Fail-closed CSS escapes, nested rule, unmatched paren/brace, Chromium-faithful invalid selector comment
   const escRes = DimensionExport.auditAccessibility(mkDoc('body{background:#000;col\\6fr:#000;}'));
@@ -1017,7 +1017,7 @@ test('PR #73 R28 falsification: exact HTML5 foreign content & noscript, allowlis
   const benign20 = 'body{background:#000;color:#fff;}' + Array.from({ length: 20 }, (_, i) => `@media (min-width:${i + 1}px){` + 'footer{color:#fff;}'.repeat(10) + '}').join('');
   const tb20 = performance.now();
   assert.equal(DimensionExport.auditAccessibility(mkDoc(benign20)).pass, true);
-  assert.ok(performance.now() - tb20 < 1500, `20x10 @media took ${performance.now() - tb20}ms`);
+  assert.ok(performance.now() - tb20 < 500, `20x10 @media took ${performance.now() - tb20}ms`);
 
   // 8. Non-string option title safe, main tabindex="-1", single offsetHeight read, cancelPendingJump calls onScroll()
   const sc = DimensionCore.loadProductLaunch();
@@ -1048,7 +1048,7 @@ test('PR #73 R28 falsification: exact HTML5 foreign content & noscript, allowlis
   const dupAttr = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>T</title></head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas><div ' + 'data-x="12345" '.repeat(50000) + '></div></main></body></html>';
   const td = performance.now();
   DimensionExport.auditAccessibility(dupAttr);
-  assert.ok(performance.now() - td < 1000, `50k dup-attr took ${performance.now() - td}ms`);
+  assert.ok(performance.now() - td < 400, `50k dup-attr took ${performance.now() - td}ms`);
 });
 
 test('PR #73 R29 falsification: foreign <style> entity decoding, mglyph/malignmark/template-scoped nsStack, exact annotation-xml encoding, noscript CSP/spoof, strict base-uri/form-action, image-set/@import URL edge cases, fast 10.9MB CSS comments, manifest/profile/attributionsrc, data srcset, U+E0100, exact SCI-003 opacity compositing, sound @media subsets & MQ4 chained ranges, exportHTML/ESM single-read, getInnerH single-read, and core.js case-insensitive IDs', () => {
@@ -1084,7 +1084,7 @@ test('PR #73 R29 falsification: foreign <style> entity decoding, mglyph/malignma
   const bigCss = '/*c*/'.repeat(100000) + 'body{background:url(a.png);color:#fff;}' + 'a{color:#fff;}'.repeat(600000);
   const tBig = performance.now();
   assert.equal(DimensionExport.auditAccessibility(mkDoc(bigCss)).pass, false);
-  assert.ok(performance.now() - tBig < 1500, `~8.9 MB CSS comment+url took ${performance.now() - tBig}ms`);
+  assert.ok(performance.now() - tBig < 650, `~8.9 MB CSS comment+url took ${performance.now() - tBig}ms`);
 
   // 5. Additional URL sinks, srcset data URLs, U+E0100 blank title
   for (const badSink of [
@@ -1203,7 +1203,7 @@ test('PR #73 R30 falsification: stripCssComments unquoted url/escapes, image-set
   const benign60 = 'body{background:#000;color:#fff;}' + Array.from({ length: 60 }, (_, i) => `@media (min-width:${i + 1}px){${els60[i % els60.length]}{color:#fff;}}`).join('');
   const t60 = performance.now();
   assert.equal(DimensionExport.auditAccessibility(mkDoc(benign60)).pass, true);
-  assert.ok(performance.now() - t60 < 1000, `60x1 benign @media took ${performance.now() - t60}ms`);
+  assert.ok(performance.now() - t60 < 400, `60x1 benign @media took ${performance.now() - t60}ms`);
 
   // 9. SCI-0006 NaN single-read, UX-R29-001 timer/hashchange/anchor, UX-R29-002 scroll-margin-top, UX-R29-003 product-launch layout
   const sc = DimensionCore.loadProductLaunch();
@@ -1761,7 +1761,7 @@ test('PR #73 R34 falsification: SEC-R33-001..010, SCI-R33-001..010, ARB-R33-001.
   const deepRes = DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), deepHtml));
   const deepMs = Date.now() - t0;
   assert.equal(deepRes.pass, false, 'SEC-R33-009: 5000 nested inline divs must fail closed');
-  assert.ok(deepMs < 1000, `SEC-R33-009: 5000 nested divs must be linear < 1000ms (took ${deepMs}ms)`);
+  assert.ok(deepMs < 250, `SEC-R33-009: 5000 nested divs must be linear < 250ms (took ${deepMs}ms)`);
 
   // 9. SEC-R33-010 & SCI-R33-006: <html>/<body> first-wins attributes + selector matching
   assert.equal(
@@ -2232,7 +2232,7 @@ test('PR #73 R39 falsification: after-head <noscript> (R39-DIM-01), barrierSi HT
   const bc = { schema: 1, name: 'Test', duration: 4, mode: 'time', background: '#10121e', objects: [{ id: 'c', shape: 'cube', color: '#5eead4', scale: 1, from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0] }] };
   const t0 = Date.now();
   assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'a' + '\u200d'.repeat(100000) + 'b' }).includes('>ab</span>'), 'R41 #6 supersedes R39-DIM-04: repeated 100k ZWJ run dropped cleanly');
-  assert.ok(Date.now() - t0 < 1000, 'R39-DIM-04: 100k ZWJ must run linearly (<1000ms)');
+  assert.ok(Date.now() - t0 < 250, 'R39-DIM-04: 100k ZWJ must run linearly (<250ms)');
   for (const cp of ['\u2065', '\u180b', '\u180f', '\u{e0000}', '\u{e0002}', '\u{e00ff}', '\u{e01f0}', '\u{e0fff}']) {
     assert.ok(DimensionExport.exportLaunchSite(bc, { badge: cp }).includes('class="badge" dir="auto" title="OFFLINE 3D">OFFLINE 3D</span>'), `SEC-R38-002: U+${cp.codePointAt(0).toString(16)} blocked in badge`);
     assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', cp)).pass, false, `SEC-R38-002: U+${cp.codePointAt(0).toString(16)} blocked in title`);
@@ -2440,7 +2440,7 @@ test('PR #73 R42 falsification: rtrimAsciiWs O(N) (#2), styled foreign hasDirect
   for (const [lbl, val] of [['50k-sp', '1' + ' '.repeat(50000)], ['50k-tab', '1' + '\t'.repeat(50000)], ['450k-cmt', '1' + '/*a*/'.repeat(90000)]]) {
     const t0 = Date.now();
     DimensionExport.auditAccessibility(mkDoc(st(`body{background:#000;color:#fff;}@supports (--a:${val}){p{color:#fff;}}`)));
-    assert.ok(Date.now() - t0 < 1500, `SEC-R41-001 ${lbl}: took ${Date.now() - t0}ms`);
+    assert.ok(Date.now() - t0 < 500, `SEC-R41-001 ${lbl}: took ${Date.now() - t0}ms`);
   }
 
   // R42 #3: styled [empty, empty, Direct, empty] sibling eviction on all 6 tags
@@ -2645,7 +2645,7 @@ test('PR #73 R45 falsification: unstyled HTML (#1), AAA DoS cap & doc order (#2)
   const dosFrag = '<b>'.repeat(500) + '<i>'.repeat(1000) + '</b>'.repeat(500);
   const tDos = Date.now();
   const dosRes = DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), dosFrag));
-  assert.ok(Date.now() - tDos < 1000, `R45 #2 SEC-R44-002: <10KB AAA DoS took ${Date.now() - tDos}ms`);
+  assert.ok(Date.now() - tDos < 150, `R45 #2 SEC-R44-002: <10KB AAA DoS took ${Date.now() - tDos}ms`);
   assert.equal(dosRes.pass, false, 'R45 #2 SEC-R44-002: AAA DoS fails closed');
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}a#a1>p#p1{color:#fff;}'), '<a id="a1" href="#1"><div><p id="p1">x</p><a id="a2" href="#2">y</a></div>')).pass, false, 'R45 #2: a1_p_a2 reparents closed p1 inside reopened a1');
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}b>p#p1{color:#fff;}'), '<b><div><p id="p1">1</p><p id="p2">2</b></div>')).pass, false, 'R45 #2: b_p1_p2 reparents closed p1 inside reopened b');
@@ -2723,7 +2723,7 @@ test('PR #73 R46 falsification: <use> budget (#1), inherited visibility (#2), AA
   const dag = `<svg><defs>${Array.from({ length: 8 }, (_, i) => `<g id="n${i}">${Array.from({ length: 8 }, (_, j) => `<use href="#n${i + 1}" data-k="${j}"/>`).join('')}</g>`).join('')}<g id="n8"><text y="20">Leaf</text></g></defs><use href="#n0"/></svg>`;
   const tDag = Date.now();
   const rDag = DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), dag));
-  assert.ok(Date.now() - tDag < 1000, `R46 #1: 8x8 DAG took ${Date.now() - tDag}ms`);
+  assert.ok(Date.now() - tDag < 200, `R46 #1: 8x8 DAG took ${Date.now() - tDag}ms`);
   assert.equal(rDag.pass, false, 'R46 #1: 8x8 DAG fails closed');
   const ch9 = `<svg><defs>${Array.from({ length: 9 }, (_, i) => `<g id="c${i}"><use href="#c${i + 1}"/></g>`).join('')}<g id="c9"><text y="20">End</text></g></defs><use href="#c0"/></svg>`;
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), ch9)).pass, false, 'R46 #1: 9-hop <use> chain fails closed');
@@ -2805,9 +2805,9 @@ test('PR #73 R47 falsification: visibility inheritance (#1), font shorthand meta
   const mkDoc = (css, extra = '', title = 'T', csp = null) => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">${csp ? csp : cspMeta}<title>${title}</title>${css}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
   const st = s => `<style>${s}</style>`;
 
-  // #1: visibility unset/revert/revert-layer/bogus/var(--nope) inherit hidden
+  // #1: visibility unset/revert/revert-layer/var(--nope) inherit hidden; parse-time invalid bogus discarded keeping inherited/lower-spec value
   for (const val of ['unset', 'revert', 'revert-layer', 'bogus', 'var(--nope)']) {
-    assert.equal(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}.wrap{visibility:hidden;}main{visibility:${val};}`), '<div class="wrap"><main><h1>H</h1></main></div>')).pass, false, `R47 #1: main visibility:${val} stays hidden`);
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}.wrap{visibility:hidden;}main{visibility:${val};}`), '<div class="wrap"><main><h1>H</h1></main></div>')).pass, false, `R47/R48 #1: main visibility:${val} stays hidden`);
   }
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.wrap{visibility:hidden;}.u{visibility:unset;color:#fff;}'), '<div class="wrap"><span class="u">Hid</span></div>')).pass, true, 'R47 #1: .u visibility:unset inherits hidden (no spurious 1:1)');
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.wrap{visibility:hidden;}main{visibility:initial;}'), '<div class="wrap"><main><h1>H</h1></main></div>')).pass, true, 'R47 #1: initial overrides hidden');
@@ -2860,4 +2860,58 @@ test('PR #73 R47 falsification: visibility inheritance (#1), font shorthand meta
   // #8: joiner before invalid flag dropped & keycap combCount=2
   assert.equal(DimensionExport.escapeHTML('a\u200d\u{1f3f4}\u{e0061}'), 'a', 'R47 #8: joiner before invalid tag flag dropped');
   assert.equal(DimensionExport.escapeHTML('1\ufe0f\u20e3\u0301\u0301\u0301\u0301'), '1\ufe0f\u20e3\u0301\u0301', 'R47 #8: keycap starts combCount=2');
+});
+
+test('PR #73 R48 falsification: calc L4 grammar + font-weight IACVT + bare hyphen (#2), AAA step-4/marker/input/img (#3), parse-time invalid visibility/revert-layer + inline input skip + attr comment/s-flag + lone-surrogate UTF-8 + CSP comma (#4), pirate flag/VS16 (#6)', () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const crypto = require('node:crypto');
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">`;
+  const mkDoc = (css, extra = '', title = 'T', csp = null) => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">${csp ? csp : cspMeta}<title>${title}</title>${css}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+
+  // #2: recursive-descent CSS Values L4 calc/clamp/min/max grammar, font-weight shorthand IACVT, bare '-' family
+  for (const badLh of ['calc(1+2)', 'calc(1 + + 2)', 'calc(1 + * 2)', 'calc((1 +))', 'calc(1 2)', 'calc(foo)', 'calc(1px * 2px)', 'calc(1px + 1.5)', 'calc(10px + 2)', 'clamp(1)', 'clamp(10px, 1.5em)', 'min(10px,)', 'max(,10px)']) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}p{font:24px/${badLh} sans-serif;color:#777;}`))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), `R48 #2: invalid line-height "${badLh}" fails closed`);
+  }
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}p{font:24px/calc(-1 + 2) sans-serif;color:#777;}'))).pass, true, 'R48 #2: calc(-1 + 2) valid');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st(':root{--lh:calc(1+2);}body{background:#fff;color:#000;}p{font:24px/var(--lh) sans-serif;color:#777;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R48 #2: resolved --lh:calc(1+2) fails closed');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st(':root{--f:16px;}body{background:#fff;color:#000;}p{font:bold 19px var(--f);font-size:19px;color:#888;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R48 #2 ARB-R47-003: font-weight shorthand IACVT resets bold to 400');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}p{font:24px -;color:#777;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R48 #2: bare hyphen family rejected');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}p{font:24px --;color:#777;}'))).pass, true, 'R48 #2: double-hyphen family valid');
+
+  // #3: AAA step-4 stray end tag, void input/img reconstruction
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}b>span#after{color:#fff;}'), '<b><p><i>1</p></i><span id="after">2</span>')).pass, false, 'R48 #3: stray </i> pops i from activeFmt');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}i>input#t{color:#fff;}'), '<b><p><i>1</p><input id="t" value="x">')).pass, false, 'R48 #3: void <input> reconstructs activeFmt');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}b>i>img#t{color:#fff;}'), '<b><p><i>1</p><img id="t" alt="x" style="opacity:1">')).pass, false, 'R48 #3: void <img> reconstructs activeFmt');
+
+  // #4: parse-time invalid visibility, revert-layer inline fallback, inline input skip, attr comment-before-i & s-flag, lone surrogate UTF-8, CSP comma
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.wrap{visibility:hidden;}main{visibility:visible;visibility:bogus;}'), '<div class="wrap"><main><h1>H</h1></main></div>')).pass, true, 'R48 #4: parse-time bogus visibility discarded');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.wrap{visibility:hidden;}.u{visibility:visible;}'), '<div class="wrap"><main class="u" style="visibility:bogus"><h1>H</h1></main></div>')).pass, true, 'R48 #4: inline style bogus visibility keeps .u visible');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.wrap{visibility:hidden;}.u{visibility:visible;}'), '<div class="wrap"><main class="u" style="visibility:revert-layer"><h1>H</h1></main></div>')).pass, true, 'R48 #4: inline revert-layer falls back to stylesheet .u visible');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<input type="text" value="\u00a0" style="color:#eee">')).pass, true, 'R48 #4: inline style on nbsp input skipped');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<input type="file" value="secret" style="color:#eee">')).pass, true, 'R48 #4: inline style on file input skipped');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<input type="submit" style="color:#eee">')).pass, false, 'R48 #4: inline style on default submit flagged');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}a[data-x=a/*c*/i]{color:#fff;}'), '<a data-x="A">X</a>')).pass, false, 'R48 #4: a[data-x=a/*c*/i] matches in Chromium');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}a[data-x=a s]{color:#fff;}'), '<a data-x="a">X</a>')).pass, true, 'R48 #4: a[data-x=a s] invalid in Chromium');
+  const code = fs.readFileSync(path.join(__dirname, 'export.js'), 'utf8');
+  const sb = { console, Math, Date, Number, String, Array, Object, Set, Map, RegExp, JSON, Error, Symbol, BigInt, Uint8Array, Int32Array };
+  sb.globalThis = sb; sb.DimensionStory = require('./story.js');
+  vm.runInNewContext(code, sb);
+  for (const ls of ['a\ud800', '\udc00\ud800']) {
+    const h256 = `'sha256-${crypto.createHash('sha256').update(ls, 'utf8').digest('base64')}'`;
+    const h512 = `'sha512-${crypto.createHash('sha512').update(ls, 'utf8').digest('base64')}'`;
+    assert.equal(sb.DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<script>/*${ls}*/</script>`, 'T', `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src ${`'sha256-${crypto.createHash('sha256').update('/*'+ls+'*/', 'utf8').digest('base64')}'`}">`)).pass, true, `R48 #4: utf8Bytes lone surrogate sha256 parity`);
+    assert.equal(sb.DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<script>/*${ls}*/</script>`, 'T', `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src ${`'sha512-${crypto.createHash('sha512').update('/*'+ls+'*/', 'utf8').digest('base64')}'`}">`)).pass, true, `R48 #4: sha512 lone surrogate parity`);
+    void h256; void h512;
+  }
+  const sc = 'const ok=1;';
+  const hCsp = `'sha256-${crypto.createHash('sha256').update(sc).digest('base64')}'`;
+  const commaRes = DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<script>${sc}</script>`, 'T', `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src ${hCsp} , default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'none'">`));
+  assert.ok(commaRes.violations.some(v => v.rule === 'security-csp') && commaRes.violations.some(v => v.rule === 'security-script'), 'R48 #4: comma-separated CSP policies intersect');
+
+  // #6: standalone/pirate flag & VS16 combCount=1
+  assert.equal(DimensionExport.escapeHTML('a\u200d\u{1f3f4}b'), 'a\u200d\u{1f3f4}b', 'R48 #6: standalone black flag after ZWJ allowed');
+  assert.equal(DimensionExport.escapeHTML('\u2600\ufe0f\u0301\u0301\u0301\u0301'), '\u2600\ufe0f\u0301\u0301\u0301', 'R48 #6: VS16 combCount=1 caps total marks at 4');
 });
