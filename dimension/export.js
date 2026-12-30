@@ -3646,6 +3646,7 @@ function createDimensionExport() {
     const hasCssVarSubstitution = (raw) => {
       if (typeof raw !== 'string' || raw.length < 7) return false;
       const len = raw.length;
+      const isHex = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
       const skipWsAndComments = (idx) => {
         let p = idx;
         while (p < len) {
@@ -3660,7 +3661,42 @@ function createDimensionExport() {
         }
         return p;
       };
-      let i = 0, q = 0, hasVar = false, prevIsIdent = false;
+      const readCssEscape = (idx) => {
+        if (idx + 1 >= len) return null;
+        const next = raw.charCodeAt(idx + 1);
+        if (next === 10 || next === 13 || next === 12) return null;
+        if (!isHex(next)) return { ch: raw[idx + 1], end: idx + 2 };
+        let p = idx + 1, cp = 0;
+        while (p < len && p - (idx + 1) < 6 && isHex(raw.charCodeAt(p))) {
+          const hc = raw.charCodeAt(p++);
+          cp = (cp << 4) | (hc <= 57 ? hc - 48 : (hc <= 70 ? hc - 55 : hc - 87));
+        }
+        if (p < len) {
+          if (raw.charCodeAt(p) === 13 && raw.charCodeAt(p + 1) === 10) p += 2;
+          else if (isAsciiWs(raw.charCodeAt(p))) p++;
+        }
+        const decoded = (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) ? '\ufffd' : String.fromCodePoint(cp);
+        return { ch: decoded, end: p };
+      };
+      const readIdentAt = (idx) => {
+        let p = idx, out = '';
+        while (p < len) {
+          const c = raw.charCodeAt(p);
+          if (isCssIdentChar(c)) { out += raw[p++]; continue; }
+          if (c === 92) {
+            if (p + 1 < len) {
+              const nc = raw.charCodeAt(p + 1);
+              if (nc === 10 || nc === 13 || nc === 12) break;
+            }
+            const esc = readCssEscape(p);
+            if (!esc) return null;
+            out += esc.ch; p = esc.end; continue;
+          }
+          break;
+        }
+        return { name: out, end: p };
+      };
+      let i = 0, q = 0, hasVar = false, prevBlocked = false, varDepth = 0;
       const stack = [];
       while (i < len) {
         const ch = raw.charCodeAt(i);
@@ -3668,70 +3704,110 @@ function createDimensionExport() {
           if (ch === 10 || ch === 13 || ch === 12) return false;
           const nxt = advanceQuote(raw, i, q);
           i = nxt.i; q = nxt.quote;
-          if (!q) prevIsIdent = false;
+          if (!q) prevBlocked = false;
           continue;
         }
         if (ch === 47 && raw.charCodeAt(i + 1) === 42) {
           const ce = raw.indexOf('*/', i + 2);
           if (ce < 0) return false;
-          i = ce + 2; prevIsIdent = false;
+          i = ce + 2; prevBlocked = false;
           continue;
+        }
+        if (ch === 34 || ch === 39) { q = ch; i++; prevBlocked = false; continue; }
+        if (!prevBlocked && (isCssIdentChar(ch) || ch === 92)) {
+          const tok = readIdentAt(i);
+          if (!tok) return false;
+          if (tok.end > i) {
+            if (tok.end < len && raw.charCodeAt(tok.end) === 40) {
+              const low = toAsciiLower(tok.name);
+              if (low === 'url') {
+                let p = tok.end + 1;
+                while (p < len && isAsciiWs(raw.charCodeAt(p))) p++;
+                if (p >= len) return false;
+                const uc = raw.charCodeAt(p);
+                if (uc === 34 || uc === 39) {
+                  p++;
+                  let uq = uc;
+                  while (p < len && uq) {
+                    const qc = raw.charCodeAt(p);
+                    if (qc === 10 || qc === 13 || qc === 12) return false;
+                    const nxt = advanceQuote(raw, p, uq);
+                    p = nxt.i; uq = nxt.quote;
+                  }
+                  if (uq) return false;
+                  p = skipWsAndComments(p);
+                  if (p < 0 || p >= len || raw.charCodeAt(p) !== 41) return false;
+                  i = p + 1; prevBlocked = false; continue;
+                }
+                if (tok.end - 3 !== i) return false;
+                for (let up = p; up < len; up++) {
+                  const ch2 = raw.charCodeAt(up);
+                  if (ch2 === 92) {
+                    const nc = raw.charCodeAt(up + 1);
+                    if (up + 1 >= len || nc === 10 || nc === 13 || nc === 12) return false;
+                    up++; continue;
+                  }
+                  if (ch2 === 41) break;
+                  if (isAsciiWs(ch2)) {
+                    let wp = up + 1;
+                    while (wp < len && isAsciiWs(raw.charCodeAt(wp))) wp++;
+                    if (wp >= len || raw.charCodeAt(wp) !== 41) return false;
+                    break;
+                  }
+                }
+                let urlBad = false;
+                const uEnd = skipUnquotedUrl(raw, i, () => { urlBad = true; });
+                if (uEnd < 0 || urlBad) return false;
+                i = uEnd; prevBlocked = false; continue;
+              }
+              if (low === 'var') {
+                let p = skipWsAndComments(tok.end + 1);
+                if (p < 0 || p >= len) return false;
+                const nameTok = readIdentAt(p);
+                if (!nameTok || nameTok.name.length <= 2 || !nameTok.name.startsWith('--')) return false;
+                p = skipWsAndComments(nameTok.end);
+                if (p < 0 || p >= len) return false;
+                const sep = raw.charCodeAt(p);
+                if (sep === 41) {
+                  hasVar = true; i = p + 1; prevBlocked = false; continue;
+                }
+                if (sep === 44) {
+                  if (stack.length >= 64) return false;
+                  stack.push(-41); varDepth++;
+                  hasVar = true; i = p + 1; prevBlocked = false; continue;
+                }
+                return false;
+              }
+            }
+            i = tok.end; prevBlocked = true; continue;
+          }
         }
         if (ch === 92) {
-          if (i + 1 >= len) return false;
-          const next = raw.charCodeAt(i + 1);
-          if (next === 10 || next === 13 || next === 12) return false;
-          i += 2; prevIsIdent = true;
+          if (i + 1 < len) {
+            const next = raw.charCodeAt(i + 1);
+            if (next === 10 || next === 13 || next === 12) {
+              if (varDepth > 0) { i++; prevBlocked = false; continue; }
+              return false;
+            }
+          }
+          const esc = readCssEscape(i);
+          if (!esc) return false;
+          i = esc.end; prevBlocked = true;
           continue;
         }
-        if (ch === 34 || ch === 39) { q = ch; i++; prevIsIdent = false; continue; }
-        if (!prevIsIdent) {
-          let urlBad = false;
-          const uEnd = skipUnquotedUrl(raw, i, () => { urlBad = true; });
-          if (uEnd >= 0) {
-            if (urlBad) return false;
-            i = uEnd; prevIsIdent = false;
-            continue;
-          }
-          if (matchAsciiAt(raw, i, 'var(')) {
-            let p = skipWsAndComments(i + 4);
-            if (p < 0 || p + 2 >= len || raw.charCodeAt(p) !== 45 || raw.charCodeAt(p + 1) !== 45) return false;
-            const nameStart = p;
-            p += 2;
-            while (p < len) {
-              const nc = raw.charCodeAt(p);
-              if (isCssIdentChar(nc)) p++;
-              else if (nc === 92) {
-                if (p + 1 >= len) return false;
-                const ec = raw.charCodeAt(p + 1);
-                if (ec === 10 || ec === 13 || ec === 12) return false;
-                p += 2;
-              } else break;
-            }
-            if (p === nameStart + 2) return false;
-            p = skipWsAndComments(p);
-            if (p < 0 || p >= len) return false;
-            const sep = raw.charCodeAt(p);
-            if (sep === 41) {
-              hasVar = true; i = p + 1; prevIsIdent = false; continue;
-            }
-            if (sep === 44) {
-              if (stack.length >= 64) return false;
-              stack.push(41);
-              hasVar = true; i = p + 1; prevIsIdent = false; continue;
-            }
-            return false;
-          }
-        }
+        if (ch === 33 && stack.length === 0) return false;
         if (ch === 40 || ch === 91 || ch === 123) {
           if (stack.length >= 64) return false;
           stack.push(ch === 40 ? 41 : (ch === 91 ? 93 : 125));
-          prevIsIdent = false;
+          prevBlocked = false;
         } else if (ch === 41 || ch === 93 || ch === 125) {
-          if (stack.length === 0 || stack.pop() !== ch) return false;
-          prevIsIdent = false;
+          if (stack.length === 0) return false;
+          const exp = stack.pop();
+          if (exp < 0) { varDepth--; if (-exp !== ch) return false; }
+          else if (exp !== ch) return false;
+          prevBlocked = false;
         } else {
-          prevIsIdent = isCssIdentChar(ch);
+          prevBlocked = isCssIdentChar(ch) || ch === 35 || ch === 64;
         }
         i++;
       }

@@ -3149,3 +3149,53 @@ test('PR #73 R55: strict CSS var() tokenization for display and visibility parse
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}.v{display:inline-table;}'), scopedTwo)).pass, true, 'R55 preserves display:inline-table');
 });
 
+test('PR #73 R56: hasCssVarSubstitution url/hash/at/escape/delim hardening', () => {
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">`;
+  const mkDoc = (css) =>
+    `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">${cspMeta}<title>T</title><style>${css}</style></head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`;
+  const dispRes = (val) => DimensionExport.auditAccessibility(mkDoc(`body{background:#fff;color:#000;}main{display:none;}#main{display:${val};}`));
+  const dispHidden = (val) => dispRes(val).violations.some(v => v.message.includes('display: none'));
+  const visPass = (val) => DimensionExport.auditAccessibility(mkDoc(`body{background:#fff;color:#000;}main{visibility:hidden;}#main{visibility:${val};}`)).pass;
+
+  // SEC-R55-001: malformed quoted url() rejected; valid quoted url() + var() deferred
+  for (const val of ['url("a" var(--x))', 'url("a"var(--x))', 'url("a"/*c*/var(--x))', 'URL("a" var(--x))', 'var(--x, url("a" var(--y)))']) {
+    assert.equal(dispRes(val).pass, false, `R56 SEC-R55-001 display discarded: ${val}`);
+    assert.equal(dispHidden(val), true, `R56 SEC-R55-001 hidden main flagged: ${val}`);
+  }
+  assert.equal(visPass('url("a" var(--x))'), false, 'R56 SEC-R55-001 visibility discarded: url("a" var(--x))');
+  assert.equal(dispRes('url("a") var(--x)').pass, true, 'R56 SEC-R55-001 valid url("a") var(--x) deferred');
+  assert.equal(dispRes('url( "a" /*c*/ ) var(--x)').pass, true, 'R56 SEC-R55-001 valid url( "a" /*c*/ ) var(--x) deferred');
+  assert.equal(dispRes('url( /*c*/ "a" /*c*/ ) var(--x)').pass, false, 'R56 SEC-R55-001 pre-quote comment invalid per CSS Syntax L3 §4.3.4');
+  assert.equal(dispRes('url(var(--x))').pass, false, 'R56 SEC-R55-001 url(var(--x)) discarded');
+
+  // SEC-R55-003: backslash-newline inside unquoted url() rejected
+  assert.equal(dispHidden('url(a\\\nb) var(--x)'), true, 'R56 SEC-R55-003 unquoted url backslash-newline discarded');
+  assert.equal(dispHidden('var(--x, url(a\\\nb))'), true, 'R56 SEC-R55-003 fallback unquoted url backslash-newline discarded');
+
+  // UX-0001: #var(--d) / @var(--d) / #\76 var(--d) rejected; #abc var(--x) deferred
+  assert.equal(dispHidden('#var(--d)'), true, 'R56 UX-0001 display:#var(--d) discarded');
+  assert.equal(dispHidden('@var(--d)'), true, 'R56 UX-0001 display:@var(--d) discarded');
+  assert.equal(visPass('#var(--v)'), false, 'R56 UX-0001 visibility:#var(--v) discarded');
+  assert.equal(visPass('@var(--v)'), false, 'R56 UX-0001 visibility:@var(--v) discarded');
+  assert.equal(dispHidden('#\\76 var(--d)'), true, 'R56 UX-0001 display:#\\76 var(--d) discarded');
+  assert.equal(dispRes('#abc var(--x)').pass, true, 'R56 UX-0001 display:#abc var(--x) deferred');
+
+  // SEC-R55-002: CSS hex escape consumes one trailing whitespace
+  for (const val of ['\\61 var(--x)', '\\a var(--x)', 'a\\000020var(--x)']) {
+    assert.equal(dispHidden(val), true, `R56 SEC-R55-002 hex escape discarded: ${val}`);
+  }
+
+  // SCI-R55-001: CSS escape decoding for var() and dashed-ident (offline-zero-external still rejects raw escapes); escaped paren discarded
+  for (const val of ['v\\61 r(--x)', '\\76 ar(--x)', '\\76\\61\\72(--x)', 'var(-\\2d a)', 'var(\\2d\\2d a)']) {
+    const r = dispRes(val);
+    assert.equal(r.pass, false, `R56 SCI-R55-001 raw escape still blocked by offline-zero-external: ${val}`);
+    assert.equal(r.violations.some(v => v.message.includes('display: none')), false, `R56 SCI-R55-001 escaped var recognized by hasCssVarSubstitution: ${val}`);
+  }
+  assert.equal(dispHidden('var\\28--x)'), true, 'R56 SCI-R55-001 escaped paren var\\28--x) discarded');
+
+  // SCI-R55-002: top-level ! rejected; fallback backslash-newline and ! deferred
+  assert.equal(dispHidden('var(--x)!'), true, 'R56 SCI-R55-002 top-level ! discarded');
+  assert.equal(dispRes('var(--a, a\\\nb)').pass, false, 'R56 SCI-R55-002 raw escape still blocked by offline-zero-external');
+  assert.equal(dispHidden('var(--a, a\\\nb)'), false, 'R56 SCI-R55-002 fallback backslash-newline deferred');
+  assert.equal(dispRes('var(--a, !)').pass, true, 'R56 SCI-R55-002 fallback ! deferred');
+});
