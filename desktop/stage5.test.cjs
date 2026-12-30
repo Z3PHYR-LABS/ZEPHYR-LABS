@@ -583,6 +583,19 @@ async function main() {
         l.packages = { '': l.packages[''] };
       });
       assert.equal(rEmpty.status, 1, 'Empty packages map must exit 1');
+
+      // 8. ARB-PR75-002: dev: true with bundled: true or inBundle: true must be classified as non-dev (waiver denied)
+      for (const flag of ['bundled', 'inBundle']) {
+        const rBundled = runWithDesktopLockMutator(l => {
+          l.packages['node_modules/argparse'][flag] = true;
+        });
+        assert.equal(rBundled.status, 1, `dev:true with ${flag}:true must fail runtime allowlist`);
+        assert.match(
+          `${rBundled.stdout}\n${rBundled.stderr}`,
+          /Non-allowlisted license in runtime\/bundled dependency/i,
+          `dev:true with ${flag}:true must deny HD-07 dev waiver`
+        );
+      }
     } finally {
       rmrf(tmp);
     }

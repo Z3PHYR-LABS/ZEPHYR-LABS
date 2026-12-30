@@ -26,6 +26,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const {
   PORTAL_CSP,
+  MOTIONSCOPE_CSP,
   MOTIONSCOPE_STUDIO_ASSETS,
   buildPagesSite,
   listStagedFiles
@@ -228,6 +229,19 @@ function runUnitVerification(outDir) {
   for (const rel of actualFiles.filter(f => f.endsWith('.html'))) {
     const html = fs.readFileSync(path.join(outDir, rel), 'utf8');
     assertNoExternalTags(html, rel);
+  }
+
+  // 4b. ARB-CR2-001 & ARB-CR2-002: Verify staged MotionScope HTML carries strict CSP & PWA metadata without viewport-fit=cover
+  for (const msRel of ['motionscope/index.html', 'motionscope/report.html']) {
+    const msHtml = fs.readFileSync(path.join(outDir, msRel), 'utf8');
+    assert.ok(msHtml.includes(`<meta http-equiv="Content-Security-Policy" content="${MOTIONSCOPE_CSP}">`), `${msRel} must include strict MOTIONSCOPE_CSP`);
+    assert.ok(!/unsafe-inline|unsafe-eval/i.test(msHtml), `${msRel} CSP must not allow unsafe-inline or unsafe-eval`);
+    assert.ok(msHtml.includes('rel="manifest" href="../manifest.webmanifest"'), `${msRel} missing manifest link`);
+    assert.ok(msHtml.includes('rel="apple-touch-icon" sizes="180x180" href="../apple-touch-icon.png"'), `${msRel} missing apple-touch-icon link`);
+    assert.ok(msHtml.includes('apple-mobile-web-app-capable'), `${msRel} missing apple-mobile-web-app-capable`);
+    assert.ok(msHtml.includes('apple-mobile-web-app-status-bar-style'), `${msRel} missing apple-mobile-web-app-status-bar-style`);
+    assert.ok(msHtml.includes('<script src="../sw-register.js" defer></script>'), `${msRel} missing ../sw-register.js`);
+    assert.ok(!/viewport-fit\s*=\s*cover/i.test(msHtml), `${msRel} must not set viewport-fit=cover without safe-area-inset padding`);
   }
 
   // 5. Verify valid manifest.webmanifest

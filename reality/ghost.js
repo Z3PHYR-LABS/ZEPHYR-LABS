@@ -652,7 +652,10 @@
    */
   function createWorkEnergyTracker(initialScene, options = {}) {
     const maxHistory = Math.floor(clamp(Number(options.maxHistory) || 180, 30, 720));
-    const tolerance = Number(options.tolerance) || 1e-4;
+    const tolerance = options.tolerance === undefined ? 1e-4 : options.tolerance;
+    if (!isFiniteNumber(tolerance) || tolerance <= 0) {
+      throw new Error('Invalid tolerance in work-energy tracker: must be a positive finite number.');
+    }
 
     let initialEnergy = initialScene ? computeSceneEnergy(initialScene).total : 0;
     if (!isFiniteNumber(initialEnergy)) {
@@ -719,8 +722,14 @@
     }
 
     function audit(currentScene, pendingWork = 0) {
-      const extraWork = isFiniteNumber(pendingWork) ? pendingWork : 0;
+      if (!isFiniteNumber(pendingWork)) {
+        throw new Error('Non-finite pendingWork in work-energy audit.');
+      }
+      const extraWork = pendingWork;
       const totalDissipated = accumulatedWork + extraWork;
+      if (!Number.isFinite(totalDissipated)) {
+        throw new Error('Total dissipated work overflowed finite bounds in work-energy audit.');
+      }
       const currentEnergy = currentScene ? computeSceneEnergy(currentScene).total : (history.length ? history[history.length - 1].total : 0);
       const balance = currentEnergy - totalDissipated;
       const denom = Math.abs(initialEnergy) > 1e-6 ? Math.abs(initialEnergy) : 1.0;

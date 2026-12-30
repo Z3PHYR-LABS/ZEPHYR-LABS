@@ -1034,3 +1034,36 @@ test('ARB-PR37-R2-001 falsification: damped-spring work-energy balance holds for
     );
   }
 });
+
+test('ARB-MAIN-01360490-001 / ARB-MAIN-01360490-002: WorkEnergyTracker rejects invalid tolerance and non-finite/overflowing audit pendingWork', () => {
+  const scene = RealityCore.preset('pendulum');
+  assert.doesNotThrow(() => RealityGhost.createWorkEnergyTracker(scene, {}));
+  assert.doesNotThrow(() => RealityGhost.createWorkEnergyTracker(scene, { tolerance: undefined }));
+
+  for (const badTol of [0, -1, -1e-6, NaN, Infinity, -Infinity, '1e-4', null]) {
+    assert.throws(
+      () => RealityGhost.createWorkEnergyTracker(scene, { tolerance: badTol }),
+      /tolerance/i,
+      `Must reject invalid tolerance=${String(badTol)}`
+    );
+  }
+
+  const tracker = RealityGhost.createWorkEnergyTracker(scene, { tolerance: 1e-4 });
+  assert.doesNotThrow(() => tracker.audit(scene));
+  assert.doesNotThrow(() => tracker.audit(scene, undefined));
+
+  for (const badWork of [NaN, Infinity, -Infinity, null, '0']) {
+    assert.throws(
+      () => tracker.audit(scene, badWork),
+      /pendingWork/i,
+      `Must reject non-finite pendingWork=${String(badWork)}`
+    );
+  }
+
+  tracker.record(scene, 0.1, 1e308);
+  assert.throws(
+    () => tracker.audit(scene, 1e308),
+    /overflow/i,
+    'Must reject accumulatedWork + pendingWork overflow'
+  );
+});

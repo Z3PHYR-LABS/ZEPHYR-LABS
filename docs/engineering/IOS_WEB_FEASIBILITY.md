@@ -25,7 +25,7 @@ Under Zephyr Labs' strict **zero-cost** and **zero-account** policy, native iOS/
 1. **Deterministic Staging (`scripts/build-pages-site.cjs`):**
    - Copies verified runtime assets for `foundry/`, `dimension/`, and `reality/` directly from `desktop/prepare.cjs`'s `PRODUCT_ASSETS` (no tests, no `node_modules`, no symlinks).
    - Copies MotionScope Report Studio static files (`report.html`, `report.css`, `report.js`, `metrics.js`, `schema.js`, `storage.js`, `compare.js`, `portable-zip.js`, `icon48.png`, `icon128.png`) and verifies all local HTML/JS references resolve inside the staged directory.
-   - Emits `.nojekyll`, `manifest.webmanifest`, `icon.svg`, `index.html`, `style.css`, `portal.js`, `sw.js`, and `SITE_MANIFEST.json` (SHA-256 hash of every staged file).
+   - Emits `.nojekyll`, `manifest.webmanifest`, `icon.svg`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `index.html`, `style.css`, `portal.js`, `sw-register.js`, `sw.js`, and `SITE_MANIFEST.json` (SHA-256 hash of every staged file).
 2. **Strict Content Security Policy & Zero External Requests:**
    - Portal CSP: `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'`.
    - Zero inline scripts, zero inline styles, zero external CDNs, zero analytics or telemetry.
