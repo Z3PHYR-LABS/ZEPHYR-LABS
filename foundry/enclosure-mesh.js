@@ -1180,8 +1180,8 @@ const EnclosureMesh=(function makeEnclosure(){
       throw Error('Invalid mesh: scaled signed volume is non-finite');
     }
     if (!(scaledVolume > 0)) {
-      if (!Number.isFinite(volume) || !Number.isFinite(area)) {
-        throw Error('Invalid mesh: surface area or volume overflowed finite float64 bounds (volume=' + volume + ', area=' + area + ')');
+      if (!Number.isFinite(volume)) {
+        throw Error('Invalid mesh: volume overflowed finite float64 bounds (volume=' + volume + ', area=' + area + ')');
       }
       throw Error('Inverted mesh: signed volume is negative or zero (volume=' + volume + ', area=' + area + ')');
     }

@@ -511,9 +511,13 @@
     pendingParamSnapshot = null;
     if (!undoStack.length) return;
     try {
-      redoStack.push(snapshotState());
+      const current = snapshotState();
+      const target = undoStack[undoStack.length - 1];
+      applyHistorySnapshot(target);
+      undoStack.pop();
+      redoStack.push(current);
       if (redoStack.length > MAX_HISTORY) redoStack.shift();
-      applyHistorySnapshot(undoStack.pop());
+      syncHistoryButtons();
       setStatus('Undid last change.');
     } catch (err) {
       setStatus(err.message, true);
@@ -524,9 +528,13 @@
     pendingParamSnapshot = null;
     if (!redoStack.length) return;
     try {
-      undoStack.push(snapshotState());
+      const current = snapshotState();
+      const target = redoStack[redoStack.length - 1];
+      applyHistorySnapshot(target);
+      redoStack.pop();
+      undoStack.push(current);
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
-      applyHistorySnapshot(redoStack.pop());
+      syncHistoryButtons();
       setStatus('Redid change.');
     } catch (err) {
       setStatus(err.message, true);
@@ -863,7 +871,7 @@
     const prevSteps = stepCount;
     const prevWork = accumulatedStepWork;
     const prevBodies = (scene && Array.isArray(scene.bodies)) ? scene.bodies.map(b => Object.assign({}, b)) : null;
-    const prevGhostFrames = (ghostTrail && Array.isArray(ghostTrail.frames)) ? ghostTrail.frames.slice() : null;
+    const prevGhostCount = (ghostTrail && typeof ghostTrail.getSnapshotCount === 'function') ? ghostTrail.getSnapshotCount() : null;
     try {
       const stepWork = stepWithSelectedIntegrator(scene, dt);
       if (!Number.isFinite(stepWork)) throw new Error('Non-finite step work detected.');
@@ -889,7 +897,7 @@
       stepCount = prevSteps;
       accumulatedStepWork = prevWork;
       if (prevBodies && scene && Array.isArray(scene.bodies)) scene.bodies = prevBodies;
-      if (prevGhostFrames && ghostTrail && Array.isArray(ghostTrail.frames)) ghostTrail.frames = prevGhostFrames;
+      if (prevGhostCount !== null && ghostTrail && typeof ghostTrail.truncateSnapshots === 'function') ghostTrail.truncateSnapshots(prevGhostCount);
       running = false;
       last = null;
       acc = 0;
@@ -1061,8 +1069,12 @@
         if (!f) return;
         if (f.size > 250000) throw Error('Scene too large.');
         const nextScene = C.validate(JSON.parse(await f.text()));
-        pushHistory();
+        const prevSnap = snapshotState();
         resetScene(nextScene);
+        undoStack.push(prevSnap);
+        if (undoStack.length > MAX_HISTORY) undoStack.shift();
+        redoStack.length = 0;
+        syncHistoryButtons();
         saveDraft();
       } catch (err) {
         setStatus(err.message, true);

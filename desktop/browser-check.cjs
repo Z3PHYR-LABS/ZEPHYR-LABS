@@ -149,6 +149,11 @@ async function checkSinglePageForErrors(url) {
 
 async function runBrowserChecks(root = DEFAULT_ROOT) {
   const __r40PageErrors = [];
+  const attachR40Listeners = (p, label) => {
+    p.on('pageerror', e => __r40PageErrors.push(`${label}: ${e.message}`));
+    p.on('console', m => { if (m.type() === 'error') __r40PageErrors.push(`${label} console: ${m.text()}`); });
+    p.on('requestfailed', r => __r40PageErrors.push(`${label} reqfail: ${r.url()}`));
+  };
   const { chromium } = require('playwright');
   const server = createProductServer(root);
   await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -257,6 +262,17 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     });
     assert.ok(spCheck.minSmall >= 12, `R42 #14: spatial.html small must be >= 12px (got ${spCheck.minSmall})`);
     assert.equal(spCheck.errBeforeCanvas, true, 'R42 #14: spatial.html #error must sit above canvas fold');
+    await page.setViewportSize({ width: 390, height: 844 });
+    const spMobErrBottom = await page.evaluate(() => {
+      const e = document.getElementById('error');
+      const prev = e.textContent;
+      e.textContent = 'Test fault alert';
+      const bot = e.getBoundingClientRect().bottom;
+      e.textContent = prev;
+      return bot;
+    });
+    assert.ok(spMobErrBottom > 0 && spMobErrBottom <= 844, `R43 #12: spatial.html 390x844 #error must sit above fold (bottom=${spMobErrBottom})`);
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.waitForFunction(() => document.querySelector('#metrics').textContent.includes('bodies'));
     assert.equal(await page.locator('#error').textContent(), '');
     const spatialCsp = await page.evaluate(
@@ -773,13 +789,17 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert.equal(await page.locator('#status').textContent(), 'Standalone HTML exported.');
     const launchHtml = await download('#export-launch');
     const mobilePage = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    mobilePage.on("pageerror", e => __r40PageErrors.push("mobilePage: " + e.message));
-    await mobilePage.setContent(launchHtml, { waitUntil: 'domcontentloaded' });
-    const mobileWidths = await mobilePage.evaluate(() => ({
-      docScrollWidth: document.documentElement.scrollWidth,
-      navRight: document.querySelector('nav[aria-label="Product navigation"]')?.getBoundingClientRect().right || 0
-    }));
-    await mobilePage.close();
+    attachR40Listeners(mobilePage, 'mobilePage');
+    let mobileWidths;
+    try {
+      await mobilePage.setContent(launchHtml, { waitUntil: 'domcontentloaded' });
+      mobileWidths = await mobilePage.evaluate(() => ({
+        docScrollWidth: document.documentElement.scrollWidth,
+        navRight: document.querySelector('nav[aria-label="Product navigation"]')?.getBoundingClientRect().right || 0
+      }));
+    } finally {
+      await mobilePage.close();
+    }
     assert(mobileWidths.docScrollWidth <= 390 && mobileWidths.navRight <= 390.5, `Launch site must not overflow 390px viewport (UX-R1-006): ${JSON.stringify(mobileWidths)}`);
 
     const glb = (function fixture() {
@@ -999,15 +1019,19 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert.equal(Number(await page.locator('#bounce').inputValue()), 1, 'SCI-001/ARB-PR61-002: Undo after #bounce edit must restore bounce=1');
     // UX-PR61-002: mobile 390x844 header must not clip #undo/#redo buttons
     const mobileRealityPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    mobileRealityPage.on("pageerror", e => __r40PageErrors.push("mobileRealityPage: " + e.message));
-    await mobileRealityPage.goto(base + '/reality/index.html');
-    const realityHeaderBox = await mobileRealityPage.evaluate(() => {
-      const h = document.querySelector('header').getBoundingClientRect();
-      const u = document.querySelector('#undo').getBoundingClientRect();
-      const r = document.querySelector('#redo').getBoundingClientRect();
-      return { hTop: h.top, hBottom: h.bottom, uTop: u.top, uBottom: u.bottom, rTop: r.top, rBottom: r.bottom };
-    });
-    await mobileRealityPage.close();
+    attachR40Listeners(mobileRealityPage, 'mobileRealityPage');
+    let realityHeaderBox;
+    try {
+      await mobileRealityPage.goto(base + '/reality/index.html');
+      realityHeaderBox = await mobileRealityPage.evaluate(() => {
+        const h = document.querySelector('header').getBoundingClientRect();
+        const u = document.querySelector('#undo').getBoundingClientRect();
+        const r = document.querySelector('#redo').getBoundingClientRect();
+        return { hTop: h.top, hBottom: h.bottom, uTop: u.top, uBottom: u.bottom, rTop: r.top, rBottom: r.bottom };
+      });
+    } finally {
+      await mobileRealityPage.close();
+    }
     assert(
       realityHeaderBox.uTop >= realityHeaderBox.hTop - 0.5 &&
       realityHeaderBox.uBottom <= realityHeaderBox.hBottom + 0.5 &&
@@ -1022,6 +1046,11 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const msRoot = path.join(root, 'motionscope', 'extension');
     const msServer = http.createServer((req, res) => {
       const rel = String(req.url || '/').split('?')[0].replace(/^\/+/, '') || 'report.html';
+      if (rel === 'favicon.ico') {
+        res.statusCode = 204;
+        res.end();
+        return;
+      }
       const resolved = path.resolve(msRoot, rel);
       if (!resolved.startsWith(msRoot + path.sep) || !fsSync.existsSync(resolved)) {
         res.statusCode = 404;
@@ -1036,7 +1065,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     try {
       const msPort = msServer.address().port;
       const msPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    msPage.on("pageerror", e => __r40PageErrors.push("msPage: " + e.message));
+      attachR40Listeners(msPage, 'msPage');
       try {
         await msPage.goto(`http://127.0.0.1:${msPort}/report.html`, { waitUntil: 'networkidle' });
         await msPage.click('#demo');
@@ -1216,8 +1245,9 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     // PR #73 R14/R15: Dimension prefers-reduced-motion: reduce, canvas SHA-256, UX/a11y, corrupted autosave, and Foundry empty-input guard
     const crypto = require('node:crypto');
     const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
-    const rmCtx = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+    let rmCtx;
     try {
+      rmCtx = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
       const rmPage = await rmCtx.newPage();
       const rmDiag = { pageErrors: [], consoleErrors: [], httpErrors: [], requestFailures: [] };
       attachStrictListeners(rmPage, rmDiag);
@@ -1350,13 +1380,14 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
 
       assertCleanPageDiagnostics(rmDiag);
     } finally {
-      await rmCtx.close();
+      if (rmCtx) await rmCtx.close();
     }
 
     // Corrupted autosave drafts (including bad camera.yaw and bad story.chapters) display recovery status in Dimension
     for (const badDraft of ['{broken-json', 'null', '{"objects":"oops"}', '{"objects":[],"camera":{"yaw":"bad"}}', '{"objects":[],"story":{"chapters":[1]}}']) {
-      const recCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      let recCtx;
       try {
+        recCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
         const recPage = await recCtx.newPage();
         const recDiag = { pageErrors: [], consoleErrors: [], httpErrors: [], requestFailures: [] };
         attachStrictListeners(recPage, recDiag);
@@ -1367,7 +1398,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         assert.match(await recPage.locator('#status').textContent(), /recovered.*autosave/i, `R17: Dimension must recover from draft ${badDraft}`);
         assertCleanPageDiagnostics(recDiag);
       } finally {
-        await recCtx.close();
+        if (recCtx) await recCtx.close();
       }
     }
 
@@ -1393,7 +1424,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         const lCtx = await browser.newContext({ viewport: vp, reducedMotion: 'reduce' });
         try {
           const lPage = await lCtx.newPage();
-    lPage.on("pageerror", e => __r40PageErrors.push("lPage: " + e.message));
+          attachR40Listeners(lPage, 'lPage');
           await lPage.setContent(launchHtmlR18, { waitUntil: 'load' });
           await lPage.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
           const layout = await lPage.evaluate(() => {
@@ -1471,7 +1502,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const nuCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
     try {
       const nuPage = await nuCtx.newPage();
-    nuPage.on("pageerror", e => __r40PageErrors.push("nuPage: " + e.message));
+      attachR40Listeners(nuPage, 'nuPage');
       await nuPage.setContent(DimExpMod.exportLaunchSite(nonUni), { waitUntil: 'load' });
       const sw = await nuPage.evaluate(() => document.documentElement.scrollWidth);
       assert.ok(sw <= 390, `R19: unbroken 296-char description must not overflow 390px viewport (got scrollWidth=${sw})`);
@@ -1490,7 +1521,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const impCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     try {
       const impPage = await impCtx.newPage();
-    impPage.on("pageerror", e => __r40PageErrors.push("impPage: " + e.message));
+      attachR40Listeners(impPage, 'impPage');
       await impPage.goto(base + '/dimension/index.html', { waitUntil: 'networkidle' });
       const badJson = JSON.stringify({ ...DimCoreMod.defaults(), mode: 'scroll', story: { chapters: [{ id: 'a', progress: 0, title: '<script>alert(1)</script>', camera: { yaw: 0, pitch: 0, distance: 8 } }, { id: 'b', progress: 1, title: 'Ok', camera: { yaw: 1, pitch: 0, distance: 8 } }] } });
       await impPage.locator('#import').setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(badJson, 'utf8') });
@@ -1507,7 +1538,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const wrapCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
     try {
       const wPage = await wrapCtx.newPage();
-    wPage.on("pageerror", e => __r40PageErrors.push("wPage: " + e.message));
+      attachR40Listeners(wPage, 'wPage');
       await wPage.setContent(DimExpMod.exportLaunchSite(wrapScene), { waitUntil: 'load' });
       const wMetrics = await wPage.evaluate(() => {
         const els = ['.hero-banner', '.hero-banner h1', '.hero-banner p', ...Array.from(document.querySelectorAll('.spec-card')).map((_, i) => `.spec-card:nth-of-type(${i + 1})`)];
@@ -1534,7 +1565,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const seCtx = await browser.newContext({ viewport: { width: 375, height: 667 }, reducedMotion: 'reduce' });
     try {
       const sePage = await seCtx.newPage();
-    sePage.on("pageerror", e => __r40PageErrors.push("sePage: " + e.message));
+      attachR40Listeners(sePage, 'sePage');
       await sePage.setContent(DimExpMod.exportLaunchSite(seScene), { waitUntil: 'load' });
       await sePage.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
       const se = await sePage.evaluate(() => {
@@ -1552,7 +1583,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const nuNpCtx = await browser.newContext({ viewport: { width: 1280, height: 720 }, reducedMotion: 'no-preference' });
     try {
       const npPage = await nuNpCtx.newPage();
-    npPage.on("pageerror", e => __r40PageErrors.push("npPage: " + e.message));
+      attachR40Listeners(npPage, 'npPage');
       await npPage.setContent(DimExpMod.exportLaunchSite(nonUni), { waitUntil: 'load' });
       await npPage.evaluate(() => window.jumpToStage(1));
       await npPage.waitForFunction(() => {
@@ -1576,7 +1607,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const r21ImpCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     try {
       const ip = await r21ImpCtx.newPage();
-    ip.on("pageerror", e => __r40PageErrors.push("ip: " + e.message));
+      attachR40Listeners(ip, 'ip');
       await ip.goto(base + '/dimension/index.html', { waitUntil: 'networkidle' });
       const baseObj = DimCoreMod.defaults().objects[0];
       for (const [lbl, patch] of [
@@ -1608,8 +1639,14 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     try {
       const tp = await tinyCtx.newPage();
       const cspErrs = [];
-      tp.on('console', m => { if (m.type() === 'error' && /content security policy|csp/i.test(m.text())) cspErrs.push(m.text()); });
+      tp.on('console', m => {
+        if (m.type() === 'error') {
+          if (/content security policy|csp/i.test(m.text())) cspErrs.push(m.text());
+          else __r40PageErrors.push('tp console: ' + m.text());
+        }
+      });
       tp.on('pageerror', e => cspErrs.push(e.message));
+      tp.on('requestfailed', r => __r40PageErrors.push('tp reqfail: ' + r.url()));
       await tp.setContent(DimExpMod.exportLaunchSite(seScene), { waitUntil: 'load' });
       await tp.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
       const tm = await tp.evaluate(() => ({
@@ -1636,7 +1673,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         ['exportLaunchSite', DimExpMod.exportLaunchSite(seScene, { footnote: longFoot })]
       ]) {
         const rp = await r23Ctx.newPage();
-    rp.on("pageerror", e => __r40PageErrors.push("rp: " + e.message));
+        attachR40Listeners(rp, 'rp');
         try {
           await rp.setContent(html, { waitUntil: 'load' });
           const sw = await rp.evaluate(() => document.documentElement.scrollWidth);
@@ -1646,7 +1683,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         }
       }
       const lp = await r23Ctx.newPage();
-    lp.on("pageerror", e => __r40PageErrors.push("lp: " + e.message));
+      attachR40Listeners(lp, 'lp');
       try {
         await lp.setContent(DimExpMod.exportLaunchSite(seScene), { waitUntil: 'load' });
         await lp.locator('.skip-link').focus();
@@ -1669,7 +1706,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         await lp.close();
       }
       const sp = await r23Ctx.newPage();
-    sp.on("pageerror", e => __r40PageErrors.push("sp: " + e.message));
+      attachR40Listeners(sp, 'sp');
       try {
         const stress12 = DimCoreMod.loadProductLaunch();
         stress12.name = 'A'.repeat(120);
@@ -1710,7 +1747,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         const eCtx = await browser.newContext({ viewport: vp });
         try {
           const ePage = await eCtx.newPage();
-    ePage.on("pageerror", e => __r40PageErrors.push("ePage: " + e.message));
+          attachR40Listeners(ePage, 'ePage');
           await ePage.setContent(html, { waitUntil: 'load' });
           const check = await ePage.evaluate(() => {
             const cards = Array.from(document.querySelectorAll('.story-card')).map(el => el.getBoundingClientRect());
@@ -1750,7 +1787,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const rCtx = await browser.newContext({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
       try {
         const rPage = await rCtx.newPage();
-    rPage.on("pageerror", e => __r40PageErrors.push("rPage: " + e.message));
+        attachR40Listeners(rPage, 'rPage');
         await rPage.addInitScript(() => {
           window.__rafCount = 0; window.__clearCount = 0;
           const origRaf = window.requestAnimationFrame.bind(window);
@@ -1783,7 +1820,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const fIdleCtx = await browser.newContext();
       try {
         const fIdlePage = await fIdleCtx.newPage();
-    fIdlePage.on("pageerror", e => __r40PageErrors.push("fIdlePage: " + e.message));
+        attachR40Listeners(fIdlePage, 'fIdlePage');
         await fIdlePage.addInitScript(() => {
           window.__fRafCount = 0;
           const orig = window.requestAnimationFrame.bind(window);
@@ -1805,7 +1842,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const spCtx = await browser.newContext();
       try {
         const spPage = await spCtx.newPage();
-    spPage.on("pageerror", e => __r40PageErrors.push("spPage: " + e.message));
+        attachR40Listeners(spPage, 'spPage');
         await spPage.goto(base + '/reality/spatial.html', { waitUntil: 'networkidle' });
         const initMetrics = await spPage.locator('#metrics').textContent();
         const initCount = Number(initMetrics.match(/(\d+) bodies/)[1]);
@@ -1832,7 +1869,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const lsCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
       try {
         const lsPage = await lsCtx.newPage();
-        lsPage.on("pageerror", e => __r40PageErrors.push("lsDestroyPage: " + e.message));
+        attachR40Listeners(lsPage, 'lsDestroyPage');
         await lsPage.addInitScript(() => {
           window.__addedListeners = [];
           window.__removedExactCount = 0;
@@ -2020,11 +2057,15 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         }
         // R39-UX-02: clicking "04 Deploy" under reducedMotion keeps .stage-nav visible & focused AND #specs at navTop+13 hides .stage-nav
         for (const [vw, vh] of [[240, 240], [240, 300], [280, 240], [280, 241], [320, 240], [320, 320], [440, 240], [440, 360], [480, 320], [640, 240], [1280, 720]]) {
-          const rmCtx = await browser.newContext({ reducedMotion: 'reduce' });
-          const rmPage = await rmCtx.newPage();
+          let rmCtx;
+          let rmPage;
           const rmErrs = [];
-          rmPage.on('pageerror', e => rmErrs.push(e.message));
           try {
+            rmCtx = await browser.newContext({ reducedMotion: 'reduce' });
+            rmPage = await rmCtx.newPage();
+            rmPage.on('pageerror', e => rmErrs.push(e.message));
+            rmPage.on('console', m => { if (m.type() === 'error') rmErrs.push('console: ' + m.text()); });
+            rmPage.on('requestfailed', r => rmErrs.push('reqfail: ' + r.url()));
             await rmPage.setViewportSize({ width: vw, height: vh });
             await rmPage.setContent(lsHtml, { waitUntil: 'load' });
             const deployRes = await rmPage.evaluate(() => {
@@ -2044,17 +2085,17 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
               specsHideInert = Boolean(nav.inert);
               return { keepInert, activeIdx, specsHideInert };
             });
-            assert.equal(rmErrs.length, 0, `R39-UX-05: rmPage ${vw}x${vh} pageerrors: ${rmErrs.join('; ')}`);
+            assert.equal(rmErrs.length, 0, `R39-UX-05: rmPage ${vw}x${vh} errors: ${rmErrs.join('; ')}`);
             assert.equal(deployRes.keepInert, false, `R39-UX-02: ${vw}x${vh} clicking Deploy must keep .stage-nav non-inert`);
             assert.equal(deployRes.activeIdx, '3', `R39-UX-02: ${vw}x${vh} focus must remain on Deploy button 3`);
             assert.equal(deployRes.specsHideInert, true, `R39-UX-02: ${vw}x${vh} #specs at navTop+13 must hide .stage-nav`);
           } finally {
-            await rmPage.close();
-            await rmCtx.close();
+            if (rmPage) await rmPage.close();
+            if (rmCtx) await rmCtx.close();
           }
         }
-        // R37-UX-02 / R40 #10: 40-char unbroken badge causes 0px horizontal overflow (fresh page per viewport)
-        for (const [vw, vh] of [[1440, 900], [769, 360], [390, 844], [360, 640], [320, 640], [280, 653], [240, 300], [240, 150], [560, 320], [640, 240], [768, 700]]) {
+        // R37-UX-02 / R43 #12: 40-char unbroken badge causes 0px horizontal overflow (fresh page per viewport)
+        for (const [vw, vh] of [[1440, 900], [769, 450], [769, 381], [769, 360], [390, 844], [360, 640], [320, 640], [280, 653], [240, 300], [240, 150], [560, 320], [640, 240], [768, 700]]) {
           const b40Page = await lsCtx.newPage();
           const bErrs = [];
           const bConErrs = [];
@@ -2077,14 +2118,14 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
                 hasLead: Boolean(lead && lead.textContent.trim().length > 0)
               };
             });
-            assert.equal(bErrs.length, 0, `R38-UX-05: badge40 ${vw}x${vh} pageerrors: ${bErrs.join('; ')}`);
+            assert.equal(bErrs.length, 0, `R38-UX-05: badge40 ${vw}x${vh} page/console/request errors: ${bErrs.join('; ')}`);
             assert.equal(bConErrs.length, 0, `R40 #10: badge40 ${vw}x${vh} console errors: ${bConErrs.join('; ')}`);
             assert.equal(bReqFails.length, 0, `R40 #10: badge40 ${vw}x${vh} requestfailed: ${bReqFails.join('; ')}`);
             assert.equal(bInfo.hOv, 0, `R37-UX-02: 40-char badge overflowed at ${vw}x${vh} (${bInfo.hOv}px)`);
             assert.equal(bInfo.hasLead, true, `R42 #14: #specs .specs-lead must be present at ${vw}x${vh}`);
             assert.equal(bInfo.bdgTitle.length, 40, `R42 #14: header .badge title tooltip must preserve full 40-char badge`);
             if (vw === 1440 && vh === 900) assert.ok(bInfo.bdgH <= 28, `R41 #12: 1440x900 badge40 must stay 1 line (got ${bInfo.bdgH}px)`);
-            if (vw === 769 && vh === 360) assert.ok(bInfo.hdrPct <= 16, `R42 #14: 769x360 badge40 header must be <= 16% (got ${bInfo.hdrPct.toFixed(1)}%)`);
+            if (vw === 769 && (vh === 360 || vh === 381 || vh === 450)) assert.ok(bInfo.hdrPct <= 16, `R43 #12: 769x${vh} badge40 header must be <= 16% (got ${bInfo.hdrPct.toFixed(1)}%)`);
             if (vw === 280 && vh === 653) assert.ok(bInfo.hdrPct <= 16, `R41 #12: 280x653 badge40 header must be <= 16% (got ${bInfo.hdrPct.toFixed(1)}%)`);
           } finally {
             await b40Page.close();
@@ -2153,6 +2194,64 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
           assert.ok(customCheck.heroBottom <= customCheck.ih * 0.45, `UX-R34-004: custom scene hero banner must stay bounded (${customCheck.heroBottom} vs ${customCheck.ih})`);
         } finally {
           await custPage.close();
+        }
+        // R43 polish #4 (UX-R42-009): pairwise monotonic .story-card width assertions
+        for (const [wLo, wHi, vh] of [[399, 400, 240], [399, 400, 241], [399, 400, 265], [480, 560, 320], [440, 769, 360]]) {
+          const mp = await lsCtx.newPage();
+          attachR40Listeners(mp, `mono-${wLo}-${wHi}x${vh}`);
+          try {
+            await mp.setViewportSize({ width: wLo, height: vh });
+            await mp.setContent(lsHtml, { waitUntil: 'load' });
+            const loW = await mp.evaluate(() => document.querySelector('.story-card').getBoundingClientRect().width);
+            await mp.setViewportSize({ width: wHi, height: vh });
+            await mp.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+            const hiW = await mp.evaluate(() => document.querySelector('.story-card').getBoundingClientRect().width);
+            assert.ok(hiW >= loW - 0.01, `R43 polish #4: .story-card width must be monotonic ${wLo}->${wHi} at vh=${vh} (${loW} -> ${hiW})`);
+          } finally {
+            await mp.close();
+          }
+        }
+
+        // R43 polish #4 (SEC-R42-008 / ARB-R42-010): file:// Launch Site sanity matrix (4 variants x 4 viewports)
+        const osMat = require('node:os');
+        const fsMat = require('node:fs');
+        const matDir = fsMat.mkdtempSync(path.join(osMat.tmpdir(), 'zephyr-ls-mat-'));
+        try {
+          const variants = [
+            ['flagship', lsHtml],
+            ['badge40', badge40Html],
+            ['customScene', customHtml],
+            ['ch8', ch8Html]
+          ];
+          const matVps = [[1440, 900], [769, 360], [390, 844], [280, 653]];
+          for (const [vName, vHtml] of variants) {
+            const fp = path.join(matDir, `${vName}.html`);
+            fsMat.writeFileSync(fp, vHtml, 'utf8');
+            const fUrl = pathToFileURL(fp).href;
+            for (const [vw, vh] of matVps) {
+              const mp = await lsCtx.newPage();
+              const mErrs = [];
+              mp.on('pageerror', e => mErrs.push('pageerror: ' + e.message));
+              mp.on('console', m => { if (m.type() === 'error') mErrs.push('console: ' + m.text()); });
+              mp.on('requestfailed', r => mErrs.push('reqfail: ' + r.url()));
+              try {
+                await mp.setViewportSize({ width: vw, height: vh });
+                await mp.goto(fUrl, { waitUntil: 'load' });
+                await mp.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+                const ov = await mp.evaluate(() => ({
+                  hOv: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+                  hdrNavOv: (() => { const hn = document.querySelector('header nav'); return hn ? Math.max(0, hn.scrollWidth - hn.clientWidth) : 0; })()
+                }));
+                assert.equal(mErrs.length, 0, `R43 polish #4 file:// ${vName} ${vw}x${vh} errors: ${mErrs.join('; ')}`);
+                assert.equal(ov.hOv, 0, `R43 polish #4 file:// ${vName} ${vw}x${vh} hOv=${ov.hOv}`);
+                assert.equal(ov.hdrNavOv, 0, `R43 polish #4 file:// ${vName} ${vw}x${vh} hdrNavOv=${ov.hdrNavOv}`);
+              } finally {
+                await mp.close();
+              }
+            }
+          }
+        } finally {
+          fsMat.rmSync(matDir, { recursive: true, force: true });
         }
       } finally {
         await lsCtx.close();

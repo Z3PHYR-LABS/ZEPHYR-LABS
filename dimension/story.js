@@ -101,12 +101,13 @@ function createDimensionStory() {
     });
     const valForCtrlCheck = stripRgiFlags(val);
     const ctrlRe = allowNewlines
-      ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/u
-      : /[\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/u;
-    if (ctrlRe.test(valForCtrlCheck)) {
+      ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\u2800\ufeff\ufff0-\ufffb\ufffe\uffff\u{1d159}\u{E0000}-\u{E007F}]/u
+      : /[\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\u2800\ufeff\ufff0-\ufffb\ufffe\uffff\u{1d159}\u{E0000}-\u{E007F}]/u;
+    const defIgnRe = /(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}|\p{Noncharacter_Code_Point}/u;
+    if (ctrlRe.test(valForCtrlCheck) || defIgnRe.test(valForCtrlCheck)) {
       throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
     }
-    if (required && valForCtrlCheck.replace(/[\u200c\u200d\ufe0e\ufe0f]|\p{M}|\p{Z}|\p{C}/gu, '').length === 0) {
+    if (required && valForCtrlCheck.replace(/[\u200c\u200d\ufe0e\ufe0f\u2800\u{1d159}]|\p{M}|\p{Z}|\p{C}/gu, '').length === 0) {
       throw new Error(`Chapter ${ch.id} ${field} must not be empty.`);
     }
     for (let si = 0; si < val.length; si++) {
@@ -342,11 +343,14 @@ function createDimensionStory() {
     const baseDist = isFiniteNum(cam.distance, 0, 1e6) ? cam.distance : requiredDistance;
     const effectiveDistance = Math.max(baseDist, requiredDistance);
 
-    // Dynamic depth clipping range: near plane in [0.01, 1e18] (finite in IEEE-754 float32), far > near
-    const near = Math.min(1e18, Math.max(0.01, (typeof cam.near === 'number' && Number.isFinite(cam.near)) ? cam.near : 0.1));
+    // Dynamic depth clipping range: near plane never clips focal sphere, far / near <= 1e6 while enclosing sphere
+    const rawNear = Math.min(1e18, Math.max(0.01, (typeof cam.near === 'number' && Number.isFinite(cam.near)) ? cam.near : 0.1));
+    const near = Math.min(rawNear, Math.max(0.01, effectiveDistance * 0.9));
     const baseFar = (typeof cam.far === 'number' && Number.isFinite(cam.far)) ? cam.far : 100.0;
     const far = Math.max(baseFar, (effectiveDistance + focalRadius) * 2.0);
-    const safeFar = Math.min(1e30, Math.max(far, near + Math.max(1.0, near * 0.01)));
+    const minReqFar = (effectiveDistance + focalRadius) * 2.0;
+    const cappedFar = Math.min(far, Math.max(minReqFar, near * 1e6));
+    const safeFar = Math.min(1e30, Math.max(cappedFar, near + Math.max(1.0, near * 0.01)));
 
     return {
       aspect,
@@ -545,11 +549,12 @@ function createDimensionStory() {
     const cards = container.querySelectorAll('[data-story-chapter]');
     if (!cards || cards.length === 0) return;
 
-    const s = story || defaultStory();
-    const chapters = s.chapters;
+    const s = (story && typeof story === 'object') ? story : defaultStory();
+    const opts = (options && typeof options === 'object') ? options : {};
+    const chapters = (Array.isArray(s.chapters) && s.chapters.length > 0) ? s.chapters : defaultStory().chapters;
     const t = Math.max(0, Math.min(1, typeof progress === 'number' && Number.isFinite(progress) ? progress : 0));
-    let activeIndex = (Number.isInteger(options.activeChapterIndex) && options.activeChapterIndex >= 0 && options.activeChapterIndex < chapters.length)
-      ? options.activeChapterIndex
+    let activeIndex = (Number.isInteger(opts.activeChapterIndex) && opts.activeChapterIndex >= 0 && opts.activeChapterIndex < chapters.length)
+      ? opts.activeChapterIndex
       : undefined;
     if (activeIndex === undefined) {
       const sections = container.querySelectorAll('.story-chapter-section');
@@ -620,7 +625,7 @@ function createDimensionStory() {
   /**
    * Encodes HTML special characters to prevent attribute and text XSS breakout.
    */
-  const BIDI_CTRL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/gu;
+  const BIDI_CTRL_RE = /(?:[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\ufeff\ufff0-\ufffb\ufffe\uffff\u{1d159}\u{E0000}-\u{E007F}]|(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}|\p{Noncharacter_Code_Point})/gu;
 
   const RESERVED_PROTO_NAMES = new Set(['__proto__', 'constructor', 'prototype', ...Object.getOwnPropertyNames(Object.prototype)].map(x => x.toLowerCase()));
   function isReservedId(id) {
@@ -643,15 +648,23 @@ function createDimensionStory() {
         noSurr += raw[i];
       }
     }
-    return noSurr.split(RGI_FLAG_SPLIT_RE).map((part, idx) => {
+    const parts = noSurr.split(RGI_FLAG_SPLIT_RE);
+    let seenBase = false;
+    return parts.map((part, idx) => {
       if (idx % 2 === 1) {
         let code = '';
         for (const ch of part.slice(2, -2)) code += String.fromCharCode(ch.codePointAt(0) - 0xe0000);
-        if (RGI_ESC_FLAGS.has(code)) return part;
+        if (RGI_ESC_FLAGS.has(code)) { seenBase = true; return part; }
       }
-      return part
-        .replace(BIDI_CTRL_RE, '')
-        .replace(/[\u2028\u2029]/g, ' ')
+      const cleaned = part.replace(BIDI_CTRL_RE, '').replace(/[\u2028\u2029]/g, ' ');
+      let out = '';
+      for (const ch of cleaned) {
+        if (/^\s$/u.test(ch)) { seenBase = false; out += ch; }
+        else if (/^\p{M}$/u.test(ch) && !seenBase) { continue; }
+        else if (ch === '\u200c' || ch === '\u200d' || ch === '\ufe0e' || ch === '\ufe0f') { out += ch; }
+        else { seenBase = true; out += ch; }
+      }
+      return out
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
@@ -809,17 +822,18 @@ function createDimensionStory() {
   }
 
   function captureChapterCamera(story, index, camera, options = {}) {
+    const opts = (options && typeof options === 'object') ? options : {};
     const next = safeClone(story || defaultStory());
     if (!Array.isArray(next.chapters) || !Number.isInteger(index) || index < 0 || index >= next.chapters.length) {
       throw new RangeError(`Chapter index ${String(index)} is out of range [0, ${Array.isArray(next.chapters) ? Math.max(0, next.chapters.length - 1) : 0}].`);
     }
     const ch = next.chapters[index];
     const waypoint = clampCameraWaypoint(camera, ch.camera);
-    if (options.mobileOnly) {
+    if (opts.mobileOnly) {
       ch.mobileCamera = waypoint;
     } else {
       ch.camera = waypoint;
-      if (options.syncMobile !== false) {
+      if (opts.syncMobile !== false) {
         ch.mobileCamera = safeClone(waypoint);
       }
     }

@@ -259,6 +259,8 @@
       capture,
       clear,
       getGhosts,
+      getSnapshotCount: () => snapshots.length,
+      truncateSnapshots: (n) => { if (Number.isInteger(n) && n >= 0 && n < snapshots.length) snapshots.length = n; },
       setSweepTrails,
       clearSweepTrails,
       getSweepTrails,
@@ -632,9 +634,9 @@
 
     function record(scene, t = 0, workInStep = 0) {
       if (!scene) return null;
-      accumulatedWork += (isFiniteNumber(workInStep) ? workInStep : 0);
-
       const energy = computeSceneEnergy(scene);
+      const nextWork = accumulatedWork + (isFiniteNumber(workInStep) ? workInStep : 0);
+      accumulatedWork = nextWork;
       const balance = energy.total - accumulatedWork;
       const denom = Math.abs(initialEnergy) > 1e-6 ? Math.abs(initialEnergy) : 1.0;
       const drift = Math.abs(balance - initialEnergy) / denom;

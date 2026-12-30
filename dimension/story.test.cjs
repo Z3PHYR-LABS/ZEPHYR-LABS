@@ -1726,6 +1726,29 @@ test('PR #73 R42 #9 falsification: zero visible base rejected, near<=1e18, opts=
   assert.equal(esc, 'UK 🏴󠁧󠁢󠁥󠁮󠁧󠁿 🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿 &lt;b&gt;', 'R42 #9: escapeHTML preserves 3 RGI flags while escaping HTML');
 });
 
+test('PR #73 R43 #6 falsification: Braille/Default_Ignorable rejection, escapeHTML seenBase, near/far depth ratio, null opts guards, mobileCamera pitch clamp', () => {
+  const s = DimensionStory.defaultStory();
+  for (const ch of ['\u2800', '\u{1d159}', '\u2065', '\u180b']) {
+    s.chapters[0].title = ch;
+    assert.throws(() => DimensionStory.validateStory(s), /prohibited|empty/i, `R43 #6: filler U+${ch.codePointAt(0).toString(16)} rejected`);
+  }
+  assert.equal(DimensionStory.escapeHTML('\u0301AB'), 'AB', 'R43 #6: escapeHTML strips leading orphan combining mark');
+  assert.equal(DimensionStory.escapeHTML('🏴󠁧󠁢󠁥󠁮󠁧󠁿\u200b\u0301'), '🏴󠁧󠁢󠁥󠁮󠁧󠁿\u0301', 'R43 #6: escapeHTML seenBase keeps combining mark after flag');
+  const f = DimensionStory.computeFramingDistance({ distance: 10, fov: 45, near: 50, far: 1e30 }, 1280, 720, 2);
+  assert.ok(f.near <= f.effectiveDistance * 0.9, `R43 #6: near clamped <= 0.9*effectiveDistance (got ${f.near} vs ${f.effectiveDistance})`);
+  assert.ok(f.far / f.near <= 1e6 + 1, `R43 #6: far/near <= 1e6 (got ${f.far / f.near})`);
+  assert.doesNotThrow(() => DimensionStory.syncStoryDOM({ querySelectorAll: () => [] }, null, 0, null), 'R43 #6: syncStoryDOM null options safe');
+  assert.doesNotThrow(() => DimensionStory.captureChapterCamera(DimensionStory.defaultStory(), 0, { yaw: 0, pitch: 0, distance: 10 }, null), 'R43 #6: captureChapterCamera null options safe');
+  const sMobHi = DimensionStory.defaultStory();
+  sMobHi.chapters[0].mobileCamera = { yaw: 0, pitch: 5, distance: 10, fov: 45, target: [0, 0, 0] };
+  sMobHi.chapters[1].mobileCamera = { yaw: 0, pitch: 5, distance: 10, fov: 45, target: [0, 0, 0] };
+  assert.equal(DimensionStory.sampleCamera(sMobHi, 0.25, { viewportWidth: 390, viewportHeight: 844 }).pitch, 1.45, 'R43 #6 (Mutant 3b): mobileCamera pitch >1.45 clamped');
+  const sMobLo = DimensionStory.defaultStory();
+  sMobLo.chapters[0].mobileCamera = { yaw: 0, pitch: -5, distance: 10, fov: 45, target: [0, 0, 0] };
+  sMobLo.chapters[1].mobileCamera = { yaw: 0, pitch: -5, distance: 10, fov: 45, target: [0, 0, 0] };
+  assert.equal(DimensionStory.sampleCamera(sMobLo, 0.25, { viewportWidth: 390, viewportHeight: 844 }).pitch, -1.45, 'R43 #6 (Mutant 3b): mobileCamera pitch <-1.45 clamped');
+});
+
 
 
 
