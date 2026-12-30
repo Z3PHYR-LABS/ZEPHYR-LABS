@@ -94,17 +94,20 @@ function createDimensionStory() {
       throw new Error(`Chapter ${ch.id} ${field} must not be empty.`);
     }
     const RGI_FLAGS = new Set(['gbeng', 'gbsct', 'gbwls']);
-    // Strip well-formed 3-RGI subdivision flag sequences before checking prohibited control/tag characters
-    const valForCtrlCheck = val.replace(/\u{1F3F4}([\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{1,16})\u{E007F}/gu, (m, payload) => {
+    const stripRgiFlags = (input) => input.replace(/\u{1F3F4}([\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{1,16})\u{E007F}/gu, (m, payload) => {
       let code = '';
       for (const ch of payload) code += String.fromCharCode(ch.codePointAt(0) - 0xe0000);
       return RGI_FLAGS.has(code) ? '\u{1F3F4}' : m;
     });
+    const valForCtrlCheck = stripRgiFlags(val);
     const ctrlRe = allowNewlines
       ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/u
       : /[\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\u{E0000}-\u{E007F}]/u;
     if (ctrlRe.test(valForCtrlCheck)) {
       throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
+    }
+    if (required && valForCtrlCheck.replace(/[\u200c\u200d\ufe0e\ufe0f]|\p{M}|\p{Z}|\p{C}/gu, '').length === 0) {
+      throw new Error(`Chapter ${ch.id} ${field} must not be empty.`);
     }
     for (let si = 0; si < val.length; si++) {
       const code = val.charCodeAt(si);
@@ -339,11 +342,11 @@ function createDimensionStory() {
     const baseDist = isFiniteNum(cam.distance, 0, 1e6) ? cam.distance : requiredDistance;
     const effectiveDistance = Math.max(baseDist, requiredDistance);
 
-    // Dynamic depth clipping range: near plane >= 0.01 (capped <= 1e150), far > near
-    const near = Math.min(1e150, Math.max(0.01, (typeof cam.near === 'number' && Number.isFinite(cam.near)) ? cam.near : 0.1));
+    // Dynamic depth clipping range: near plane in [0.01, 1e18] (finite in IEEE-754 float32), far > near
+    const near = Math.min(1e18, Math.max(0.01, (typeof cam.near === 'number' && Number.isFinite(cam.near)) ? cam.near : 0.1));
     const baseFar = (typeof cam.far === 'number' && Number.isFinite(cam.far)) ? cam.far : 100.0;
     const far = Math.max(baseFar, (effectiveDistance + focalRadius) * 2.0);
-    const safeFar = Math.min(Number.MAX_VALUE, Math.max(far, near + Math.max(1.0, near * 0.01)));
+    const safeFar = Math.min(1e30, Math.max(far, near + Math.max(1.0, near * 0.01)));
 
     return {
       aspect,
@@ -359,15 +362,26 @@ function createDimensionStory() {
    * Evaluates camera pose and state at a given progress point [0.0, 1.0].
    */
   function sampleCamera(story, progress, options = {}) {
-    const s = story || defaultStory();
-    const chapters = (Array.isArray(s.chapters) && s.chapters.length > 0) ? s.chapters : defaultStory().chapters;
+    const s = (story && typeof story === 'object') ? story : defaultStory();
+    const opts = (options && typeof options === 'object') ? options : {};
+    const rawChapters = Array.isArray(s.chapters) ? s.chapters.filter(ch => ch && typeof ch === 'object') : [];
+    const chapters = (rawChapters.length > 0 ? rawChapters : defaultStory().chapters).map((ch, idx, arr) => ({
+      ...ch,
+      progress: (typeof ch.progress === 'number' && Number.isFinite(ch.progress)) ? Math.max(0, Math.min(1, ch.progress)) : (arr.length <= 1 ? 0 : idx / (arr.length - 1))
+    }));
     const isValidTarget = (tg) => Array.isArray(tg) && tg.length >= 3 && Number.isFinite(tg[0]) && Number.isFinite(tg[1]) && Number.isFinite(tg[2]);
+    const safeLerp = (a, b, cu) => {
+      if (cu === 0) return a;
+      if (cu === 1) return b;
+      const r = a * (1 - cu) + b * cu;
+      return Number.isFinite(r) ? r : (cu < 0.5 ? a : b);
+    };
     const t = Math.max(0, Math.min(1, typeof progress === 'number' && Number.isFinite(progress) ? progress : 0));
-    const reducedMotion = !!options.reducedMotion;
-    const width = (typeof options.viewportWidth === 'number' && Number.isFinite(options.viewportWidth) && options.viewportWidth > 0) ? options.viewportWidth : 1280;
-    const height = (typeof options.viewportHeight === 'number' && Number.isFinite(options.viewportHeight) && options.viewportHeight > 0) ? options.viewportHeight : 720;
+    const reducedMotion = !!opts.reducedMotion;
+    const width = (typeof opts.viewportWidth === 'number' && Number.isFinite(opts.viewportWidth) && opts.viewportWidth > 0) ? opts.viewportWidth : 1280;
+    const height = (typeof opts.viewportHeight === 'number' && Number.isFinite(opts.viewportHeight) && opts.viewportHeight > 0) ? opts.viewportHeight : 720;
     const baseFocalRadius = isFiniteNum(s.focalRadius, 0.1, 20) ? s.focalRadius : 2.0;
-    const explicitFocalRadius = isFiniteNum(options.focalRadius, 0.1, 20) ? options.focalRadius : null;
+    const explicitFocalRadius = isFiniteNum(opts.focalRadius, 0.1, 20) ? opts.focalRadius : null;
     let focalRadius = explicitFocalRadius !== null ? explicitFocalRadius : baseFocalRadius;
 
     // Find bounding chapters
@@ -393,8 +407,8 @@ function createDimensionStory() {
 
     // Identify active chapter index (explicit override or closest chapter center)
     let activeChapterIndex = idxA;
-    if (Number.isInteger(options.activeChapterIndex) && options.activeChapterIndex >= 0 && options.activeChapterIndex < chapters.length) {
-      activeChapterIndex = options.activeChapterIndex;
+    if (Number.isInteger(opts.activeChapterIndex) && opts.activeChapterIndex >= 0 && opts.activeChapterIndex < chapters.length) {
+      activeChapterIndex = opts.activeChapterIndex;
     } else {
       let minDiff = Math.abs(t - chA.progress);
       for (let i = 0; i < chapters.length; i++) {
@@ -408,7 +422,7 @@ function createDimensionStory() {
 
     let yaw, pitch, distance, fov, target;
 
-    const useMobileCam = typeof options.useMobileCamera === 'boolean' ? options.useMobileCamera : (width < height);
+    const useMobileCam = typeof opts.useMobileCamera === 'boolean' ? opts.useMobileCamera : (width < height);
     if (reducedMotion) {
       // WCAG 2.1 SC 2.3.3: Clamps directly to the active chapter's canonical framing
       // eliminating continuous rotational fly-throughs that induce vestibular motion sickness.
@@ -437,36 +451,33 @@ function createDimensionStory() {
       const dYaw = shortestAngleDelta(yA, yB);
       yaw = yA + dYaw * cu;
 
-      // Pitch interpolation clamped to avoid polar singularity
+      // Pitch interpolation clamped to avoid polar singularity (sanitized camA/camB endpoints)
       const pA = isFiniteNum(camA.pitch, -1e6, 1e6) ? camA.pitch : 0;
       const pB = isFiniteNum(camB.pitch, -1e6, 1e6) ? camB.pitch : pA;
-      pitch = Math.max(-1.45, Math.min(1.45, chA.camera.pitch + (chB.camera.pitch - chA.camera.pitch) * cu));
-      if (!Number.isFinite(pitch) || !isFiniteNum(camA.pitch, -1e6, 1e6) || !isFiniteNum(camB.pitch, -1e6, 1e6)) {
-        pitch = Math.max(-1.45, Math.min(1.45, pA + (pB - pA) * cu));
-      }
+      pitch = Math.max(-1.45, Math.min(1.45, pA + (pB - pA) * cu));
 
       // Distance interpolation (clamp each endpoint >= 1.0 before interpolation)
       const dA = isFiniteNum(camA.distance, 0, 1e6) ? Math.max(1.0, camA.distance) : (isFiniteNum(s.camera?.distance, 0, 1e6) ? Math.max(1.0, s.camera.distance) : 10.0);
       const dB = isFiniteNum(camB.distance, 0, 1e6) ? Math.max(1.0, camB.distance) : dA;
-      distance = dA + (dB - dA) * cu;
+      distance = safeLerp(dA, dB, cu);
 
       // FOV interpolation
       const fovA = isFiniteNum(camA.fov, 1, 179) ? camA.fov : 45.0;
       const fovB = isFiniteNum(camB.fov, 1, 179) ? camB.fov : 45.0;
-      fov = fovA + (fovB - fovA) * cu;
+      fov = safeLerp(fovA, fovB, cu);
 
-      // Target interpolation
+      // Target interpolation (overflow-safe)
       const tgtA = isValidTarget(camA.target) ? camA.target : [0, 0, 0];
       const tgtB = isValidTarget(camB.target) ? camB.target : [0, 0, 0];
       target = [
-        tgtA[0] + (tgtB[0] - tgtA[0]) * cu,
-        tgtA[1] + (tgtB[1] - tgtA[1]) * cu,
-        tgtA[2] + (tgtB[2] - tgtA[2]) * cu
+        safeLerp(tgtA[0], tgtB[0], cu),
+        safeLerp(tgtA[1], tgtB[1], cu),
+        safeLerp(tgtA[2], tgtB[2], cu)
       ];
       if (explicitFocalRadius === null) {
         const frA = isFiniteNum(chA.focalRadius, 0.1, 20) ? chA.focalRadius : baseFocalRadius;
         const frB = isFiniteNum(chB.focalRadius, 0.1, 20) ? chB.focalRadius : baseFocalRadius;
-        focalRadius = frA + (frB - frA) * cu;
+        focalRadius = safeLerp(frA, frB, cu);
       }
 
       // Optional portrait/mobile camera waypoint override
@@ -478,25 +489,25 @@ function createDimensionStory() {
         yaw = myA + shortestAngleDelta(myA, myB) * cu;
         const mpA = isFiniteNum(mA.pitch, -1e6, 1e6) ? mA.pitch : pA;
         const mpB = isFiniteNum(mB.pitch, -1e6, 1e6) ? mB.pitch : pB;
-        pitch = Math.max(-1.45, Math.min(1.45, mpA + (mpB - mpA) * cu));
+        pitch = Math.max(-1.45, Math.min(1.45, safeLerp(mpA, mpB, cu)));
         const mdA = isFiniteNum(mA.distance, 0, 1e6) ? Math.max(1.0, mA.distance) : dA;
         const mdB = isFiniteNum(mB.distance, 0, 1e6) ? Math.max(1.0, mB.distance) : dB;
-        distance = mdA + (mdB - mdA) * cu;
+        distance = safeLerp(mdA, mdB, cu);
         const mfA = isFiniteNum(mA.fov, 1, 179) ? mA.fov : fovA;
         const mfB = isFiniteNum(mB.fov, 1, 179) ? mB.fov : fovB;
-        fov = mfA + (mfB - mfA) * cu;
+        fov = safeLerp(mfA, mfB, cu);
         const mtA = isValidTarget(mA.target) ? mA.target : tgtA;
         const mtB = isValidTarget(mB.target) ? mB.target : tgtB;
         target = [
-          mtA[0] + (mtB[0] - mtA[0]) * cu,
-          mtA[1] + (mtB[1] - mtA[1]) * cu,
-          mtA[2] + (mtB[2] - mtA[2]) * cu
+          safeLerp(mtA[0], mtB[0], cu),
+          safeLerp(mtA[1], mtB[1], cu),
+          safeLerp(mtA[2], mtB[2], cu)
         ];
       }
     }
 
     // Responsive aspect-ratio framing calculation
-    const framing = computeFramingDistance({ distance, fov, near: options.near, far: options.far }, width, height, focalRadius);
+    const framing = computeFramingDistance({ distance, fov, near: opts.near, far: opts.far }, width, height, focalRadius);
     const effectiveDistance = framing.effectiveDistance;
     const near = framing.near;
     const far = framing.far;
@@ -616,6 +627,8 @@ function createDimensionStory() {
     return typeof id === 'string' && RESERVED_PROTO_NAMES.has(id.toLowerCase());
   }
 
+  const RGI_ESC_FLAGS = new Set(['gbeng', 'gbsct', 'gbwls']);
+  const RGI_FLAG_SPLIT_RE = /(\u{1F3F4}[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{1,16}\u{E007F})/gu;
   function escapeHTML(str) {
     const raw = String(str || '');
     let noSurr = '';
@@ -630,14 +643,21 @@ function createDimensionStory() {
         noSurr += raw[i];
       }
     }
-    return noSurr
-      .replace(BIDI_CTRL_RE, '')
-      .replace(/[\u2028\u2029]/g, ' ')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+    return noSurr.split(RGI_FLAG_SPLIT_RE).map((part, idx) => {
+      if (idx % 2 === 1) {
+        let code = '';
+        for (const ch of part.slice(2, -2)) code += String.fromCharCode(ch.codePointAt(0) - 0xe0000);
+        if (RGI_ESC_FLAGS.has(code)) return part;
+      }
+      return part
+        .replace(BIDI_CTRL_RE, '')
+        .replace(/[\u2028\u2029]/g, ' ')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }).join('');
   }
 
   /**

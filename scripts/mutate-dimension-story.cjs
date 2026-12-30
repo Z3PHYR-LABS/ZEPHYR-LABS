@@ -31,8 +31,8 @@ const mutants = [
   {
     name: 'Mutant 3: Disable pitch singularity clamping in sampleCamera',
     mutate: (src) => src.replace(
-      'pitch = Math.max(-1.45, Math.min(1.45, chA.camera.pitch + (chB.camera.pitch - chA.camera.pitch) * cu));',
-      'pitch = chA.camera.pitch + (chB.camera.pitch - chA.camera.pitch) * cu;'
+      'pitch = Math.max(-1.45, Math.min(1.45, pA + (pB - pA) * cu));',
+      'pitch = pA + (pB - pA) * cu;'
     )
   },
   {

@@ -1870,7 +1870,7 @@ test('PR #73 R35 falsification: ARB-R34-001..012, SEC-R34-002..007, SCI-R34-004.
   const rangeMedia = st('body{background:#fff;color:#000;}@media (width >= 1px){footer{color:#fff;}}@media (width>=1px){footer{background:#000;color:#fff;}}');
   assert.equal(DimensionExport.auditAccessibility(mkDoc(rangeMedia)).pass, true, 'ARB-R34-003: (width >= 1px) and (width>=1px) must collapse');
   const notPaired = st('body{background:#fff;color:#000;}@media not (min-width:99999px){footer{color:#fff;}}@media not(min-width:99999px){footer{background:#000;}}');
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(notPaired)).pass, true, 'R41 #5 supersedes ARB-R34-003: not( conservatively normalizes to not ( (Chromium CSS.supports returns false for not() without space)');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(notPaired)).violations.some(v => /1\.00:1/.test(v.message)), 'R42 #5 / ARB-R34-003: not ( and invalid not( must NOT collapse together');
   for (const op of ['< =', '> =', '>\n=', '>\t=']) {
     const r = DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}@media (width ${op} 1px){footer{color:#fff;}}@media (width${op.replace(/\s+/g, '')}1px){footer{background:#000;}}`)));
     assert.ok(r.violations.some(v => /1\.00:1/.test(v.message)), `SCI-R35-001: operator "${op.replace(/\n/g, '\\n').replace(/\t/g, '\\t')}" must not collapse with valid operator`);
@@ -2379,41 +2379,107 @@ test('PR #73 R41 falsification: ns/hasDirectText dedup & single FO violation (#1
   assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<h1 style="color:#777;background:#fff"><span>small</span></h1>')).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R41 #3: h1 #777 on #fff must still fail child span 4.5:1');
   assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#666;}svg{background:#000;}'), '<svg><foreignObject><h1><span>Small</span></h1></foreignObject></svg>')).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R41 #3: svg>fo>h1>span must fail 4.5:1');
 
-  // R41 #4: FOREIGN_TEXT_IP_TAGS (text, tspan, a, mtd checked; annotation-xml 0x0 skipped)
+  // R41 #4 / R42 #6: FOREIGN_TEXT_IP_TAGS (text, tspan, textpath, mtd via SVG fill; bare SVG <a> and empty annotation-xml skipped)
   for (const [lbl, frag] of [
-    ['svg_text', '<svg style="background:#000;color:#000"><text>Hi</text></svg>'],
-    ['svg_tspan', '<svg style="background:#000;color:#000"><text><tspan>Hi</tspan></text></svg>'],
-    ['svg_a', '<svg style="background:#000;color:#000"><a href="#x">Hi</a></svg>'],
+    ['svg_text', '<svg style="background:#000;fill:#000"><text>Hi</text></svg>'],
+    ['svg_tspan', '<svg style="background:#000;fill:#000"><text><tspan>Hi</tspan></text></svg>'],
+    ['svg_textpath', '<svg style="background:#000;fill:#000"><text><textPath>Hi</textPath></text></svg>'],
     ['math_mtd', '<math style="background:#000;color:#000"><mtable><mtr><mtd>M</mtd></mtr></mtable></math>']
   ]) {
-    assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), frag)).violations.some(v => /1\.00:1/.test(v.message)), `R41 #4 ${lbl}: must catch 1.00:1`);
+    assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), frag)).violations.some(v => /1\.00:1/.test(v.message)), `R42 #6 ${lbl}: must catch 1.00:1`);
   }
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<svg style="background:#000;fill:#000"><a href="#x">Bare</a></svg>')).pass, true, 'R42 #6: bare text in SVG <a> is 0x0 skipped');
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<math><annotation-xml style="background:#000;color:#000" encoding="text/html"></annotation-xml></math>')).pass, true, 'R41 #4: empty annotation-xml 0x0 skipped');
 
-  // R41 #5: memoized normHeader 400KB+80-inner < 500ms, 33-prop Set, and/or/not(, custom-prop comments, shorthand tokens
+  // R41 #5 / R42 #5 & #7: memoized normHeader 400KB+80-inner < 250ms, invalid and(/or(/not( stay distinct, custom-prop comments, shorthand tokens
   const t0 = Date.now();
   const outer = '@supports ' + '(a:1) and '.repeat(40000) + '(b:2)';
   const inners = Array.from({ length: 80 }, (_, k) => `@supports (min-width: ${k}px){p{color:#fff;}}`).join('');
   DimensionExport.auditAccessibility(mkDoc(st(`body{background:#000;color:#fff;}${outer}{${inners}}`)));
-  assert.ok(Date.now() - t0 < 500, `R41 #5: 400KB+80 inner must be < 500ms (took ${Date.now() - t0}ms)`);
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (display:grid)and(color:red){footer{color:#fff;}}@supports (display: grid) and (color: red){footer{background:#000;color:#fff;}}'))).pass, true, 'R41 #5: and(');
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports selector(.a)and(color:red){footer{color:#fff;}}@supports selector(.a) and (color: red){footer{background:#000;color:#fff;}}'))).pass, true, 'R41 #5: selector()and(');
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports not(display:grid){footer{color:#fff;}}@supports not (display: grid){footer{background:#000;color:#fff;}}'))).pass, true, 'R41 #5: not(');
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (--a: 1 /*c*/){footer{color:#fff;}}@supports (--a: 1){footer{background:#000;color:#fff;}}'))).pass, true, 'R41 #5: custom-prop comment skipped & trailing ws trimmed');
+  assert.ok(Date.now() - t0 < 250, `R42 #7: 400KB+80 inner must be < 250ms (took ${Date.now() - t0}ms)`);
+  for (const [lbl, a, b] of [
+    ['and(', '(display:grid)and(color:red)', '(display: grid) and (color: red)'],
+    ['sel-and(', 'selector(.a)and(color:red)', 'selector(.a) and (color: red)'],
+    ['not(', 'not(display:grid)', 'not (display: grid)']
+  ]) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}@supports ${a}{footer{color:#fff;}}@supports ${b}{footer{background:#000;}}`))).violations.some(v => /1\.00:1/.test(v.message)), `R42 #5: invalid ${lbl} must NOT collapse with valid spaced form`);
+  }
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (--a: 1 /*c*/){footer{color:#fff;}}@supports (--a: 1){footer{background:#000;color:#fff;}}'))).pass, true, 'R41 #5: custom-prop trailing comment skipped & trailing ws trimmed');
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (animation: 1S LINEAR Fade){footer{color:#fff;}}@supports (animation: 1s linear Fade){footer{background:#000;color:#fff;}}'))).pass, true, 'R41 #5: animation keyword/time lowercased while preserving Fade');
-  for (const [p, a, b] of [['page', 'MyPage', 'mypage'], ['font-palette', '--MyPal', '--mypal'], ['view-transition-name', 'CardA', 'carda'], ['container-name', 'Hero', 'hero']]) {
-    assert.ok(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}@supports (${p}: ${a}){footer{color:#fff;}}@supports (${p}: ${b}){footer{background:#000;}}`))).violations.some(v => /1\.00:1/.test(v.message)), `R41 #5: ${p} case preserved`);
+  for (const [p, a, b] of [['page', 'MyPage', 'mypage'], ['font-palette', '--MyPal', '--mypal'], ['view-transition-name', 'CardA', 'carda'], ['view-transition-group', 'GrpA', 'grpa'], ['list-style', 'Disc', 'disc'], ['list-style-type', 'Circle', 'circle'], ['animation-name', 'Linear', 'linear'], ['counter-reset', 'Block', 'block'], ['container-name', 'Size', 'size']]) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}@supports (${p}: ${a}){footer{color:#fff;}}@supports (${p}: ${b}){footer{background:#000;}}`))).violations.some(v => /1\.00:1/.test(v.message)), `R42 #7: ${p} (${a} !== ${b}) case preserved`);
   }
 
   // R41 #6: strict 3-RGI flag allowlist, Intl.Segmenter grapheme clip, joiner/VS/combining/BIDI polish
   const bc = { schema: 1, name: 'Test', duration: 4, mode: 'time', background: '#10121e', objects: [{ id: 'c', shape: 'cube', color: '#5eead4', scale: 1, from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0] }] };
   assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'X \u{1F3F4}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E007F} Y' }).includes('<span class="badge" title="X 🏴 Y">X 🏴 Y</span>'), 'R41 #6: non-RGI tag payload stripped');
   assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'a\u200d\u200db' }).includes('title="ab"'), 'R41 #6: repeated ZWJ dropped');
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '\u0301\u200db' }).includes('title="\u0301b"'), 'R41 #6: leading combining mark cannot anchor ZWJ');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '\u0301\u200db' }).includes('title="b"'), 'R42 #9b: leading orphan combining mark stripped');
   assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '\u2764\u200b\ufe0f' }).includes('title="\u2764"'), 'R41 #6: U+200B breaks VS16 bridging');
   assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'a\u200b\u200db' }).includes('title="ab"'), 'R41 #6: U+200B breaks ZWJ bridging');
   assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '👋🏻\ufe0f' }).includes('title="👋🏻"'), 'R41 #6: Emoji_Modifier not VS base');
   assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '🇺🇸\ufe0f' }).includes('title="🇺🇸"'), 'R41 #6: Regional_Indicator not VS base');
   const clipRes = DimensionExport.exportLaunchSite(bc, { badge: 'A'.repeat(35) + '👨‍👩‍👧‍👦' });
   assert.ok(clipRes.includes(`title="${'A'.repeat(35)}"`), 'R41 #6: Intl.Segmenter clips whole ZWJ emoji instead of splitting');
+});
+
+test('PR #73 R42 falsification: rtrimAsciiWs O(N) (#2), styled foreign hasDirectText (#3), faithful HTML5 AAA (#4), SVG fill & textPath (#6), custom-prop comment boundary (#7), headingDepth/display:none/font-size (#8), combining fallback (#9b)', () => {
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">`;
+  const mkDoc = (css, extra = '', title = 'T') => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">${cspMeta}<title>${title}</title>${css}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+
+  // R42 #2: 50k spaces, 50k tabs, 450KB /*a*/ comments < 200ms
+  for (const [lbl, val] of [['50k-sp', '1' + ' '.repeat(50000)], ['50k-tab', '1' + '\t'.repeat(50000)], ['450k-cmt', '1' + '/*a*/'.repeat(90000)]]) {
+    const t0 = Date.now();
+    DimensionExport.auditAccessibility(mkDoc(st(`body{background:#000;color:#fff;}@supports (--a:${val}){p{color:#fff;}}`)));
+    assert.ok(Date.now() - t0 < 200, `SEC-R41-001 ${lbl}: took ${Date.now() - t0}ms`);
+  }
+
+  // R42 #3: styled [empty, empty, Direct, empty] sibling eviction on all 6 tags
+  for (const [lbl, css, frag] of [
+    ['fo', 'body{background:#fff;color:#000;}', '<svg><foreignObject style="background:#000;color:#000"></foreignObject><foreignObject style="background:#000;color:#000"></foreignObject><foreignObject style="background:#000;color:#000">Direct</foreignObject><foreignObject style="background:#000;color:#000"></foreignObject></svg>'],
+    ['mi', 'body{background:#fff;color:#000;}', '<math><mi style="background:#000;color:#000"></mi><mi style="background:#000;color:#000"></mi><mi style="background:#000;color:#000">Direct</mi><mi style="background:#000;color:#000"></mi></math>'],
+    ['text', 'body{background:#fff;color:#000;}', '<svg><text style="background:#000;fill:#000"></text><text style="background:#000;fill:#000"></text><text style="background:#000;fill:#000">Direct</text><text style="background:#000;fill:#000"></text></svg>'],
+    ['tspan', 'body{background:#fff;color:#000;}', '<svg><text><tspan style="background:#000;fill:#000"></tspan><tspan style="background:#000;fill:#000"></tspan><tspan style="background:#000;fill:#000">Direct</tspan><tspan style="background:#000;fill:#000"></tspan></text></svg>'],
+    ['textpath', 'body{background:#fff;color:#000;}', '<svg><text><textPath style="background:#000;fill:#000"></textPath><textPath style="background:#000;fill:#000"></textPath><textPath style="background:#000;fill:#000">Direct</textPath><textPath style="background:#000;fill:#000"></textPath></text></svg>'],
+    ['mtd', 'body{background:#fff;color:#000;}', '<math><mtable><mtr><mtd style="background:#000;color:#000"></mtd><mtd style="background:#000;color:#000"></mtd><mtd style="background:#000;color:#000">Direct</mtd><mtd style="background:#000;color:#000"></mtd></mtr></mtable></math>']
+  ]) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc(st(css), frag)).violations.some(v => /1\.00:1/.test(v.message)), `R42 #3 ${lbl}: styled Direct sibling must not be evicted`);
+  }
+
+  // R42 #4: faithful HTML5 AAA (midFmts preserved, dialog/search NOT special, i:first-child accuracy)
+  for (const [lbl, css, frag, expectPass] of [
+    ['b_i_dk_div', 'body{background:#fff;color:#000;}.dk{background:#000;color:#fff;}', '<b><i class="dk"><div></b><span style="color:#fff">X</span></div>', true],
+    ['dk_b_i_lt_div', 'body{background:#fff;color:#000;}.dk{background:#000;color:#fff;}.lt{background:#fff;color:#000;}', '<div class="dk"><b><i class="lt"><div></b><span style="color:#fff">X</span></div></div>', false],
+    ['b_i_dk_p', 'body{background:#fff;color:#000;}.dk{background:#000;color:#fff;}', '<b><i class="dk"><p>x</b><span style="color:#fff">X</span></p></i>', true],
+    ['b_i_dialog', 'body{background:#fff;color:#000;}.dk{background:#000;color:#fff;}', '<b><i class="dk"><dialog open>x</b><span style="color:#fff">X</span></dialog></div>', true],
+    ['b_i_search', 'body{background:#fff;color:#000;}.dk{background:#000;color:#fff;}', '<b><i class="dk"><search>x</b><span style="color:#fff">X</span></search></div>', true],
+    ['i_fc_b_i', 'body{background:#fff;color:#000;}i:first-child{background:#000;color:#fff;}', '<b><i style="color:#fff">x</b><span style="color:#fff">X</span></i>', false],
+    ['i_fc_b_u_i', 'body{background:#fff;color:#000;}i:first-child{background:#000;color:#fff;}', '<b><u><i>x</b><span style="color:#fff">X</span></i></u>', true]
+  ]) {
+    const r = DimensionExport.auditAccessibility(mkDoc(st(css), frag));
+    if (expectPass) assert.equal(r.pass, true, `R42 #4 ${lbl}: expected pass`);
+    else assert.ok(r.violations.some(v => /1\.00:1/.test(v.message)), `R42 #4 ${lbl}: expected 1.00:1`);
+  }
+
+  // R42 #6: SVG fill presentation attribute vs CSS color (fill:#000 on #fff is 21:1 even if color:#fff!)
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<svg><text style="color:#fff">OK</text></svg>')).pass, true, 'R42 #6: SVG text uses fill (#000 default), not color:#fff');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<svg><text fill="#fff">Bad</text></svg>')).violations.some(v => /1\.00:1/.test(v.message)), 'R42 #6: SVG fill="#fff" attr caught on white bg');
+
+  // R42 #7: custom-prop comment token boundary 1/*c*/2 !== 1 2 !== 12
+  for (const [a, b] of [['1/*c*/2', '1 2'], ['1/*c*/2', '12']]) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}@supports (--c:${a}){footer{color:#fff;}}@supports (--c:${b}){footer{background:#000;}}`))).violations.some(v => /1\.00:1/.test(v.message)), `R42 #7: --c:${a} !== --c:${b}`);
+  }
+
+  // R42 #8: nested heading descendant, empty span no FP, display:none skipped, h1 16px requires 4.5:1
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<h1 style="color:#777"><b><span>Small</span></b></h1>')).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R42 #8: nested h1>b>span caught at 4.5:1');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<h1 style="color:#777"><span></span></h1>')).pass, true, 'R42 #8: empty span inside h1 has no FP');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<span style="display:none;color:#fff">Hidden</span>')).pass, true, 'R42 #8: display:none skipped');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<h1 style="font-size:16px;color:#777">SmallH1</h1>')).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R42 #8: 16px h1 requires 4.5:1');
+
+  // R42 #9b: combining-only name & badge fall back cleanly and pass auditAccessibility
+  const bc = { schema: 1, name: '\u0301', duration: 4, mode: 'time', background: '#10121e', objects: [{ id: 'c', shape: 'cube', color: '#5eead4', scale: 1, from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0] }] };
+  const lsComb = DimensionExport.exportLaunchSite(bc, { badge: '\u20dd' });
+  assert.ok(lsComb.includes('title="OFFLINE 3D">OFFLINE 3D</span>'), 'R42 #9b: enclosing-mark badge falls back to OFFLINE 3D');
+  assert.equal(DimensionExport.auditAccessibility(lsComb).pass, true, 'R42 #9b: combining-only export passes own audit');
 });

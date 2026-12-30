@@ -358,8 +358,12 @@
     const inlineEl = $('status-inline');
     if (el) {
       el.textContent = text;
-      el.classList.toggle('is-error', Boolean(isError && text));
-      el.setAttribute('role', (isError && text) ? 'alert' : 'status');
+      if (el.classList && typeof el.classList.toggle === 'function') {
+        el.classList.toggle('is-error', Boolean(isError && text));
+      }
+      if (typeof el.setAttribute === 'function') {
+        el.setAttribute('role', (isError && text) ? 'alert' : 'status');
+      }
     }
     if (inlineEl) {
       inlineEl.textContent = (isError && text) ? text : '';
@@ -512,7 +516,7 @@
       applyHistorySnapshot(undoStack.pop());
       setStatus('Undid last change.');
     } catch (err) {
-      setStatus(err.message);
+      setStatus(err.message, true);
     }
   }
 
@@ -525,7 +529,7 @@
       applyHistorySnapshot(redoStack.pop());
       setStatus('Redid change.');
     } catch (err) {
-      setStatus(err.message);
+      setStatus(err.message, true);
     }
   }
 
@@ -858,13 +862,17 @@
     const prevT = t;
     const prevSteps = stepCount;
     const prevWork = accumulatedStepWork;
+    const prevBodies = (scene && Array.isArray(scene.bodies)) ? scene.bodies.map(b => Object.assign({}, b)) : null;
+    const prevGhostFrames = (ghostTrail && Array.isArray(ghostTrail.frames)) ? ghostTrail.frames.slice() : null;
     try {
       const stepWork = stepWithSelectedIntegrator(scene, dt);
       if (!Number.isFinite(stepWork)) throw new Error('Non-finite step work detected.');
+      const nextWork = accumulatedStepWork + stepWork;
+      if (!Number.isFinite(nextWork)) throw new Error('Accumulated step work overflowed finite bounds.');
 
       t += dt;
       stepCount++;
-      accumulatedStepWork += stepWork;
+      accumulatedStepWork = nextWork;
 
       // Capture ghost frame
       if (ghostTrail) {
@@ -880,6 +888,8 @@
       t = prevT;
       stepCount = prevSteps;
       accumulatedStepWork = prevWork;
+      if (prevBodies && scene && Array.isArray(scene.bodies)) scene.bodies = prevBodies;
+      if (prevGhostFrames && ghostTrail && Array.isArray(ghostTrail.frames)) ghostTrail.frames = prevGhostFrames;
       running = false;
       last = null;
       acc = 0;
@@ -1004,12 +1014,10 @@
       last = null;
       acc = 0;
       if (playBtn) playBtn.textContent = 'Run';
-      const dissEl = $('we-diss');
-      const balEl = $('we-bal');
-      const driftEl = $('we-drift');
-      if (dissEl) dissEl.textContent = '—';
-      if (balEl) balEl.textContent = '—';
-      if (driftEl) driftEl.textContent = '—';
+      for (const id of ['ke', 'pe', 'te', 'we-diss', 'we-bal', 'we-drift']) {
+        const el = $(id);
+        if (el) el.textContent = '—';
+      }
       setStatus(e && e.message ? e.message : String(e), true);
     }
   }
@@ -1021,7 +1029,7 @@
       acc += Math.max(0, Math.min(0.05, (now - last) / 1000));
       while (acc >= dt && running) {
         advance();
-        if (!running) break;
+        if (!running) return;
         acc -= dt;
       }
     }
@@ -1057,7 +1065,7 @@
         resetScene(nextScene);
         saveDraft();
       } catch (err) {
-        setStatus(err.message);
+        setStatus(err.message, true);
       }
       e.target.value = '';
     };

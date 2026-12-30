@@ -5382,7 +5382,11 @@ test('PR #73 R29 falsification: distFloor non-coplanar sliver, s=2e154 overflow-
   for (const S of [1e103, 2e154]) {
     const g0 = [0, 0, 0], g1 = [S, 0, 0], g2 = [0.6 * S, 0.2 * S, 0], g3 = [0.4 * S, 0.1 * S, 0], g4 = [0.5 * S, 0.1 * S, 0.5 * S];
     const fold = [[g0, g1, g2], [g1, g0, g3], [g2, g1, g4], [g0, g2, g4], [g3, g0, g4], [g1, g3, g4]].map(([a, b, c]) => [a, c, b]);
-    assert.throws(() => EnclosureMesh.auditTopology(fold), /Self-intersecting mesh detected between triangles 0 and 1/, `scale ${S}`);
+    if (S === 2e154) {
+      assert.throws(() => EnclosureMesh.auditTopology(fold), /overflowed finite float64 bounds/i, `R42 #11: closed fold scale ${S} throws area overflow`);
+    } else {
+      assert.throws(() => EnclosureMesh.auditTopology(fold), /Self-intersecting mesh detected between triangles 0 and 1/, `scale ${S}`);
+    }
   }
 
   // 3. Sensor Node upper-deck parts stay strictly within ESP32 PCB X/Z footprint

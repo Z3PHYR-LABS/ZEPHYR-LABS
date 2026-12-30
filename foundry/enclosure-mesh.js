@@ -116,7 +116,7 @@ const EnclosureMesh=(function makeEnclosure(){
  });
  return {d,base,lid,buttonApertures};}
  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],sub=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
- // Conservative Shewchuk-style 8.0x bound (e.g. [[1e9,0,0],[1e9+1,0,0],[1e9+0.5,1e-6,0]] ratio=2.60x, rotZ(1e-6)+shift 1e9 ratio=2.79x, well inside 8.0x).
+ // Conservative Shewchuk-style 8.0x bound ([[1e9,0,0],[1e9+1,0,0],[1e9+0.5,1e-6,0]] ratio=3.68x; rotZ(1e-6)+shift(1e9,1e9,0) ratio=3.95x; well inside 8.0x).
  const isTriCanceled=(a,b,c,sab,sac,eScale,sLen)=>{const bc=[sac[0]-sab[0],sac[1]-sab[1],sac[2]-sab[2]];const constX=a[0]===b[0]&&c[0]===a[0],constY=a[1]===b[1]&&c[1]===a[1],constZ=a[2]===b[2]&&c[2]===a[2];const maxX=constX?0:Math.max(Math.abs(a[0]),Math.abs(b[0]),Math.abs(c[0]))/eScale,maxY=constY?0:Math.max(Math.abs(a[1]),Math.abs(b[1]),Math.abs(c[1]))/eScale,maxZ=constZ?0:Math.max(Math.abs(a[2]),Math.abs(b[2]),Math.abs(c[2]))/eScale;const cMax=Math.max(maxX,maxY,maxZ);const effX=constX?0:cMax,effY=constY?0:cMax,effZ=constZ?0:cMax;const sX=Math.hypot(sab[0],sac[0],bc[0]),sY=Math.hypot(sab[1],sac[1],bc[1]),sZ=Math.hypot(sab[2],sac[2],bc[2]);const eX=((effY>0&&sZ>0?effY*sZ:0)+(effZ>0&&sY>0?effZ*sY:0))*Number.EPSILON,eY=((effZ>0&&sX>0?effZ*sX:0)+(effX>0&&sZ>0?effX*sZ:0))*Number.EPSILON,eZ=((effX>0&&sY>0?effX*sY:0)+(effY>0&&sX>0?effY*sX:0))*Number.EPSILON;return sLen<=8.0*Math.hypot(eX,eY,eZ);};
  const MAX_TRIANGLES=200000;
  function snapshotTris(tris,maxTris=MAX_TRIANGLES){if(!_isArray(tris))throw Error("Malformed triangle array");const len=tris.length;if(!Number.isInteger(len)||len<0||len>maxTris)throw Error("Triangle count "+len+" exceeds maximum allowed limit of "+maxTris);const snap=[];for(let i=0;i<len;i++){if(!_reflectApply(_propIsEnum,tris,[i]))throw Error("Malformed or sparse triangle at index "+i);const tri=tris[i];if(!_isArray(tri)||tri.length<3||!_reflectApply(_propIsEnum,tri,[0])||!_reflectApply(_propIsEnum,tri,[1])||!_reflectApply(_propIsEnum,tri,[2]))throw Error("Non-finite coordinate in triangle "+i);const sTri=new Array(3);for(let vi=0;vi<3;vi++){const p=tri[vi];if(!_isArray(p)||p.length<3||!_reflectApply(_propIsEnum,p,[0])||!_reflectApply(_propIsEnum,p,[1])||!_reflectApply(_propIsEnum,p,[2]))throw Error("Non-finite coordinate in triangle "+i);const x=p[0],y=p[1],z=p[2];if(typeof x!=="number"||!Number.isFinite(x)||typeof y!=="number"||!Number.isFinite(y)||typeof z!=="number"||!Number.isFinite(z))throw Error("Non-finite coordinate in triangle "+i);sTri[vi]=[x,y,z];}snap.push(sTri);}return snap;}
@@ -1163,6 +1163,9 @@ const EnclosureMesh=(function makeEnclosure(){
       }
     }
 
+    if (!Number.isFinite(area)) {
+      throw Error('Invalid mesh: surface area overflowed finite float64 bounds (volume=uncomputed, area=' + area + ')');
+    }
     if (nonManifoldEdges > 0) {
       throw Error('Non-manifold edge detected: edge shared by more than 2 faces (' + nonManifoldEdges + ' non-manifold edges)');
     }
@@ -1170,9 +1173,6 @@ const EnclosureMesh=(function makeEnclosure(){
       throw Error('Inconsistent triangle winding / flipped face detected: ' + flippedEdges + ' edges have matching orientation');
     }
     if (openEdges > 0) {
-      if (!Number.isFinite(area)) {
-        throw Error('Invalid mesh: surface area or volume overflowed finite float64 bounds (volume=' + volume + ', area=' + area + ')');
-      }
       throw Error('Open boundary edges detected: mesh is not watertight (' + openEdges + ' open edges)');
     }
     volume = scaledVolume * vScale * vScale * vScale;

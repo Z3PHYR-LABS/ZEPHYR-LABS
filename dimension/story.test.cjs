@@ -1708,6 +1708,24 @@ test('PR #73 R41 falsification: 3 RGI flags in validateChapterText (#6), sub-1px
   assert.ok(Number.isFinite(rNorm.target[0]), 'R41 #8: invalid NaN target sanitized before lerp');
 });
 
+test('PR #73 R42 #9 falsification: zero visible base rejected, near<=1e18, opts=null, null chapters, overflow-safe lerp, escapeHTML 3-RGI flags', () => {
+  const s = DimensionStory.defaultStory();
+  for (const bad of ['\u0301', '\u20dd', '\u200d\u200c', '\ufe0f']) {
+    s.chapters[0].title = bad;
+    assert.throws(() => DimensionStory.validateStory(s), /must not be empty|prohibited/i, `R42 #9: zero-visible title U+${bad.codePointAt(0).toString(16)} rejected`);
+  }
+  const fHuge = DimensionStory.computeFramingDistance({ distance: 10, fov: 45, near: 1e35, far: 1e36 }, 1280, 720, 2);
+  assert.ok(fHuge.near <= 1e18 && Number.isFinite(Math.fround(fHuge.near)) && Number.isFinite(Math.fround(fHuge.far)) && fHuge.far > fHuge.near, 'R42 #9: near/far finite in float32');
+  assert.doesNotThrow(() => DimensionStory.sampleCamera({ chapters: [null, { progress: NaN, camera: null }] }, 0.5, null), 'R42 #9: null options/chapters/camera safe');
+  const sOv = DimensionStory.defaultStory();
+  sOv.chapters[0].camera = { yaw: 0, pitch: 0, distance: 10, target: [1e308, 0, 0], fov: 45 };
+  sOv.chapters[1].camera = { yaw: 0, pitch: 0, distance: 10, target: [-1e308, 0, 0], fov: 45 };
+  const rOv = DimensionStory.sampleCamera(sOv, 0.25, { reducedMotion: false });
+  assert.ok(Number.isFinite(rOv.target[0]), `R42 #9: overflow-safe lerp on +-1e308 (got ${rOv.target[0]})`);
+  const esc = DimensionStory.escapeHTML('UK 🏴󠁧󠁢󠁥󠁮󠁧󠁿 🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿 <b>');
+  assert.equal(esc, 'UK 🏴󠁧󠁢󠁥󠁮󠁧󠁿 🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿 &lt;b&gt;', 'R42 #9: escapeHTML preserves 3 RGI flags while escaping HTML');
+});
+
 
 
 

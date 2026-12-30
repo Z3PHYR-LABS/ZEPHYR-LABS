@@ -246,6 +246,17 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
 
     // Reality 3D Spatial Lab + CSP + Electron main.cjs onBeforeRequest policy check
     await page.goto(base + '/reality/spatial.html');
+    const spCheck = await page.evaluate(() => {
+      const smalls = Array.from(document.querySelectorAll('small')).filter(el => getComputedStyle(el).display !== 'none').map(el => parseFloat(getComputedStyle(el).fontSize));
+      const err = document.getElementById('error');
+      const canvas = document.getElementById('view');
+      return {
+        minSmall: smalls.length ? Math.min(...smalls) : 12,
+        errBeforeCanvas: Boolean(err && canvas && (err.compareDocumentPosition(canvas) & Node.DOCUMENT_POSITION_FOLLOWING))
+      };
+    });
+    assert.ok(spCheck.minSmall >= 12, `R42 #14: spatial.html small must be >= 12px (got ${spCheck.minSmall})`);
+    assert.equal(spCheck.errBeforeCanvas, true, 'R42 #14: spatial.html #error must sit above canvas fold');
     await page.waitForFunction(() => document.querySelector('#metrics').textContent.includes('bodies'));
     assert.equal(await page.locator('#error').textContent(), '');
     const spatialCsp = await page.evaluate(
@@ -1933,7 +1944,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const customHtml = DimExpMod.exportLaunchSite(customScene);
       const lsCtx = await browser.newContext();
       try {
-        for (const [vw, vh] of [[1440, 900], [1024, 1024], [1000, 261], [769, 261], [768, 768], [769, 770], [768, 241], [768, 150], [600, 250], [560, 320], [560, 241], [480, 320], [440, 230], [440, 216], [400, 211], [400, 150], [320, 320], [440, 430], [440, 360], [280, 653], [280, 520], [280, 400], [280, 300], [280, 241], [279, 241], [270, 400], [260, 400], [260, 241], [259, 241], [240, 300], [240, 241], [440, 240], [440, 200], [320, 240], [280, 240], [640, 240], [1000, 150], [1000, 100]]) {
+        for (const [vw, vh] of [[1440, 900], [1024, 1024], [1000, 261], [769, 360], [769, 261], [768, 768], [769, 770], [768, 241], [768, 150], [600, 250], [560, 320], [560, 241], [480, 320], [440, 230], [440, 216], [400, 211], [400, 150], [320, 320], [440, 430], [440, 360], [280, 653], [280, 520], [280, 400], [280, 300], [280, 241], [279, 241], [270, 400], [260, 400], [260, 241], [259, 241], [240, 300], [240, 241], [240, 150], [440, 240], [440, 200], [320, 240], [280, 240], [640, 240], [1000, 150], [1000, 100]]) {
           const lsPage = await lsCtx.newPage();
           const pageErrs = [];
           const consoleErrs = [];
@@ -1997,10 +2008,10 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             if ((vw === 280 && vh === 653) || (vw === 240 && vh === 300)) assert.equal(m.navOverflow, 0, `UX-R34-006/R38-UX-04: ${vw}x${vh} .stage-nav must fit without overflow (got ${m.navOverflow})`);
             if (vw === 1024 && vh === 1024) assert.ok(m.centerDelta <= 2, `UX-R35-010: 1024x1024 .story-card must be horizontally centered (delta=${m.centerDelta})`);
             assert.ok(m.btnFs >= 12, `R37-UX-05/R38-UX-04: ${vw}x${vh} .stage-btn must be >= 12px (got ${m.btnFs})`);
-            if ((vw === 320 && vh === 320) || (vw === 440 && vh === 360) || (vw === 280 && vh === 400) || (vw === 480 && vh === 320) || (vw === 440 && vh === 240) || (vw === 440 && vh === 230) || (vw === 440 && vh === 216) || (vw === 640 && vh === 240) || (vw === 440 && vh === 200) || (vw === 240 && vh === 300) || (vw === 560 && vh === 320) || (vw === 1000 && vh === 100) || (vw === 240 && vh === 241) || (vw === 259 && vh === 241) || (vw === 260 && vh === 241) || (vw === 279 && vh === 241) || (vw === 400 && vh === 211) || (vw === 560 && vh === 241) || (vw === 600 && vh === 250) || (vw === 768 && vh === 241) || (vw === 769 && vh === 261) || (vw === 1000 && vh === 261)) {
+            if ((vw === 280 && vh === 653) || (vw === 320 && vh === 320) || (vw === 440 && vh === 360) || (vw === 280 && vh === 400) || (vw === 480 && vh === 320) || (vw === 440 && vh === 240) || (vw === 440 && vh === 230) || (vw === 440 && vh === 216) || (vw === 640 && vh === 240) || (vw === 440 && vh === 200) || (vw === 240 && vh === 300) || (vw === 560 && vh === 320) || (vw === 1000 && vh === 100) || (vw === 240 && vh === 241) || (vw === 259 && vh === 241) || (vw === 260 && vh === 241) || (vw === 279 && vh === 241) || (vw === 400 && vh === 211) || (vw === 560 && vh === 241) || (vw === 600 && vh === 250) || (vw === 768 && vh === 241) || (vw === 769 && vh === 261) || (vw === 1000 && vh === 261)) {
               for (let ci = 0; ci < m.cardsRect.length; ci++) {
                 const cc = m.cardsRect[ci];
-                assert.ok(cc.cl >= cc.sc - 1, `R40 #6: ${vw}x${vh} ch${ci} clipped (${cc.cl} < ${cc.sc})`);
+                assert.ok(cc.cl >= cc.sc - 1, `R42 #14: ${vw}x${vh} ch${ci} clipped (${cc.cl} < ${cc.sc})`);
               }
             }
           } finally {
@@ -2043,7 +2054,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
           }
         }
         // R37-UX-02 / R40 #10: 40-char unbroken badge causes 0px horizontal overflow (fresh page per viewport)
-        for (const [vw, vh] of [[1440, 900], [390, 844], [360, 640], [320, 640], [280, 653], [240, 300], [560, 320], [640, 240], [768, 700]]) {
+        for (const [vw, vh] of [[1440, 900], [769, 360], [390, 844], [360, 640], [320, 640], [280, 653], [240, 300], [240, 150], [560, 320], [640, 240], [768, 700]]) {
           const b40Page = await lsCtx.newPage();
           const bErrs = [];
           const bConErrs = [];
@@ -2057,17 +2068,23 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             const bInfo = await b40Page.evaluate(() => {
               const hdr = document.querySelector('header.site-header');
               const bdg = document.querySelector('header .badge');
+              const lead = document.querySelector('#specs .specs-lead');
               return {
                 hOv: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
                 hdrPct: hdr ? hdr.getBoundingClientRect().height / window.innerHeight * 100 : 0,
-                bdgH: bdg && getComputedStyle(bdg).display !== 'none' ? bdg.getBoundingClientRect().height : 0
+                bdgH: bdg && getComputedStyle(bdg).display !== 'none' ? bdg.getBoundingClientRect().height : 0,
+                bdgTitle: bdg ? bdg.getAttribute('title') : '',
+                hasLead: Boolean(lead && lead.textContent.trim().length > 0)
               };
             });
             assert.equal(bErrs.length, 0, `R38-UX-05: badge40 ${vw}x${vh} pageerrors: ${bErrs.join('; ')}`);
             assert.equal(bConErrs.length, 0, `R40 #10: badge40 ${vw}x${vh} console errors: ${bConErrs.join('; ')}`);
             assert.equal(bReqFails.length, 0, `R40 #10: badge40 ${vw}x${vh} requestfailed: ${bReqFails.join('; ')}`);
             assert.equal(bInfo.hOv, 0, `R37-UX-02: 40-char badge overflowed at ${vw}x${vh} (${bInfo.hOv}px)`);
+            assert.equal(bInfo.hasLead, true, `R42 #14: #specs .specs-lead must be present at ${vw}x${vh}`);
+            assert.equal(bInfo.bdgTitle.length, 40, `R42 #14: header .badge title tooltip must preserve full 40-char badge`);
             if (vw === 1440 && vh === 900) assert.ok(bInfo.bdgH <= 28, `R41 #12: 1440x900 badge40 must stay 1 line (got ${bInfo.bdgH}px)`);
+            if (vw === 769 && vh === 360) assert.ok(bInfo.hdrPct <= 16, `R42 #14: 769x360 badge40 header must be <= 16% (got ${bInfo.hdrPct.toFixed(1)}%)`);
             if (vw === 280 && vh === 653) assert.ok(bInfo.hdrPct <= 16, `R41 #12: 280x653 badge40 header must be <= 16% (got ${bInfo.hdrPct.toFixed(1)}%)`);
           } finally {
             await b40Page.close();
@@ -2075,6 +2092,9 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         }
         // R37-UX-03 / R39-UX-05: 8-chapter 280x653 keeps focused button in view & nav non-inert across page scroll (sections[7])
         const ch8Page = await lsCtx.newPage();
+        ch8Page.on('pageerror', e => __r40PageErrors.push('ch8Page: ' + e.message));
+        ch8Page.on('console', m => { if (m.type() === 'error') __r40PageErrors.push('ch8Page console: ' + m.text()); });
+        ch8Page.on('requestfailed', r => __r40PageErrors.push('ch8Page reqfail: ' + r.url()));
         const ch8Errs = [];
         ch8Page.on('pageerror', e => ch8Errs.push(e.message));
         try {
@@ -2114,6 +2134,9 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         }
 
         const custPage = await lsCtx.newPage();
+        custPage.on('pageerror', e => __r40PageErrors.push('custPage: ' + e.message));
+        custPage.on('console', m => { if (m.type() === 'error') __r40PageErrors.push('custPage console: ' + m.text()); });
+        custPage.on('requestfailed', r => __r40PageErrors.push('custPage reqfail: ' + r.url()));
         const custErrs = [];
         custPage.on('pageerror', e => custErrs.push(e.message));
         try {
