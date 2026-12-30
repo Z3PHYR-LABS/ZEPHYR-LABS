@@ -3198,4 +3198,14 @@ test('PR #73 R56: hasCssVarSubstitution url/hash/at/escape/delim hardening', () 
   assert.equal(dispRes('var(--a, a\\\nb)').pass, false, 'R56 SCI-R55-002 raw escape still blocked by offline-zero-external');
   assert.equal(dispHidden('var(--a, a\\\nb)'), false, 'R56 SCI-R55-002 fallback backslash-newline deferred');
   assert.equal(dispRes('var(--a, !)').pass, true, 'R56 SCI-R55-002 fallback ! deferred');
+
+  // R57 SCI-R56-001 / SEC-R56-01 / ARB-R56-001: shared readCssEscape in unquoted url() and escaped u\72 l()
+  for (const val of ['url(a\\20 x) var(--a)', 'url(a\\000000 x) var(--a)', 'url(a\\61 b) var(--x)', 'url(a\\61\tb) var(--x)', 'url(a\\61\r\nb) var(--x)', 'url(a\\62\fb) var(--x)', 'url(a\\29 b) var(--x)', 'u\\72 l(a) var(--x)']) {
+    const r = dispRes(val);
+    assert.equal(r.pass, false, `R57 raw escape still blocked by offline-zero-external: ${val}`);
+    assert.equal(r.violations.some(v => v.message.includes('display: none')), false, `R57 unquoted url() escape deferred: ${val}`);
+  }
+  for (const val of ['url(a\\61  b) var(--x)', 'url(a\\\nb) var(--x)', 'url(a\\)var(--x))']) {
+    assert.equal(dispHidden(val), true, `R57 invalid unquoted url() discarded: ${val}`);
+  }
 });

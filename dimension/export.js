@@ -2892,14 +2892,41 @@ function createDimensionExport() {
       outParts.push(src.slice(segStart));
       return outParts.join('');
     };
-    const skipUnquotedUrl = (str, idx, onUnclosed) => {
-      if (!matchAsciiAt(str, idx, 'url(') || (idx > 0 && isCssIdentChar(str.charCodeAt(idx - 1)))) return -1;
-      let p = idx + 4;
+    const isHex = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+    const readCssEscape = (raw, idx) => {
+      const len = raw.length;
+      if (idx + 1 >= len) return null;
+      const next = raw.charCodeAt(idx + 1);
+      if (next === 10 || next === 13 || next === 12) return null;
+      if (!isHex(next)) return { ch: raw[idx + 1], end: idx + 2 };
+      let p = idx + 1, cp = 0;
+      while (p < len && p - (idx + 1) < 6 && isHex(raw.charCodeAt(p))) {
+        const hc = raw.charCodeAt(p++);
+        cp = (cp << 4) | (hc <= 57 ? hc - 48 : (hc <= 70 ? hc - 55 : hc - 87));
+      }
+      if (p < len) {
+        if (raw.charCodeAt(p) === 13 && raw.charCodeAt(p + 1) === 10) p += 2;
+        else if (isAsciiWs(raw.charCodeAt(p))) p++;
+      }
+      const decoded = (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) ? '\ufffd' : String.fromCodePoint(cp);
+      return { ch: decoded, end: p };
+    };
+    const skipUnquotedUrlBody = (str, start, onUnclosed) => {
+      let p = start;
       while (p < str.length && isAsciiWs(str.charCodeAt(p))) p++;
       if (p < str.length && (str.charCodeAt(p) === 34 || str.charCodeAt(p) === 39)) return -1;
       while (p < str.length) {
         const ch = str.charCodeAt(p);
-        if (ch === 92) { p += (str.charCodeAt(p + 1) === 13 && str.charCodeAt(p + 2) === 10) ? 3 : 2; continue; }
+        if (ch === 92) {
+          const esc = readCssEscape(str, p);
+          if (!esc) {
+            if (onUnclosed) onUnclosed('Malformed CSS syntax: invalid escape in unquoted url() token.');
+            p += (str.charCodeAt(p + 1) === 13 && str.charCodeAt(p + 2) === 10) ? 3 : 2;
+            continue;
+          }
+          p = esc.end;
+          continue;
+        }
         if (ch === 41) return p + 1;
         if (ch === 32 || ch === 9 || ch === 10 || ch === 12 || ch === 13) {
           let wp = p + 1;
@@ -2918,6 +2945,10 @@ function createDimensionExport() {
       }
       if (onUnclosed) onUnclosed('Malformed CSS syntax: unclosed url() token.');
       return str.length;
+    };
+    const skipUnquotedUrl = (str, idx, onUnclosed) => {
+      if (!matchAsciiAt(str, idx, 'url(') || (idx > 0 && isCssIdentChar(str.charCodeAt(idx - 1)))) return -1;
+      return skipUnquotedUrlBody(str, idx + 4, onUnclosed);
     };
     const stripLeadingCssCommentsWs = (s) => {
       let p = 0, n = s.length;
@@ -3646,7 +3677,6 @@ function createDimensionExport() {
     const hasCssVarSubstitution = (raw) => {
       if (typeof raw !== 'string' || raw.length < 7) return false;
       const len = raw.length;
-      const isHex = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
       const skipWsAndComments = (idx) => {
         let p = idx;
         while (p < len) {
@@ -3661,23 +3691,6 @@ function createDimensionExport() {
         }
         return p;
       };
-      const readCssEscape = (idx) => {
-        if (idx + 1 >= len) return null;
-        const next = raw.charCodeAt(idx + 1);
-        if (next === 10 || next === 13 || next === 12) return null;
-        if (!isHex(next)) return { ch: raw[idx + 1], end: idx + 2 };
-        let p = idx + 1, cp = 0;
-        while (p < len && p - (idx + 1) < 6 && isHex(raw.charCodeAt(p))) {
-          const hc = raw.charCodeAt(p++);
-          cp = (cp << 4) | (hc <= 57 ? hc - 48 : (hc <= 70 ? hc - 55 : hc - 87));
-        }
-        if (p < len) {
-          if (raw.charCodeAt(p) === 13 && raw.charCodeAt(p + 1) === 10) p += 2;
-          else if (isAsciiWs(raw.charCodeAt(p))) p++;
-        }
-        const decoded = (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) ? '\ufffd' : String.fromCodePoint(cp);
-        return { ch: decoded, end: p };
-      };
       const readIdentAt = (idx) => {
         let p = idx, out = '';
         while (p < len) {
@@ -3688,7 +3701,7 @@ function createDimensionExport() {
               const nc = raw.charCodeAt(p + 1);
               if (nc === 10 || nc === 13 || nc === 12) break;
             }
-            const esc = readCssEscape(p);
+            const esc = readCssEscape(raw, p);
             if (!esc) return null;
             out += esc.ch; p = esc.end; continue;
           }
@@ -3739,24 +3752,8 @@ function createDimensionExport() {
                   if (p < 0 || p >= len || raw.charCodeAt(p) !== 41) return false;
                   i = p + 1; prevBlocked = false; continue;
                 }
-                if (tok.end - 3 !== i) return false;
-                for (let up = p; up < len; up++) {
-                  const ch2 = raw.charCodeAt(up);
-                  if (ch2 === 92) {
-                    const nc = raw.charCodeAt(up + 1);
-                    if (up + 1 >= len || nc === 10 || nc === 13 || nc === 12) return false;
-                    up++; continue;
-                  }
-                  if (ch2 === 41) break;
-                  if (isAsciiWs(ch2)) {
-                    let wp = up + 1;
-                    while (wp < len && isAsciiWs(raw.charCodeAt(wp))) wp++;
-                    if (wp >= len || raw.charCodeAt(wp) !== 41) return false;
-                    break;
-                  }
-                }
                 let urlBad = false;
-                const uEnd = skipUnquotedUrl(raw, i, () => { urlBad = true; });
+                const uEnd = skipUnquotedUrlBody(raw, p, () => { urlBad = true; });
                 if (uEnd < 0 || urlBad) return false;
                 i = uEnd; prevBlocked = false; continue;
               }
@@ -3786,11 +3783,12 @@ function createDimensionExport() {
           if (i + 1 < len) {
             const next = raw.charCodeAt(i + 1);
             if (next === 10 || next === 13 || next === 12) {
+              // Top-level \\\n intentionally fails closed for display/visibility; var() fallbacks allow <delim '\\'> per CSS Custom Properties L1 <declaration-value>.
               if (varDepth > 0) { i++; prevBlocked = false; continue; }
               return false;
             }
           }
-          const esc = readCssEscape(i);
+          const esc = readCssEscape(raw, i);
           if (!esc) return false;
           i = esc.end; prevBlocked = true;
           continue;
