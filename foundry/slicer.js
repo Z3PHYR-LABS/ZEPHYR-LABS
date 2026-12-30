@@ -56,9 +56,17 @@
     const maxY = constY ? 0 : Math.max(Math.abs(a[1]), Math.abs(b[1]), Math.abs(c[1])) / eScale;
     const maxZ = constZ ? 0 : Math.max(Math.abs(a[2]), Math.abs(b[2]), Math.abs(c[2])) / eScale;
     const cMax = Math.max(maxX, maxY, maxZ);
-    const effX = constX ? 0 : (cMax > 2 ? cMax : maxX);
-    const effY = constY ? 0 : (cMax > 2 ? cMax : maxY);
-    const effZ = constZ ? 0 : (cMax > 2 ? cMax : maxZ);
+    const ab0 = b[0] === a[0], ab1 = b[1] === a[1], ab2 = b[2] === a[2];
+    const ac0 = c[0] === a[0], ac1 = c[1] === a[1], ac2 = c[2] === a[2];
+    const bc0 = c[0] === b[0], bc1 = c[1] === b[1], bc2 = c[2] === b[2];
+    const axisAlignedEdge =
+      (ab0 && ab1) || (ab0 && ab2) || (ab1 && ab2) ||
+      (ac0 && ac1) || (ac0 && ac2) || (ac1 && ac2) ||
+      (bc0 && bc1) || (bc0 && bc2) || (bc1 && bc2);
+    const iso = cMax > 1 || !axisAlignedEdge;
+    const effX = constX ? 0 : (iso ? cMax : maxX);
+    const effY = constY ? 0 : (iso ? cMax : maxY);
+    const effZ = constZ ? 0 : (iso ? cMax : maxZ);
     const sX = Math.hypot(sab[0], sac[0], bc[0]);
     const sY = Math.hypot(sab[1], sac[1], bc[1]);
     const sZ = Math.hypot(sab[2], sac[2], bc[2]);
@@ -622,7 +630,7 @@
       }
       const scaledLen2 = (eScale * sLen) * eScale;
       const canceled = isTriCanceled(a, b, c, sab, sac, eScale, sLen);
-      if (sLen === 0 || canceled || scaledLen2 <= 1e-9) continue;
+      if (sLen === 0 || canceled || (Number.isFinite(scaledLen2) ? scaledLen2 <= 1e-9 : sLen <= 1e-12)) continue;
 
       const nz = sn[2] / sLen;
       // Normal points downward

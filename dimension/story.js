@@ -403,7 +403,7 @@ function createDimensionStory() {
       const snapCam = (useMobileCam && snapCh.mobileCamera) ? snapCh.mobileCamera : snapCh.camera;
       yaw = snapCam.yaw;
       pitch = Math.max(-1.45, Math.min(1.45, snapCam.pitch));
-      distance = Math.max(1.0, snapCam.distance);
+      distance = isFiniteNum(snapCam.distance, 0, 1e6) ? Math.max(1.0, snapCam.distance) : (isFiniteNum(s.camera?.distance, 0, 1e6) ? Math.max(1.0, s.camera.distance) : 10.0);
       fov = snapCam.fov || 45.0;
       target = snapCam.target ? snapCam.target.slice() : [0, 0, 0];
       if (explicitFocalRadius === null) {
@@ -423,7 +423,9 @@ function createDimensionStory() {
       pitch = Math.max(-1.45, Math.min(1.45, chA.camera.pitch + (chB.camera.pitch - chA.camera.pitch) * cu));
 
       // Distance interpolation
-      distance = Math.max(1.0, chA.camera.distance + (chB.camera.distance - chA.camera.distance) * cu);
+      const dA = isFiniteNum(chA.camera.distance, 0, 1e6) ? chA.camera.distance : (isFiniteNum(s.camera?.distance, 1.0, 1e6) ? s.camera.distance : 10.0);
+      const dB = isFiniteNum(chB.camera.distance, 0, 1e6) ? chB.camera.distance : dA;
+      distance = Math.max(1.0, dA + (dB - dA) * cu);
 
       // FOV interpolation
       const fovA = chA.camera.fov || 45.0;
@@ -450,7 +452,9 @@ function createDimensionStory() {
         const mB = chB.mobileCamera || chB.camera;
         yaw = mA.yaw + shortestAngleDelta(mA.yaw, mB.yaw) * cu;
         pitch = Math.max(-1.45, Math.min(1.45, mA.pitch + (mB.pitch - mA.pitch) * cu));
-        distance = Math.max(1.0, mA.distance + (mB.distance - mA.distance) * cu);
+        const mdA = isFiniteNum(mA.distance, 0, 1e6) ? mA.distance : distance;
+        const mdB = isFiniteNum(mB.distance, 0, 1e6) ? mB.distance : mdA;
+        distance = Math.max(1.0, mdA + (mdB - mdA) * cu);
         fov = (mA.fov || 45.0) + ((mB.fov || 45.0) - (mA.fov || 45.0)) * cu;
         const mtA = mA.target || [0, 0, 0];
         const mtB = mB.target || [0, 0, 0];

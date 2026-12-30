@@ -5623,11 +5623,14 @@ test('PR #73 R35 falsification: coordinate-ULP perturbation guard (SCI-R34-001, 
 
 test('PR #73 R36 falsification: shifted isotropic ULP coupling (SCI-R35-007) and stl() float32-collapse/tiny normals (SCI-R35-011, ARB-R35-014)', () => {
   const SlicerMod = require('./slicer.js');
-  const c = Math.cos(-Math.PI / 4), s = Math.sin(-Math.PI / 4);
-  const rot = ([x, y, z]) => [x * c - y * s, x * s + y * c, z];
-  const tri4c = [[rot([1e8, 0, 0]), rot([1e8 + 100, 100 * 3 / 17, 0]), rot([1e8 + 50, 50 * 3 / 17, 0])]];
-  const tri4 = [[[1e9, 0, 0], [1e9 + 100, 100 * 7 / 13, 0], [1e9 + 33, 33 * 7 / 13, 0]]];
-  for (const [lbl, tri] of [['tri4c', tri4c], ['tri4', tri4]]) {
+  // Non-vacuous against fcc4ff4 (all three pass fcc4ff4 audit() without error)
+  const fccRepros = [
+    ['arbR36_fcc', [[11.356496649992499, 10.741942741165118, 3.2816147620907468], [654.0424928029454, 12.288434602627602, 3.7540610080179553], [230.05520114269567, 11.268196259422654, 3.4423828238583902]].map(p => p.map(x => x * 1024))],
+    ['sciR36_fcc', [[0, 0, 0], [236470.1256727619, -108.41187935533526, 485.0341342463794], [1648054.012506593, -755.5653479129542, 3380.3950874268203]]],
+    ['sci2d_fcc', [[0, 0, 0], [12206.537349293234, 21.117298816180664, 0], [40897.85383854977, 70.7532509617995, 0]]]
+  ];
+  for (const [lbl, t] of fccRepros) {
+    const tri = [t];
     assert.throws(() => EnclosureMesh.audit(tri), /Degenerate/i, `${lbl}: audit`);
     assert.throws(() => EnclosureMesh.auditTopology(tri), /Degenerate/i, `${lbl}: auditTopology`);
     assert.strictEqual(SlicerMod.analyzeManifoldMesh(tri).reason, 'degenerate_triangle', `${lbl}: analyzeManifoldMesh`);
@@ -5645,6 +5648,49 @@ test('PR #73 R36 falsification: shifted isotropic ULP coupling (SCI-R35-007) and
   const tiny = [[[0, 0, 0], [1e-5, 0, 0], [0, 1e-5, 0]]];
   const dvT = new DataView(EnclosureMesh.stl(tiny));
   assert.deepStrictEqual([dvT.getFloat32(84, true), dvT.getFloat32(88, true), dvT.getFloat32(92, true)], [0, 0, 0], 'ARB-R35-014: 1e-5 tiny triangle must emit [0,0,0]');
+});
+
+test('PR #73 R37 falsification: axisAlignedEdge isotropic ULP coupling (R37-FOU-01) and float32-native stl() normals (R37-FOU-02)', () => {
+  const SlicerMod = require('./slicer.js');
+  const exactRepros = [
+    ['ARB-R36-001', [[11.356496649992499, 10.741942741165118, 3.2816147620907468], [654.0424928029454, 12.288434602627602, 3.7540610080179553], [230.05520114269567, 11.268196259422654, 3.4423828238583902]].map(p => p.map(x => x * 1024))],
+    ['SCI-R36-001', [[0, 0, 0], [236470.1256727619, -108.41187935533526, 485.0341342463794], [1648054.012506593, -755.5653479129542, 3380.3950874268203]]],
+    ['SCI-2D', [[0, 0, 0], [12206.537349293234, 21.117298816180664, 0], [40897.85383854977, 70.7532509617995, 0]]]
+  ];
+  for (const [lbl, t] of exactRepros) {
+    const tri = [t];
+    assert.throws(() => EnclosureMesh.audit(tri), /Degenerate/i, `${lbl}: audit`);
+    assert.throws(() => EnclosureMesh.auditTopology(tri), /Degenerate/i, `${lbl}: auditTopology`);
+    assert.strictEqual(SlicerMod.analyzeManifoldMesh(tri).reason, 'degenerate_triangle', `${lbl}: analyzeManifoldMesh`);
+    assert.strictEqual(SlicerMod.auditOverhangs(tri).downwardFacets, 0, `${lbl}: auditOverhangs`);
+    const dv = new DataView(EnclosureMesh.stl(tri));
+    assert.deepStrictEqual([dv.getFloat32(84, true), dv.getFloat32(88, true), dv.getFloat32(92, true)], [0, 0, 0], `${lbl}: stl() normal must be [0,0,0]`);
+  }
+
+  // SCI-R36-002 exact float32 collinear residual -> [0, 0, 0]
+  const f32Residual = [[[1718041.3148664853, 1718041.3148664853, 0], [1718035.7383709126, 1718032.6772745948, 0], [1718040.2467522742, 1718039.5682498286, 0]]];
+  const dvR = new DataView(EnclosureMesh.stl(f32Residual));
+  assert.deepStrictEqual([dvR.getFloat32(84, true), dvR.getFloat32(88, true), dvR.getFloat32(92, true)], [0, 0, 0], 'SCI-R36-002 residual: must emit [0,0,0]');
+
+  // ARB-R36-002 -> [0, 0, 1] and SCI-R36-002 -> [0, 0, -1]
+  for (const [lbl, tri, zExpect] of [
+    ['ARB-R36-002', [[1e8, 0, 0], [1e8 + 16, 16, 0], [1e8 + 8.5, 8.4, 0]], 1],
+    ['SCI-R36-002', [[1e7, 1e7, 0], [1e7 + 2, 1e7 + 0.6, 0], [1e7 + 4, 1e7 + 1.201, 0]], -1]
+  ]) {
+    const dv = new DataView(EnclosureMesh.stl([tri]));
+    const n = [dv.getFloat32(84, true), dv.getFloat32(88, true), dv.getFloat32(92, true)];
+    const qa = tri[0].map(Math.fround), qb = tri[1].map(Math.fround), qc = tri[2].map(Math.fround);
+    const qab = [qb[0] - qa[0], qb[1] - qa[1], qb[2] - qa[2]];
+    const qac = [qc[0] - qa[0], qc[1] - qa[1], qc[2] - qa[2]];
+    const qn = [qab[1] * qac[2] - qab[2] * qac[1], qab[2] * qac[0] - qab[0] * qac[2], qab[0] * qac[1] - qab[1] * qac[0]];
+    const ql = Math.hypot(...qn);
+    const nl = Math.hypot(...n);
+    assert.ok(nl > 0, `${lbl}: expected non-zero normal`);
+    const cos = (n[0] * qn[0] + n[1] * qn[1] + n[2] * qn[2]) / (nl * ql);
+    assert.ok(cos >= 0.99999, `${lbl}: cos=${cos} < 0.99999`);
+    if (zExpect > 0) assert.ok(n[2] > 0.999, `${lbl}: expected +Z normal (got ${n})`);
+    else assert.ok(n[2] < -0.999, `${lbl}: expected -Z normal (got ${n})`);
+  }
 });
 
 

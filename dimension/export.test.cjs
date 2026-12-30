@@ -1841,10 +1841,11 @@ test('PR #73 R35 falsification: ARB-R34-001..012, SEC-R34-002..007, SCI-R34-004.
     'ARB-R34-001: body style="background:#fff;color:#fff" without <style> must fail'
   );
 
-  // ARB-R34-002 / SEC-R34-003: exiting <svg><foreignObject><div> pops orphaned HTML domStack frames
-  assert.ok(
-    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div.dk{background:#000;color:#fff;}'), '<svg><foreignObject><div class="dk"></foreignObject></svg><p style="color:#fff">Outside</p>')).violations.some(v => v.rule === 'color-contrast'),
-    'ARB-R34-002/SEC-R34-003: unclosed <div class="dk"> inside foreignObject must not wrap following <p>'
+  // ARB-R34-002 / SEC-R34-003 / R37-DIM-02: verified in Chromium 161 — </foreignObject></svg> inside unclosed <div class="dk"> is ignored so <p> stays inside div.dk
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div.dk{background:#000;color:#fff;}'), '<svg><foreignObject><div class="dk"></foreignObject></svg><p style="color:#fff">Inside</p>')).pass,
+    true,
+    'R37-DIM-02 (Chromium 161 parity): </foreignObject></svg> inside open <div class="dk"> must not close div.dk'
   );
 
   // SCI-R34-004 / ARB-R34-005: HTML element inside <svg><foreignObject> gets mounted and audited
@@ -1926,8 +1927,8 @@ test('PR #73 R35 falsification: ARB-R34-001..012, SEC-R34-002..007, SCI-R34-004.
 
   // SEC-R34-007 & ARB-R35-013: backslash-CRLF vs unescaped LF inside unquoted url()
   const escCrlf = DimensionExport.auditAccessibility(mkDoc('', '<p style="background:url(a\\\r\n)b);color:#fff">x</p>'));
-  assert.equal(escCrlf.pass, false, 'SEC-R34-007: backslash-CRLF url() must fail closed');
   assert.equal(escCrlf.violations.some(v => /unescaped newline/i.test(v.message)), false, 'ARB-R35-013: backslash-CRLF continuation must NOT emit unescaped newline');
+  assert.ok(escCrlf.violations.some(v => /escape sequence/i.test(v.message)), 'SEC-R34-007: backslash-CRLF must fail specifically on unsupported escape sequence');
   const rawLf = DimensionExport.auditAccessibility(mkDoc('', '<p style="background:url(a\nb);color:#fff">x</p>'));
   assert.ok(rawLf.violations.some(v => /unescaped newline/i.test(v.message)), 'ARB-R35-013: unescaped LF in unquoted url() must fail with unescaped newline');
 
@@ -1964,11 +1965,11 @@ test('PR #73 R36 falsification: ARB-R35-001..013, SEC-R35-001..010, SCI-R35-001.
     assert.ok(r.violations.some(v => /nesting depth exceeded/i.test(v.message)), `ARB-R35-001 (${lbl}): must fail closed on nsStack overflow`);
   }
 
-  // ARB-R35-002 & SEC-R35-008: bracket tracking & unmatched ']' in parseDecls
+  // ARB-R35-002 & SEC-R35-008: non-vacuous bracket tracking & unmatched ']' in parseDecls
   assert.equal(
-    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<p style="x:[a;color:#000;y:];color:#fff">bad</p>')).pass,
-    false,
-    'ARB-R35-002: semicolon inside [...] must not split declarations'
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<p style="x:[a;background:#000;y:];color:#fff">bad</p>')).violations.some(v => /1\.00:1/.test(v.message)),
+    true,
+    'ARB-R35-002: background:#000 inside [...] must NOT apply to <p style="color:#fff"> (must fail 1.00:1)'
   );
   assert.ok(
     DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<p style="margin:0];color:#fff">bad</p>')).violations.some(v => /unmatched bracket/i.test(v.message)),
@@ -1981,16 +1982,19 @@ test('PR #73 R36 falsification: ARB-R35-001..013, SEC-R35-001..010, SCI-R35-001.
     'SEC-R35-009: <svg><rect style="margin:0)"> must fail closed even with zero <style> blocks'
   );
 
-  // SEC-R35-002 / SCI-R35-002: </div> / </td> inside integration point must not pop outer HTML container
+  // SEC-R35-002 / SCI-R35-002 / R37-DIM-02: non-vacuous integration-point end tags (including <div></svg> inside foreignObject/desc/title/mtext/mi/annotation-xml)
   for (const [open, close] of [
     ['<svg><foreignObject>', '</foreignObject></svg>'],
     ['<svg><desc>', '</desc></svg>'],
     ['<svg><title>', '</title></svg>'],
     ['<math><mtext>', '</mtext></math>'],
+    ['<math><mi>', '</mi></math>'],
     ['<math><annotation-xml encoding="text/html">', '</annotation-xml></math>']
   ]) {
     const r = DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div.dk{background:#000;color:#fff;}'), `<div class="dk">${open}</div>${close}<p style="color:#fff">StillDark</p></div>`));
     assert.equal(r.pass, true, `SEC-R35-002: </div> inside ${open} must not close outer div.dk`);
+    const rMismatched = DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div.dk{background:#000;color:#fff;}'), `<div class="dk">${open}<div>${close}</div>${close}<p style="color:#fff">StillDark</p></div>`));
+    assert.equal(rMismatched.pass, true, `R37-DIM-02: mismatched ${close} inside open <div> in ${open} must not pop outer div.dk`);
   }
 
   // SEC-R35-003 / SCI-R35-003: <div> inside <foreignObject> must not close outer <p>
@@ -2007,10 +2011,18 @@ test('PR #73 R36 falsification: ARB-R35-001..013, SEC-R35-001..010, SCI-R35-001.
     'SEC-R35-004: </svg> inside nested <div> in foreignObject must not break outer context'
   );
 
-  // SEC-R35-005: integration point container background applies to descendant HTML <p>
+  // SEC-R35-005 & R37-DIM-03: integration point & foreign <svg>/<math> container backgrounds/selectors apply to descendant HTML
   assert.ok(
     DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<svg><foreignObject style="background:#000"><p style="color:#000">Hidden</p></foreignObject></svg>')).violations.some(v => /1\.00:1/.test(v.message)),
     'SEC-R35-005: <foreignObject style="background:#000"> must propagate bg to child <p style="color:#000">'
+  );
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}svg>foreignObject{background:#000;}'), '<svg><foreignObject><p style="color:#000">Hidden</p></foreignObject></svg>')).violations.some(v => /1\.00:1/.test(v.message)),
+    'R37-DIM-03: svg>foreignObject selector must match and propagate bg'
+  );
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<svg style="background:#000"><foreignObject><p style="color:#000">Hidden</p></foreignObject></svg>')).violations.some(v => /1\.00:1/.test(v.message)),
+    'R37-DIM-03: <svg style="background:#000"> must propagate bg into foreignObject'
   );
 
   // SCI-R35-004: svg > p must NOT match <svg><foreignObject><p>
@@ -2020,36 +2032,61 @@ test('PR #73 R36 falsification: ARB-R35-001..013, SEC-R35-001..010, SCI-R35-001.
     'SCI-R35-004: svg>p must not match <svg><foreignObject><p>'
   );
 
-  // SCI-R35-006 & ARB-R35-003: <dialog> stops <li>; <option>/<optgroup> do NOT stop <li>
-  assert.equal(
-    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}li.dk{background:#000;color:#fff;}li.lt{background:#fff;color:#000;}li.dk li.lt{background:#fff;color:#fff;}'), '<ul><li class="dk"><dialog><li class="lt"><span style="color:#fff">FailIfClosed</span></dialog></ul>')).pass,
-    false,
-    'SCI-R35-006: <dialog> must stop <li> implicit closing'
-  );
-  for (const mid of ['<option>', '<optgroup>']) {
+  // R37-DIM-06 / SEC-R36-005 & ARB-R35-003: <dialog>, <search>, <option>, <optgroup> do NOT stop <li> (matching Chromium 161)
+  for (const mid of ['<dialog>', '<search>', '<option>', '<optgroup>']) {
     assert.equal(
       DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}li.lt{background:#fff;color:#000;}li.dk{background:#000;color:#fff;}li.lt li.dk{background:#fff;color:#fff;}'), `<ul><li class="lt">${mid}<li class="dk"><span style="color:#fff">OK</span></ul>`)).pass,
       true,
-      `ARB-R35-003: ${mid} must not stop <li> implicit closing`
+      `R37-DIM-06/ARB-R35-003: ${mid} must not stop <li> implicit closing`
     );
   }
 
-  // ARB-R35-004 / SEC-R35-006 / SCI-R35-009: <head><noscript> allows head/noscript/script/base/template/title and </br>
-  for (const inner of ['<head></head>', '<noscript></noscript>', '<script></script>', '<base>', '<template></template>', '<title>X</title>', '</br>']) {
-    const doc = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><noscript>${inner}</noscript>${cspMeta}<title>T</title>${st('body{background:#000;color:#fff;}')}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`;
-    assert.equal(DimensionExport.auditAccessibility(doc).pass, true, `ARB-R35-004/SEC-R35-006: ${inner} inside <head><noscript> must not close <head>`);
+  // R37-DIM-01 (WHATWG HTML5 §13.2.6.4.5 verified in Chromium 161 JS-off)
+  for (const stayInHead of ['<html></html>', '</body>', '</noscript>']) {
+    const doc = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><noscript>${stayInHead}</noscript>${cspMeta}<title>T</title>${st('body{background:#000;color:#fff;}')}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`;
+    assert.equal(DimensionExport.auditAccessibility(doc).pass, true, `R37-DIM-01: ${stayInHead} in <head><noscript> stays in <head>`);
+  }
+  for (const closeHead of ['</br>', '<script></script></br>', '<base></br>', '<template></template></br>', '<title>X</title></br>', '<style></style></br>', '<head></head></br>', '<script></script></body>', '<script></script></html>', '<title>X</title></body>']) {
+    const doc = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><noscript>${closeHead}</noscript>${cspMeta}<title>T</title>${st('body{background:#000;color:#fff;}')}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`;
+    assert.ok(DimensionExport.auditAccessibility(doc).violations.some(v => v.rule === 'security-csp'), `R37-DIM-01: ${closeHead} in <head><noscript> closes <head> so CSP is dropped (matching Chromium 161)`);
   }
 
-  // SCI-R35-008: html{opacity:0.5} hoists bodyBgPre behind html opacity layer
-  assert.equal(
-    DimensionExport.auditAccessibility(mkDoc(st('html{opacity:0.5;}body{background:#000;color:#fff;}main{color:#fff;}'))).pass,
-    true,
-    'SCI-R35-008: html{opacity:0.5} must hoist bodyBgPre behind html opacity layer'
+  // R37-DIM-04 (SCI-R36-004 / SEC-R36-004 / ARB-R36-006): html{opacity:0.5}body{background:#000} paints rgb(126,126,126) -> fails contrast
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('html{opacity:0.5;}body{background:#000;color:#fff;}main{color:#fff;}'))).violations.some(v => v.rule === 'color-contrast'),
+    'R37-DIM-04: html{opacity:0.5}body{background:#000} must fail contrast (matching Chromium 161 rgb(126,126,126))'
+  );
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('html{opacity:0.4;}'))).violations.some(v => v.rule === 'color-contrast'),
+    'R37-DIM-04: html{opacity:0.4} alone must fail contrast on default white canvas'
   );
 
-  // ARB-R35-008 / UX-R35-008 / SEC-R35-010 / ARB-R35-011 / ARB-R35-012: badge sanitization & exact flagship match
+  // R37-DIM-05 & R37-DIM-07: LIFO crossed delimiters, unclosed inline comment, <bad-url-token>
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<p style="x:([)];color:#fff">bad</p>')).pass, false, 'R37-DIM-05: crossed ([)] in inline style fails closed');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('p{x:([)];}body{background:#000;color:#fff;}'))).pass, false, 'R37-DIM-05: crossed ([)] in stylesheet fails closed');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<p style="/*">x</p>')).violations.some(v => /unclosed comment/i.test(v.message)), 'R37-DIM-05: unclosed inline /* fails closed');
+  for (const badUrl of ['url(a b)', 'url(a\tb)', 'url(a"b)', "url(a'b)", 'url(a(b)', 'url(a\x07b)']) {
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<p style="background:${badUrl.replace(/"/g, '&quot;')};color:#fff">x</p>`)).pass, false, `R37-DIM-07: ${JSON.stringify(badUrl)} must fail closed`);
+  }
+
+  // R37-DIM-08: normHeader preserves double-operators while collapsing valid @supports spacing
+  for (const dblOp of ['= =', '= >', '= <', '> >', '< <', ': =', '<= =']) {
+    const r = DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}@media (width ${dblOp} 1px){footer{color:#fff;}}@media (width${dblOp.replace(/\s+/g, '')}1px){footer{background:#000;}}`)));
+    assert.ok(r.violations.some(v => /1\.00:1/.test(v.message)), `R37-DIM-08: double-op "${dblOp}" must not collapse`);
+  }
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (display:grid){footer{color:#fff;}}@supports (display: grid){footer{background:#000;color:#fff;}}'))).pass,
+    true,
+    'R37-DIM-08: @supports (display:grid) and @supports (display: grid) must normalize identically and collapse'
+  );
+
+  // R37-DIM-09 / ARB-R35-008 / UX-R35-008 / SEC-R35-010 / ARB-R35-011 / ARB-R35-012: badge & title fillers stripped BEFORE 40-char clip
   const baseCustom = { schema: 1, name: 'Custom Zephyr Sentinel-1 Clone', duration: 4, mode: 'time', background: '#10121e', objects: [{ id: 'c', shape: 'cube', color: '#5eead4', scale: 1, from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0] }] };
   assert.ok(DimensionExport.exportLaunchSite(baseCustom).includes('<span class="badge">OFFLINE 3D</span>'), 'ARB-R35-012: substring clone must emit OFFLINE 3D');
   assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: '\u200b\u202e\ufeff' }).includes('<span class="badge">OFFLINE 3D</span>'), 'ARB-R35-008/SEC-R35-010: zero-width/bidi-only badge falls back to OFFLINE 3D');
-  assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: 'LAB\n  01' }).includes('<span class="badge">LAB 01</span>'), 'ARB-R35-011: whitespace/newline collapsed in badge');
+  assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: '\u200d'.repeat(40) + 'REAL' }).includes('<span class="badge">REAL</span>'), 'R37-DIM-09: ZWJ stripped before 40-unit clip');
+  assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: '\u200d'.repeat(40) }).includes('<span class="badge">OFFLINE 3D</span>'), 'R37-DIM-09: ZWJ-only badge falls back to OFFLINE 3D');
+  assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: '\u200d'.repeat(20) + 'ABCDEFGHIJKLMNOPQRSTUV' }).includes('<span class="badge">ABCDEFGHIJKLMNOPQRSTUV</span>'), 'R37-DIM-09: leading ZWJ must not truncate visible chars');
+  assert.ok(DimensionExport.exportLaunchSite(baseCustom, { badge: 'LAB\u00a0\n  01' }).includes('<span class="badge">LAB 01</span>'), 'R37-DIM-09: Unicode ws/NBSP collapsed in badge');
+  assert.ok(DimensionExport.exportLaunchSite({ ...baseCustom, name: '\u3164\u2800' }).includes('<h1>Zephyr Dimension · 3D Showcase</h1>'), 'R37-DIM-09: Unicode filler-only name falls back to default <h1>');
 });

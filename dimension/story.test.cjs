@@ -1600,6 +1600,20 @@ test('PR #73 R36 falsification: reducedMotion clamps snapCam.distance >= 1.0 (SC
   assert.equal(r.distance, 1.0, 'SCI-R35-012: reducedMotion snapCam.distance must clamp to >= 1.0');
 });
 
+test('PR #73 R37 falsification: sampleCamera guards non-finite/undefined distance across all branches (R37-UX-07)', () => {
+  for (const bad of [NaN, Infinity, -Infinity, undefined]) {
+    const s1 = DimensionStory.defaultStory();
+    s1.chapters[0].camera.distance = bad;
+    const rRm = DimensionStory.sampleCamera(s1, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, reducedMotion: true });
+    assert.ok(Number.isFinite(rRm.distance) && Number.isFinite(rRm.effectiveDistance) && rRm.distance >= 1.0);
+    const rNorm = DimensionStory.sampleCamera(s1, 0.1, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, reducedMotion: false });
+    assert.ok(Number.isFinite(rNorm.distance) && Number.isFinite(rNorm.effectiveDistance) && rNorm.distance >= 1.0);
+    s1.chapters[0].mobileCamera = { yaw: 0.4, pitch: -0.2, distance: bad, target: [0, 0, 0], fov: 45 };
+    const rMob = DimensionStory.sampleCamera(s1, 0.1, { viewportWidth: 390, viewportHeight: 844, activeChapterIndex: 0, reducedMotion: false, useMobileCamera: true });
+    assert.ok(Number.isFinite(rMob.distance) && Number.isFinite(rMob.effectiveDistance) && rMob.distance >= 1.0);
+  }
+});
+
 
 
 

@@ -70,8 +70,8 @@ const mutants = [
     name: 'Mutant 6: Bypass escapeHTML on product launch title in exportLaunchSite',
     target: 'export',
     mutate: (src) => src.replace(
-      "const title = escapeHTML(String(options.title || s.name || 'Zephyr Dimension · 3D Showcase').slice(0, 160));",
-      "const title = String(options.title || s.name || 'Zephyr Dimension · 3D Showcase').slice(0, 160);"
+      "const title = escapeHTML(cleanTextOpt(options.title, 160) || cleanTextOpt(s.name, 160) || 'Zephyr Dimension · 3D Showcase');",
+      "const title = cleanTextOpt(options.title, 160) || cleanTextOpt(s.name, 160) || 'Zephyr Dimension · 3D Showcase';"
     )
   },
   {

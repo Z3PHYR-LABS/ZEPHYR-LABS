@@ -174,7 +174,7 @@
       {
         "id": "telemetry",
         "progress": 0.66,
-        "focalRadius": 3.35,
+        "focalRadius": 3.5,
         "title": "Environmental Sensing & Fast Wake",
         "badge": "STAGE 03 · 66%",
         "description": "Illustrative atmospheric sensing zone (uncalibrated, lid-off prototype) and tactile wake button layout.",
