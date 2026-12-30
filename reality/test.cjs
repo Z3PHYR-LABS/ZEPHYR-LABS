@@ -870,9 +870,9 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
 
     // R15 ARB-R15-001: SpatialCore.step validates b.r, s.bounce, and s.gravity upfront
     const spValid = () => ({ gravity: 0, bounce: 0.5, bodies: [{ p: [0, 1, 0], v: [0, 0, 0], m: 1, r: 0.2, fixed: false }], springs: [] });
-    for (const badR of [0, -0.2, NaN, Infinity, '0.2']) {
+    for (const badR of [0, -0.2, NaN, Infinity, '0.2', 3.5, 4, 1e308]) {
       const sc = spValid(); sc.bodies[0].r = badR;
-      assert.throws(() => rscMod.step(sc, 1 / 60), /radius/i, 'ARB-R15-001: reject bad b.r=' + badR);
+      assert.throws(() => rscMod.step(sc, 1 / 60), /radius/i, 'ARB-R15-001/SCI-PR74-001: reject bad b.r=' + badR);
     }
     for (const badBounce of [-0.1, 1.1, NaN, Infinity, '0.5']) {
       const sc = spValid(); sc.bounce = badBounce;
@@ -882,6 +882,14 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
       const sc = spValid(); sc.gravity = badG;
       assert.throws(() => rscMod.step(sc, 1 / 60), /gravity/i, 'ARB-R15-001: reject bad s.gravity=' + badG);
     }
+
+    // R2 ARB-PR74-003: RealityCore.step rejects non-array s.springs
+    for (const badSp of [null, {}, '[]', 42]) {
+      const sc = c.preset('collision'); sc.springs = badSp;
+      assert.throws(() => c.step(sc, 1 / 240), /springs/i, 'ARB-PR74-003: reject non-array s.springs');
+    }
+    const scUndefSp = c.preset('collision'); delete scUndefSp.springs;
+    assert.doesNotThrow(() => c.step(scUndefSp, 1 / 240), 'ARB-PR74-003: allow undefined s.springs');
 }
   console.log('Passed R45 comprehensive real RealityGhost + atomic rollback + projectionDeltaUg + mutant checks');
 })().catch(err => { console.error(err); process.exit(1); });

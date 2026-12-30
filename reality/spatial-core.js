@@ -441,8 +441,8 @@ const SpatialCore = (function spatialCore() {
       if (b.fixed !== undefined && typeof b.fixed !== 'boolean') {
         throw Error('Invalid body fixed flag: must be a boolean.');
       }
-      if (typeof b.r !== 'number' || !Number.isFinite(b.r) || b.r <= 0) {
-        throw Error('Invalid body radius: must be a positive finite number.');
+      if (typeof b.r !== 'number' || !Number.isFinite(b.r) || b.r <= 0 || b.r >= 3.5) {
+        throw Error('Invalid body radius: must be a positive finite number < 3.5.');
       }
       if (!b.fixed) {
         if (typeof b.m !== 'number') {

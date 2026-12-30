@@ -691,6 +691,8 @@
         roughness = Math.max(0.08, Math.min(1, pbr.roughnessFactor));
         if (pbr.roughnessFactor < 0.08) {
           this._addWarning(`glTF material roughnessFactor ${pbr.roughnessFactor} was clamped to studio minimum 0.08.`);
+        } else if (pbr.roughnessFactor > 1) {
+          this._addWarning(`glTF material roughnessFactor ${pbr.roughnessFactor} was clamped to maximum 1.`);
         }
       }
 

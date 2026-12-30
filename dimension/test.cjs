@@ -505,5 +505,16 @@ console.log("Passed",(function r26Checks(){
   assert.ok(drawCalls > drawsBefore, "restore must redraw last scene");
   draw.dispose();
   assert.equal(listeners.size, 0, "dispose must remove both context listeners");
-  console.log("Passed ARB-003 webglcontextlost/webglcontextrestored listener cleanup & restore check");
+  let deletes = 0;
+  const lostGl = Object.assign({}, mockGl, {
+    deleteBuffer() { deletes++; }, deleteShader() { deletes++; }, deleteProgram() { deletes++; },
+    isContextLost: () => false
+  });
+  const lostCanvas = Object.assign({}, canvas, { getContext: () => lostGl });
+  const drawLost = DimensionCore.renderer(lostCanvas);
+  listeners.get("webglcontextlost")({ preventDefault() {} });
+  drawLost.dispose();
+  assert.equal(deletes, 0, "ARB-PR74-002: dispose must skip GPU deletes when contextLost is true");
+  assert.match(DimensionCore.DimensionFactorySource, /function draw\(s,t,options\)\{if\(disposed\)return;lastDraw=\{s,t,options\};/, "ARB-PR74-002: draw must check disposed before assigning lastDraw");
+  console.log("Passed ARB-003/ARB-PR74-002 webglcontextlost/webglcontextrestored listener cleanup & restore check");
 })();

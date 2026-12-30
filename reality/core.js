@@ -21,6 +21,7 @@ const RealityCore=(function makeCore(){
   if(typeof dt!=="number"||!Number.isFinite(dt)||dt<=0||dt>1)throw Error("Invalid dt: must be a positive finite number <= 1.");
   if(!s||!Array.isArray(s.bodies))throw Error("Invalid scene.");
   for(const b of s.bodies){if(!b.fixed&&(typeof b.m!=="number"||!Number.isFinite(b.m)||b.m<=0))throw Error("Invalid body mass: non-fixed body mass must be a positive finite number.");}
+  if(s.springs!==undefined&&!Array.isArray(s.springs))throw Error("Invalid springs");
   const bs=s.bodies, springs=Array.isArray(s.springs)?s.springs:[], f=bs.map(b=>({x:0,y:b.m*s.gravity})), ix=new Map(bs.map((b,i)=>[b.id,i]));
   const omegaSq=new Array(bs.length).fill(0), gamma=new Array(bs.length).fill(0);
   for(const l of springs){const i=ix.get(l.a),j=ix.get(l.b),a=bs[i],b=bs[j];if(!a||!b)continue;if(typeof l.k!=="number"||!Number.isFinite(l.k)||l.k<0||typeof l.damping!=="number"||!Number.isFinite(l.damping)||l.damping<0)throw Error("Invalid spring parameter.");const ia=a.fixed?0:1/a.m,ib=b.fixed?0:1/b.m,mf=ia+ib;if(!a.fixed){omegaSq[i]+=l.k*mf;gamma[i]+=l.damping*mf;}if(!b.fixed){omegaSq[j]+=l.k*mf;gamma[j]+=l.damping*mf;}}
