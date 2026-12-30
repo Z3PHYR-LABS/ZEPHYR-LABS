@@ -296,8 +296,16 @@
     const G = isFiniteNumber(scene.G) ? scene.G : 0;
 
     for (const b of scene.bodies) {
+      if (!b || typeof b !== 'object') throw new Error('Invalid energy input: body object required.');
+      if (!isFiniteNumber(b.x) || !isFiniteNumber(b.y)) throw new Error('Non-finite energy input: body position must be finite.');
+      const vx = b.vx === undefined ? 0 : b.vx;
+      const vy = b.vy === undefined ? 0 : b.vy;
+      if (!isFiniteNumber(vx) || !isFiniteNumber(vy)) throw new Error('Non-finite energy input: body velocity must be finite.');
       if (!b.fixed) {
-        kinetic += 0.5 * b.m * ((b.vx || 0) * (b.vx || 0) + (b.vy || 0) * (b.vy || 0));
+        if (!isFiniteNumber(b.m) || b.m < 0) throw new Error(isFiniteNumber(b.m) ? 'Invalid energy input: body mass must be non-negative.' : 'Non-finite energy input: body mass must be finite.');
+        kinetic += 0.5 * b.m * (vx * vx + vy * vy);
+      } else if (b.m !== undefined && !isFiniteNumber(b.m)) {
+        throw new Error('Non-finite energy input: fixed body mass must be finite.');
       }
       // Height from bottom y = 8 (ground)
       gravityPotential += b.m * g * (8 - b.y);
@@ -657,19 +665,21 @@
       throw new Error('Invalid tolerance in work-energy tracker: must be a positive finite number.');
     }
 
-    let initialEnergy = initialScene ? computeSceneEnergy(initialScene).total : 0;
-    if (!isFiniteNumber(initialEnergy)) {
-      throw new Error('Non-finite initial energy in work-energy tracker.');
+    function computeInitialEnergy(scene, label) {
+      if (!scene) return 0;
+      let total;
+      try { total = computeSceneEnergy(scene).total; }
+      catch (err) { throw /non-finite/i.test(err.message) ? new Error(`Non-finite initial energy in ${label}: ${err.message}`) : err; }
+      if (!isFiniteNumber(total)) throw new Error(`Non-finite initial energy in ${label}.`);
+      return total;
     }
+
+    let initialEnergy = computeInitialEnergy(initialScene, 'work-energy tracker');
     let accumulatedWork = 0;
     let history = [];
 
     function reset(scene) {
-      const nextInitial = scene ? computeSceneEnergy(scene).total : 0;
-      if (!isFiniteNumber(nextInitial)) {
-        throw new Error('Non-finite initial energy in work-energy tracker reset.');
-      }
-      initialEnergy = nextInitial;
+      initialEnergy = computeInitialEnergy(scene, 'work-energy tracker reset');
       accumulatedWork = 0;
       history = [];
     }
@@ -731,10 +741,16 @@
         throw new Error('Total dissipated work overflowed finite bounds in work-energy audit.');
       }
       const currentEnergy = currentScene ? computeSceneEnergy(currentScene).total : (history.length ? history[history.length - 1].total : 0);
+      if (!isFiniteNumber(currentEnergy)) {
+        throw new Error('Non-finite energy detected in work-energy audit.');
+      }
       const balance = currentEnergy - totalDissipated;
       const denom = Math.abs(initialEnergy) > 1e-6 ? Math.abs(initialEnergy) : 1.0;
       const balanceError = Math.abs(balance - initialEnergy);
       const relativeDrift = balanceError / denom;
+      if (!isFiniteNumber(balance) || !isFiniteNumber(balanceError) || !isFiniteNumber(relativeDrift)) {
+        throw new Error('Non-finite work-energy balance or drift detected in audit.');
+      }
       const isConservative = Math.abs(totalDissipated) < 1e-9;
 
       return {

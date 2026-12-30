@@ -918,6 +918,14 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
       const sc = spValid(); sc.gravity = okG;
       assert.doesNotThrow(() => rscMod.step(sc, 1 / 60), 'SCI-MAIN-01360490-002: allow boundary s.gravity=' + okG);
     }
+
+    // R2 ARB-PR76-003: RealityCore.step gates b.r < 4 on s.wall
+    {
+      const noWall = c.preset('collision'); noWall.wall = false; noWall.bodies[0].r = 5;
+      assert.doesNotThrow(() => c.step(noWall, 1 / 240), 'ARB-PR76-003: allow wall:false, r:5');
+      const withWall = c.preset('collision'); withWall.wall = true; withWall.bodies[0].r = 4;
+      assert.throws(() => c.step(withWall, 1 / 240), /radius/i, 'ARB-PR76-003: reject wall:true, r:4');
+    }
 }
   console.log('Passed R45 comprehensive real RealityGhost + atomic rollback + projectionDeltaUg + mutant checks');
 })().catch(err => { console.error(err); process.exit(1); });
