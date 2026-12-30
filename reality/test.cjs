@@ -29,7 +29,7 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     throw new Error(`Unclosed ${marker}`);
   };
 
-  // --- real RealityGhost workEnergyTracker.record() atomicity & finiteness ---
+  // --- real RealityGhost workEnergyTracker.record() atomicity, finiteness & restoreCheckpoint clamp ---
   {
     const baseScene = c.preset('spring');
     const tracker = RG.createWorkEnergyTracker(baseScene);
@@ -39,6 +39,16 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     assert.equal(recordThrew, true, 'R43 #8: throwing scene propagates from record()');
     assert.equal(tracker.accumulatedWork, 0, 'R43 #8: record() fault must not mutate accumulatedWork');
     assert.equal(tracker.audit(baseScene, 0).totalWorkDissipated, 0, 'R43 #8: totalWorkDissipated stays 0 on record() fault');
+
+    // R45 #9/#10: non-finite initialEnergy in constructor & reset(), non-finite t & workInStep in record()
+    const badInitScene = c.preset('spring');
+    badInitScene.bodies[1].m = NaN;
+    assert.throws(() => RG.createWorkEnergyTracker(badInitScene), /Non-finite initial energy/i, 'R45: constructor rejects NaN initialEnergy');
+    assert.throws(() => tracker.reset(badInitScene), /Non-finite initial energy/i, 'R45: reset() rejects NaN initialEnergy');
+    assert.throws(() => tracker.record(baseScene, NaN, 0), /Non-finite time/i, 'R45: record() rejects NaN t');
+    assert.throws(() => tracker.record(baseScene, Infinity, 0), /Non-finite time/i, 'R45: record() rejects Infinity t');
+    assert.throws(() => tracker.record(baseScene, 0.1, NaN), /Non-finite workInStep/i, 'R45: record() rejects NaN workInStep');
+    assert.throws(() => tracker.record(baseScene, 0.1, -Infinity), /Non-finite workInStep/i, 'R45: record() rejects -Infinity workInStep');
 
     // R44 #10: non-finite energy & 1e308 twice overflow must throw pre-mutation
     const nanScene = c.preset('spring');
@@ -55,7 +65,20 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     assert.equal(overflowTracker.audit(baseScene, 0).totalWorkDissipated, 1e308, 'R44: overflow preserves prior accumulatedWork');
     assert.equal(overflowTracker.getHistory().length, 1, 'R44: overflow must not push history');
 
-    // R44 #10: full FIFO ring-buffer checkpoint rollback & truncateSnapshots bounds
+    // R45 #10 (kills SCI-R44-011 balance/drift finiteness guard AND accumulatedWork = prevWork rollback!)
+    const balTracker = RG.createWorkEnergyTracker(baseScene);
+    balTracker.record(baseScene, 0.1, -1e308);
+    const hugeE = c.preset('spring');
+    hugeE.bodies[1].vx = 1e154; // KE = 0.5 * m * 1e308 (finite!) while balance = KE - (-1e308) = Infinity!
+    hugeE.bodies[1].m = 2.0;
+    assert.throws(() => balTracker.record(hugeE, 0.2, 0), /balance|drift|overflow|Non-finite/i, 'R45: non-finite balance rejected');
+    assert.equal(balTracker.audit(baseScene, 0).totalWorkDissipated, -1e308, 'R45: accumulatedWork rolled back to prevWork on balance fault');
+    const balTracker2 = RG.createWorkEnergyTracker(baseScene);
+    balTracker2.record(baseScene, 0.1, 5.0);
+    assert.throws(() => balTracker2.record(hugeE, 0.2, -1e308), /balance|drift|Non-finite/i, 'R45: balance=1e308+1e308=Infinity rejected');
+    assert.equal(balTracker2.audit(baseScene, 0).totalWorkDissipated, 5.0, 'R45: accumulatedWork rolled back strictly to prevWork=5.0');
+
+    // R44 #10 + R45 #10 (kills truncateSnapshots(1)/(0) mutants + tests restoreCheckpoint maxGhosts clamp)
     const fifo = RG.createGhostTrail({ interval: 1, maxGhosts: 3 });
     const sc = c.preset('spring');
     fifo.capture(sc, 0.1, 1);
@@ -66,40 +89,76 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     assert.deepEqual(fifo.getGhosts().map(g => g.step), [2, 3, 4], 'R44: FIFO evicted step 1');
     fifo.restoreCheckpoint(cp);
     assert.deepEqual(fifo.getGhosts().map(g => g.step), [1, 2, 3], 'R44: restoreCheckpoint recovers evicted step 1');
+    fifo.restoreCheckpoint([...cp, { step: 99, t: 9.9, bodies: [], springs: [] }, { step: 100, t: 10.0, bodies: [], springs: [] }]);
+    assert.equal(fifo.getSnapshotCount(), 3, 'R45: restoreCheckpoint clamps oldest snapshots to maxGhosts');
+    assert.deepEqual(fifo.getGhosts().map(g => g.step), [3, 99, 100], 'R45: restoreCheckpoint keeps newest maxGhosts entries');
     fifo.truncateSnapshots(99);
     assert.equal(fifo.getSnapshotCount(), 3, 'R44: truncateSnapshots(99) upper bound no-op');
     fifo.truncateSnapshots(-1);
     assert.equal(fifo.getSnapshotCount(), 3, 'R44: truncateSnapshots(-1) no-op');
     fifo.truncateSnapshots(1.5);
     assert.equal(fifo.getSnapshotCount(), 3, 'R44: truncateSnapshots(1.5) no-op');
+    fifo.truncateSnapshots(1);
+    assert.equal(fifo.getSnapshotCount(), 1, 'R45: truncateSnapshots(1) shrinks to 1');
+    fifo.truncateSnapshots(0);
+    assert.equal(fifo.getSnapshotCount(), 0, 'R45: truncateSnapshots(0) shrinks to 0');
+  }
+
+  // --- R45 #9: spatial-core.js strict malformed/non-object/reserved-ID rejection ---
+  {
+    const SP = require('./spatial-core.js');
+    for (const bad of [
+      { bodies: [null] },
+      { bodies: [null, 'junk', 123] },
+      { bodies: [{}] },
+      { gravity: 'abc', bodies: [{ p: [0, 0, 0] }] },
+      { gravity: Infinity, bodies: [{ p: [0, 0, 0] }] },
+      { bodies: [{ id: '__proto__', p: [0, 0, 0] }] },
+      { bodies: [{ id: 'constructor', p: [0, 0, 0] }] },
+      { bodies: [{ id: 'Prototype', p: [0, 0, 0] }] }
+    ]) {
+      assert.throws(() => SP.migrate(bad), /Invalid/i, `R45: SpatialCore.migrate rejects ${JSON.stringify(bad)}`);
+    }
+    for (const badId of ['__proto__', 'constructor', 'prototype', 'Constructor']) {
+      const sc = SP.preset('oscillator');
+      sc.bodies[0].id = badId;
+      assert.throws(() => SP.validate(sc), /Invalid body ID/i, `R45: SpatialCore.validate rejects reserved ID ${badId}`);
+    }
+    // Legacy valid schema-0 migration still works
+    const leg = SP.migrate({ gravity: 0, bounce: 1, bodies: [{ p: [0, 0, 0] }] });
+    assert.equal(leg.schema, 1);
+    assert.equal(leg.bodies.length, 1);
   }
 
   // --- reality/app.js ---
   {
     const src = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
     const setStatusSrc = extractFn(src, 'function setStatus(');
+    const resetSceneSrc = extractFn(src, 'function resetScene(');
     const applyHistSrc = extractFn(src, 'function applyHistorySnapshot(');
     const undoSrc = extractFn(src, 'function undo()');
     const redoSrc = extractFn(src, 'function redo()');
     const advanceSrc = extractFn(src, 'function advance()');
     const drawSrc = extractFn(src, 'function draw()');
     const loopSrc = extractFn(src, 'function loop(now)');
+    const stepIntSrc = extractFn(src, 'function stepWithSelectedIntegrator(');
     const pauseSrc = extractBlockAfter(src, 'playBtn.onclick = () =>');
     const rmSrc = extractBlockAfter(src, "rmMq.addEventListener('change', e =>");
     const loadSrc = extractBlockAfter(src, 'loadInput.onchange = async e =>');
     let stepsDone = 0, stepMode = 'ok', recordThrows = false, clearThrows = false, applyThrows = false;
-    let resetThrows = false, snapshotThrows = false, syncHistCalls = 0, lastUndoLenSeen = -1, lastRedoLenSeen = -1, saveDraftCalls = 0, syncIntCalls = 0;
+    let resetThrows = false, trackerResetThrows = false, saveDraftThrows = false, snapshotThrows = false;
+    let syncHistCalls = 0, lastUndoLenSeen = -1, lastRedoLenSeen = -1, saveDraftCalls = 0, syncIntCalls = 0;
     let energyObj = { kinetic: 1, potential: 2, total: 3 }, energyThrows = false;
     let auditObj = { totalWorkDissipated: 0, balance: 0, relativeDrift: 0 }, auditThrows = false;
-    let statusMsg = '', statusErr = false, roleAttr = 'status';
+    let statusMsg = '', statusErr = false;
     const clsSet = new Set();
     const realGhost = RG.createGhostTrail({ interval: 1, maxGhosts: 3 });
     const els = {
       status: {
         textContent: '',
-        classList: { toggle: (k, on) => { if (on) clsSet.add(k); else clsSet.delete(k); } },
-        setAttribute: (k, v) => { if (k === 'role') roleAttr = v; }
+        classList: { toggle: (k, on) => { if (on) clsSet.add(k); else clsSet.delete(k); } }
       },
+      'status-alert': { textContent: '' },
       ke: { textContent: '1.00 J' }, pe: { textContent: '2.00 J' }, te: { textContent: '3.00 J' }, clock: { textContent: '' },
       'we-diss': { textContent: '1.00 J' }, 'we-bal': { textContent: '0.00 J' }, 'we-drift': { textContent: '0.00%' }
     };
@@ -114,12 +173,13 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
       VALID_PRESETS: new Set(['pendulum', 'orbit', 'spring', 'collision']),
       INTEGRATOR_LABELS: { 'semi-implicit': 'Euler', verlet: 'Verlet', yoshida4: 'Y4', rk4: 'RK4' },
       presetSelect: presetSelectEl,
+      syncControls: () => {},
       syncIntegratorUI: () => { syncIntCalls++; },
-      saveDraft: () => { saveDraftCalls++; },
-      resetScene: () => { if (resetThrows) throw new Error('reset-fault'); },
+      saveDraft: () => { if (saveDraftThrows) throw new Error('draft-fault'); saveDraftCalls++; },
       syncHistoryButtons: () => { syncHistCalls++; lastUndoLenSeen = ctx.undoStack.length; lastRedoLenSeen = ctx.redoStack.length; },
       snapshotState: () => { if (snapshotThrows) throw new Error('corrupt-live'); return 'cur'; },
-      scene: { bodies: [{ id: 'a', x: 1, y: 2, vx: 0, vy: 0, m: 1 }], springs: [] },
+      scene: c.preset('spring'),
+      initial: c.preset('spring'),
       viewCanvas: { width: 600, height: 400 },
       gc: null, graphCanvas: null, graphMode: 'we',
       ctx: {
@@ -128,8 +188,11 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
         save: () => {}, restore: () => {}, setLineDash: () => {}
       },
       C: { validate: (x) => c.validate(x), energy: () => { if (energyThrows) throw new Error('energy-fault'); return energyObj; } },
+      INT: require('./integrators.js'),
+      G: RG,
       ghostTrail: realGhost,
       workEnergyTracker: {
+        reset: () => { if (trackerResetThrows) throw new Error('tracker-reset-fault'); },
         record: () => { if (recordThrows) throw new Error('record-fault'); },
         audit: () => { if (auditThrows) throw new Error('audit-fault'); return auditObj; },
         renderPlot: () => {}
@@ -145,9 +208,36 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
       },
       scheduleFrame: () => {}, $: (id) => els[id] || null
     });
-    vm.runInContext(`${setStatusSrc}; const __origSetStatus = setStatus; setStatus = (m, e) => { __setStatusHook(m, e); return __origSetStatus(m, e); }; ${applyHistSrc}; const __origApplyHist = applyHistorySnapshot; applyHistorySnapshot = (r) => { if (__shouldApplyThrow()) throw new Error('hist-fault'); return __origApplyHist(r); }; ${undoSrc}; ${redoSrc}; ${advanceSrc}; ${drawSrc}; ${loopSrc}; this.setStatus = setStatus; this.applyHistorySnapshot = applyHistorySnapshot; this.undo = undo; this.redo = redo; this.advance = advance; this.draw = draw; this.loop = loop; this.pauseClick = () => ${pauseSrc}; this.rmChange = (e) => ${rmSrc}; this.loadChange = async (e) => ${loadSrc};`, Object.assign(ctx, { __setStatusHook: (m, e) => { statusMsg = m; statusErr = Boolean(e); }, __shouldApplyThrow: () => applyThrows }));
+    vm.runInContext(`${setStatusSrc}; const __origSetStatus = setStatus; setStatus = (m, e) => { __setStatusHook(m, e); return __origSetStatus(m, e); }; ${resetSceneSrc}; const __origResetScene = resetScene; resetScene = (s) => { if (__shouldResetThrow()) throw new Error('reset-fault'); return __origResetScene(s); }; ${applyHistSrc}; const __origApplyHist = applyHistorySnapshot; applyHistorySnapshot = (r) => { if (__shouldApplyThrow()) throw new Error('hist-fault'); return __origApplyHist(r); }; ${undoSrc}; ${redoSrc}; ${advanceSrc}; ${drawSrc}; ${loopSrc}; ${stepIntSrc.replace('function stepWithSelectedIntegrator(', 'function realStepInt(')}; this.setStatus = setStatus; this.resetScene = resetScene; this.realResetScene = __origResetScene; this.applyHistorySnapshot = applyHistorySnapshot; this.undo = undo; this.redo = redo; this.advance = advance; this.draw = draw; this.loop = loop; this.realStepInt = realStepInt; this.pauseClick = () => ${pauseSrc}; this.rmChange = (e) => ${rmSrc}; this.loadChange = async (e) => ${loadSrc};`, Object.assign(ctx, { __setStatusHook: (m, e) => { statusMsg = m; statusErr = Boolean(e); }, __shouldApplyThrow: () => applyThrows, __shouldResetThrow: () => resetThrows }));
 
-    // Minimal setStatus mock without classList/setAttribute + full classList/role verification
+    // R45 #10: verify projectionDeltaUg bounce conservation for verlet, yoshida4, rk4 (vs semi-implicit)
+    for (const method of ['semi-implicit', 'verlet', 'yoshida4', 'rk4']) {
+      ctx.integratorMethod = method;
+      const sc = { schema: 1, gravity: 9.8, G: 0, bounce: 0.7, wall: true, bodies: [{ id: 'ball', x: 6, y: 7.5, vx: 0, vy: 2.0, m: 1.5, r: 0.4, fixed: false, color: '#fff' }], springs: [] };
+      const e0 = c.energy(sc).total;
+      let totalDiss = 0;
+      for (let step = 0; step < 240; step++) {
+        totalDiss += ctx.realStepInt(sc, 1 / 240);
+      }
+      const residual = Math.abs((c.energy(sc).total - totalDiss) - e0);
+      const limit = method === 'semi-implicit' ? 0.35 : 1e-11;
+      assert.ok(residual < limit, `R45 SCI-R44-010: ${method} bounce residual must be < ${limit} J (got ${residual.toExponential(3)})`);
+      if (method !== 'semi-implicit') {
+        const pairSc = {
+          schema: 1, gravity: 9.8, G: 0, bounce: 0.8, wall: false, springs: [],
+          bodies: [
+            { id: 'a', x: 6, y: 4.0, vx: 0, vy: 0.0, m: 1.0, r: 0.5, fixed: true, color: '#fff' },
+            { id: 'b', x: 6, y: 4.8, vx: 0, vy: -0.5, m: 2.0, r: 0.5, fixed: false, color: '#fff' }
+          ]
+        };
+        const pe0 = c.energy(pairSc).total;
+        const pDiss = ctx.realStepInt(pairSc, 1 / 240);
+        const pRes = Math.abs((c.energy(pairSc).total - pDiss) - pe0);
+        assert.ok(pRes < 1e-11, `R45 SCI-R44-010: ${method} 2-body vertical overlap residual must be < 1e-11 J (got ${pRes.toExponential(3)})`);
+      }
+    }
+
+    // Minimal setStatus mock without classList + stable live-region check (#status-alert)
     const origStatus = els.status;
     els.status = { textContent: '' };
     assert.doesNotThrow(() => ctx.setStatus('ok', true), 'R42 #1: minimal setStatus mock must not throw');
@@ -167,47 +257,67 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     ctx.pauseClick(); const beforeResume = stepsDone; ctx.loop(100); ctx.loop(101); assert.equal(stepsDone, beforeResume);
     ctx.acc = 0.004; ctx.rmChange({ matches: true }); assert.equal(ctx.running, false); assert.equal(ctx.last, null); assert.equal(ctx.acc, 0);
 
-    // Atomic undo() & redo() preserve stacks and pendingParamSnapshot on fault
-    applyThrows = true; ctx.pendingParamSnapshot = 'keep-me';
+    // R45 #10: resetScene(invalid) preserves pendingParamSnapshot; tracker.reset throwing rolls back ghost/scene/t
+    ctx.pendingParamSnapshot = 'keep-invalid';
+    assert.throws(() => ctx.realResetScene({ gravity: Infinity }));
+    assert.equal(ctx.pendingParamSnapshot, 'keep-invalid', 'R45: resetScene(invalid) preserves pendingParamSnapshot');
+    realGhost.clear(); realGhost.capture(ctx.scene, 0.1, 1);
+    const beforeT = 4.2; ctx.t = beforeT; ctx.stepCount = 9; ctx.accumulatedStepWork = 2.0;
+    trackerResetThrows = true;
+    assert.throws(() => ctx.realResetScene(c.preset('orbit')), /tracker-reset-fault/);
+    assert.equal(ctx.t, beforeT, 'R45: tracker.reset throw rolls back t');
+    assert.equal(ctx.stepCount, 9, 'R45: tracker.reset throw rolls back stepCount');
+    assert.equal(ctx.accumulatedStepWork, 2.0, 'R45: tracker.reset throw rolls back work');
+    assert.equal(realGhost.getSnapshotCount(), 1, 'R45: tracker.reset throw restores ghost checkpoint');
+    assert.equal(ctx.pendingParamSnapshot, 'keep-invalid', 'R45: tracker.reset throw preserves pendingParamSnapshot');
+    trackerResetThrows = false;
+
+    // Atomic undo() & redo() preserve stacks, pendingParamSnapshot, and mirror errors to #status-alert
+    applyThrows = true; ctx.pendingParamSnapshot = 'keep-me'; els['status-alert'].textContent = '';
     ctx.undo();
     assert.deepEqual(Array.from(ctx.undoStack), ['u0']); assert.deepEqual(Array.from(ctx.redoStack), ['r0']);
     assert.equal(ctx.pendingParamSnapshot, 'keep-me', 'R44: failed undo preserves pendingParamSnapshot');
-    assert.equal(statusErr, true); assert.equal(roleAttr, 'alert'); assert.equal(clsSet.has('is-error'), true);
-    statusErr = false; roleAttr = 'status';
+    assert.equal(statusErr, true); assert.equal(els['status-alert'].textContent, 'hist-fault'); assert.equal(clsSet.has('is-error'), true);
+    statusErr = false; els['status-alert'].textContent = '';
     ctx.redo();
     assert.deepEqual(Array.from(ctx.undoStack), ['u0']); assert.deepEqual(Array.from(ctx.redoStack), ['r0']);
     assert.equal(ctx.pendingParamSnapshot, 'keep-me', 'R44: failed redo preserves pendingParamSnapshot');
-    assert.equal(statusErr, true); assert.equal(roleAttr, 'alert');
+    assert.equal(statusErr, true); assert.equal(els['status-alert'].textContent, 'hist-fault');
     applyThrows = false;
 
-    // R44 #9/#10: real applyHistorySnapshot atomicity when resetScene throws
+    // R45 #10: applyHistorySnapshot atomicity when resetScene OR saveDraft throws
     resetThrows = true; syncIntCalls = 0; saveDraftCalls = 0;
     ctx.currentPreset = 'pendulum'; ctx.integratorMethod = 'semi-implicit'; presetSelectEl.value = 'pendulum';
     assert.throws(() => ctx.applyHistorySnapshot(histSnap), /reset-fault/);
-    assert.equal(ctx.currentPreset, 'pendulum', 'R44: resetScene throw must not mutate currentPreset');
-    assert.equal(ctx.integratorMethod, 'semi-implicit', 'R44: resetScene throw must not mutate integratorMethod');
-    assert.equal(presetSelectEl.value, 'pendulum', 'R44: resetScene throw must not mutate presetSelect.value');
-    assert.equal(syncIntCalls, 0, 'R44: resetScene throw must not call syncIntegratorUI');
-    assert.equal(saveDraftCalls, 0, 'R44: resetScene throw must not call saveDraft');
+    assert.equal(ctx.currentPreset, 'pendulum'); assert.equal(ctx.integratorMethod, 'semi-implicit');
+    assert.equal(presetSelectEl.value, 'pendulum'); assert.equal(syncIntCalls, 0); assert.equal(saveDraftCalls, 0);
     resetThrows = false;
+    saveDraftThrows = true; ctx.t = 7.0;
+    assert.throws(() => ctx.applyHistorySnapshot(histSnap), /draft-fault/);
+    assert.equal(ctx.currentPreset, 'pendulum', 'R45: saveDraft throw rolls back currentPreset');
+    assert.equal(ctx.integratorMethod, 'semi-implicit', 'R45: saveDraft throw rolls back integratorMethod');
+    assert.equal(ctx.t, 7.0, 'R45: saveDraft throw rolls back t');
+    saveDraftThrows = false;
 
-    // R44 #9/#10: succeeding undo/redo calls syncHistoryButtons & clears pendingParamSnapshot; undo recovers corrupt live scene
-    ctx.undoStack = [histSnap]; ctx.redoStack = []; syncHistCalls = 0; ctx.pendingParamSnapshot = 'clear-me';
+    // R45 #10: symmetric undo/redo snapshotState() faults report honest warning instead of silent drop or uncaught crash
+    ctx.undoStack = [histSnap]; ctx.redoStack = []; syncHistCalls = 0; lastUndoLenSeen = -1; ctx.pendingParamSnapshot = 'clear-me';
     snapshotThrows = true;
     ctx.undo();
-    assert.equal(ctx.undoStack.length, 0, 'R44: undo recovers even when snapshotState throws');
-    assert.equal(ctx.redoStack.length, 0, 'R44: corrupt live snapshot is not pushed to redoStack');
-    assert.equal(ctx.pendingParamSnapshot, null, 'R44: succeeding undo clears pendingParamSnapshot');
-    assert.ok(syncHistCalls >= 1 && lastUndoLenSeen === 0, 'R44: succeeding undo calls syncHistoryButtons after popping undoStack');
-    snapshotThrows = false;
+    assert.equal(ctx.undoStack.length, 0);
+    assert.equal(ctx.redoStack.length, 0);
+    assert.equal(ctx.pendingParamSnapshot, null);
+    assert.ok(syncHistCalls >= 1 && lastUndoLenSeen === 0);
+    assert.match(statusMsg, /could not be saved for redo/i, 'R45: undo reports honest snapshotState warning');
     ctx.redoStack = [histSnap]; syncHistCalls = 0; lastRedoLenSeen = -1; ctx.pendingParamSnapshot = 'clear-me-2';
     ctx.redo();
     assert.equal(ctx.redoStack.length, 0);
-    assert.equal(ctx.undoStack.length, 1);
+    assert.equal(ctx.undoStack.length, 0);
     assert.equal(ctx.pendingParamSnapshot, null);
-    assert.ok(syncHistCalls >= 1 && lastRedoLenSeen === 0, 'R44: succeeding redo calls syncHistoryButtons after popping redoStack');
+    assert.ok(syncHistCalls >= 1 && lastRedoLenSeen === 0);
+    assert.match(statusMsg, /could not be saved for undo/i, 'R45: redo symmetrically handles snapshotState fault');
+    snapshotThrows = false;
 
-    // R44 #10: loadInput.onchange atomic resetScene() throw leaves stacks/draft untouched
+    // R44 #10 + R45 #10: loadInput.onchange atomic resetScene() and saveDraft() throw rollback
     ctx.undoStack = ['orig']; ctx.redoStack = ['rOrig']; syncHistCalls = 0; saveDraftCalls = 0; resetThrows = true; statusErr = false;
     const loadEv = { target: { files: [{ size: 100, text: async () => validSceneJson }], value: 'x.json' } };
     await ctx.loadChange(loadEv);
@@ -216,6 +326,13 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     assert.equal(syncHistCalls, 0); assert.equal(saveDraftCalls, 0);
     assert.equal(statusErr, true); assert.equal(statusMsg, 'reset-fault');
     resetThrows = false;
+    saveDraftThrows = true; ctx.t = 3.5;
+    await ctx.loadChange(loadEv);
+    assert.deepEqual(Array.from(ctx.undoStack), ['orig'], 'R45: loadInput saveDraft throw rolls back undoStack');
+    assert.deepEqual(Array.from(ctx.redoStack), ['rOrig'], 'R45: loadInput saveDraft throw rolls back redoStack');
+    assert.equal(ctx.t, 3.5, 'R45: loadInput saveDraft throw rolls back t');
+    assert.equal(statusErr, true); assert.equal(statusMsg, 'draft-fault');
+    saveDraftThrows = false;
 
     // REAL RealityGhost FIFO rollback (maxGhosts: 3) + ctx.t rollback when workEnergyTracker.record() throws on step 24
     realGhost.clear();
@@ -248,7 +365,7 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     assert.equal(statusMsg, 'step-fault');
     stepMode = 'ok'; clearThrows = false;
 
-    // Real draw() faults reset ALL 6 readouts to '—' and set playBtn='Run', statusErr=true, role='alert'
+    // Real draw() faults reset ALL 6 readouts to '—' and set playBtn='Run', statusErr=true, #status-alert populated
     const resetReadouts = () => { for (const k of ['ke', 'pe', 'te', 'we-diss', 'we-bal', 'we-drift']) els[k].textContent = '1.00 J'; };
     for (const [setup, expectMsg] of [
       [() => { clearThrows = true; }, 'clear-fault'],
@@ -261,11 +378,11 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
       [() => { auditObj = { totalWorkDissipated: 0, balance: Infinity, relativeDrift: 0 }; }, 'Non-finite work-energy audit readout detected.'],
       [() => { auditObj = { totalWorkDissipated: 0, balance: 0, relativeDrift: NaN }; }, 'Non-finite work-energy audit readout detected.']
     ]) {
-      setup(); resetReadouts(); statusErr = false; playEl.textContent = 'Pause'; roleAttr = 'status';
+      setup(); resetReadouts(); statusErr = false; playEl.textContent = 'Pause'; els['status-alert'].textContent = '';
       ctx.running = true; ctx.last = 100; ctx.acc = 0.004;
       ctx.draw();
       assert.equal(ctx.running, false); assert.equal(ctx.last, null); assert.equal(ctx.acc, 0);
-      assert.equal(playEl.textContent, 'Run'); assert.equal(roleAttr, 'alert'); assert.equal(statusMsg, expectMsg); assert.equal(statusErr, true);
+      assert.equal(playEl.textContent, 'Run'); assert.equal(els['status-alert'].textContent, expectMsg); assert.equal(statusMsg, expectMsg); assert.equal(statusErr, true);
       for (const k of ['ke', 'pe', 'te', 'we-diss', 'we-bal', 'we-drift']) assert.equal(els[k].textContent, '—');
     }
   }
@@ -302,14 +419,19 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
 
     ctx.loop(0); assert.equal(ctx.last, 0);
     ctx.loop(16); assert.ok(stepsDone >= 3);
-    // R44 #10: spatial.js NaN/Infinity, acc<=0.05 clamp, backward clock guard
+    // R45 #10: NaN/Infinity, exact 0.05s clamp (kills Math.min(.054,...)), and <=1000ms backward-clock threshold
     const spPreNan = stepsDone; const spPreAcc = ctx.acc;
-    ctx.loop(NaN); assert.equal(ctx.last, 16); assert.equal(stepsDone, spPreNan); assert.equal(ctx.acc, spPreAcc, 'R44: NaN now leaves acc finite & unchanged');
-    ctx.loop(Infinity); assert.equal(ctx.last, 16); assert.equal(stepsDone, spPreNan); assert.equal(ctx.acc, spPreAcc, 'R44: Infinity now leaves acc finite & unchanged');
-    ctx.loop(10); assert.equal(ctx.last, 16); assert.equal(stepsDone, spPreNan, 'R44: backward clock <=1000ms keeps last & skips steps');
-    const spPreSpike = stepsDone;
-    ctx.loop(10000); assert.ok(stepsDone - spPreSpike <= 13, `R44: acc clamped to 0.05s (got ${stepsDone - spPreSpike} steps)`);
+    ctx.loop(NaN); assert.equal(ctx.last, 16); assert.equal(stepsDone, spPreNan); assert.equal(ctx.acc, spPreAcc);
+    ctx.loop(Infinity); assert.equal(ctx.last, 16); assert.equal(stepsDone, spPreNan); assert.equal(ctx.acc, spPreAcc);
+    ctx.loop(10); assert.equal(ctx.last, 16); assert.equal(stepsDone, spPreNan);
+    ctx.acc = 0; ctx.last = 0; const spPreSpike = stepsDone;
+    ctx.loop(10000);
+    assert.equal(stepsDone - spPreSpike, 12, `R45: exact 0.05s clamp runs 12 steps at 240Hz (got ${stepsDone - spPreSpike})`);
+    assert.ok(ctx.acc < 0.001, `R45: exact 0.05s clamp leaves acc < 0.001 (got ${ctx.acc}), killing 0.054 mutant`);
     assert.equal(ctx.last, 10000);
+    // Backward clock exact threshold: 10000->9000 (1000ms <= 1000) keeps last=10000; 10000->8999 (1001ms > 1000) resets last=8999
+    ctx.loop(9000); assert.equal(ctx.last, 10000, 'R45: backward 1000ms keeps last=10000');
+    ctx.loop(8999); assert.equal(ctx.last, 8999, 'R45: backward 1001ms resets last=8999');
 
     ctx.acc = 0.004; ctx.pauseClick(); assert.equal(ctx.running, false); assert.equal(ctx.last, null); assert.equal(ctx.acc, 0);
     ctx.running = true; ctx.acc = 0.004; ctx.rmChange({ matches: true }); assert.equal(ctx.running, false); assert.equal(ctx.last, null); assert.equal(ctx.acc, 0);
@@ -360,7 +482,7 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     ctx.loop(120);
     assert.equal(ctx.history.length, 0); assert.equal(ctx.running, false); assert.equal(ctx.last, null); assert.equal(ctx.acc, 0);
 
-    // renderReadouts() individual NaN fields + throw reset metrics & all 4 energy readouts (incl. fresh elastic!)
+    // renderReadouts() individual NaN fields + throw reset metrics & all 4 energy readouts
     for (const [setup, expectMsg] of [
       [() => { energyThrows = true; }, 'sp-energy-fault'],
       [() => { energyThrows = false; energyObj = { kinetic: NaN, gravity: 1, elastic: 1, total: 1 }; }, 'Non-finite energy readout detected.'],
@@ -391,5 +513,5 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     assert.equal(els.play.textContent, 'Run'); assert.equal(els.error.textContent, 'sp-draw-fault');
     for (const k of ['metrics', 'kinetic', 'gravity', 'elastic', 'total']) assert.equal(els[k].textContent, '—');
   }
-  console.log('Passed R44 comprehensive real RealityGhost + atomic undo/redo + fault & rollback checks');
+  console.log('Passed R45 comprehensive real RealityGhost + atomic rollback + projectionDeltaUg + mutant checks');
 })().catch(err => { console.error(err); process.exit(1); });

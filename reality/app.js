@@ -355,14 +355,15 @@
 
   function setStatus(text, isError = false) {
     const el = $('status');
+    const alertEl = $('status-alert');
     if (el) {
       el.textContent = text;
       if (el.classList && typeof el.classList.toggle === 'function') {
         el.classList.toggle('is-error', Boolean(isError && text));
       }
-      if (typeof el.setAttribute === 'function') {
-        el.setAttribute('role', (isError && text) ? 'alert' : 'status');
-      }
+    }
+    if (alertEl) {
+      alertEl.textContent = (isError && text) ? text : '';
     }
   }
 
@@ -400,21 +401,46 @@
   }
 
   function resetScene(newScene) {
-    pendingParamSnapshot = null;
-    scene = C.validate(newScene);
-    initial = C.validate(newScene);
-    t = 0;
-    acc = 0;
-    last = null;
-    stepCount = 0;
-    accumulatedStepWork = 0;
-
-    if (ghostTrail) ghostTrail.clear();
-    if (workEnergyTracker) workEnergyTracker.reset(initial);
-
-    syncControls();
-    setStatus('Scene ready.');
-    scheduleFrame();
+    const nextScene = C.validate(newScene);
+    const nextInitial = C.validate(newScene);
+    const prevScene = scene;
+    const prevInitial = initial;
+    const prevT = t;
+    const prevAcc = acc;
+    const prevLast = last;
+    const prevStepCount = stepCount;
+    const prevWork = accumulatedStepWork;
+    const prevPending = pendingParamSnapshot;
+    const prevGhostCp = (ghostTrail && typeof ghostTrail.captureCheckpoint === 'function') ? ghostTrail.captureCheckpoint() : null;
+    try {
+      scene = nextScene;
+      initial = nextInitial;
+      t = 0;
+      acc = 0;
+      last = null;
+      stepCount = 0;
+      accumulatedStepWork = 0;
+      if (ghostTrail) ghostTrail.clear();
+      if (workEnergyTracker) workEnergyTracker.reset(nextInitial);
+      syncControls();
+      pendingParamSnapshot = null;
+      setStatus('Scene ready.');
+      scheduleFrame();
+    } catch (err) {
+      scene = prevScene;
+      initial = prevInitial;
+      t = prevT;
+      acc = prevAcc;
+      last = prevLast;
+      stepCount = prevStepCount;
+      accumulatedStepWork = prevWork;
+      pendingParamSnapshot = prevPending;
+      if (prevGhostCp !== null && ghostTrail && typeof ghostTrail.restoreCheckpoint === 'function') {
+        ghostTrail.restoreCheckpoint(prevGhostCp);
+      }
+      try { if (workEnergyTracker) workEnergyTracker.reset(prevInitial); } catch (_) {}
+      throw err;
+    }
   }
 
   // --- Input Event Bindings ---
@@ -460,10 +486,32 @@
   if (presetSelect) {
     presetSelect.value = currentPreset;
     presetSelect.onchange = () => {
-      pushHistory();
-      currentPreset = VALID_PRESETS.has(presetSelect.value) ? presetSelect.value : 'pendulum';
-      resetScene(C.preset(currentPreset));
-      saveDraft();
+      const prevPreset = currentPreset;
+      const prevUndoLen = undoStack.length;
+      const prevRedo = redoStack.slice();
+      try {
+        const nextPreset = VALID_PRESETS.has(presetSelect.value) ? presetSelect.value : 'pendulum';
+        const nextScene = C.preset(nextPreset);
+        let prevSnap = null;
+        try { prevSnap = snapshotState(); } catch (_) {}
+        resetScene(nextScene);
+        currentPreset = nextPreset;
+        if (prevSnap !== null) {
+          undoStack.push(prevSnap);
+          if (undoStack.length > MAX_HISTORY) undoStack.shift();
+          redoStack.length = 0;
+          syncHistoryButtons();
+        }
+        saveDraft();
+      } catch (err) {
+        currentPreset = prevPreset;
+        presetSelect.value = prevPreset;
+        while (undoStack.length > prevUndoLen) undoStack.pop();
+        redoStack.length = 0;
+        for (const r of prevRedo) redoStack.push(r);
+        syncHistoryButtons();
+        setStatus(err && err.message ? err.message : String(err), true);
+      }
     };
   }
 
@@ -481,33 +529,84 @@
   syncIntegratorUI();
   if (integratorSelect) {
     integratorSelect.onchange = () => {
-      pushHistory();
-      const next = integratorSelect.value;
-      integratorMethod = Object.hasOwn(INTEGRATOR_LABELS, next) ? next : 'semi-implicit';
-      syncIntegratorUI();
-      saveDraft();
-      setStatus(`Integrator set to ${INTEGRATOR_LABELS[integratorMethod]}.`);
-      scheduleFrame();
+      const prevMethod = integratorMethod;
+      const prevUndoLen = undoStack.length;
+      const prevRedo = redoStack.slice();
+      try {
+        const next = integratorSelect.value;
+        const nextMethod = Object.hasOwn(INTEGRATOR_LABELS, next) ? next : 'semi-implicit';
+        let prevSnap = null;
+        try { prevSnap = snapshotState(); } catch (_) {}
+        integratorMethod = nextMethod;
+        syncIntegratorUI();
+        saveDraft();
+        if (prevSnap !== null) {
+          undoStack.push(prevSnap);
+          if (undoStack.length > MAX_HISTORY) undoStack.shift();
+          redoStack.length = 0;
+          syncHistoryButtons();
+        }
+        setStatus(`Integrator set to ${INTEGRATOR_LABELS[integratorMethod]}.`);
+        scheduleFrame();
+      } catch (err) {
+        integratorMethod = prevMethod;
+        try { syncIntegratorUI(); } catch (_) {}
+        while (undoStack.length > prevUndoLen) undoStack.pop();
+        redoStack.length = 0;
+        for (const r of prevRedo) redoStack.push(r);
+        syncHistoryButtons();
+        setStatus(err && err.message ? err.message : String(err), true);
+      }
     };
   }
 
   function applyHistorySnapshot(raw) {
     const parsed = JSON.parse(raw);
     const validScene = C.validate(parsed.scene);
+    const prevPreset = currentPreset;
+    const prevMethod = integratorMethod;
+    const prevScene = scene;
+    const prevInitial = initial;
+    const prevT = t;
+    const prevAcc = acc;
+    const prevLast = last;
+    const prevSteps = stepCount;
+    const prevWork = accumulatedStepWork;
+    const prevGhostCp = (ghostTrail && typeof ghostTrail.captureCheckpoint === 'function') ? ghostTrail.captureCheckpoint() : null;
     resetScene(validScene);
-    currentPreset = VALID_PRESETS.has(parsed.preset) ? parsed.preset : 'pendulum';
-    integratorMethod = Object.hasOwn(INTEGRATOR_LABELS, parsed.integrator) ? parsed.integrator : 'semi-implicit';
-    if (presetSelect) presetSelect.value = currentPreset;
-    syncIntegratorUI();
-    saveDraft();
-    syncHistoryButtons();
+    try {
+      currentPreset = VALID_PRESETS.has(parsed.preset) ? parsed.preset : 'pendulum';
+      integratorMethod = Object.hasOwn(INTEGRATOR_LABELS, parsed.integrator) ? parsed.integrator : 'semi-implicit';
+      if (presetSelect) presetSelect.value = currentPreset;
+      syncIntegratorUI();
+      saveDraft();
+      syncHistoryButtons();
+    } catch (err) {
+      currentPreset = prevPreset;
+      integratorMethod = prevMethod;
+      if (presetSelect) presetSelect.value = prevPreset;
+      try { syncIntegratorUI(); } catch (_) {}
+      scene = prevScene;
+      initial = prevInitial;
+      t = prevT;
+      acc = prevAcc;
+      last = prevLast;
+      stepCount = prevSteps;
+      accumulatedStepWork = prevWork;
+      if (prevGhostCp !== null && ghostTrail && typeof ghostTrail.restoreCheckpoint === 'function') {
+        ghostTrail.restoreCheckpoint(prevGhostCp);
+      }
+      try { if (workEnergyTracker) workEnergyTracker.reset(prevInitial); } catch (_) {}
+      throw err;
+    }
   }
 
   function undo() {
     if (!undoStack.length) return;
     try {
       let current = null;
-      try { current = snapshotState(); } catch (_) { current = null; }
+      let snapWarn = false;
+      try { current = snapshotState(); } catch (_) { current = null; snapWarn = true; }
       const target = undoStack[undoStack.length - 1];
       applyHistorySnapshot(target);
       pendingParamSnapshot = null;
@@ -517,7 +616,7 @@
         if (redoStack.length > MAX_HISTORY) redoStack.shift();
       }
       syncHistoryButtons();
-      setStatus('Undid last change.');
+      setStatus(snapWarn ? 'Undid last change (previous live state could not be saved for redo).' : 'Undid last change.');
     } catch (err) {
       setStatus(err.message, true);
     }
@@ -526,15 +625,19 @@
   function redo() {
     if (!redoStack.length) return;
     try {
-      const current = snapshotState();
+      let current = null;
+      let snapWarn = false;
+      try { current = snapshotState(); } catch (_) { current = null; snapWarn = true; }
       const target = redoStack[redoStack.length - 1];
       applyHistorySnapshot(target);
       pendingParamSnapshot = null;
       redoStack.pop();
-      undoStack.push(current);
-      if (undoStack.length > MAX_HISTORY) undoStack.shift();
+      if (current !== null) {
+        undoStack.push(current);
+        if (undoStack.length > MAX_HISTORY) undoStack.shift();
+      }
       syncHistoryButtons();
-      setStatus('Redid change.');
+      setStatus(snapWarn ? 'Redid change (previous live state could not be saved for undo).' : 'Redid change.');
     } catch (err) {
       setStatus(err.message, true);
     }
@@ -597,9 +700,26 @@
   const resetBtn = $('reset');
   if (resetBtn) {
     resetBtn.onclick = () => {
-      pushHistory();
-      resetScene(initial);
-      saveDraft();
+      const prevUndoLen = undoStack.length;
+      const prevRedo = redoStack.slice();
+      try {
+        let prevSnap = null;
+        try { prevSnap = snapshotState(); } catch (_) {}
+        resetScene(initial);
+        saveDraft();
+        if (prevSnap !== null) {
+          undoStack.push(prevSnap);
+          if (undoStack.length > MAX_HISTORY) undoStack.shift();
+          redoStack.length = 0;
+          syncHistoryButtons();
+        }
+      } catch (err) {
+        while (undoStack.length > prevUndoLen) undoStack.pop();
+        redoStack.length = 0;
+        for (const r of prevRedo) redoStack.push(r);
+        syncHistoryButtons();
+        setStatus(err && err.message ? err.message : String(err), true);
+      }
     };
   }
 
@@ -799,6 +919,7 @@
     let dissWork = outMetrics.stepDampingWork;
     // Resolve 2D pair collisions and wall reflections consistent with RealityCore / RealityGhost
     const bs = sc.bodies;
+    const g = Number.isFinite(sc.gravity) ? sc.gravity : 0;
     for (let i = 0; i < bs.length; i++) {
       for (let j = i + 1; j < bs.length; j++) {
         const a = bs[i], b = bs[j];
@@ -808,10 +929,15 @@
         const ia = a.fixed ? 0 : 1 / a.m, ib = b.fixed ? 0 : 1 / b.m, sum = ia + ib;
         if (!sum) continue;
         const overlap = rr - d;
+        const dyA = -ny * overlap * ia / sum;
+        const dyB = ny * overlap * ib / sum;
         a.x -= nx * overlap * ia / sum;
-        a.y -= ny * overlap * ia / sum;
+        a.y += dyA;
         b.x += nx * overlap * ib / sum;
-        b.y += ny * overlap * ib / sum;
+        b.y += dyB;
+        if (g !== 0) {
+          dissWork -= g * ((a.fixed ? 0 : a.m * dyA) + (b.fixed ? 0 : b.m * dyB));
+        }
         const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
         if (rel < 0) {
           const impulse = -(1 + sc.bounce) * rel / sum;
@@ -842,14 +968,18 @@
           }
         }
         if (b.y < b.r) {
+          const prevY = b.y;
           b.y = b.r;
+          if (g !== 0) dissWork -= b.m * g * (b.y - prevY);
           if (b.vy < 0) {
             const vn = b.vy;
             b.vy = -b.vy * sc.bounce;
             if (sc.bounce < 1) dissWork -= 0.5 * b.m * vn * vn * (1 - sc.bounce * sc.bounce);
           }
         } else if (b.y > 8 - b.r) {
+          const prevY = b.y;
           b.y = 8 - b.r;
+          if (g !== 0) dissWork -= b.m * g * (b.y - prevY);
           if (b.vy > 0) {
             const vn = b.vy;
             b.vy = -b.vy * sc.bounce;
@@ -1068,13 +1198,45 @@
         if (!f) return;
         if (f.size > 250000) throw Error('Scene too large.');
         const nextScene = C.validate(JSON.parse(await f.text()));
-        const prevSnap = snapshotState();
+        let prevSnap = null;
+        try { prevSnap = snapshotState(); } catch (_) {}
+        const prevUndoLen = undoStack.length;
+        const prevRedo = redoStack.slice();
+        const prevScene = scene;
+        const prevInitial = initial;
+        const prevT = t;
+        const prevAcc = acc;
+        const prevLast = last;
+        const prevSteps = stepCount;
+        const prevWork = accumulatedStepWork;
+        const prevGhostCp = (ghostTrail && typeof ghostTrail.captureCheckpoint === 'function') ? ghostTrail.captureCheckpoint() : null;
         resetScene(nextScene);
-        undoStack.push(prevSnap);
-        if (undoStack.length > MAX_HISTORY) undoStack.shift();
-        redoStack.length = 0;
-        syncHistoryButtons();
-        saveDraft();
+        try {
+          if (prevSnap !== null) {
+            undoStack.push(prevSnap);
+            if (undoStack.length > MAX_HISTORY) undoStack.shift();
+            redoStack.length = 0;
+          }
+          saveDraft();
+          syncHistoryButtons();
+        } catch (saveErr) {
+          scene = prevScene;
+          initial = prevInitial;
+          t = prevT;
+          acc = prevAcc;
+          last = prevLast;
+          stepCount = prevSteps;
+          accumulatedStepWork = prevWork;
+          while (undoStack.length > prevUndoLen) undoStack.pop();
+          redoStack.length = 0;
+          for (const r of prevRedo) redoStack.push(r);
+          if (prevGhostCp !== null && ghostTrail && typeof ghostTrail.restoreCheckpoint === 'function') {
+            ghostTrail.restoreCheckpoint(prevGhostCp);
+          }
+          try { if (workEnergyTracker) workEnergyTracker.reset(prevInitial); } catch (_) {}
+          syncHistoryButtons();
+          throw saveErr;
+        }
       } catch (err) {
         setStatus(err.message, true);
       }

@@ -275,6 +275,31 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       return bot;
     });
     assert.ok(spMobErrBottom > 0 && spMobErrBottom <= 844, `R43 #12: spatial.html 390x844 #error must sit above fold (bottom=${spMobErrBottom})`);
+    // R45 #11: scrolled sticky #error visibility, mobile left padding parity, and malformed JSON rejections
+    const spPadParity = await page.evaluate(() => {
+      const hdrPad = getComputedStyle(document.querySelector('header')).paddingLeft;
+      const errPad = getComputedStyle(document.getElementById('error')).paddingLeft;
+      return { hdrPad, errPad };
+    });
+    assert.equal(spPadParity.errPad, spPadParity.hdrPad, `R45 #11: spatial.html mobile #error paddingLeft (${spPadParity.errPad}) must equal header (${spPadParity.hdrPad})`);
+    const spSticky = await page.evaluate(() => {
+      const load = document.getElementById('load');
+      const err = document.getElementById('error');
+      const prev = err.textContent;
+      err.textContent = 'Sticky fault alert';
+      load.scrollIntoView({ behavior: 'instant', block: 'center' });
+      const rect = err.getBoundingClientRect();
+      err.textContent = prev;
+      return { top: rect.top, bottom: rect.bottom };
+    });
+    assert.ok(spSticky.bottom > 0 && spSticky.top >= 0, `R45 #11: spatial.html 390x844 sticky #error must stay in viewport when scrolled (top=${spSticky.top}, bottom=${spSticky.bottom})`);
+    for (const badPayload of ['{"bodies":[null,"junk",123]}', '{"bodies":[{}]}']) {
+      await page.setInputFiles('#load', { name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(badPayload) });
+      await page.waitForFunction(() => document.getElementById('error').textContent.trim().length > 0);
+      const errTxt = await page.locator('#error').textContent();
+      assert.match(errTxt, /Invalid/i, `R45 #11: spatial.html must reject ${badPayload} (got "${errTxt}")`);
+      await page.evaluate(() => { document.getElementById('error').textContent = ''; });
+    }
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.waitForFunction(() => document.querySelector('#metrics').textContent.includes('bodies'));
     assert.equal(await page.locator('#error').textContent(), '');
@@ -1031,15 +1056,43 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         const u = document.querySelector('#undo').getBoundingClientRect();
         const r = document.querySelector('#redo').getBoundingClientRect();
         const st = document.querySelector('main #status');
-        let stBot = 0;
-        if (st) { const prev = st.textContent; st.textContent = 'Test status'; stBot = st.getBoundingClientRect().bottom; st.textContent = prev; }
-        return { hTop: h.top, hBottom: h.bottom, uTop: u.top, uBottom: u.bottom, rTop: r.top, rBottom: r.bottom, stInMain: Boolean(st), stBot };
+        let stBot = 0, stTop = -1, stScrolledTop = -1, stScrolledBot = 0;
+        if (st) {
+          const prev = st.textContent;
+          st.textContent = 'Test status';
+          const rect0 = st.getBoundingClientRect();
+          stTop = rect0.top; stBot = rect0.bottom;
+          const load = document.getElementById('load');
+          if (load) load.scrollIntoView({ behavior: 'instant', block: 'center' });
+          const rect1 = st.getBoundingClientRect();
+          stScrolledTop = rect1.top; stScrolledBot = rect1.bottom;
+          st.textContent = prev;
+        }
+        return { hTop: h.top, hBottom: h.bottom, uTop: u.top, uBottom: u.bottom, rTop: r.top, rBottom: r.bottom, stInMain: Boolean(st), stTop, stBot, stScrolledTop, stScrolledBot };
       });
     } finally {
       await mobileRealityPage.close();
     }
     assert.equal(realityHeaderBox.stInMain, true, 'R44 #11: reality/index.html #status must sit inside <main>');
     assert.ok(realityHeaderBox.stBot > 0 && realityHeaderBox.stBot <= 844, `R44 #11: reality/index.html 390x844 #status must sit above fold (bottom=${realityHeaderBox.stBot})`);
+    assert.ok(realityHeaderBox.stScrolledBot > 0 && realityHeaderBox.stScrolledTop >= 0, `R45 #11: reality/index.html 390x844 sticky #status must stay visible when scrolled to #load (top=${realityHeaderBox.stScrolledTop}, bot=${realityHeaderBox.stScrolledBot})`);
+    const deskRealitySticky = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    attachR40Listeners(deskRealitySticky, 'reality-desktop-sticky');
+    try {
+      await deskRealitySticky.goto(base + '/reality/index.html');
+      const dst = await deskRealitySticky.evaluate(() => {
+        const st = document.querySelector('main #status');
+        const prev = st.textContent;
+        st.textContent = 'Sticky desktop alert';
+        document.getElementById('load').scrollIntoView({ behavior: 'instant', block: 'center' });
+        const rect = st.getBoundingClientRect();
+        st.textContent = prev;
+        return { top: rect.top, bottom: rect.bottom };
+      });
+      assert.ok(dst.bottom > 0 && dst.top >= 0, `R45 #11: reality/index.html 1280x720 sticky #status must stay visible when scrolled (top=${dst.top}, bot=${dst.bottom})`);
+    } finally {
+      await deskRealitySticky.close();
+    }
     assert(
       realityHeaderBox.uTop >= realityHeaderBox.hTop - 0.5 &&
       realityHeaderBox.uBottom <= realityHeaderBox.hBottom + 0.5 &&
@@ -1646,6 +1699,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const tinyCtx = await browser.newContext({ viewport: { width: 320, height: 568 }, reducedMotion: 'reduce' });
     try {
       const tp = await tinyCtx.newPage();
+      attachR40Listeners(tp, 'tiny-csp-page');
       const cspErrs = [];
       tp.on('console', m => {
         if (m.type() === 'error') {
@@ -1991,6 +2045,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       try {
         for (const [vw, vh] of [[1440, 900], [1024, 1024], [1000, 261], [769, 360], [769, 261], [768, 768], [769, 770], [768, 241], [768, 150], [600, 250], [560, 320], [560, 241], [480, 320], [440, 230], [440, 216], [400, 211], [400, 150], [320, 320], [440, 430], [440, 360], [280, 653], [280, 520], [280, 400], [280, 300], [280, 241], [279, 241], [270, 400], [260, 400], [260, 241], [259, 241], [240, 300], [240, 241], [240, 150], [440, 240], [440, 200], [320, 240], [280, 240], [640, 240], [1000, 150], [1000, 100]]) {
           const lsPage = await lsCtx.newPage();
+          attachR40Listeners(lsPage, 'ls-matrix');
           const pageErrs = [];
           const consoleErrs = [];
           const reqFails = [];
@@ -2071,6 +2126,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
           try {
             rmCtx = await browser.newContext({ reducedMotion: 'reduce' });
             rmPage = await rmCtx.newPage();
+            attachR40Listeners(rmPage, 'ls-reduced-motion');
             rmPage.on('pageerror', e => rmErrs.push(e.message));
             rmPage.on('console', m => { if (m.type() === 'error') rmErrs.push('console: ' + m.text()); });
             rmPage.on('requestfailed', r => rmErrs.push('reqfail: ' + r.url()));
@@ -2102,9 +2158,10 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             if (rmCtx) await rmCtx.close();
           }
         }
-        // R37-UX-02 / R43 #12 / R44 #11: 40-char unbroken badge causes 0px horizontal overflow (fresh page per viewport)
-        for (const [vw, vh] of [[1440, 900], [769, 580], [769, 500], [769, 461], [769, 450], [769, 381], [769, 360], [390, 844], [360, 640], [320, 640], [320, 568], [280, 653], [240, 300], [240, 150], [560, 320], [640, 240], [768, 700]]) {
+        // R37-UX-02 / R43 #12 / R44 #11 / R45 #11: 40-char unbroken badge causes 0px horizontal overflow (fresh page per viewport)
+        for (const [vw, vh] of [[1440, 900], [900, 581], [800, 581], [769, 600], [769, 581], [769, 580], [769, 500], [769, 461], [769, 450], [769, 381], [769, 360], [390, 844], [360, 640], [320, 640], [320, 581], [320, 568], [280, 653], [280, 581], [240, 300], [240, 150], [560, 320], [640, 240], [768, 700]]) {
           const b40Page = await lsCtx.newPage();
+          attachR40Listeners(b40Page, `b40-${vw}x${vh}`);
           const bErrs = [];
           const bConErrs = [];
           const bReqFails = [];
@@ -2114,6 +2171,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
           try {
             await b40Page.setViewportSize({ width: vw, height: vh });
             await b40Page.setContent(badge40Html, { waitUntil: 'load' });
+            await b40Page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
             const bInfo = await b40Page.evaluate(() => {
               const hdr = document.querySelector('header.site-header');
               const bdg = document.querySelector('header .badge');
@@ -2133,14 +2191,14 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             assert.equal(bInfo.hasLead, true, `R42 #14: #specs .specs-lead must be present at ${vw}x${vh}`);
             assert.equal(bInfo.bdgTitle.length, 40, `R42 #14: header .badge title tooltip must preserve full 40-char badge`);
             if (vw === 1440 && vh === 900) assert.ok(bInfo.bdgH <= 28, `R41 #12: 1440x900 badge40 must stay 1 line (got ${bInfo.bdgH}px)`);
-            if ((vw === 769 && (vh === 360 || vh === 381 || vh === 450 || vh === 461 || vh === 500 || vh === 580)) || (vw === 320 && vh === 568)) assert.ok(bInfo.hdrPct <= 16, `R43 #12 / R44 #11: ${vw}x${vh} badge40 header must be <= 16% (got ${bInfo.hdrPct.toFixed(1)}%)`);
-            if (vw === 280 && vh === 653) assert.ok(bInfo.hdrPct <= 16, `R41 #12: 280x653 badge40 header must be <= 16% (got ${bInfo.hdrPct.toFixed(1)}%)`);
+            if (vh >= 360 && vh <= 653 && (vw === 769 || vw === 800 || vw === 900 || vw === 320 || vw === 280)) assert.ok(bInfo.hdrPct <= 16, `R43 #12 / R45 #11: ${vw}x${vh} badge40 header must be <= 16% (got ${bInfo.hdrPct.toFixed(1)}%)`);
           } finally {
             await b40Page.close();
           }
         }
         // R37-UX-03 / R39-UX-05: 8-chapter 280x653 keeps focused button in view & nav non-inert across page scroll (sections[7])
         const ch8Page = await lsCtx.newPage();
+        attachR40Listeners(ch8Page, 'ch8Page');
         ch8Page.on('pageerror', e => __r40PageErrors.push('ch8Page: ' + e.message));
         ch8Page.on('console', m => { if (m.type() === 'error') __r40PageErrors.push('ch8Page console: ' + m.text()); });
         ch8Page.on('requestfailed', r => __r40PageErrors.push('ch8Page reqfail: ' + r.url()));
@@ -2183,6 +2241,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         }
 
         const custPage = await lsCtx.newPage();
+        attachR40Listeners(custPage, 'custPage');
         custPage.on('pageerror', e => __r40PageErrors.push('custPage: ' + e.message));
         custPage.on('console', m => { if (m.type() === 'error') __r40PageErrors.push('custPage console: ' + m.text()); });
         custPage.on('requestfailed', r => __r40PageErrors.push('custPage reqfail: ' + r.url()));
@@ -2203,19 +2262,29 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         } finally {
           await custPage.close();
         }
-        // R44 #11: flagship 270..280x150..160 overflow & 260x400 ch1 unclipped
-        for (const [vw, vh] of [[270, 150], [270, 160], [280, 150], [280, 160]]) {
+        // R44 #11 / R45 #11: flagship 260..280x150..161 single-row header, unclipped ch0/ch1 & 260x400 ch0..ch3
+        for (const [vw, vh] of [[260, 160], [260, 161], [270, 150], [270, 160], [270, 161], [280, 150], [280, 160], [280, 161]]) {
           const ep = await lsCtx.newPage();
           attachR40Listeners(ep, `edge-${vw}x${vh}`);
           try {
             await ep.setViewportSize({ width: vw, height: vh });
             await ep.setContent(lsHtml, { waitUntil: 'load' });
-            const ov = await ep.evaluate(() => ({
-              hOv: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
-              navOv: (() => { const hn = document.querySelector('header nav'); return hn ? Math.max(0, hn.scrollWidth - hn.clientWidth) : 0; })()
-            }));
-            assert.equal(ov.hOv, 0, `R44 #11: ${vw}x${vh} hOv=${ov.hOv}`);
-            assert.equal(ov.navOv, 0, `R44 #11: ${vw}x${vh} navOv=${ov.navOv}`);
+            await ep.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+            const ov = await ep.evaluate(() => {
+              const cards = Array.from(document.querySelectorAll('.story-card'));
+              return {
+                hdrH: document.querySelector('header.site-header').getBoundingClientRect().height,
+                hOv: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+                navOv: (() => { const hn = document.querySelector('header nav'); return hn ? Math.max(0, hn.scrollWidth - hn.clientWidth) : 0; })(),
+                ch0Clip: cards[0] ? cards[0].scrollHeight > cards[0].clientHeight : false,
+                ch1Clip: cards[1] ? cards[1].scrollHeight > cards[1].clientHeight : false
+              };
+            });
+            assert.equal(ov.hOv, 0, `R44 #11 / R45 #11: ${vw}x${vh} hOv=${ov.hOv}`);
+            assert.equal(ov.navOv, 0, `R44 #11 / R45 #11: ${vw}x${vh} navOv=${ov.navOv}`);
+            assert.ok(ov.hdrH <= 32, `R45 #11: ${vw}x${vh} header must stay single-row <= 32px (got ${ov.hdrH})`);
+            assert.equal(ov.ch0Clip, false, `R45 #11: ${vw}x${vh} ch0 must be unclipped`);
+            assert.equal(ov.ch1Clip, false, `R45 #11: ${vw}x${vh} ch1 must be unclipped`);
           } finally {
             await ep.close();
           }
@@ -2226,13 +2295,19 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
           await cp260.setViewportSize({ width: 260, height: 400 });
           await cp260.setContent(lsHtml, { waitUntil: 'load' });
           await cp260.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-          const ch1 = await cp260.evaluate(() => { const c = document.querySelectorAll('.story-card')[1]; return { cl: c.clientHeight, sc: c.scrollHeight }; });
-          assert.ok(ch1.cl >= ch1.sc, `R44 #11: flagship 260x400 ch1 must be unclipped (${ch1.cl} < ${ch1.sc})`);
+          const chInfo = await cp260.evaluate(() => ({
+            hOv: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+            cards: Array.from(document.querySelectorAll('.story-card')).map(c => ({ cl: c.clientHeight, sc: c.scrollHeight }))
+          }));
+          assert.equal(chInfo.hOv, 0, `R45 #11: flagship 260x400 hOv=${chInfo.hOv}`);
+          for (let ci = 0; ci < chInfo.cards.length; ci++) {
+            assert.ok(chInfo.cards[ci].cl >= chInfo.cards[ci].sc, `R45 #11: flagship 260x400 ch${ci} must be unclipped (${chInfo.cards[ci].cl} < ${chInfo.cards[ci].sc})`);
+          }
         } finally {
           await cp260.close();
         }
-        // R43 polish #4 / R44 #11: pairwise monotonic .story-card width assertions
-        for (const [wLo, wHi, vh] of [[399, 400, 240], [399, 400, 241], [399, 400, 265], [440, 441, 266], [440, 441, 320], [440, 441, 360], [480, 560, 320], [440, 769, 360], [559, 560, 450], [559, 560, 520], [768, 769, 520], [768, 769, 700], [768, 769, 701], [861, 1080, 900]]) {
+        // R43 polish #4 / R44 #11 / R45 #11: pairwise monotonic .story-card width assertions
+        for (const [wLo, wHi, vh] of [[294, 295, 150], [399, 400, 240], [399, 400, 241], [399, 400, 265], [440, 441, 266], [440, 441, 320], [440, 441, 360], [480, 560, 320], [440, 769, 360], [559, 560, 450], [559, 560, 520], [768, 769, 520], [768, 769, 700], [768, 769, 701], [861, 1080, 900]]) {
           const mp = await lsCtx.newPage();
           attachR40Listeners(mp, `mono-${wLo}-${wHi}x${vh}`);
           try {
@@ -2242,7 +2317,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             await mp.setViewportSize({ width: wHi, height: vh });
             await mp.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
             const hiW = await mp.evaluate(() => document.querySelector('.story-card').getBoundingClientRect().width);
-            assert.ok(hiW >= loW - 0.01, `R43 polish #4 / R44 #11: .story-card width must be monotonic ${wLo}->${wHi} at vh=${vh} (${loW} -> ${hiW})`);
+            assert.ok(hiW >= loW - 0.01, `R43 polish #4 / R44 #11 / R45 #11: .story-card width must be monotonic ${wLo}->${wHi} at vh=${vh} (${loW} -> ${hiW})`);
           } finally {
             await mp.close();
           }
@@ -2266,6 +2341,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             const fUrl = pathToFileURL(fp).href;
             for (const [vw, vh] of matVps) {
               const mp = await lsCtx.newPage();
+              attachR40Listeners(mp, `file-mat-${vName}-${vw}x${vh}`);
               const mErrs = [];
               mp.on('pageerror', e => mErrs.push('pageerror: ' + e.message));
               mp.on('console', m => { if (m.type() === 'error') mErrs.push('console: ' + m.text()); });

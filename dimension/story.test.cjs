@@ -1769,7 +1769,22 @@ test('PR #73 R43 #6 falsification: Braille/Default_Ignorable rejection, escapeHT
   const fHuge = DimensionStory.computeFramingDistance({ distance: 10, fov: 1, near: 0.1, far: 100 }, 1280, 720, 1e6);
   assert.ok(fHuge.near <= 0.9 * fHuge.effectiveDistance && fHuge.near < fHuge.effectiveDistance - 1e6, `R44 #7: huge near=${fHuge.near} eff=${fHuge.effectiveDistance}`);
   assert.ok(fHuge.far >= 2 * (fHuge.effectiveDistance + 1e6) - 1, `R44 #7: huge far=${fHuge.far}`);
-  assert.ok(fHuge.far / fHuge.near <= 1e6 + 1, `R44 #7: huge far/near=${fHuge.far / fHuge.near}`);
+  assert.ok(fHuge.far / fHuge.near <= 1e6, `R45 #8: strict far/near <= 1e6 without 1-ULP overshoot (got ${fHuge.far / fHuge.near})`);
+
+  // R45 #8: dir='auto', invalid U+1F3F4+tag strip, Zalgo combining cap, dangling/doubled joiner & lone VS rejection
+  assert.ok(DimensionStory.buildStoryOverlay(DimensionStory.defaultStory()).includes("dir='auto'"), "R45 #8: story-card includes dir='auto'");
+  assert.equal(DimensionStory.escapeHTML('\u{1f3f4}\u{e0075}\u{e0073}\u{e007f}'), '', 'R45 #8: invalid tag flag stripped completely');
+  assert.equal(DimensionStory.escapeHTML('A' + '\u0301'.repeat(20)), 'A' + '\u0301'.repeat(3), 'R45 #8: combining marks capped at 3');
+  for (const badJoin of ['\u200c', 'a\u200c', '\u200da', 'a\u200d\u200db', 'a\u200c\u200db', 'A\ufe0f', 'a\ufe0e', '\u{1f3f4}\u{e0075}\u{e0073}\u{e007f}', 'A\u0301\u0301\u0301\u0301']) {
+    const sb = DimensionStory.defaultStory();
+    sb.chapters[0].title = badJoin;
+    assert.throws(() => DimensionStory.validateStory(sb), /prohibited|empty/i, `R45 #8: bad sequence rejected in validateStory: ${JSON.stringify(badJoin)}`);
+  }
+  for (const goodJoin of ['می\u200cخواهم', '👨‍👩‍👧‍👦', '1\ufe0f\u20e3', '\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}']) {
+    const sg = DimensionStory.defaultStory();
+    sg.chapters[0].title = goodJoin;
+    assert.doesNotThrow(() => DimensionStory.validateStory(sg), `R45 #8: valid sequence accepted: ${JSON.stringify(goodJoin)}`);
+  }
 });
 
 

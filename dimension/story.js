@@ -104,7 +104,7 @@ function createDimensionStory() {
       ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\u2800\ufeff\ufff0-\ufffb\ufffe\uffff\u{1d159}\u{E0000}-\u{E007F}]/u
       : /[\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\u2800\ufeff\ufff0-\ufffb\ufffe\uffff\u{1d159}\u{E0000}-\u{E007F}]/u;
     const defIgnRe = /(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}|(?![\u200c\u200d])\p{Cf}|\p{Noncharacter_Code_Point}/u;
-    if (ctrlRe.test(valForCtrlCheck) || defIgnRe.test(valForCtrlCheck)) {
+    if (ctrlRe.test(valForCtrlCheck) || defIgnRe.test(valForCtrlCheck) || stripUnsafeChars(val) !== val) {
       throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
     }
     if (required && valForCtrlCheck.replace(/[\u200c\u200d\ufe0e\ufe0f\u2800\u{1d159}]|\p{M}|\p{Z}|\p{C}/gu, '').length === 0) {
@@ -352,6 +352,11 @@ function createDimensionStory() {
     const far = Math.max(baseFar, (effectiveDistance + focalRadius) * 2.0);
     if (far / near > 1e6) {
       near = Math.min(maxSafeNear, far / 1e6);
+      while (far / near > 1e6 && near < maxSafeNear) {
+        const nextNear = Math.min(maxSafeNear, near * (1 + Number.EPSILON));
+        if (nextNear <= near) break;
+        near = nextNear;
+      }
     }
     const safeFar = Math.min(1e30, Math.max(far, near * 1.01));
 
@@ -628,7 +633,6 @@ function createDimensionStory() {
   /**
    * Encodes HTML special characters to prevent attribute and text XSS breakout.
    */
-  const BIDI_CTRL_RE = /(?:[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2800\ufff0-\ufffb\u{1d159}]|(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}|(?![\u200c\u200d])\p{Cf}|\p{Noncharacter_Code_Point})/gu;
   const BIDI_CTRL_SINGLE_RE = /(?:[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2800\ufff0-\ufffb\u{1d159}]|(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}|(?![\u200c\u200d])\p{Cf}|\p{Noncharacter_Code_Point})/u;
   const VS_BASE_RE = /^(?![#*0-9]$)(?!\p{Emoji_Modifier}$)(?!\p{Regional_Indicator}$)(?:\p{Emoji}|\p{Extended_Pictographic}|[\u2600-\u27bf])$/u;
   const COMBINING_MARK_RE = /^\p{M}$/u;
@@ -661,10 +665,11 @@ function createDimensionStory() {
     let prevVis = false;
     let prevVsBase = false;
     let seenBase = false;
+    let combCount = 0;
     let i = 0;
     while (i < cps.length) {
       const ch = cps[i];
-      // Strict 3-RGI subdivision flag allowlist: gbeng, gbsct, gbwls only
+      // Strict 3-RGI subdivision flag allowlist: gbeng, gbsct, gbwls only; strip invalid U+1F3F4+tag sequences
       if (ch === '\u{1f3f4}') {
         let k = i + 1;
         let code = '';
@@ -677,7 +682,22 @@ function createDimensionStory() {
           prevVis = true;
           prevVsBase = false;
           seenBase = true;
+          combCount = 0;
           i = k + 1;
+          continue;
+        }
+        let tk = i + 1;
+        while (tk < cps.length) {
+          const tcp = cps[tk].codePointAt(0);
+          if (tcp >= 0xe0020 && tcp <= 0xe007f) tk++;
+          else break;
+        }
+        if (tk > i + 1) {
+          prevVis = false;
+          prevVsBase = false;
+          seenBase = false;
+          combCount = 0;
+          i = tk;
           continue;
         }
       }
@@ -687,6 +707,7 @@ function createDimensionStory() {
         prevVis = true;
         prevVsBase = false;
         seenBase = true;
+        combCount = 0;
         i += 3;
         continue;
       }
@@ -694,6 +715,7 @@ function createDimensionStory() {
         prevVis = false;
         prevVsBase = false;
         seenBase = false;
+        combCount = 0;
         i++;
         continue;
       }
@@ -706,6 +728,7 @@ function createDimensionStory() {
         }
         prevVis = false;
         prevVsBase = false;
+        combCount = 0;
         i = j;
         continue;
       }
@@ -719,21 +742,31 @@ function createDimensionStory() {
           prevVis = false;
         }
         prevVsBase = false;
+        combCount = 0;
         i = j;
         continue;
       }
-      out.push(ch);
       if (isWs(ch)) {
+        out.push(ch);
         prevVis = false;
         prevVsBase = false;
         seenBase = false;
-      } else if (COMBINING_MARK_RE.test(ch) && !seenBase) {
-        out.pop();
-        prevVis = false;
-        prevVsBase = false;
+        combCount = 0;
+      } else if (COMBINING_MARK_RE.test(ch)) {
+        if (!seenBase || combCount >= 3) {
+          prevVis = false;
+          prevVsBase = false;
+        } else {
+          out.push(ch);
+          combCount++;
+          prevVis = true;
+          prevVsBase = false;
+        }
       } else {
+        out.push(ch);
         prevVis = true;
         seenBase = true;
+        combCount = 0;
         prevVsBase = VS_BASE_RE.test(ch);
       }
       i++;
@@ -787,7 +820,7 @@ function createDimensionStory() {
         ? cleanEyebrow
         : ((cleanChBadge && !isBlankVisible(cleanChBadge)) ? cleanChBadge : `STAGE ${stageNum} · ${pct}%`);
       const badge = escapeHTML(rawBadge);
-      return `<section class='story-chapter-section'><article class='story-card' data-story-chapter='${id}' tabindex='0' role='region' aria-roledescription='story chapter' aria-label='Chapter ${idx + 1}: ${title}'><span class='story-badge'>${badge}</span><h2>${title}</h2><p>${desc}</p></article></section>`;
+      return `<section class='story-chapter-section'><article class='story-card' dir='auto' data-story-chapter='${id}' tabindex='0' role='region' aria-roledescription='story chapter' aria-label='Chapter ${idx + 1}: ${title}'><span class='story-badge'>${badge}</span><h2>${title}</h2><p>${desc}</p></article></section>`;
     });
     return `<div class='story-overlay' role='presentation'>${items.join('')}</div>`;
   }

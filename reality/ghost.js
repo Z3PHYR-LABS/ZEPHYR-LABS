@@ -262,7 +262,7 @@
       getSnapshotCount: () => snapshots.length,
       truncateSnapshots: (n) => { if (Number.isInteger(n) && n >= 0 && n < snapshots.length) snapshots.length = n; },
       captureCheckpoint: () => snapshots.slice(),
-      restoreCheckpoint: (cp) => { if (Array.isArray(cp)) { snapshots.length = 0; for (const item of cp) snapshots.push(item); } },
+      restoreCheckpoint: (cp) => { if (Array.isArray(cp)) { snapshots.length = 0; for (const item of cp) snapshots.push(item); while (snapshots.length > maxGhosts) snapshots.shift(); } },
       setSweepTrails,
       clearSweepTrails,
       getSweepTrails,
@@ -625,23 +625,36 @@
     const tolerance = Number(options.tolerance) || 1e-4;
 
     let initialEnergy = initialScene ? computeSceneEnergy(initialScene).total : 0;
+    if (!isFiniteNumber(initialEnergy)) {
+      throw new Error('Non-finite initial energy in work-energy tracker.');
+    }
     let accumulatedWork = 0;
     let history = [];
 
     function reset(scene) {
-      initialEnergy = scene ? computeSceneEnergy(scene).total : 0;
+      const nextInitial = scene ? computeSceneEnergy(scene).total : 0;
+      if (!isFiniteNumber(nextInitial)) {
+        throw new Error('Non-finite initial energy in work-energy tracker reset.');
+      }
+      initialEnergy = nextInitial;
       accumulatedWork = 0;
       history = [];
     }
 
     function record(scene, t = 0, workInStep = 0) {
       if (!scene) return null;
+      if (!isFiniteNumber(t)) {
+        throw new Error('Non-finite time in work-energy record.');
+      }
+      if (!isFiniteNumber(workInStep)) {
+        throw new Error('Non-finite workInStep in work-energy record.');
+      }
       const energy = computeSceneEnergy(scene);
       if (!energy || !isFiniteNumber(energy.kinetic) || !isFiniteNumber(energy.potential) || !isFiniteNumber(energy.total)) {
         throw new Error('Non-finite energy detected in work-energy record.');
       }
       const prevWork = accumulatedWork;
-      const nextWork = accumulatedWork + (isFiniteNumber(workInStep) ? workInStep : 0);
+      const nextWork = accumulatedWork + workInStep;
       if (!Number.isFinite(nextWork)) {
         throw new Error('Accumulated work overflowed finite bounds in work-energy record.');
       }

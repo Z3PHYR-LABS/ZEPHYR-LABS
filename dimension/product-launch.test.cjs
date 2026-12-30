@@ -145,7 +145,8 @@ test('ProductLaunch: exportLaunchSite produces self-contained HTML with strict C
 
   // Verify zero external network URLs
   assert(!/https?:\/\//i.test(html.replace(/https?:\/\/zephyr-labs\.dev\/schemas/g, '')), 'Exported launch site must contain zero external HTTP/HTTPS URLs');
-  assert(!/\/\/[a-z0-9]/i.test(html), 'Exported launch site must contain zero protocol-relative URLs');
+  const htmlNoCspHashes = html.replace(/'sha(?:256|384|512)-[A-Za-z0-9+/=_-]+'/gi, '');
+  assert(!/\/\/[a-z0-9]/i.test(htmlNoCspHashes), 'Exported launch site must contain zero protocol-relative URLs');
   assert(!/cdn\./i.test(html), 'Exported launch site must contain zero CDN references');
   assert(!/unpkg|cdnjs/i.test(html), 'Exported launch site must not reference unpkg or cdnjs');
 });

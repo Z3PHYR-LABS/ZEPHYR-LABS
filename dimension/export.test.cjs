@@ -654,7 +654,11 @@ test('PR #73 R23 falsification: zero-ReDoS CSS/HTML/diamond-var auditAccessibili
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#fff;color:rgb(100% 200 100);}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}.stage-btn[aria-current="step"]{color:#000;}')).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}tbody{color:#000;}')).pass, true);
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<stylefoo>body{color:#000;}</stylefoo><script>const x="<style>body{color:#000;}</style>";</script>')).pass, true);
+  {
+    const r657 = DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<stylefoo>body{color:#000;}</stylefoo><script>const x="<style>body{color:#000;}</style>";</script>'));
+    assert.equal(r657.violations.some(v => v.rule === 'color-contrast'), false);
+    assert.equal(r657.violations.some(v => v.rule === 'security-script'), true, 'SEC-R44-009: unhashed inline <script> rejected');
+  }
 
   // 3. Single violation for unparseable .story-card bg
   const badCard = DimensionExport.auditAccessibility(mkDoc('.story-card{background:rgb(1.2.3 0 0);color:#fff;}'));
@@ -775,7 +779,11 @@ test('PR #73 R25 falsification: global budgets, fail-closed CSS escapes/nesting/
   assert.equal(DimensionExport.auditAccessibility(mkDoc('html{color:notacolor;}')).pass, false);
 
   // 6. HTML5 script double-escaped, self-closing template (in HTML namespace stays open; in svg self-closes), blank entity title, exact skip-link token, weak CSP, protocol-relative URLs
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<script><!--<script></script><style>body{color:#000;}</style>--></script>')).pass, true);
+  {
+    const r778 = DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<script><!--<script></script><style>body{color:#000;}</style>--></script>'));
+    assert.equal(r778.violations.some(v => v.rule === 'color-contrast'), false);
+    assert.equal(r778.violations.some(v => v.rule === 'security-script'), true, 'SEC-R44-009: unhashed inline <script> rejected');
+  }
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '<template/><style>body{color:#000;}</style>')).pass, true);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', '&nbsp;&#160;&#x200b;')).pass, false);
   assert.equal(DimensionExport.auditAccessibility('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"><title>T</title></head><body><a href="#main" class="no-skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>').pass, false);
@@ -976,7 +984,8 @@ test('PR #73 R28 falsification: exact HTML5 foreign content & noscript, allowlis
   // 3. Strict CSP hash lengths & base-uri/form-action requirement for non-'none' default-src
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'self'")).pass, false);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'self'; base-uri 'none'; form-action 'none'")).pass, false);
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'none'; img-src 'self'; base-uri 'none'; form-action 'none'")).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'none'; img-src 'self'; base-uri 'none'; form-action 'none'")).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'none'; img-src data: blob:; base-uri 'none'; form-action 'none'")).pass, true);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'none'; script-src 'sha256-abc'")).pass, false);
   const validSha256 = "'sha256-" + 'A'.repeat(42) + "A='";
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', `default-src 'none'; base-uri 'none'; form-action 'none'; script-src ${validSha256}`)).pass, true);
@@ -2242,7 +2251,6 @@ test('PR #73 R39 falsification: after-head <noscript> (R39-DIM-01), barrierSi HT
   // R39-DIM-05: normHeader preserves custom-prop values verbatim, selector case, animation-name case, and )and spacing
   for (const [lbl, a, b] of [
     ['cp-case', '--a: Foo', '--a: foo'],
-    ['cp-empty-sp', '--a:', '--a: '],
     ['cp-dbl-sp', '--a: a b', '--a: a  b'],
     ['cp-eq', '--a: [x = y]', '--a: [x=y]'],
     ['sel-cls-case', 'selector(.Foo)', 'selector(.foo)'],
@@ -2412,7 +2420,7 @@ test('PR #73 R41 falsification: ns/hasDirectText dedup & single FO violation (#1
 
   // R41 #6: strict 3-RGI flag allowlist, Intl.Segmenter grapheme clip, joiner/VS/combining/BIDI polish
   const bc = { schema: 1, name: 'Test', duration: 4, mode: 'time', background: '#10121e', objects: [{ id: 'c', shape: 'cube', color: '#5eead4', scale: 1, from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0] }] };
-  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'X \u{1F3F4}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E007F} Y' }).includes('<span class="badge" title="X 🏴 Y">X 🏴 Y</span>'), 'R41 #6: non-RGI tag payload stripped');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'X \u{1F3F4}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E007F} Y' }).includes('<span class="badge" title="X Y">X Y</span>'), 'R45 #8: invalid U+1F3F4+tag sequence stripped completely');
   assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'a\u200d\u200db' }).includes('title="ab"'), 'R41 #6: repeated ZWJ dropped');
   assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '\u0301\u200db' }).includes('title="b"'), 'R42 #9b: leading orphan combining mark stripped');
   assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '\u2764\u200b\ufe0f' }).includes('title="\u2764"'), 'R41 #6: U+200B breaks VS16 bridging');
@@ -2544,10 +2552,9 @@ test('PR #73 R43 falsification: SEC-R42-001 raw comment bypass closed + raw @sup
   assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (container: Size / inline-size){footer{color:#fff;}}@supports (container: size / inline-size){footer{background:#000;}}'))).violations.some(v => /1\.00:1/.test(v.message)), 'R43 #5: container name before / preserves case');
   assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}'))).violations.some(v => /Landmark main has display: none/i.test(v.message)), 'R43 #5: display:none on main flagged');
 
-  // R43 #6: combining-only ch.label falls back cleanly to non-blank label
+  // R43 #6 / R45 #8: combining-only ch.label is rejected by validateStory (consistent with stripUnsafeChars)
   const scLbl = { schema: 1, name: 'Test', duration: 4, mode: 'scroll', background: '#10121e', objects: [{ id: 'c', shape: 'cube', color: '#5eead4', scale: 1, from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0] }], story: { mode: 'scroll', chapters: [{ id: 'ch1', label: '\u0301', title: 'Real', body: 'Body', progress: 0, camera: { yaw: 0, pitch: 0, distance: 10, fov: 45, target: [0, 0, 0] } }, { id: 'ch2', label: 'Two', title: 'Two', body: 'Body 2', progress: 1, camera: { yaw: 0.5, pitch: 0, distance: 10, fov: 45, target: [0, 0, 0] } }] } };
-  const lsLbl = DimensionExport.exportLaunchSite(scLbl);
-  assert.ok(lsLbl.includes('</span>Ch1</button>'), 'R43 #6: combining-only ch.label falls back cleanly');
+  assert.throws(() => DimensionExport.exportLaunchSite(scLbl), /prohibited|empty/i, 'R45 #8: combining-only ch.label rejected');
 
   // R43 polish #1: comment-safe extractRawSupportsHeaders, parseSheet alignment & normHeader comment handling
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}/*c*/ @supports (display: grid){footer{color:#fff;}}@supports (display: grid){footer{background:#000;color:#fff;}}'))).pass, true, 'R43 polish #1: leading comment before @supports');
@@ -2576,13 +2583,14 @@ test('PR #73 R43 falsification: SEC-R42-001 raw comment bypass closed + raw @sup
   assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<div style="font-size:calc(16px)"><span style="font-size:2em;color:#777">E</span></div>')).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R43 polish #3: 2em with parentPx=null fails closed to 4.5:1');
   assert.ok(DimensionExport.auditAccessibility(mkDoc(st('html{font-size:calc(16px);}body{background:#fff;color:#000;}'), '<p style="font-size:2rem;color:#777">R</p>')).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R43 polish #3: 2rem with rootPx=null fails closed to 4.5:1');
 
-  // R44 #1: AAA all 6 Chromium-verified cases + foreign _kids + uncapped survivors when furthestIdx < 0
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div>span#s2{color:#fff;}'), '<b><div><a id="a1"></a><span id="s1">T1</b><span id="s2" style="opacity:1">T2</span></div>')).pass, false, 'R44 #1 case 2');
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<b style="background:#000"><div><span id="s1">T1</b><svg><text y="20" style="fill:#fff">T2</text></svg></div>')).pass, false, 'R44 #1 case 3');
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<b><div><p><span>x</b><span id="t" style="color:#fff">X</span></span></p></div>')).pass, false, 'R44 #1 case 4');
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}b p{background:#000;color:#fff;}'), '<b><div><p>x</b><span id="t" style="color:#fff">Y</span></p></div>')).pass, false, 'R44 #1 case 5');
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.dk{background:#000;color:#fff;}'), '<a class="dk" href="#1"><div><a href="#2">x</a><span style="color:#fff">Y</span></a></div>')).pass, false, 'R44 #1 case 6');
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div>span:first-child{background:#000;color:#fff;}'), '<b><div><svg><text y="20">T1</text></svg></b><span id="after" style="color:#fff">T2</span></div>')).pass, false, 'R44 #1: svg in div._kids prevents span#after from matching :first-child');
+  // R44 #1 / R45 #1: AAA all 6 Chromium-verified cases WITHOUT dummy inline style crutches + foreign _kids + 4 survivors
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div>span#s2{color:#fff;}'), '<b><div><a id="a1"></a><span id="s1">T1</b><span id="s2">T2</span></div>')).pass, false, 'R45 #1 case 2: unstyled span#s2 audited');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<b style="background:#000;color:#fff"><div><span id="s1">T1</b><svg><text y="20" style="fill:#fff">T2</text></svg></div>')).pass, false, 'R45 #1 case 3: accessible dark <b>, reparented SVG text fails');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}p>span#t{color:#fff;}'), '<b><div><p><span>x</b><span id="t">X</span></span></p></div>')).pass, false, 'R45 #1 case 4: stylesheet p>span#t');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}b p{background:#000;color:#fff;}p>span#t{color:#fff;}'), '<b><div><p>x</b><span id="t">Y</span></p></div>')).pass, false, 'R45 #1 case 5: stylesheet p>span#t not under b');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.dk{background:#000;color:#fff;}div>span#t{color:#fff;}'), '<a class="dk" href="#1"><div><a href="#2">x</a><span id="t">Y</span></a></div>')).pass, false, 'R45 #1 case 6: nested <a> stylesheet');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div>b>svg text{fill:#fff;}'), '<b><div><svg><text y="20">T1</text></svg></b><span id="after">T2</span></div>')).pass, false, 'R45 #2: closed svg moves into reopened <b> in Chromium order');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div>span#after:first-child{color:#fff;}'), '<b><div><svg><text y="20">T1</text></svg></b><span id="after">T2</span></div>')).pass, true, 'R45 #2: reopened <b> is div first-child so span#after does not match :first-child');
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}i.dk{background:#000;color:#fff;}'), '<b><i class="dk"><u><em><s>T1</b><span style="color:#fff">T2</span>')).pass, true, 'R44 #1: furthestIdx<0 keeps all 4 survivors');
 
   // R44 #2: extractRawRuleHeaders non-ident @supports-foo & skip @keyframes
@@ -2616,11 +2624,91 @@ test('PR #73 R43 falsification: SEC-R42-001 raw comment bypass closed + raw @sup
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<svg><defs><g id="bad"><text y="20" fill="#fff">Ref</text></g></defs><use href="#bad"/></svg>')).pass, false, 'R44 #5: referenced <defs> via <use href> audited');
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<svg><defs><g id="unused"><text y="20" fill="#fff">No</text></g></defs></svg>')).pass, true, 'R44 #5: unreferenced <defs> skipped');
   assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.wrap{display:none;}'), '<div class="wrap"><main><h1>Hidden</h1></main></div>')).violations.some(v => /display: none/.test(v.message)), 'R44 #5: display:none wrapper around <main> flagged');
-  for (const dir of ['default-src', 'connect-src', 'script-src', 'worker-src', 'frame-src', 'object-src', 'base-uri', 'form-action']) {
+  for (const dir of ['default-src', 'connect-src', 'script-src', 'script-src-elem', 'style-src', 'style-src-elem', 'img-src', 'font-src', 'media-src', 'manifest-src', 'child-src', 'worker-src', 'frame-src', 'object-src', 'base-uri', 'form-action']) {
     const csp = dir === 'default-src'
       ? "default-src 'self'; base-uri 'none'; form-action 'none'"
       : `default-src 'none'; base-uri 'none'; form-action 'none'; ${dir} 'self'`;
     const cspDoc = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>T</title><style>body{background:#000;color:#fff;}</style></head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`;
-    assert.equal(DimensionExport.auditAccessibility(cspDoc).pass, false, `R44 #5: ${dir} 'self' rejected`);
+    assert.equal(DimensionExport.auditAccessibility(cspDoc).pass, false, `R45 #3: ${dir} 'self' rejected`);
   }
+});
+
+test('PR #73 R45 falsification: unstyled HTML (#1), AAA DoS cap & doc order (#2), CSP hash scoping (#3), font shorthand & rootFontPx (#4), stripSelComments/normHeader (#5), SVG <defs>/<use> caller ctx & hidden main & SEC-R44-009 (#6), stripUnsafeChars (#8)', () => {
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">`;
+  const mkDoc = (css, extra = '', title = 'T', csp = null) => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">${csp ? `<meta http-equiv="Content-Security-Policy" content="${csp}">` : cspMeta}<title>${title}</title>${css}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+
+  // Group 1: unstyled HTML element with direct text matched by stylesheet rule
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div>span.bad{color:#fff;}'), '<div><span class="bad">Invisible!</span></div>')).pass, false, 'R45 #1: unstyled HTML span.bad audited');
+
+  // Group 2: AAA DoS <10KB finishes <100ms and fails closed; Chromium-verified doc order
+  const dosFrag = '<b>'.repeat(500) + '<i>'.repeat(1000) + '</b>'.repeat(500);
+  const tDos = Date.now();
+  const dosRes = DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), dosFrag));
+  assert.ok(Date.now() - tDos < 100, `R45 #2 SEC-R44-002: <10KB AAA DoS took ${Date.now() - tDos}ms`);
+  assert.equal(dosRes.pass, false, 'R45 #2 SEC-R44-002: AAA DoS fails closed');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}a#a1>p#p1{color:#fff;}'), '<a id="a1" href="#1"><div><p id="p1">x</p><a id="a2" href="#2">y</a></div>')).pass, false, 'R45 #2: a1_p_a2 reparents closed p1 inside reopened a1');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}b>p#p1{color:#fff;}'), '<b><div><p id="p1">1</p><p id="p2">2</b></div>')).pass, false, 'R45 #2: b_p1_p2 reparents closed p1 inside reopened b');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div>p#p2{color:#fff;}'), '<b><div><p id="p1">1</p><p id="p2">2</b></div>')).pass, false, 'R45 #2: b_p1_p2 keeps open p2 under div');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}b>span#s1{color:#fff;}'), '<b><div><p id="p1">1</p><span id="s1">2</b></div>')).pass, false, 'R45 #2: b_p1_s1 keeps s1 inside reopened b');
+
+  // Group 3: CSP hash scoping restricted to script-src/script-src-elem/style-src/style-src-elem
+  const validSha = "'sha256-" + 'A'.repeat(42) + "A='";
+  for (const badDir of ['default-src', 'base-uri', 'form-action', 'connect-src', 'frame-src', 'object-src', 'worker-src']) {
+    const csp = badDir === 'default-src'
+      ? `default-src ${validSha}; base-uri 'none'; form-action 'none'`
+      : `default-src 'none'; base-uri 'none'; form-action 'none'; ${badDir} ${validSha}`;
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', 'T', csp)).pass, false, `R45 #3: hash rejected on ${badDir}`);
+  }
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', 'T', `default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'SELF'`)).pass, false, 'R45 #3: uppercase SELF rejected');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', 'T', `default-src 'none'; base-uri 'none'; form-action 'none'; img-src &#39;self&#39;`)).pass, false, 'R45 #3: entity-encoded self rejected');
+
+  // Group 4: rootFontPx invalid shorthand + parseFontShorthand all 4 invalid classes + >1e6 px
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('html{font:32px;}body{background:#fff;color:#000;}p{font-size:2rem;color:#777;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R45 #4: html{font:32px;} makes rem fail closed');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('html{font:1.5em;}body{background:#fff;color:#000;}p{font-size:2rem;color:#777;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R45 #4: html{font:1.5em;} makes rem fail closed');
+  for (const badFont of [
+    'font:24px/bad sans-serif;',
+    'font:32px / 1.5 / 2 sans-serif;',
+    'font:24px/1.5 / sans-serif;',
+    'font:var(--s) / 1.5;',
+    'font:var(--s) /1.5;',
+    'font:24px 900px;',
+    'font:24px 16px sans-serif;',
+    'font:32px 1em sans-serif;',
+    'font:24px default;',
+    'font:bogus 32px sans-serif;',
+    'font:1200 32px sans-serif;',
+    'font:700 var(--w) 24px sans-serif;',
+    'font:var(--w2) 24px sans-serif;'
+  ]) {
+    const r = DimensionExport.auditAccessibility(mkDoc(st(`:root{--w:400;--w2:bold 12px;--s:24px;}body{background:#fff;color:#000;}p{${badFont}color:#777;}`)));
+    assert.ok(r.violations.some(v => /requires >= 4\.5:1/.test(v.message)), `R45 #4: "${badFont}" must fail closed to 4.5:1`);
+  }
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}p{font-size:1e308px;color:#777;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R45 #4: 1e308px fails closed');
+
+  // Group 5: stripSelComments consecutive comments, selector(/*c*/) & combinators, steps(2,Foo(Start)), container NONE / inline-size, 5 empty custom props
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div/*1*//*2*/p{color:#fff;}'), '<div><p>X</p></div>')).pass, false, 'R45 #5: div/*1*//*2*/p must NOT collapse to divp');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports selector(div/*c*/span){footer{color:#fff;}}@supports selector(divspan){footer{background:#000;}}'))).violations.some(v => /1\.00:1/.test(v.message)), 'R45 #5: selector(div/*c*/span) !== selector(divspan)');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports selector(a/*c*/+b){footer{color:#fff;}}@supports selector(a + b){footer{background:#000;color:#fff;}}'))).pass, true, 'R45 #5: selector(a/*c*/+b) === selector(a + b)');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (animation: 1s steps(2, Foo(Start))){footer{color:#fff;}}@supports (animation: 1s steps(2, Foo(start))){footer{background:#000;}}'))).violations.some(v => /1\.00:1/.test(v.message)), 'R45 #5: nested Foo(Start) inside steps() preserves case');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (container: NONE / inline-size){footer{color:#fff;}}@supports (container: none / inline-size){footer{background:#000;color:#fff;}}'))).pass, true, 'R45 #5: container NONE / inline-size === none / inline-size');
+  for (const emptyVal of ['', ' ', ' \t', '/*c*/', ' /*c*/']) {
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}@supports (--a:${emptyVal}){footer{color:#fff;}}@supports (--a:){footer{background:#000;color:#fff;}}`))).pass, true, `R45 #5: (--a:${JSON.stringify(emptyVal)}) === (--a:)`);
+  }
+
+  // Group 6: SVG <defs>/<use> reachability, caller context, display:none target, hidden <main> + dedup, SEC-R44-009
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<svg><defs><g id="unused"><use href="#bad2"/></g><g id="bad2"><text y="20" fill="#fff">X</text></g></defs></svg>')).pass, true, 'R45 #6: unreachable #bad2 inside unused def skipped');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<div style="background:#000"><svg><defs><g id="bad"><text y="20" fill="#fff">Ref</text></g></defs></svg></div><svg><use href="#bad"/></svg>')).pass, false, 'R45 #6: <use> caller #fff backdrop fails #fff text');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<svg style="display:none"><defs><g id="dnone"><text y="20" fill="#fff">Ref</text></g></defs></svg><svg><use href="#dnone"/></svg>')).pass, false, 'R45 #6: target inside display:none svg still audited when referenced');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.wrap{visibility:hidden;}'), '<div class="wrap"><main><h1>H</h1></main></div>')).violations.some(v => /hidden via \.wrap \(visibility: hidden\)/.test(v.message)), 'R45 #6: visibility:hidden wrapper labeled accurately');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<div class="wrap" hidden><main><h1>H</h1></main></div>')).violations.some(v => /hidden via \.wrap \(hidden attribute\)/.test(v.message)), 'R45 #6: hidden attribute wrapper labeled accurately');
+  const dupWrap = DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.wrap{display:none;}@media (min-width:100px){.wrap{display:none;}}'), '<div class="wrap"><main><h1>H</h1></main></div>'));
+  assert.equal(dupWrap.violations.filter(v => v.message.includes('hidden via .wrap')).length, 1, 'R45 #6: identical @media ancestor messages deduplicated');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<svg><script>alert(1)</script></svg>')).violations.some(v => v.rule === 'security-script'), 'R45 #6 SEC-R44-009: SVG <script> rejected');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<button onclick="alert(1)">X</button>')).violations.some(v => v.rule === 'security-event-handler'), 'R45 #6 SEC-R44-009: inline onclick rejected');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<script>alert(1)</script>')).violations.some(v => v.rule === 'security-script'), 'R45 #6 SEC-R44-009: unhashed inline <script> rejected');
+
+  // Group 8: invalid U+1F3F4+tag stripped & combining-mark Zalgo capped at 3
+  assert.equal(DimensionExport.escapeHTML('\u{1f3f4}\u{e0075}\u{e0073}\u{e007f}'), '', 'R45 #8: invalid tag flag stripped completely');
+  assert.equal(DimensionExport.escapeHTML('A' + '\u0301'.repeat(20)), 'A' + '\u0301'.repeat(3), 'R45 #8: combining marks capped at 3');
 });

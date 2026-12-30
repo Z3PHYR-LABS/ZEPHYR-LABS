@@ -10,6 +10,8 @@ const SpatialCore = (function spatialCore() {
   const f = (x, a, b) => typeof x === 'number' && Number.isFinite(x) && x >= a && x <= b;
   const vec = (x, lim) => Array.isArray(x) && x.length === 3 && x.every(v => f(v, -lim, lim));
   const hex = x => typeof x === 'string' && /^#[0-9a-f]{6}$/i.test(x);
+  const RESERVED_BODY_IDS = new Set(['__proto__', 'constructor', 'prototype']);
+  const isReservedBodyId = id => typeof id === 'string' && RESERVED_BODY_IDS.has(id.toLowerCase());
 
   function safeClone(obj, depth = 0, maxDepth = 64) {
     if (depth > maxDepth) {
@@ -118,10 +120,16 @@ const SpatialCore = (function spatialCore() {
     }
     const schema = 1;
 
-    const gravity = f(cloned.gravity, -50, 50) ? cloned.gravity : base.gravity;
+    if (cloned.gravity !== undefined && !f(cloned.gravity, -50, 50)) {
+      throw Error('Invalid experiment: gravity must be a finite number in [-50, 50].');
+    }
+    const gravity = cloned.gravity !== undefined ? cloned.gravity : base.gravity;
     const bounce = f(cloned.bounce, 0, 1) ? cloned.bounce : base.bounce;
 
-    const rawBodies = Array.isArray(cloned.bodies) && cloned.bodies.length > 0 ? cloned.bodies : base.bodies;
+    if (cloned.bodies !== undefined && (!Array.isArray(cloned.bodies) || cloned.bodies.length === 0)) {
+      throw Error('Invalid experiment: bodies array must not be empty.');
+    }
+    const rawBodies = cloned.bodies === undefined ? base.bodies : cloned.bodies;
     const bodyIdToIndex = new Map();
     const bodies = [];
     const usedIds = new Set();
@@ -131,7 +139,15 @@ const SpatialCore = (function spatialCore() {
     const validIdRe = /^[a-zA-Z0-9_-]{1,64}$/;
     for (let idx = 0; idx < bodyLimit; idx++) {
       const b = rawBodies[idx];
-      if (!b || typeof b !== 'object') continue;
+      if (!b || typeof b !== 'object' || Array.isArray(b)) {
+        throw Error('Invalid experiment: body ' + idx + ' must be an object.');
+      }
+      if (!vec(b.p, 100)) {
+        throw Error('Invalid experiment: body ' + idx + ' requires a finite 3-element position p.');
+      }
+      if (isReservedBodyId(b.id)) {
+        throw Error('Invalid body ID ' + b.id);
+      }
       if (typeof b.id === 'string' && validIdRe.test(b.id)) {
         reservedIds.add(b.id);
       }
@@ -139,9 +155,8 @@ const SpatialCore = (function spatialCore() {
 
     for (let idx = 0; idx < bodyLimit; idx++) {
       const b = rawBodies[idx];
-      if (!b || typeof b !== 'object') continue;
 
-      const hasExplicitValidId = typeof b.id === 'string' && validIdRe.test(b.id);
+      const hasExplicitValidId = typeof b.id === 'string' && validIdRe.test(b.id) && !isReservedBodyId(b.id);
       const baseId = hasExplicitValidId ? b.id : 'body-' + idx;
       let id = baseId;
       if (usedIds.has(id) || (!hasExplicitValidId && reservedIds.has(id))) {
@@ -155,7 +170,7 @@ const SpatialCore = (function spatialCore() {
       usedIds.add(id);
 
       const fixed = !!b.fixed;
-      const p = vec(b.p, 100) ? [...b.p] : [0, 0, 0];
+      const p = [...b.p];
       const v = fixed ? [0, 0, 0] : (vec(b.v, 100) ? [...b.v] : [0, 0, 0]);
       const m = f(b.m, 0.01, 100) ? b.m : 1.0;
       const r = f(b.r, 0.02, 2.0) ? b.r : 0.42;
@@ -170,7 +185,7 @@ const SpatialCore = (function spatialCore() {
     }
 
     if (bodies.length === 0) {
-      return defaults();
+      throw Error('Invalid experiment: bodies array must not be empty.');
     }
 
     const rawSprings = Array.isArray(cloned.springs) ? cloned.springs : [];
@@ -249,7 +264,7 @@ const SpatialCore = (function spatialCore() {
     for (let i = 0; i < s.bodies.length; i++) {
       const b = s.bodies[i];
       if (!b || typeof b !== 'object') throw Error('Invalid body ' + i);
-      if (b.id === null || (b.id !== undefined && (typeof b.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(b.id)))) {
+      if (b.id === null || (b.id !== undefined && (typeof b.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(b.id) || isReservedBodyId(b.id)))) {
         throw Error('Invalid body ID ' + b.id);
       }
       const id = b.id ?? ('body-' + i);
