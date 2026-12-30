@@ -3643,6 +3643,100 @@ function createDimensionExport() {
       if (li && inn && innVal !== 'flow' && innVal !== 'flow-root') return false;
       return true;
     };
+    const hasCssVarSubstitution = (raw) => {
+      if (typeof raw !== 'string' || raw.length < 7) return false;
+      const len = raw.length;
+      const skipWsAndComments = (idx) => {
+        let p = idx;
+        while (p < len) {
+          if (isAsciiWs(raw.charCodeAt(p))) { p++; continue; }
+          if (raw.charCodeAt(p) === 47 && raw.charCodeAt(p + 1) === 42) {
+            const ce = raw.indexOf('*/', p + 2);
+            if (ce < 0) return -1;
+            p = ce + 2;
+            continue;
+          }
+          break;
+        }
+        return p;
+      };
+      let i = 0, q = 0, hasVar = false, prevIsIdent = false;
+      const stack = [];
+      while (i < len) {
+        const ch = raw.charCodeAt(i);
+        if (q) {
+          if (ch === 10 || ch === 13 || ch === 12) return false;
+          const nxt = advanceQuote(raw, i, q);
+          i = nxt.i; q = nxt.quote;
+          if (!q) prevIsIdent = false;
+          continue;
+        }
+        if (ch === 47 && raw.charCodeAt(i + 1) === 42) {
+          const ce = raw.indexOf('*/', i + 2);
+          if (ce < 0) return false;
+          i = ce + 2; prevIsIdent = false;
+          continue;
+        }
+        if (ch === 92) {
+          if (i + 1 >= len) return false;
+          const next = raw.charCodeAt(i + 1);
+          if (next === 10 || next === 13 || next === 12) return false;
+          i += 2; prevIsIdent = true;
+          continue;
+        }
+        if (ch === 34 || ch === 39) { q = ch; i++; prevIsIdent = false; continue; }
+        if (!prevIsIdent) {
+          let urlBad = false;
+          const uEnd = skipUnquotedUrl(raw, i, () => { urlBad = true; });
+          if (uEnd >= 0) {
+            if (urlBad) return false;
+            i = uEnd; prevIsIdent = false;
+            continue;
+          }
+          if (matchAsciiAt(raw, i, 'var(')) {
+            let p = skipWsAndComments(i + 4);
+            if (p < 0 || p + 2 >= len || raw.charCodeAt(p) !== 45 || raw.charCodeAt(p + 1) !== 45) return false;
+            const nameStart = p;
+            p += 2;
+            while (p < len) {
+              const nc = raw.charCodeAt(p);
+              if (isCssIdentChar(nc)) p++;
+              else if (nc === 92) {
+                if (p + 1 >= len) return false;
+                const ec = raw.charCodeAt(p + 1);
+                if (ec === 10 || ec === 13 || ec === 12) return false;
+                p += 2;
+              } else break;
+            }
+            if (p === nameStart + 2) return false;
+            p = skipWsAndComments(p);
+            if (p < 0 || p >= len) return false;
+            const sep = raw.charCodeAt(p);
+            if (sep === 41) {
+              hasVar = true; i = p + 1; prevIsIdent = false; continue;
+            }
+            if (sep === 44) {
+              if (stack.length >= 64) return false;
+              stack.push(41);
+              hasVar = true; i = p + 1; prevIsIdent = false; continue;
+            }
+            return false;
+          }
+        }
+        if (ch === 40 || ch === 91 || ch === 123) {
+          if (stack.length >= 64) return false;
+          stack.push(ch === 40 ? 41 : (ch === 91 ? 93 : 125));
+          prevIsIdent = false;
+        } else if (ch === 41 || ch === 93 || ch === 125) {
+          if (stack.length === 0 || stack.pop() !== ch) return false;
+          prevIsIdent = false;
+        } else {
+          prevIsIdent = isCssIdentChar(ch);
+        }
+        i++;
+      }
+      return hasVar && q === 0 && stack.length === 0;
+    };
     const parseDecls = (bodyStr, ruleOrder, onMalformed) => {
       const out = Object.create(null);
       if (bodyStr.includes('\0') && onMalformed) onMalformed('Malformed CSS syntax: NUL byte in style block.');
@@ -3666,11 +3760,11 @@ function createDimensionExport() {
         const VALID_VIS_DECLS = new Set(['visible', 'hidden', 'collapse', 'initial', 'inherit', 'unset', 'revert', 'revert-layer']);
         if (key === 'visibility') {
           const vl = toAsciiLower(trimAsciiWs(parsed.value));
-          if (!/var\(/i.test(parsed.value) && !VALID_VIS_DECLS.has(vl)) return;
+          if (!hasCssVarSubstitution(parsed.value) && !VALID_VIS_DECLS.has(vl)) return;
           setSlot('visibility', parsed.value, false);
         } else if (key === 'display') {
           const dl = toAsciiLower(trimAsciiWs(parsed.value));
-          if (!/var\(/i.test(parsed.value) && dl !== 'none' && !CSS_WIDE_DISPLAY.has(dl) && !isValidNonNoneDisplay(dl)) return;
+          if (!hasCssVarSubstitution(parsed.value) && dl !== 'none' && !CSS_WIDE_DISPLAY.has(dl) && !isValidNonNoneDisplay(dl)) return;
           setSlot('display', parsed.value, false);
         } else if (key === 'font') {
           const fsh = parseFontShorthand(parsed.value);

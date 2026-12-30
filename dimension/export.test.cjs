@@ -3111,3 +3111,41 @@ test('PR #73 R52 polish: top-level var() font names, --* math comment scan, real
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}.v{display:initial;}'), '', scopedTwo)).pass, false, 'R54 SEC-R53-001: CSS-wide initial kept and rejected by allRealMainsOverride');
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}#main{--d:block;display:var(--d);}'), '', singleMain)).pass, true, 'R54 SEC-R53-001: var(--d) kept at parse time');
 });
+
+test('PR #73 R55: strict CSS var() tokenization for display and visibility parse-time validation', () => {
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">`;
+  const mkDoc = (css, mainTag = '<main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>') =>
+    `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">${cspMeta}<title>T</title>${css}</head><body><a href="#main" class="skip-link">S</a>${mainTag}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+  const scopedTwo = '<div class="wrap"><main id="main" class="v" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></div><div class="wrap"><main id="m2" class="v"><p>2</p></main></div>';
+
+  // Invalid / spoofed display var() forms must be discarded so earlier display:none remains flagged
+  for (const val of ['notvar()', 'notvar(--x)', 'foo-var(--x)', '"var("', '"var(--x)"', 'var()', 'var(x)', 'var(--)', 'var(--x', 'var(--x))', 'var/*c*/(--x)', 'var(--x) invalid var()']) {
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}main{display:none;}#main{display:${val};}`))).pass, false, `R55 display discarded: ${val}`);
+  }
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}'), '<main id="main" tabindex="-1" style="display:notvar()"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>')).pass, false, 'R55 inline style display:notvar() discarded');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}@media (min-width:1px){#main{display:foo-var(--x);}}'))).pass, false, 'R55 @media display:foo-var(--x) discarded');
+
+  // Valid deferred display var() forms kept at parse time
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}#main{display:var(--x);}'))).pass, true, 'R55 display:var(--x) deferred');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:block;}#main{display:var(--x, none);}'))).pass, false, 'R55 display:var(--x, none) kept and flags none fallback');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}#main{display:var(--x, none);}'))).pass, false, 'R55 display:var(--x, none) stays flagged');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}#main{--x:block;display:VAR(--x);}'))).pass, true, 'R55 display:VAR(--x) deferred');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}#main{display:not/**/var(--x);}'))).pass, true, 'R55 display:not/**/var(--x) deferred');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}#main{display:var(--x, var(--y, block));}'))).pass, true, 'R55 nested display:var() deferred');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}#main{display:var(--x, "not a var(");}'))).pass, true, 'R55 display:var() with string fallback deferred');
+
+  // Invalid / spoofed visibility var() forms must be discarded so earlier visibility:hidden remains flagged
+  for (const val of ['notvar()', 'notvar(--x)', 'foo-var(--x)', '"var("', '"var(--x)"', 'var()', 'var(x)', 'var(--)', 'var(--x', 'var(--x))', 'var/*c*/(--x)', 'var(--x) invalid var()']) {
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}main{visibility:hidden;}#main{visibility:${val};}`))).pass, false, `R55 visibility discarded: ${val}`);
+  }
+
+  // Valid deferred visibility var() forms kept at parse time
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{visibility:hidden;}#main{--v:visible;visibility:var(--v);}'))).pass, true, 'R55 visibility:var(--v) deferred');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{visibility:visible;}#main{visibility:var(--v, hidden);}'))).pass, false, 'R55 visibility:var(--v, hidden) kept and flags hidden fallback');
+
+  // Preserve display:initial and display:inline-table behavior
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}.v{display:initial;}'), scopedTwo)).pass, false, 'R55 preserves display:initial');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}.v{display:inline-table;}'), scopedTwo)).pass, true, 'R55 preserves display:inline-table');
+});
+
