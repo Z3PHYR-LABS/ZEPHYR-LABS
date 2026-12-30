@@ -311,12 +311,14 @@ function createDimensionStory() {
    * Computes the effective camera distance required to maintain the focal bounding sphere
    * completely framed within the frustum across varying aspect ratios (e.g. mobile portrait).
    */
-  function computeFramingDistance(camera, width, height, focalRadius = 2.0) {
+  function computeFramingDistance(camera, width, height, rawFocalRadius = 2.0) {
+    const cam = (camera && typeof camera === 'object') ? camera : {};
     const w = Math.max(1, width || 1280);
     const h = Math.max(1, height || 720);
     const aspect = w / h;
-    const fov = (camera && isFiniteNum(camera.fov, 1, 179)) ? camera.fov : 45.0;
+    const fov = isFiniteNum(cam.fov, 1, 179) ? cam.fov : 45.0;
     const fovRad = (fov * Math.PI) / 180.0;
+    const focalRadius = isFiniteNum(rawFocalRadius, 0, 1e6) ? rawFocalRadius : 0;
 
     // Half vertical angle
     const halfV = fovRad * 0.5;
@@ -327,12 +329,13 @@ function createDimensionStory() {
 
     // Distance required to frame a sphere of radius R with 15% safety margin
     const requiredDistance = (focalRadius * 1.15) / Math.sin(limitingAngle);
-    const effectiveDistance = Math.max(camera.distance, requiredDistance);
+    const baseDist = isFiniteNum(cam.distance, 0, 1e6) ? cam.distance : requiredDistance;
+    const effectiveDistance = Math.max(baseDist, requiredDistance);
 
-    // Dynamic depth clipping range: near plane 0.1, far plane expanded
+    // Dynamic depth clipping range: near plane >= 0.01, far plane expanded
     // to enclose the required effective distance and focal radius
-    const near = (camera && typeof camera.near === 'number' && Number.isFinite(camera.near)) ? camera.near : 0.1;
-    const baseFar = (camera && typeof camera.far === 'number' && Number.isFinite(camera.far)) ? camera.far : 100.0;
+    const near = Math.max(0.01, (typeof cam.near === 'number' && Number.isFinite(cam.near)) ? cam.near : 0.1);
+    const baseFar = (typeof cam.far === 'number' && Number.isFinite(cam.far)) ? cam.far : 100.0;
     const far = Math.max(baseFar, (effectiveDistance + focalRadius) * 2.0);
 
     return {
@@ -404,7 +407,7 @@ function createDimensionStory() {
       yaw = snapCam.yaw;
       pitch = Math.max(-1.45, Math.min(1.45, snapCam.pitch));
       distance = isFiniteNum(snapCam.distance, 0, 1e6) ? Math.max(1.0, snapCam.distance) : (isFiniteNum(s.camera?.distance, 0, 1e6) ? Math.max(1.0, s.camera.distance) : 10.0);
-      fov = isFiniteNum(snapCam.fov, 1, 179) ? snapCam.fov : 45.0;
+      fov = isFiniteNum(snapCam.fov, 1, 179) ? snapCam.fov : (isFiniteNum(snapCh.camera?.fov, 1, 179) ? snapCh.camera.fov : 45.0);
       target = snapCam.target ? snapCam.target.slice() : [0, 0, 0];
       if (explicitFocalRadius === null) {
         focalRadius = isFiniteNum(snapCh.focalRadius, 0.1, 20) ? snapCh.focalRadius : baseFocalRadius;
@@ -422,10 +425,10 @@ function createDimensionStory() {
       // Pitch interpolation clamped to avoid polar singularity
       pitch = Math.max(-1.45, Math.min(1.45, chA.camera.pitch + (chB.camera.pitch - chA.camera.pitch) * cu));
 
-      // Distance interpolation
-      const dA = isFiniteNum(chA.camera.distance, 0, 1e6) ? chA.camera.distance : (isFiniteNum(s.camera?.distance, 0, 1e6) ? Math.max(1.0, s.camera.distance) : 10.0);
-      const dB = isFiniteNum(chB.camera.distance, 0, 1e6) ? chB.camera.distance : dA;
-      distance = Math.max(1.0, dA + (dB - dA) * cu);
+      // Distance interpolation (clamp each endpoint >= 1.0 before interpolation)
+      const dA = isFiniteNum(chA.camera.distance, 0, 1e6) ? Math.max(1.0, chA.camera.distance) : (isFiniteNum(s.camera?.distance, 0, 1e6) ? Math.max(1.0, s.camera.distance) : 10.0);
+      const dB = isFiniteNum(chB.camera.distance, 0, 1e6) ? Math.max(1.0, chB.camera.distance) : dA;
+      distance = dA + (dB - dA) * cu;
 
       // FOV interpolation
       const fovA = isFiniteNum(chA.camera.fov, 1, 179) ? chA.camera.fov : 45.0;
@@ -452,11 +455,11 @@ function createDimensionStory() {
         const mB = chB.mobileCamera || chB.camera;
         yaw = mA.yaw + shortestAngleDelta(mA.yaw, mB.yaw) * cu;
         pitch = Math.max(-1.45, Math.min(1.45, mA.pitch + (mB.pitch - mA.pitch) * cu));
-        const mdA = isFiniteNum(mA.distance, 0, 1e6) ? mA.distance : distance;
-        const mdB = isFiniteNum(mB.distance, 0, 1e6) ? mB.distance : mdA;
-        distance = Math.max(1.0, mdA + (mdB - mdA) * cu);
-        const mfA = isFiniteNum(mA.fov, 1, 179) ? mA.fov : 45.0;
-        const mfB = isFiniteNum(mB.fov, 1, 179) ? mB.fov : 45.0;
+        const mdA = isFiniteNum(mA.distance, 0, 1e6) ? Math.max(1.0, mA.distance) : distance;
+        const mdB = isFiniteNum(mB.distance, 0, 1e6) ? Math.max(1.0, mB.distance) : mdA;
+        distance = mdA + (mdB - mdA) * cu;
+        const mfA = isFiniteNum(mA.fov, 1, 179) ? mA.fov : fovA;
+        const mfB = isFiniteNum(mB.fov, 1, 179) ? mB.fov : fovB;
         fov = mfA + (mfB - mfA) * cu;
         const mtA = mA.target || [0, 0, 0];
         const mtB = mB.target || [0, 0, 0];

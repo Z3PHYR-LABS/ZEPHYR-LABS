@@ -546,7 +546,7 @@
     playBtn.textContent = running ? 'Pause' : 'Run';
     playBtn.onclick = () => {
       running = !running;
-      if (!running) last = null;
+      if (!running) { last = null; acc = 0; }
       playBtn.textContent = running ? 'Pause' : 'Run';
       scheduleFrame();
     };
@@ -556,6 +556,7 @@
       if (e.matches) {
         running = false;
         last = null;
+        acc = 0;
         if (playBtn) playBtn.textContent = 'Run';
       }
       scheduleFrame();
@@ -866,6 +867,7 @@
     } catch (e) {
       running = false;
       last = null;
+      acc = 0;
       if (playBtn) playBtn.textContent = 'Run';
       setStatus(e.message);
     }
@@ -984,6 +986,7 @@
       acc += Math.max(0, Math.min(0.05, (now - last) / 1000));
       while (acc >= dt && running) {
         advance();
+        if (!running) break;
         acc -= dt;
       }
     }

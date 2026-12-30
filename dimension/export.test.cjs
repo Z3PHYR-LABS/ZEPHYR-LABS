@@ -2169,3 +2169,89 @@ test('PR #73 R38 falsification: SEC-R37-001..007, SCI-R37-003..009, ARB-R37-001.
   const afterHeadCsp = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"></head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'"><title>T</title>${st('body{background:#000;color:#fff;}')}<body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`;
   assert.equal(DimensionExport.auditAccessibility(afterHeadCsp).pass, true, 'SCI-R37-009: <meta> after </head> before <body> stays in <head>');
 });
+
+test('PR #73 R39 falsification: after-head <noscript> (R39-DIM-01), barrierSi HTML end-tag matching (R39-DIM-02), bare foreign IP text & 257 unstyled divs (R39-DIM-03), O(N) Default_Ignorable strip (R39-DIM-04), normHeader custom-prop/selector case (R39-DIM-05)', () => {
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">`;
+  const mkDoc = (css, extra = '', title = 'T') => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">${cspMeta}<title>${title}</title>${css}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+
+  // R39-DIM-01: <noscript> in after-head opens <body> (JS-on & JS-off parity)
+  for (const h of [
+    `<!doctype html><html lang="en"><head><title>A</title></head><noscript></noscript>${cspMeta}<body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`,
+    `<!doctype html><html lang="en"><head><title>A</title></head><head><noscript></noscript>${cspMeta}<body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`,
+    `<!doctype html><html lang="en"><head><title>A</title></head><title>T</title><noscript></noscript>${cspMeta}<body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`,
+    `<!doctype html><html lang="en"><head><title>A</title></head><noscript>${cspMeta}</noscript>${cspMeta}<body><a href="#main" class="skip-link">S</a><main id="main"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`
+  ]) {
+    assert.ok(DimensionExport.auditAccessibility(h).violations.some(v => v.rule === 'security-csp'), 'R39-DIM-01: </head><noscript> must drop subsequent CSP meta');
+  }
+
+  // R39-DIM-02: ALL 9 SCI-R38-001 foreign HTML end-tag cases
+  const f9 = [
+    ['inner_svg_enddiv_bypass', '<svg><foreignObject><div class="dk"><svg></div><p style="color:#fff">Outside</p></svg></foreignObject></svg>'],
+    ['math_ann_dk_inner_math_enddiv', '<math><annotation-xml encoding="text/html"><div class="dk"><math></div><p style="color:#fff">Outside</p></math></annotation-xml></math>'],
+    ['svg_fo_dk_svg_g_enddiv', '<svg><foreignObject><div class="dk"><svg><g></div><p style="color:#fff">Outside</p></g></svg></foreignObject></svg>']
+  ];
+  for (const [lbl, frag] of f9) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div.dk{background:#000;color:#fff;}'), frag)).violations.some(v => /1\.00:1/.test(v.message)), `SCI-R38-001 ${lbl}: </div> must close div.dk so <p style="color:#fff"> sits on white body (1.00:1)`);
+  }
+  for (const [lbl, frag] of [
+    ['fo_div_svg_close_fo', '<svg><foreignObject><div class="dk"><svg></foreignObject></svg><p style="color:#fff">Inside</p>'],
+    ['fo_p_svg_close_fo', '<svg><foreignObject><p class="dk"><svg></foreignObject></svg><span style="color:#fff">Inside</span>'],
+    ['fo_p_math_close_fo', '<svg><foreignObject><p class="dk"><math></foreignObject></svg><span style="color:#fff">Inside</span>'],
+    ['ann_div_svg_close_ann', '<math><annotation-xml encoding="text/html"><div class="dk"><svg></annotation-xml></math><p style="color:#fff">Inside</p>'],
+    ['desc_div_svg_close_desc', '<svg><desc><div class="dk"><svg></desc></svg><p style="color:#fff">Inside</p>'],
+    ['svg_fo_html_breakout_div_end_inner_svg', '<svg><foreignObject><div class="dk"><svg><div></div><p style="color:#fff">Inside</p></svg></foreignObject></svg>']
+  ]) {
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.dk{background:#000;color:#fff;}'), frag)).pass, true, `SCI-R38-001 ${lbl}: HTML stays open across foreign end tag`);
+  }
+
+  // R39-DIM-03: bare foreign IP text contrast + 257 unstyled divs collapsed + SCI-R33-008 green
+  for (const [lbl, css, frag] of [
+    ['fo_bare', 'body{background:#fff;color:#000;}', '<svg style="background:#000"><foreignObject>LowContrastBareText</foreignObject></svg>'],
+    ['mtext_bare', 'body{background:#fff;color:#000;}', '<math style="background:#000"><mtext>InvisibleMath</mtext></math>'],
+    ['mtext_self', 'body{background:#000;color:#fff;}', '<math><mtext style="background:#fff;color:#fff">Hidden</mtext></math>'],
+    ['mrow_mtext', 'body{background:#fff;color:#000;}', '<math><mrow style="background:#000"><mtext style="color:#000">Hidden</mtext></mrow></math>']
+  ]) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc(st(css), frag)).violations.some(v => /1\.00:1/.test(v.message)), `R39-DIM-03 ${lbl}: must catch 1.00:1`);
+  }
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<svg style="background:#fff;color:#fff"><rect/></svg>')).pass, true, 'SCI-R33-008: self-closing <rect/> on styled svg stays green');
+  const divs257 = Array.from({ length: 257 }, (_, i) => `<div id="d${i}">x</div>`).join('');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<svg><foreignObject>${divs257}</foreignObject></svg>`)).pass, true, 'SEC-R38-006: 257 unstyled divs inside foreignObject collapse without overflow');
+
+  // R39-DIM-04: O(N) single-pass stripUnsafeChars + Default_Ignorable_Code_Point + VS15/VS16 base rule + tail trim
+  const bc = { schema: 1, name: 'Test', duration: 4, mode: 'time', background: '#10121e', objects: [{ id: 'c', shape: 'cube', color: '#5eead4', scale: 1, from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0] }] };
+  const t0 = Date.now();
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'a' + '\u200d'.repeat(100000) + 'b' }).includes('<span class="badge">a\u200db</span>'), 'R39-DIM-04: 100k ZWJ collapses to 1');
+  assert.ok(Date.now() - t0 < 100, 'R39-DIM-04: 100k ZWJ must run linearly (<100ms)');
+  for (const cp of ['\u2065', '\u180b', '\u180f', '\u{e0000}', '\u{e0002}', '\u{e00ff}', '\u{e01f0}', '\u{e0fff}']) {
+    assert.ok(DimensionExport.exportLaunchSite(bc, { badge: cp }).includes('<span class="badge">OFFLINE 3D</span>'), `SEC-R38-002: U+${cp.codePointAt(0).toString(16)} blocked in badge`);
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', cp)).pass, false, `SEC-R38-002: U+${cp.codePointAt(0).toString(16)} blocked in title`);
+  }
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'A\u200d\ufe0f' }).includes('<span class="badge">A</span>'), 'R39-DIM-04: A+ZWJ+VS16 -> A');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'A' + '\ufe0f'.repeat(39) }).includes('<span class="badge">A</span>'), 'R39-DIM-04: A+VS16x39 -> A');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'a\ufe0e\ufe0f\ufe0e\ufe0f' }).includes('<span class="badge">a</span>'), 'R39-DIM-04: ASCII + VS15/16 stripped');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'Dev 👨‍💻 Studio' }).includes('<span class="badge">Dev 👨‍💻 Studio</span>'), 'R39-DIM-04: medial ZWJ preserved');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'می\u200cخواهم' }).includes('<span class="badge">می\u200cخواهم</span>'), 'R39-DIM-04: medial ZWNJ preserved');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: '❤️ LAB' }).includes('<span class="badge">❤️ LAB</span>'), 'R39-DIM-04: post-emoji VS16 preserved');
+  assert.equal(DimensionExport.escapeHTML('A\x0b\x0cB'), 'AB', 'R39-DIM-04: escapeHTML strips VT/FF');
+  assert.ok(DimensionExport.exportLaunchSite(bc, { badge: 'LAB\f01' }).includes('<span class="badge">LAB 01</span>'), 'R39-DIM-04: cleanTextOpt collapses FF to space');
+  const tailNameHtml = DimensionExport.exportLaunchSite({ ...bc, name: 'A'.repeat(159) + '\u200dB' });
+  assert.ok(!tailNameHtml.includes('A'.repeat(159) + '\\u200d') && !tailNameHtml.includes('A'.repeat(159) + '\u200d'), 'R39-DIM-04: clipped s.name must not leak trailing ZWJ');
+
+  // R39-DIM-05: normHeader preserves custom-prop values verbatim, selector case, animation-name case, and )and spacing
+  for (const [lbl, a, b] of [
+    ['cp-case', '--a: Foo', '--a: foo'],
+    ['cp-sp', '--a:1', '--a: 1'],
+    ['cp-empty-sp', '--a:', '--a: '],
+    ['cp-dbl-sp', '--a: a b', '--a: a  b'],
+    ['cp-eq', '--a: [x = y]', '--a: [x=y]'],
+    ['sel-cls-case', 'selector(.Foo)', 'selector(.foo)'],
+    ['sel-id-case', 'selector(#Foo)', 'selector(#foo)'],
+    ['sel-attr-case', 'selector([data-x=Foo])', 'selector([data-x=foo])'],
+    ['anim-case', 'animation-name: Fade', 'animation-name: fade']
+  ]) {
+    const r = DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}@supports (${a}){footer{color:#fff;}}@supports (${b}){footer{background:#000;}}`)));
+    assert.ok(r.violations.some(v => /1\.00:1/.test(v.message)), `R39-DIM-05 ${lbl}: (${a}) !== (${b})`);
+  }
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (display:grid)and (color:red){footer{color:#fff;}}@supports (display: grid) and (color: red){footer{background:#000;color:#fff;}}'))).pass, true, 'R39-DIM-05: )and normalizes to ) and');
+});

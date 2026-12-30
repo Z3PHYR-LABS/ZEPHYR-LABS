@@ -1914,7 +1914,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const customHtml = DimExpMod.exportLaunchSite(customScene);
       const lsCtx = await browser.newContext();
       try {
-        for (const [vw, vh] of [[1024, 1024], [768, 768], [769, 770], [480, 320], [320, 320], [440, 430], [440, 360], [280, 653], [280, 400], [280, 241], [240, 300], [440, 240], [320, 240], [280, 240], [640, 240], [1000, 100]]) {
+        for (const [vw, vh] of [[1024, 1024], [768, 768], [769, 770], [560, 320], [480, 320], [320, 320], [440, 430], [440, 360], [280, 653], [280, 400], [280, 241], [270, 400], [260, 400], [260, 241], [259, 241], [240, 300], [240, 241], [440, 240], [440, 200], [320, 240], [280, 240], [640, 240], [1000, 150], [1000, 100]]) {
           const lsPage = await lsCtx.newPage();
           const pageErrs = [];
           lsPage.on('pageerror', e => pageErrs.push(e.message));
@@ -1924,8 +1924,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             const m = await lsPage.evaluate(() => {
               const nav = document.querySelector('.stage-nav');
               const cards = Array.from(document.querySelectorAll('.story-card'));
-              const card = cards[0];
-              const h2 = card.querySelector('h2');
+              const h2 = cards[0].querySelector('h2');
               const btn = nav.querySelector('.stage-btn');
               const range = document.createRange();
               let mwb = 0;
@@ -1936,41 +1935,54 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
                   if (range.getClientRects().length > 1) mwb++;
                 }
               }
-              const cRect = card.getBoundingClientRect();
+              const cRect = cards[0].getBoundingClientRect();
               const nRect = nav.getBoundingClientRect();
               const centerDelta = Math.abs((cRect.left + cRect.right) / 2 - window.innerWidth / 2);
+              const cardsRect = cards.map((c, ci) => {
+                const secs = document.querySelectorAll('.story-chapter-section');
+                const hdr = document.querySelector('header.site-header');
+                const hdrH = hdr ? Math.ceil(hdr.getBoundingClientRect().height) : 60;
+                if (secs[ci]) {
+                  window.scrollTo({ top: ci === 0 ? 0 : Math.max(0, window.scrollY + secs[ci].getBoundingClientRect().top - hdrH), behavior: 'instant' });
+                  window.dispatchEvent(new Event('scroll'));
+                }
+                return { bot: c.getBoundingClientRect().bottom, navTop: nav.getBoundingClientRect().top, cl: c.clientHeight, sc: c.scrollHeight };
+              });
+              window.scrollTo({ top: 0, behavior: 'instant' });
               return {
                 hOv: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
                 navOverflow: nav ? Math.max(0, nav.scrollWidth - nav.clientWidth) : 0,
                 mwb,
                 centerDelta,
                 btnFs: btn ? parseFloat(getComputedStyle(btn).fontSize) : 0,
-                cardBot: cRect.bottom,
-                navTop: nRect.top,
-                cardsClip: cards.map(c => ({ cl: c.clientHeight, sc: c.scrollHeight }))
+                cardsRect
               };
             });
             assert.equal(pageErrs.length, 0, `R38-UX-05: ${vw}x${vh} pageerrors: ${pageErrs.join('; ')}`);
-            assert.equal(m.hOv, 0, `R37-UX-01/R38-UX-05: ${vw}x${vh} horizontal overflow ${m.hOv}`);
+            assert.equal(m.hOv, 0, `R39-UX-01/UX-05: ${vw}x${vh} horizontal overflow ${m.hOv}`);
             assert.equal(m.mwb, 0, `R38-UX-05: ${vw}x${vh} h2 mid-word break`);
-            assert.ok(m.cardBot <= m.navTop + 1, `R37-UX-01: ${vw}x${vh} card overlapped nav (${m.cardBot} > ${m.navTop})`);
+            for (let ci = 0; ci < m.cardsRect.length; ci++) {
+              assert.ok(m.cardsRect[ci].bot <= m.cardsRect[ci].navTop + 1, `R39-UX-05: ${vw}x${vh} ch${ci} overlapped nav (${m.cardsRect[ci].bot} > ${m.cardsRect[ci].navTop})`);
+            }
             if ((vw === 280 && vh === 653) || (vw === 240 && vh === 300)) assert.equal(m.navOverflow, 0, `UX-R34-006/R38-UX-04: ${vw}x${vh} .stage-nav must fit without overflow (got ${m.navOverflow})`);
             if (vw === 1024 && vh === 1024) assert.ok(m.centerDelta <= 2, `UX-R35-010: 1024x1024 .story-card must be horizontally centered (delta=${m.centerDelta})`);
             assert.ok(m.btnFs >= 12, `R37-UX-05/R38-UX-04: ${vw}x${vh} .stage-btn must be >= 12px (got ${m.btnFs})`);
-            if ((vw === 320 && vh === 320) || (vw === 440 && vh === 360) || (vw === 280 && vh === 400) || (vw === 480 && vh === 320) || (vw === 440 && vh === 240) || (vw === 640 && vh === 240)) {
-              for (let ci = 0; ci < m.cardsClip.length; ci++) {
-                const cc = m.cardsClip[ci];
-                assert.ok(cc.cl >= cc.sc - 1, `R38-UX-05: ${vw}x${vh} ch${ci} clipped (${cc.cl} < ${cc.sc})`);
+            if ((vw === 320 && vh === 320) || (vw === 440 && vh === 360) || (vw === 280 && vh === 400) || (vw === 480 && vh === 320) || (vw === 440 && vh === 240) || (vw === 640 && vh === 240) || (vw === 440 && vh === 200) || (vw === 240 && vh === 300) || (vw === 560 && vh === 320) || (vw === 1000 && vh === 100)) {
+              for (let ci = 0; ci < m.cardsRect.length; ci++) {
+                const cc = m.cardsRect[ci];
+                assert.ok(cc.cl >= cc.sc - 1, `R39-UX-05: ${vw}x${vh} ch${ci} clipped (${cc.cl} < ${cc.sc})`);
               }
             }
           } finally {
             await lsPage.close();
           }
         }
-        // R38-UX-01: clicking "04 Deploy" under reducedMotion keeps .stage-nav visible & focused on bottom:2px viewports
-        for (const [vw, vh] of [[320, 320], [440, 360]]) {
+        // R39-UX-02: clicking "04 Deploy" under reducedMotion keeps .stage-nav visible & focused AND #specs at navTop+13 hides .stage-nav
+        for (const [vw, vh] of [[240, 240], [240, 300], [280, 240], [280, 241], [320, 240], [320, 320], [440, 240], [440, 360], [480, 320], [640, 240], [1280, 720]]) {
           const rmCtx = await browser.newContext({ reducedMotion: 'reduce' });
           const rmPage = await rmCtx.newPage();
+          const rmErrs = [];
+          rmPage.on('pageerror', e => rmErrs.push(e.message));
           try {
             await rmPage.setViewportSize({ width: vw, height: vh });
             await rmPage.setContent(lsHtml, { waitUntil: 'load' });
@@ -1980,16 +1992,27 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
               btns[3].click();
               window.dispatchEvent(new Event('scroll'));
               const nav = document.querySelector('.stage-nav');
-              return { navInert: Boolean(nav.inert), activeIdx: document.activeElement ? document.activeElement.getAttribute('data-stage-idx') : null };
+              const keepInert = Boolean(nav.inert);
+              const activeIdx = document.activeElement ? document.activeElement.getAttribute('data-stage-idx') : null;
+              let specsHideInert = null;
+              const specs = document.getElementById('specs');
+              const nr = nav.getBoundingClientRect();
+              const sr = specs.getBoundingClientRect();
+              window.scrollTo({ top: Math.max(0, window.scrollY + sr.top - (nr.top + 13)), behavior: 'instant' });
+              window.dispatchEvent(new Event('scroll'));
+              specsHideInert = Boolean(nav.inert);
+              return { keepInert, activeIdx, specsHideInert };
             });
-            assert.equal(deployRes.navInert, false, `R38-UX-01: ${vw}x${vh} clicking Deploy must keep .stage-nav non-inert`);
-            assert.equal(deployRes.activeIdx, '3', `R38-UX-01: ${vw}x${vh} focus must remain on Deploy button 3`);
+            assert.equal(rmErrs.length, 0, `R39-UX-05: rmPage ${vw}x${vh} pageerrors: ${rmErrs.join('; ')}`);
+            assert.equal(deployRes.keepInert, false, `R39-UX-02: ${vw}x${vh} clicking Deploy must keep .stage-nav non-inert`);
+            assert.equal(deployRes.activeIdx, '3', `R39-UX-02: ${vw}x${vh} focus must remain on Deploy button 3`);
+            assert.equal(deployRes.specsHideInert, true, `R39-UX-02: ${vw}x${vh} #specs at navTop+13 must hide .stage-nav`);
           } finally {
             await rmPage.close();
             await rmCtx.close();
           }
         }
-        // R37-UX-02 / R38-UX-05: 40-char unbroken badge causes 0px horizontal overflow (fresh page per viewport)
+        // R37-UX-02 / R39-UX-05: 40-char unbroken badge causes 0px horizontal overflow (fresh page per viewport)
         for (const [vw, vh] of [[390, 844], [360, 640], [320, 640], [280, 653], [240, 300], [768, 700]]) {
           const b40Page = await lsCtx.newPage();
           const bErrs = [];
@@ -2004,8 +2027,10 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             await b40Page.close();
           }
         }
-        // R37-UX-03 / R38-UX-05: 8-chapter 280x653 keeps focused button in view & nav non-inert across page scroll
+        // R37-UX-03 / R39-UX-05: 8-chapter 280x653 keeps focused button in view & nav non-inert across page scroll (sections[7])
         const ch8Page = await lsCtx.newPage();
+        const ch8Errs = [];
+        ch8Page.on('pageerror', e => ch8Errs.push(e.message));
         try {
           await ch8Page.setViewportSize({ width: 280, height: 653 });
           await ch8Page.setContent(ch8Html, { waitUntil: 'load' });
@@ -2016,7 +2041,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             const beforeSL = nav.scrollLeft;
             const sections = document.querySelectorAll('.story-chapter-section');
             const hdrH = Math.ceil((document.querySelector('header.site-header') || { getBoundingClientRect: () => ({ height: 60 }) }).getBoundingClientRect().height);
-            window.scrollTo({ top: Math.max(0, window.scrollY + sections[6].getBoundingClientRect().top - hdrH), behavior: 'instant' });
+            window.scrollTo({ top: Math.max(0, window.scrollY + sections[7].getBoundingClientRect().top - hdrH), behavior: 'instant' });
             window.dispatchEvent(new Event('scroll'));
             const navRect = nav.getBoundingClientRect();
             const btnRect = btns[0].getBoundingClientRect();
@@ -2031,9 +2056,10 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
               btnVisible: btnRect.left >= navRect.left - 1 && btnRect.right <= navRect.right + 1
             };
           });
+          assert.equal(ch8Errs.length, 0, `R39-UX-05: ch8Page pageerrors: ${ch8Errs.join('; ')}`);
           assert.equal(ch8Focus.navInert, false, 'R38-UX-05: 8-ch 280x653 nav must remain non-inert');
           assert.equal(ch8Focus.activeElIdx, '0', 'R38-UX-05: focused button 0 must keep focus');
-          assert.ok(ch8Focus.ariaCurrentIdx >= 6, `R38-UX-05: aria-current must reach >= 6 (got ${ch8Focus.ariaCurrentIdx})`);
+          assert.ok(ch8Focus.ariaCurrentIdx >= 7, `R39-UX-05: aria-current must reach 7 (got ${ch8Focus.ariaCurrentIdx})`);
           assert.ok(ch8Focus.navScrollW > ch8Focus.navClientW + 1, `R37-UX-03: 8-ch 280x653 nav must actually overflow horizontally (${ch8Focus.navScrollW} vs ${ch8Focus.navClientW})`);
           assert.equal(ch8Focus.afterSL, ch8Focus.beforeSL, 'R37-UX-03: scroll must not auto-scroll focused button out of view on 8-ch 280x653');
           assert.equal(ch8Focus.btnVisible, true, 'R37-UX-03: focused button 0 must remain visible inside .stage-nav');
@@ -2042,6 +2068,8 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         }
 
         const custPage = await lsCtx.newPage();
+        const custErrs = [];
+        custPage.on('pageerror', e => custErrs.push(e.message));
         try {
           await custPage.setViewportSize({ width: 390, height: 844 });
           await custPage.setContent(customHtml, { waitUntil: 'load' });
@@ -2051,6 +2079,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             const nav = document.querySelector('.stage-nav').getBoundingClientRect();
             return { heroBottom: hero.bottom, cardBottom: card.bottom, navTop: nav.top, ih: window.innerHeight };
           });
+          assert.equal(custErrs.length, 0, `R39-UX-05: custPage pageerrors: ${custErrs.join('; ')}`);
           assert.ok(customCheck.cardBottom <= customCheck.navTop + 1, `UX-R34-004: custom scene card (${customCheck.cardBottom}) must stay above nav (${customCheck.navTop})`);
           assert.ok(customCheck.heroBottom <= customCheck.ih * 0.45, `UX-R34-004: custom scene hero banner must stay bounded (${customCheck.heroBottom} vs ${customCheck.ih})`);
         } finally {

@@ -5353,7 +5353,7 @@ test('PR #73 R27/R28 falsification: parseAsciiSTL mismatched facet & n3() short-
   const n3Short = 'solid x facet normal 0 ' + fLine(cube[0]) + '\n' + cube.slice(1).map(fLine).join('\n') + '\nendsolid ok\n';
   assert.strictEqual(EnclosureMesh.parseSTL(n3Short).watertight, true);
 
-  // 3. Closed positive-volume sliver fold (eLen=10000, hOpp=5e-10/2e-10, ~90 ULPs) rejected specifically for self-intersection
+  // 3. Closed positive-volume sliver fold (eLen=10000, hOpp=5e-10/2e-10, ~275 / ~110 ULPs) rejected specifically for self-intersection
   const p0 = [0, 0, 0], p1 = [10000, 0, 0], p2 = [6000, 5e-10, 0], p3 = [4000, 2e-10, 0], p4 = [5000, 5e-10, 1];
   const sliver = [[p0, p1, p2], [p1, p0, p3], [p2, p1, p4], [p0, p2, p4], [p3, p0, p4], [p1, p3, p4]].map(([a, b, c]) => [a, c, b]);
   assert.throws(() => EnclosureMesh.auditTopology(sliver), /Self-intersecting mesh detected between triangles 0 and 1/);
@@ -5624,8 +5624,9 @@ test('PR #73 R35 falsification: coordinate-ULP perturbation guard (SCI-R34-001, 
 test('PR #73 R36 falsification: shifted isotropic ULP coupling (SCI-R35-007) and stl() float32-collapse/tiny normals (SCI-R35-011, ARB-R35-014)', () => {
   const SlicerMod = require('./slicer.js');
   // Distinct shifted 3D-rotated collinear repro (passes fcc4ff4 audit() without error)
+  const r36Rot = (p) => { const c = Math.cos(0.37), s = Math.sin(0.37); return [p[0] * c - p[2] * s + 1000, p[1] + 500, p[0] * s + p[2] * c - 250]; };
   const fccRepros = [
-    ['r36_shift_rot', [[0, 0, 0], [236470.1256727619, -108.41187935533526, 485.0341342463794], [1648054.012506593, -755.5653479129542, 3380.3950874268203]].map(p => [p[0] + 1000, p[1] + 500, p[2] - 250])]
+    ['r36_shift_rot', [[0, 0, 0], [236470.1256727619, -108.41187935533526, 485.0341342463794], [1648054.012506593, -755.5653479129542, 3380.3950874268203]].map(r36Rot)]
   ];
   for (const [lbl, t] of fccRepros) {
     const tri = [t];
@@ -5708,8 +5709,21 @@ test('PR #73 R38 falsification: rotation-invariant 8.0*ULP isTriCanceled (R38-FO
     assert.strictEqual(SlicerMod.auditOverhangs([tri]).downwardFacets, 0, `${lbl}: auditOverhangs`);
   }
 
-  // R38-FOU-02: 1e155 throws overflow error in audit(), hugeValid 2e154 stays finite
+  // R38-FOU-02 & R39-FOU-01: 1e155 and 2e154 throw overflow error in audit(), 1e154 stays finite (5e+307)
   assert.throws(() => EnclosureMesh.audit([[[0, 0, 0], [1e155, 0, 0], [0, 1e155, 0]]]), /overflowed finite float64 bounds/i, 'R38-FOU-02: 1e155 area overflow must throw');
+  assert.throws(() => EnclosureMesh.audit([[[0, 0, 0], [2e154, 0, 0], [0, 2e154, 0]]]), /overflowed finite float64 bounds/i, 'R39-FOU-01: 2e154 area overflow must throw');
+  assert.strictEqual(EnclosureMesh.audit([[[0, 0, 0], [1e154, 0, 0], [0, 1e154, 0]]]).area, 5e+307, 'R39-FOU-01: 1e154 area must stay finite');
+
+  // R39-FOU-01: inward-wound 1e120 cube throws overflow in auditTopology() instead of Inverted mesh (-Infinity)
+  const invHuge = [
+    [[0, 0, 0], [0, 1e120, 0], [1e120, 1e120, 0]], [[0, 0, 0], [1e120, 1e120, 0], [1e120, 0, 0]],
+    [[0, 0, 1e120], [1e120, 0, 1e120], [1e120, 1e120, 1e120]], [[0, 0, 1e120], [1e120, 1e120, 1e120], [0, 1e120, 1e120]],
+    [[0, 0, 0], [1e120, 0, 0], [1e120, 0, 1e120]], [[0, 0, 0], [1e120, 0, 1e120], [0, 0, 1e120]],
+    [[0, 1e120, 0], [0, 1e120, 1e120], [1e120, 1e120, 1e120]], [[0, 1e120, 0], [1e120, 1e120, 1e120], [1e120, 1e120, 0]],
+    [[0, 0, 0], [0, 0, 1e120], [0, 1e120, 1e120]], [[0, 0, 0], [0, 1e120, 1e120], [0, 1e120, 0]],
+    [[1e120, 0, 0], [1e120, 1e120, 0], [1e120, 1e120, 1e120]], [[1e120, 0, 0], [1e120, 1e120, 1e120], [1e120, 0, 1e120]]
+  ].map(([a, b, c]) => [a, c, b]);
+  assert.throws(() => EnclosureMesh.auditTopology(invHuge), /overflowed finite float64 bounds/i, 'R39-FOU-01: inward-wound 1e120 must throw overflow before Inverted mesh');
 
   // R38-FOU-03 / ARB-R37-009: valid f64 triangle emits float32-consistent [0, 0, -1] normal
   const arbR37 = [[[82780.0979926153, 82780.0979926153, 0], [82871.42737089981, 82818.45252111225, 0], [82841.64752557465, 82805.94632853025, 0]]];

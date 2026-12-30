@@ -1635,6 +1635,23 @@ test('PR #73 R38 falsification: sampleCamera and computeFramingDistance guard fo
   assert.equal(DimensionStory.sampleCamera(sLow, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, reducedMotion: false }).distance, 1.0);
 });
 
+test('PR #73 R39 falsification: computeFramingDistance null/bad inputs, near >= 0.01, mobileCamera.fov inheritance, and pre-interp distance clamp (R39-UX-04)', () => {
+  for (const badCam of [null, undefined, { distance: NaN, fov: 50, near: -1 }, { distance: -5, fov: 50, near: 0 }]) {
+    const f = DimensionStory.computeFramingDistance(badCam, 1280, 720, NaN);
+    assert.ok(Number.isFinite(f.effectiveDistance) && f.near >= 0.01 && Number.isFinite(f.far), 'null/bad camera & focalRadius must yield finite framing');
+  }
+  const s = DimensionStory.defaultStory();
+  s.chapters[0].camera.fov = 62;
+  s.chapters[0].mobileCamera = { yaw: 0.4, pitch: -0.2, distance: 12, target: [0, 0, 0] };
+  assert.equal(DimensionStory.sampleCamera(s, 0, { viewportWidth: 390, viewportHeight: 844, activeChapterIndex: 0, reducedMotion: true, useMobileCamera: true }).fov, 62);
+  assert.equal(DimensionStory.sampleCamera(s, 0, { viewportWidth: 390, viewportHeight: 844, activeChapterIndex: 0, reducedMotion: false, useMobileCamera: true }).fov, 62);
+  const sClamp = DimensionStory.defaultStory();
+  sClamp.chapters[0].camera.distance = 0.2;
+  sClamp.chapters[1].camera.distance = 5.0;
+  const rMid = DimensionStory.sampleCamera(sClamp, 0.25, { viewportWidth: 1280, viewportHeight: 720, reducedMotion: false });
+  assert.ok(rMid.distance >= 3.0, `Expected pre-clamped endpoint interp >= 3.0 (got ${rMid.distance})`);
+});
+
 
 
 
