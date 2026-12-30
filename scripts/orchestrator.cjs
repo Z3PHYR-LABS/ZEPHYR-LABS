@@ -1770,7 +1770,7 @@ function executeGatedMerge(prNumber, options = {}) {
   if (
     !gateResult ||
     gateResult.prState !== 'OPEN' ||
-    (gateResult.baseRefName !== undefined && gateResult.baseRefName !== 'main') ||
+    gateResult.baseRefName !== 'main' ||
     gateResult.isDraft === true ||
     gateResult.gatePassed !== true ||
     gateResult.ciPassed !== true ||

@@ -1,10 +1,10 @@
-# Zephyr Reality · 0.1 experimental
+# Zephyr Reality · 1.0.0
 
-An offline interactive 2D physics workbench with four scenes, editable gravitational and collision settings, draggable bodies, real time energy plots, and scene import/export. It solves Newtonian point-body dynamics, soft spring forces and circle collisions with a fixed 240 Hz step. Open index.html directly in a browser. Run node test.cjs for six numerical checks.
+An offline interactive 2D and 3D numerical physics workbench with symplectic and adaptive integrators, 3D rotation/contacts/joints, an eval-free SI expression AST, energy/momentum diagnostics, ghost comparisons, parameter sweeps, and JSON scene import/export. Open `index.html` directly in a browser (or launch `spatial.html` for the Spatial 3D Lab). Run `node --test test.cjs` and `node spatial.test.cjs` for automated checks.
 
-This is not a general finite-element solver, fluid simulation, 3D engine or certified engineering tool. The elastic pendulum uses a stiff spring rather than an exact rigid constraint; integration introduces numerical error. Orbital gravity is softened. Use for exploration and education, not safety-critical design.
+This is an educational and prototyping numerical solver, not a general finite-element solver, fluid simulation, or certified safety-critical engineering tool. The elastic pendulum uses a stiff spring rather than an exact rigid constraint; numerical integration introduces error bounded by step-size and stiffness guards. Orbital gravity is softened.
 
-Windows portable packaging: see the repository's desktop build workflow. No server or paid API required.
+Packaging & offline access: desktop builds target Windows x64, Linux x64 (`.AppImage` / `.deb`), and macOS Intel x64 (`.dmg`; Apple Silicon arm64 gated pending native verification), plus the offline GitHub Pages web suite. No server, account, or paid API required.
 
-## 0.2 spatial laboratory
-Use the link in the main page to open the separate XYZ sphere simulator. It is included in the portable desktop build; the original 2D experiments remain available. See [SPATIAL.md](SPATIAL.md).
+## Spatial 3D Laboratory
+Use the link in the main page to open `spatial.html`, the separate XYZ rigid/particle physics laboratory with Courant-substepped springs, contacts, joints, and verification labs. See [SPATIAL.md](SPATIAL.md).

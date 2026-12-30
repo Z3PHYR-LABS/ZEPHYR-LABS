@@ -12,13 +12,15 @@
     "evidenceRuns": [
       "51882228303",
       "51892344205",
-      "51894217083"
-    ]
+      "51894217083",
+      "52777516754"
+    ],
+    "note": "macos-26 run 52777516754 timed out; native Apple Silicon ARM64 remains unverified."
   },
   "summary": {
     "totalFindings": 151,
-    "verifiedClosed": 143,
-    "fixedPendingReaudit": 5,
+    "verifiedClosed": 148,
+    "fixedPendingReaudit": 0,
     "openFindings": 0,
     "documentedLimitation": 2,
     "buildOnlyDevMitigated": 1
@@ -3292,8 +3294,16 @@
       "affectedCommitSha": "7fa4bca5900f27786a205519bec307303373b25b",
       "codeLocation": "dimension/core.js:57-86",
       "title": "DimensionCore.timeline.sample() / pose() breaks C1 linear and angular velocity continuity on non-uniform cubic and squad keyframes, diverging from DimensionCurves.evaluateTrajectory()",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 73
+      "status": "verified_closed",
+      "remediationPr": 73,
+      "reviewedHeadSha": "59ffec0490e8f3c13cb7b79db79257136a78f320",
+      "mergeCommitSha": "590c0609fd4dc18ec2dc4cf4c55ff55b687e4b70",
+      "auditorReportIds": [
+        "AUD-SCI-PR73-59ffec04-R58",
+        "AUD-SEC-PR73-59ffec04-R58",
+        "AUD-UX-PR73-59ffec04-R58",
+        "ARB-PR73-R58-59ffec04-FINAL"
+      ]
     },
     {
       "id": "SCI-R14-02",
@@ -3303,8 +3313,16 @@
       "affectedCommitSha": "7fa4bca5900f27786a205519bec307303373b25b",
       "codeLocation": "foundry/slicer.js:560-570",
       "title": "FoundrySlicer.auditHumanFit() silently coerces explicit 0/NaN portWidth/portHeight via || defaults and returns undefined instead of boolean false when mechanical/port is omitted",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 73
+      "status": "verified_closed",
+      "remediationPr": 73,
+      "reviewedHeadSha": "59ffec0490e8f3c13cb7b79db79257136a78f320",
+      "mergeCommitSha": "590c0609fd4dc18ec2dc4cf4c55ff55b687e4b70",
+      "auditorReportIds": [
+        "AUD-SCI-PR73-59ffec04-R58",
+        "AUD-SEC-PR73-59ffec04-R58",
+        "AUD-UX-PR73-59ffec04-R58",
+        "ARB-PR73-R58-59ffec04-FINAL"
+      ]
     },
     {
       "id": "SCI-R14-03",
@@ -3314,8 +3332,16 @@
       "affectedCommitSha": "7fa4bca5900f27786a205519bec307303373b25b",
       "codeLocation": "foundry/slicer.js:651-656",
       "title": "FoundrySlicer.auditHumanFit() computes NaN freeHeadroom when pl.y is omitted, causing oversized buttons to bypass ceiling_collision",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 73
+      "status": "verified_closed",
+      "remediationPr": 73,
+      "reviewedHeadSha": "59ffec0490e8f3c13cb7b79db79257136a78f320",
+      "mergeCommitSha": "590c0609fd4dc18ec2dc4cf4c55ff55b687e4b70",
+      "auditorReportIds": [
+        "AUD-SCI-PR73-59ffec04-R58",
+        "AUD-SEC-PR73-59ffec04-R58",
+        "AUD-UX-PR73-59ffec04-R58",
+        "ARB-PR73-R58-59ffec04-FINAL"
+      ]
     },
     {
       "id": "SCI-R14-04",
@@ -3325,8 +3351,16 @@
       "affectedCommitSha": "7fa4bca5900f27786a205519bec307303373b25b",
       "codeLocation": "foundry/enclosure-mesh.js:15; foundry/slicer.js:695-696,718-719",
       "title": "EnclosureMesh.collectButtonApertures() and FoundrySlicer.auditHumanFit() coerce explicit NaN/non-finite button placement x/y/z to 0 via || 0",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 73
+      "status": "verified_closed",
+      "remediationPr": 73,
+      "reviewedHeadSha": "59ffec0490e8f3c13cb7b79db79257136a78f320",
+      "mergeCommitSha": "590c0609fd4dc18ec2dc4cf4c55ff55b687e4b70",
+      "auditorReportIds": [
+        "AUD-SCI-PR73-59ffec04-R58",
+        "AUD-SEC-PR73-59ffec04-R58",
+        "AUD-UX-PR73-59ffec04-R58",
+        "ARB-PR73-R58-59ffec04-FINAL"
+      ]
     },
     {
       "id": "SEC-R14-001",
@@ -3336,8 +3370,16 @@
       "affectedCommitSha": "7fa4bca5900f27786a205519bec307303373b25b",
       "codeLocation": "desktop/after-pack.cjs:161-170",
       "title": "readAsarFileList() ignores ASAR internal symlink entries (child.link), allowing crafted app.asar symlinks to bypass verifyNoWaivedPackagesInResources()",
-      "status": "fixed_pending_reaudit",
-      "remediationPr": 73
+      "status": "verified_closed",
+      "remediationPr": 73,
+      "reviewedHeadSha": "59ffec0490e8f3c13cb7b79db79257136a78f320",
+      "mergeCommitSha": "590c0609fd4dc18ec2dc4cf4c55ff55b687e4b70",
+      "auditorReportIds": [
+        "AUD-SCI-PR73-59ffec04-R58",
+        "AUD-SEC-PR73-59ffec04-R58",
+        "AUD-UX-PR73-59ffec04-R58",
+        "ARB-PR73-R58-59ffec04-FINAL"
+      ]
     }
   ],
   "unattendedScheduledExecutions": []

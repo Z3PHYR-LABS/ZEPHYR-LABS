@@ -1367,46 +1367,32 @@ ${apertures.length > 0 ? `        print("Button Apertures: ${apertures.map(a => 
       throw new Error('Invalid project: expected valid project object');
     }
 
-    // Enforce electrical validation gate before manufacturing export
+    if (!Array.isArray(project.parts)) {
+      throw new Error('Electrical validation failed: project.parts must be an array.');
+    }
+
+    // Enforce electrical validation gate before manufacturing export (fail closed)
     let core = null;
     if (typeof globalThis !== 'undefined' && globalThis.FoundryCore) {
       core = globalThis.FoundryCore;
     } else if (typeof require === 'function') {
       try {
         core = require('./core.js');
-      } catch {
-        try {
-          core = require('../core.js');
-        } catch {}
+      } catch (err) {
+        throw new Error(`Electrical validation unavailable: failed to load FoundryCore (${err && err.message ? err.message : err}).`);
       }
     }
-    if (core && typeof core.inspect === 'function') {
-      const inspectResult = core.inspect(project);
-      if (inspectResult.errors && inspectResult.errors.length > 0) {
-        throw new Error('Electrical validation failed: ' + inspectResult.errors.join(' '));
-      }
-    } else if (Array.isArray(project.parts)) {
-      const SAFE_PART_ID_RE = /^[a-z][a-z0-9_]{0,23}$/i;
-      for (const p of project.parts) {
-        if (!p || typeof p.id !== 'string' || !SAFE_PART_ID_RE.test(p.id)) {
-          throw new Error('Electrical validation failed: invalid part identifier.');
-        }
-        if (p.type === 'led' || p.type === 'button') {
-          if (!Number.isInteger(p.pin) || p.pin < 0 || p.pin > 39) {
-            throw new Error(`Electrical validation failed: ${p.id}: invalid GPIO pin.`);
-          }
-        }
-        if (p.type === 'led') {
-          if (!Number.isInteger(p.resistance) || p.resistance < 220 || p.resistance > 10000) {
-            throw new Error(`Electrical validation failed: ${p.id}: choose a 220–10000 Ω series resistor.`);
-          }
-        }
-      }
+    if (!core || typeof core.inspect !== 'function') {
+      throw new Error('Electrical validation unavailable: FoundryCore.inspect() is required for KiCad export.');
+    }
+    const inspectResult = core.inspect(project);
+    if (inspectResult.errors && inspectResult.errors.length > 0) {
+      throw new Error('Electrical validation failed: ' + inspectResult.errors.join(' '));
     }
 
     const bw = isFiniteNumber(project.boardWidth) ? project.boardWidth : 28;
     const bl = isFiniteNumber(project.boardLength) ? project.boardLength : 52;
-    const parts = Array.isArray(project.parts) ? project.parts : [];
+    const parts = project.parts;
 
     // Net list mapping
     const nets = [

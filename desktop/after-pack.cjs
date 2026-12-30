@@ -76,6 +76,31 @@ function assertInsideAppOutDir(appOutDir, targetPath, label) {
   if (absTarget === absOut || !absTarget.startsWith(absOut + path.sep)) {
     throw new Error(`afterPack: resolved ${label} escapes appOutDir (${absOut}): ${absTarget}`);
   }
+  const rel = path.relative(absOut, absTarget);
+  const parts = rel.split(path.sep).filter(Boolean);
+  let cur = absOut;
+  for (const part of parts) {
+    cur = path.join(cur, part);
+    let lst;
+    try {
+      lst = fs.lstatSync(cur);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        break;
+      }
+      throw err;
+    }
+    if (lst.isSymbolicLink()) {
+      throw new Error(`afterPack: refusing symlinked ${label} component: ${cur}`);
+    }
+  }
+  if (fs.existsSync(absOut) && fs.existsSync(absTarget)) {
+    const realOut = fs.realpathSync(absOut);
+    const realTarget = fs.realpathSync(absTarget);
+    if (realTarget === realOut || !realTarget.startsWith(realOut + path.sep)) {
+      throw new Error(`afterPack: realpath ${label} escapes appOutDir (${realOut}): ${realTarget}`);
+    }
+  }
   return targetPath;
 }
 
@@ -394,6 +419,7 @@ async function afterPack(context, options = {}) {
   if (isDarwin) {
     config.resetAdHocDarwinSignature = true;
   }
+  assertInsideAppOutDir(context.appOutDir, targetPath, isDarwin ? 'darwin app bundle' : 'target binary');
   await flipFuses(targetPath, config);
   const wire = await getCurrentFuseWire(targetPath);
   const check = verifyAppliedFuseWire(wire);
@@ -406,6 +432,7 @@ async function afterPack(context, options = {}) {
     // otherwise macOS kills the process with SIGKILL (Code Signature Invalid).
     const execFn = options.execFileSync || (process.platform === 'darwin' ? execFileSync : null);
     if (execFn) {
+      assertInsideAppOutDir(context.appOutDir, targetPath, 'darwin app bundle');
       execFn('codesign', ['--force', '--deep', '--sign', '-', targetPath], { stdio: 'pipe' });
     }
   }

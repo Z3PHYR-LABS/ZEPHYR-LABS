@@ -856,6 +856,40 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     const sGetOnly = { gravity: 0, bounce: 0.5, bodies: [{ p: [0, 1, 0], v: [0, 0, 0], m: 1, r: 0.1, fixed: false }], springs: [] };
     Object.defineProperty(sGetOnly.bodies[0].p, 0, { configurable: true, enumerable: true, get() { return 0; } });
     assert.throws(() => rscMod.step(sGetOnly, 1 / 60), 'R54 ARB-PR73-R53-003: getter-only accessor rejected');
+
+    // R15 SCI-R15-001: legacy RealityCore.step Courant/stiff-spring guard
+    const rcStiff = c.preset('spring');
+    rcStiff.bodies[1].m = 0.01;
+    rcStiff.springs[0].k = 250;
+    assert.throws(() => c.step(rcStiff, 1 / 60), /unstable|stiffness/i, 'SCI-R15-001: legacy core.step rejects omega*dt >= 2');
+
+    // R15 SCI-R15-002: directional wall bounce must not flip velocity already pointing away from wall
+    const rcWall = { gravity: 0, G: 0, bounce: 1, wall: true, springs: [], bodies: [{ id: 'w', x: 0.1, y: 4, vx: 1, vy: 0, m: 1, r: 0.3, fixed: false }] };
+    c.step(rcWall, 0.01);
+    assert.ok(rcWall.bodies[0].x >= rcWall.bodies[0].r && rcWall.bodies[0].vx > 0, 'SCI-R15-002: wall bounce must not invert velocity already moving inward');
+
+    // R15 ARB-R15-001: SpatialCore.step validates b.r, s.bounce, and s.gravity upfront
+    const spValid = () => ({ gravity: 0, bounce: 0.5, bodies: [{ p: [0, 1, 0], v: [0, 0, 0], m: 1, r: 0.2, fixed: false }], springs: [] });
+    for (const badR of [0, -0.2, NaN, Infinity, '0.2', 3.5, 4, 1e308]) {
+      const sc = spValid(); sc.bodies[0].r = badR;
+      assert.throws(() => rscMod.step(sc, 1 / 60), /radius/i, 'ARB-R15-001/SCI-PR74-001: reject bad b.r=' + badR);
+    }
+    for (const badBounce of [-0.1, 1.1, NaN, Infinity, '0.5']) {
+      const sc = spValid(); sc.bounce = badBounce;
+      assert.throws(() => rscMod.step(sc, 1 / 60), /bounce/i, 'ARB-R15-001: reject bad s.bounce=' + badBounce);
+    }
+    for (const badG of [NaN, Infinity, -Infinity, '9.8']) {
+      const sc = spValid(); sc.gravity = badG;
+      assert.throws(() => rscMod.step(sc, 1 / 60), /gravity/i, 'ARB-R15-001: reject bad s.gravity=' + badG);
+    }
+
+    // R2 ARB-PR74-003: RealityCore.step rejects non-array s.springs
+    for (const badSp of [null, {}, '[]', 42]) {
+      const sc = c.preset('collision'); sc.springs = badSp;
+      assert.throws(() => c.step(sc, 1 / 240), /springs/i, 'ARB-PR74-003: reject non-array s.springs');
+    }
+    const scUndefSp = c.preset('collision'); delete scUndefSp.springs;
+    assert.doesNotThrow(() => c.step(scUndefSp, 1 / 240), 'ARB-PR74-003: allow undefined s.springs');
 }
   console.log('Passed R45 comprehensive real RealityGhost + atomic rollback + projectionDeltaUg + mutant checks');
 })().catch(err => { console.error(err); process.exit(1); });
