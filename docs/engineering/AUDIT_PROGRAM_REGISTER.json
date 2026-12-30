@@ -2,8 +2,10 @@
   "schemaVersion": 1,
   "programId": "HD-2026-12-26-02",
   "active": true,
+  "marketingHold": true,
   "baselineSha": "e440acfeda2893e4bd0c267e06ccabaf011a74ce",
   "consecutiveCleanRounds": 0,
+  "consecutiveCleanRoundsNote": "CR1 achieved 0 findings across all severities; CR2/CR3 achieved 0 P0/P1/P2 with 4 P3 + 1 pre-existing P2 openly tracked, so trailing consecutiveCleanRounds stays 0.",
   "requiredConsecutiveCleanRounds": 3,
   "appleSiliconRecovery": {
     "status": "remediation_pr_56_merged_pending_live_arm64_run",
@@ -13,16 +15,71 @@
       "51882228303",
       "51892344205",
       "51894217083",
+      "52132529389",
       "52777516754",
-      "52784642686"
+      "52784642686",
+      "52787383952"
     ],
-    "note": "macos-26 run 52777516754 timed out; xcode-27 probe run 52784642686 failed preflight (\"Verify progress accounting (full history)\") due to post-PR #74 ledger lag; native Apple Silicon ARM64 remains unverified."
+    "runnerProbeDetails": [
+      {
+        "runId": "52132529389",
+        "runnerLabel": "macos-15",
+        "preflightConclusion": "success",
+        "arm64JobConclusion": "cancelled",
+        "runnerName": null,
+        "queueTimeoutSeconds": 900,
+        "startedAt": "2026-12-27T15:47:07Z",
+        "completedAt": "2026-12-27T16:02:07Z"
+      },
+      {
+        "runId": "52777516754",
+        "runnerLabel": "macos-26",
+        "preflightConclusion": "success",
+        "arm64JobConclusion": "cancelled",
+        "runnerName": null,
+        "queueTimeoutSeconds": 901,
+        "startedAt": "2026-12-30T15:10:16Z",
+        "completedAt": "2026-12-30T15:25:17Z"
+      },
+      {
+        "runId": "52784642686",
+        "runnerLabel": "xcode-27",
+        "preflightConclusion": "failure",
+        "arm64JobConclusion": "skipped",
+        "runnerName": null,
+        "note": "Pre-PR #75 preflight failure (\"Verify progress accounting (full history)\") due to post-PR #74 ledger lag."
+      },
+      {
+        "runId": "52787383952",
+        "runnerLabel": "xcode-27",
+        "preflightConclusion": "success",
+        "arm64JobConclusion": "cancelled",
+        "runnerName": null,
+        "queueTimeoutSeconds": 901,
+        "startedAt": "2026-12-30T16:04:37Z",
+        "completedAt": "2026-12-30T16:19:38Z"
+      }
+    ],
+    "note": "Empirical free GitHub Actions ARM64 probes all timed out unallocated (runnerName=null) after ~15m00s: macos-15 (52132529389, 2026-12-27T16:02:07Z), macos-26 (52777516754, 2026-12-30T15:25:17Z), and xcode-27 (52787383952, 2026-12-30T16:19:38Z); earlier xcode-27 run 52784642686 failed preflight prior to PR #75 reconciliation. Native Apple Silicon ARM64 remains unverified and ownerAcceptedLimitation remains false."
+  },
+  "scheduledExecutionCheck": {
+    "triggerId": "a9fa2f09-ddf4-508c-902a-ca8e55dbc978",
+    "schedule": "*/20 * * * *",
+    "timezone": "UTC",
+    "conversation": "new",
+    "status": "active",
+    "stateRef": "origin/zephyr-state:state.json",
+    "updatedAt": "2026-12-30T14:34:47.815Z",
+    "execCount": 30,
+    "hbFalse": 0,
+    "hbTrue": 30,
+    "note": "Sole active scheduled trigger verified; origin/zephyr-state executionLog shows 30 heartbeat=true and 0 heartbeat=false entries, so unattendedScheduledExecutions remains empty (0/3 genuine unattended AI executions)."
   },
   "summary": {
-    "totalFindings": 151,
+    "totalFindings": 156,
     "verifiedClosed": 148,
     "fixedPendingReaudit": 0,
-    "openFindings": 0,
+    "openFindings": 5,
     "documentedLimitation": 2,
     "buildOnlyDevMitigated": 1
   },
@@ -550,6 +607,150 @@
           "agentId": "zephyr-final-arbiter",
           "reportId": "ARB-R14-7fa4bca5",
           "summary": "Independently verified all 5 Round 14 findings (0 P0, 1 P1, 4 P2, 0 P3) against main 7fa4bca5900f27786a205519bec307303373b25b and directed zero-deferral remediation in PR #73."
+        }
+      ]
+    },
+    {
+      "round": 15,
+      "cycle": "CR1",
+      "scenario": "foundry+motionscope+desktop-sbom",
+      "auditedSha": "3ff239035629aaad528e40f584248132641a62ab",
+      "recordedAt": "2026-12-30T16:36:00Z",
+      "clean": true,
+      "deduplicatedFindingsCount": 0,
+      "severityCounts": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 0
+      },
+      "auditorReportIds": {
+        "scientific": "AUD-SCI-MAIN-3ff23903-CR1",
+        "security": "AUD-SEC-MAIN-3ff23903-CR1",
+        "product": "AUD-UX-MAIN-3ff23903-CR1",
+        "arbiter": "ARB-MAIN-3ff23903-CR1-FINAL"
+      },
+      "auditors": [
+        {
+          "role": "scientific",
+          "agentId": "zephyr-scientific-auditor",
+          "reportId": "AUD-SCI-MAIN-3ff23903-CR1",
+          "summary": "Rotated CR1 audit of foundry+motionscope+desktop-sbom on main 3ff239035629aaad528e40f584248132641a62ab; 0 findings."
+        },
+        {
+          "role": "security",
+          "agentId": "zephyr-security-auditor",
+          "reportId": "AUD-SEC-MAIN-3ff23903-CR1",
+          "summary": "Rotated CR1 security/SBOM audit of foundry+motionscope+desktop-sbom on main 3ff239035629aaad528e40f584248132641a62ab; 0 findings."
+        },
+        {
+          "role": "product",
+          "agentId": "zephyr-product-auditor",
+          "reportId": "AUD-UX-MAIN-3ff23903-CR1",
+          "summary": "Rotated CR1 UX/a11y audit of foundry+motionscope+desktop-sbom on main 3ff239035629aaad528e40f584248132641a62ab; 0 findings."
+        },
+        {
+          "role": "arbiter",
+          "agentId": "zephyr-final-arbiter",
+          "reportId": "ARB-MAIN-3ff23903-CR1-FINAL",
+          "summary": "CR1 clean verdict on main 3ff239035629aaad528e40f584248132641a62ab (0 findings across all severities)."
+        }
+      ]
+    },
+    {
+      "round": 16,
+      "cycle": "CR2",
+      "scenario": "dimension+pages-pwa-ios",
+      "auditedSha": "3ff239035629aaad528e40f584248132641a62ab",
+      "recordedAt": "2026-12-30T16:36:00Z",
+      "clean": false,
+      "deduplicatedFindingsCount": 2,
+      "severityCounts": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 2
+      },
+      "auditorReportIds": {
+        "scientific": "AUD-SCI-MAIN-3ff23903-CR2",
+        "security": "AUD-SEC-MAIN-3ff23903-CR2",
+        "product": "AUD-UX-MAIN-3ff23903-CR2",
+        "arbiter": "ARB-MAIN-3ff23903-CR2-FINAL"
+      },
+      "auditors": [
+        {
+          "role": "scientific",
+          "agentId": "zephyr-scientific-auditor",
+          "reportId": "AUD-SCI-MAIN-3ff23903-CR2",
+          "summary": "Rotated CR2 audit of dimension+pages-pwa-ios on main 3ff239035629aaad528e40f584248132641a62ab; 0 findings."
+        },
+        {
+          "role": "security",
+          "agentId": "zephyr-security-auditor",
+          "reportId": "AUD-SEC-MAIN-3ff23903-CR2",
+          "summary": "Rotated CR2 security audit of dimension+pages-pwa-ios on main 3ff239035629aaad528e40f584248132641a62ab; 0 findings."
+        },
+        {
+          "role": "product",
+          "agentId": "zephyr-product-auditor",
+          "reportId": "AUD-UX-MAIN-3ff23903-CR2",
+          "summary": "Rotated CR2 audit of dimension+pages-pwa-ios on main 3ff239035629aaad528e40f584248132641a62ab; 2 cosmetic P3 findings (UX-0761, UX-0762)."
+        },
+        {
+          "role": "arbiter",
+          "agentId": "zephyr-final-arbiter",
+          "reportId": "ARB-MAIN-3ff23903-CR2-FINAL",
+          "summary": "CR2 verdict on main 3ff239035629aaad528e40f584248132641a62ab: 0 P0/P1/P2, 2 cosmetic P3 openly tracked (UX-0761, UX-0762)."
+        }
+      ]
+    },
+    {
+      "round": 17,
+      "cycle": "CR3",
+      "scenario": "reality+governance-release-docs",
+      "auditedSha": "3ff239035629aaad528e40f584248132641a62ab",
+      "recordedAt": "2026-12-30T16:36:00Z",
+      "clean": false,
+      "deduplicatedFindingsCount": 3,
+      "newFindingsCount": 2,
+      "preExistingOpenFindingsCount": 1,
+      "severityCounts": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 1,
+        "P3": 2
+      },
+      "note": "0 new P0/P1/P2 findings; 2 new P3 (SCI-CR3-001, SCI-CR3-002) plus 1 known pre-existing P2 (ARB-PR76-R2-001 / ARB-CR3-001).",
+      "auditorReportIds": {
+        "scientific": "AUD-SCI-MAIN-3ff23903-CR3",
+        "security": "AUD-SEC-MAIN-3ff23903-CR3",
+        "product": "AUD-UX-MAIN-3ff23903-CR3",
+        "arbiter": "ARB-MAIN-3ff23903-CR3-FINAL"
+      },
+      "auditors": [
+        {
+          "role": "scientific",
+          "agentId": "zephyr-scientific-auditor",
+          "reportId": "AUD-SCI-MAIN-3ff23903-CR3",
+          "summary": "Rotated CR3 audit of reality+governance-release-docs on main 3ff239035629aaad528e40f584248132641a62ab; 2 new P3 findings in computeSceneEnergy() (SCI-CR3-001, SCI-CR3-002)."
+        },
+        {
+          "role": "security",
+          "agentId": "zephyr-security-auditor",
+          "reportId": "AUD-SEC-MAIN-3ff23903-CR3",
+          "summary": "Rotated CR3 security audit of reality+governance-release-docs on main 3ff239035629aaad528e40f584248132641a62ab; 0 new P0/P1/P2/P3 findings."
+        },
+        {
+          "role": "product",
+          "agentId": "zephyr-product-auditor",
+          "reportId": "AUD-UX-MAIN-3ff23903-CR3",
+          "summary": "Rotated CR3 UX/doc audit of reality+governance-release-docs on main 3ff239035629aaad528e40f584248132641a62ab; 0 new P0/P1/P2/P3 findings."
+        },
+        {
+          "role": "arbiter",
+          "agentId": "zephyr-final-arbiter",
+          "reportId": "ARB-MAIN-3ff23903-CR3-FINAL",
+          "summary": "CR3 verdict on main 3ff239035629aaad528e40f584248132641a62ab: 0 P0/P1, 1 known pre-existing P2 (ARB-PR76-R2-001 / ARB-CR3-001), 2 new P3 (SCI-CR3-001, SCI-CR3-002) openly tracked."
         }
       ]
     }
@@ -3381,6 +3582,91 @@
         "AUD-UX-PR73-59ffec04-R58",
         "ARB-PR73-R58-59ffec04-FINAL"
       ]
+    },
+    {
+      "id": "ARB-PR76-R2-001",
+      "severity": "P2",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-final-arbiter",
+      "corroboratedIds": [
+        "SCI-PR76-001",
+        "SEC-PR76-R2-001",
+        "ARB-CR3-001"
+      ],
+      "affectedCommitSha": "3ff239035629aaad528e40f584248132641a62ab",
+      "codeLocation": "reality/ghost.js:307-311,333",
+      "title": "Direct computeSceneEnergy() allows fixed body with omitted or negative m, producing NaN gravityPotential/total when m is omitted (tracker/audit fail closed)",
+      "status": "open",
+      "auditorReportIds": [
+        "AUD-SCI-MAIN-3ff23903-CR3",
+        "AUD-SEC-MAIN-3ff23903-CR3",
+        "AUD-UX-MAIN-3ff23903-CR3",
+        "ARB-MAIN-3ff23903-CR3-FINAL"
+      ]
+    },
+    {
+      "id": "UX-0761",
+      "severity": "P3",
+      "product": "docs",
+      "discoveringAuditor": "zephyr-product-auditor",
+      "affectedCommitSha": "3ff239035629aaad528e40f584248132641a62ab",
+      "codeLocation": "docs/engineering/IOS_WEB_FEASIBILITY.md:27",
+      "title": "IOS_WEB_FEASIBILITY.md MotionScope staged static file list omits the staged motionscope/index.html alias",
+      "status": "open",
+      "auditorReportIds": [
+        "AUD-SCI-MAIN-3ff23903-CR2",
+        "AUD-SEC-MAIN-3ff23903-CR2",
+        "AUD-UX-MAIN-3ff23903-CR2",
+        "ARB-MAIN-3ff23903-CR2-FINAL"
+      ]
+    },
+    {
+      "id": "UX-0762",
+      "severity": "P3",
+      "product": "dimension",
+      "discoveringAuditor": "zephyr-product-auditor",
+      "affectedCommitSha": "3ff239035629aaad528e40f584248132641a62ab",
+      "codeLocation": "dimension/renderer.js:240",
+      "title": "Internal comment labels ProceduralRendererAdapter as 'Bespoke WebGL 1.0 / 2.0 Engine' (cosmetic wording drift)",
+      "status": "open",
+      "auditorReportIds": [
+        "AUD-SCI-MAIN-3ff23903-CR2",
+        "AUD-SEC-MAIN-3ff23903-CR2",
+        "AUD-UX-MAIN-3ff23903-CR2",
+        "ARB-MAIN-3ff23903-CR2-FINAL"
+      ]
+    },
+    {
+      "id": "SCI-CR3-001",
+      "severity": "P3",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "3ff239035629aaad528e40f584248132641a62ab",
+      "codeLocation": "reality/ghost.js:295-296,320-322",
+      "title": "computeSceneEnergy() coerces non-finite gravity/G/k/length to 0 or d and allows negative spring stiffness k",
+      "status": "open",
+      "auditorReportIds": [
+        "AUD-SCI-MAIN-3ff23903-CR3",
+        "AUD-SEC-MAIN-3ff23903-CR3",
+        "AUD-UX-MAIN-3ff23903-CR3",
+        "ARB-MAIN-3ff23903-CR3-FINAL"
+      ]
+    },
+    {
+      "id": "SCI-CR3-002",
+      "severity": "P3",
+      "product": "reality",
+      "discoveringAuditor": "zephyr-scientific-auditor",
+      "affectedCommitSha": "3ff239035629aaad528e40f584248132641a62ab",
+      "codeLocation": "reality/ghost.js:332-333,338-347",
+      "title": "computeSceneEnergy() uses raw Math.pow vulnerable to overflow and omits post-sum Number.isFinite() validation",
+      "status": "open",
+      "auditorReportIds": [
+        "AUD-SCI-MAIN-3ff23903-CR3",
+        "AUD-SEC-MAIN-3ff23903-CR3",
+        "AUD-UX-MAIN-3ff23903-CR3",
+        "ARB-MAIN-3ff23903-CR3-FINAL"
+      ]
     }
   ],
   "reconciledMaintenancePrs": [
@@ -3401,6 +3687,12 @@
       "headSha": "ddfc8e44dd5c7d50eb1acb75c7889513f8623b89",
       "mergeCommit": "0136049062f080d888d27e5ff7ca4835ddb06e86",
       "scope": "HD-2026-12-26-02 R16 post-merge reconciliation of PR #73/#74 SHAs and closure of CR1 P3 findings (ARB-001, ARB-003, UX-CR1-002)"
+    },
+    {
+      "prNumber": 76,
+      "headSha": "f5120023e8d04ec949c7931b96169130f0205661",
+      "mergeCommit": "3ff239035629aaad528e40f584248132641a62ab",
+      "scope": "HD-2026-12-26-02 R17 consolidated final fixes (ARB-CR2-001/002, UX-MAIN-01360490-001, ARB-PR75-001/002/003, UX-MAIN-01360490-S3-001..003, SCI-MAIN-01360490-001/002, ARB-MAIN-01360490-001/002) and PR #73/#75 accounting reconciliation"
     }
   ],
   "unattendedScheduledExecutions": []

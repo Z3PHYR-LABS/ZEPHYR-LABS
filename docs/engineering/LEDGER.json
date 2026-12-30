@@ -1267,9 +1267,18 @@
       "prNumber": 76,
       "kind": "governance",
       "decisionRef": "HD-2026-12-26-02",
+      "headSha": "f5120023e8d04ec949c7931b96169130f0205661",
+      "mergeCommit": "3ff239035629aaad528e40f584248132641a62ab",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-26-02 R17 consolidated final fixes (ARB-CR2-001/002, UX-MAIN-01360490-001, ARB-PR75-001/002/003, UX-MAIN-01360490-S3-001..003, SCI-MAIN-01360490-001/002, ARB-MAIN-01360490-001/002) and PR #73/#75 accounting reconciliation"
+    },
+    {
+      "prNumber": 77,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-26-02",
       "excludedFromProductMilestones": true,
       "mergeCommitResolution": "git_history_by_pr_number",
-      "scope": "HD-2026-12-26-02 R17 consolidated final fixes (ARB-CR2-001/002, UX-MAIN-01360490-001, ARB-PR75-001/002/003, UX-MAIN-01360490-S3-001..003, SCI-MAIN-01360490-001/002, ARB-MAIN-01360490-001/002) and PR #73/#75 accounting reconciliation"
+      "scope": "HD-2026-12-26-02 final register sync: backfill PR #76 SHAs, record post-PR #76 rotated audit rounds CR1/CR2/CR3 on 3ff23903, log empirical Apple Silicon ARM64 runner timeouts (macos-15, macos-26, xcode-27), record origin/zephyr-state hbFalse=0/hbTrue=30, and openly register 5 remaining non-blocking P2/P3 findings (ARB-PR76-R2-001/ARB-CR3-001, UX-0761, UX-0762, SCI-CR3-001, SCI-CR3-002)"
     }
   ],
   "rotation": {
@@ -1347,7 +1356,7 @@
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
       "releaseMilestonesCompleted": 6,
-      "governanceMergesExcluded": 40
+      "governanceMergesExcluded": 41
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",
