@@ -3199,13 +3199,39 @@ test('PR #73 R56: hasCssVarSubstitution url/hash/at/escape/delim hardening', () 
   assert.equal(dispHidden('var(--a, a\\\nb)'), false, 'R56 SCI-R55-002 fallback backslash-newline deferred');
   assert.equal(dispRes('var(--a, !)').pass, true, 'R56 SCI-R55-002 fallback ! deferred');
 
-  // R57 SCI-R56-001 / SEC-R56-01 / ARB-R56-001: shared readCssEscape in unquoted url() and escaped u\72 l()
-  for (const val of ['url(a\\20 x) var(--a)', 'url(a\\000000 x) var(--a)', 'url(a\\61 b) var(--x)', 'url(a\\61\tb) var(--x)', 'url(a\\61\r\nb) var(--x)', 'url(a\\62\fb) var(--x)', 'url(a\\29 b) var(--x)', 'u\\72 l(a) var(--x)']) {
+  // R57/R58 SCI-R56-001 / SEC-5701: shared readCssEscape in literal unquoted url(); escaped u\72 l() valid only when quoted
+  for (const val of ['url(a\\20 x) var(--a)', 'url(a\\000000 x) var(--a)', 'url(a\\61 b) var(--x)', 'url(a\\61\tb) var(--x)', 'url(a\\61\r\nb) var(--x)', 'url(a\\62\fb) var(--x)', 'url(a\\29 b) var(--x)', 'u\\72 l("a") var(--x)']) {
     const r = dispRes(val);
-    assert.equal(r.pass, false, `R57 raw escape still blocked by offline-zero-external: ${val}`);
-    assert.equal(r.violations.some(v => v.message.includes('display: none')), false, `R57 unquoted url() escape deferred: ${val}`);
+    assert.equal(r.pass, false, `R57/R58 raw escape still blocked by offline-zero-external: ${val}`);
+    assert.equal(r.violations.some(v => v.message.includes('display: none')), false, `R57/R58 valid url() escape deferred: ${val}`);
   }
-  for (const val of ['url(a\\61  b) var(--x)', 'url(a\\\nb) var(--x)', 'url(a\\)var(--x))']) {
-    assert.equal(dispHidden(val), true, `R57 invalid unquoted url() discarded: ${val}`);
+  for (const val of ['url(a\\61  b) var(--x)', 'url(a\\\nb) var(--x)', 'url(a\\)var(--x))', 'u\\72 l(a) var(--x)', 'u\\72 l(a/*)var(--x)*/', '\\url(a) var(--x)', '\\75\\72\\6c(a) var(--x)']) {
+    assert.equal(dispHidden(val), true, `R57/R58 invalid/escaped unquoted url() discarded: ${val}`);
   }
+
+  // R58 SEC-5702 & SEC-5703: single onUnclosed in skipUnquotedUrlBody and non-BMP/lone-surrogate readCssEscape
+  const src = DimensionExport.DimensionExportSource;
+  const grab = (startRe, endMarker) => {
+    const m = startRe.exec(src);
+    assert.ok(m, `helper found: ${startRe}`);
+    const end = src.indexOf(endMarker, m.index);
+    assert.ok(end > m.index, `helper end found: ${endMarker}`);
+    return src.slice(m.index, end + endMarker.length);
+  };
+  const vm = require('node:vm');
+  const cssHelpers = vm.runInNewContext([
+    grab(/const isAsciiWs = /, ';'),
+    grab(/const isHex = /, ';'),
+    grab(/const readCssEscape = /, '\n    };'),
+    grab(/const skipUnquotedUrlBody = /, '\n    };'),
+    '({ readCssEscape, skipUnquotedUrlBody })'
+  ].join('\n'));
+  for (const bad of ['a\\', 'a\\\n']) {
+    const msgs = [];
+    const end = cssHelpers.skipUnquotedUrlBody(bad, 0, (m) => msgs.push(m));
+    assert.equal(end, bad.length, `R58 SEC-5702 offset preserved for ${JSON.stringify(bad)}`);
+    assert.equal(msgs.length, 1, `R58 SEC-5702 onUnclosed fired once for ${JSON.stringify(bad)}`);
+  }
+  assert.deepEqual({ ...cssHelpers.readCssEscape('\\😀', 0) }, { ch: '😀', end: 3 }, 'R58 SEC-5703 non-BMP surrogate pair decoded whole');
+  assert.deepEqual({ ...cssHelpers.readCssEscape('\\\ud83d', 0) }, { ch: '\ud83d', end: 2 }, 'R58 SEC-5703 lone surrogate at EOF safe');
 });

@@ -2898,7 +2898,10 @@ function createDimensionExport() {
       if (idx + 1 >= len) return null;
       const next = raw.charCodeAt(idx + 1);
       if (next === 10 || next === 13 || next === 12) return null;
-      if (!isHex(next)) return { ch: raw[idx + 1], end: idx + 2 };
+      if (!isHex(next)) {
+        const cp = raw.codePointAt(idx + 1);
+        return { ch: String.fromCodePoint(cp), end: idx + (cp > 0xffff ? 3 : 2) };
+      }
       let p = idx + 1, cp = 0;
       while (p < len && p - (idx + 1) < 6 && isHex(raw.charCodeAt(p))) {
         const hc = raw.charCodeAt(p++);
@@ -2912,6 +2915,8 @@ function createDimensionExport() {
       return { ch: decoded, end: p };
     };
     const skipUnquotedUrlBody = (str, start, onUnclosed) => {
+      let reported = false;
+      const flag = (msg) => { if (!reported && typeof onUnclosed === 'function') { reported = true; onUnclosed(msg); } };
       let p = start;
       while (p < str.length && isAsciiWs(str.charCodeAt(p))) p++;
       if (p < str.length && (str.charCodeAt(p) === 34 || str.charCodeAt(p) === 39)) return -1;
@@ -2920,7 +2925,7 @@ function createDimensionExport() {
         if (ch === 92) {
           const esc = readCssEscape(str, p);
           if (!esc) {
-            if (onUnclosed) onUnclosed('Malformed CSS syntax: invalid escape in unquoted url() token.');
+            flag('Malformed CSS syntax: invalid escape in unquoted url() token.');
             p += (str.charCodeAt(p + 1) === 13 && str.charCodeAt(p + 2) === 10) ? 3 : 2;
             continue;
           }
@@ -2932,18 +2937,18 @@ function createDimensionExport() {
           let wp = p + 1;
           while (wp < str.length && isAsciiWs(str.charCodeAt(wp))) wp++;
           if (wp < str.length && str.charCodeAt(wp) === 41) return wp + 1;
-          if (onUnclosed) onUnclosed((ch === 10 || ch === 12 || ch === 13)
+          flag((ch === 10 || ch === 12 || ch === 13)
             ? 'Malformed CSS syntax: unescaped newline in unquoted url() token.'
             : 'Malformed CSS syntax: invalid whitespace in unquoted url() token.');
           p = wp;
           continue;
         }
         if (ch === 34 || ch === 39 || ch === 40 || ch <= 8 || ch === 11 || (ch >= 14 && ch <= 31) || ch === 127) {
-          if (onUnclosed) onUnclosed('Malformed CSS syntax: bad-url-token character in unquoted url() token.');
+          flag('Malformed CSS syntax: bad-url-token character in unquoted url() token.');
         }
         p++;
       }
-      if (onUnclosed) onUnclosed('Malformed CSS syntax: unclosed url() token.');
+      flag('Malformed CSS syntax: unclosed url() token.');
       return str.length;
     };
     const skipUnquotedUrl = (str, idx, onUnclosed) => {
@@ -3752,6 +3757,7 @@ function createDimensionExport() {
                   if (p < 0 || p >= len || raw.charCodeAt(p) !== 41) return false;
                   i = p + 1; prevBlocked = false; continue;
                 }
+                if (tok.end - 3 !== i) return false;
                 let urlBad = false;
                 const uEnd = skipUnquotedUrlBody(raw, p, () => { urlBad = true; });
                 if (uEnd < 0 || urlBad) return false;
