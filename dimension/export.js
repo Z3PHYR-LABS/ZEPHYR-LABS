@@ -3624,6 +3624,25 @@ function createDimensionExport() {
       }
       return out;
     };
+    const NON_NONE_DISPLAY = new Set(['block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'flow', 'flow-root', 'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-column', 'table-column-group', 'table-cell', 'table-caption', 'ruby', 'ruby-base', 'ruby-text', 'ruby-base-container', 'ruby-text-container', 'list-item', 'contents']);
+    const DISPLAY_OUTSIDE = new Set(['block', 'inline']);
+    const DISPLAY_INSIDE = new Set(['flow', 'flow-root', 'table', 'flex', 'grid', 'ruby']);
+    const CSS_WIDE_DISPLAY = new Set(['initial', 'inherit', 'unset', 'revert', 'revert-layer']);
+    const isValidNonNoneDisplay = (val) => {
+      if (!val) return false;
+      const parts = val.split(/[ \t\r\n\f]+/);
+      if (parts.length === 1) return NON_NONE_DISPLAY.has(parts[0]);
+      if (parts.length > 3) return false;
+      let out = 0, inn = 0, li = 0, innVal = '';
+      for (const p of parts) {
+        if (DISPLAY_OUTSIDE.has(p)) { if (++out > 1) return false; }
+        else if (DISPLAY_INSIDE.has(p)) { if (++inn > 1) return false; innVal = p; }
+        else if (p === 'list-item') { if (++li > 1) return false; }
+        else return false;
+      }
+      if (li && inn && innVal !== 'flow' && innVal !== 'flow-root') return false;
+      return true;
+    };
     const parseDecls = (bodyStr, ruleOrder, onMalformed) => {
       const out = Object.create(null);
       if (bodyStr.includes('\0') && onMalformed) onMalformed('Malformed CSS syntax: NUL byte in style block.');
@@ -3649,6 +3668,10 @@ function createDimensionExport() {
           const vl = toAsciiLower(trimAsciiWs(parsed.value));
           if (!/var\(/i.test(parsed.value) && !VALID_VIS_DECLS.has(vl)) return;
           setSlot('visibility', parsed.value, false);
+        } else if (key === 'display') {
+          const dl = toAsciiLower(trimAsciiWs(parsed.value));
+          if (!/var\(/i.test(parsed.value) && dl !== 'none' && !CSS_WIDE_DISPLAY.has(dl) && !isValidNonNoneDisplay(dl)) return;
+          setSlot('display', parsed.value, false);
         } else if (key === 'font') {
           const fsh = parseFontShorthand(parsed.value);
           const extra = {};
@@ -5249,24 +5272,6 @@ function createDimensionExport() {
         let useExpansions = 0;
         const MAX_USE_EXPANSIONS = 256;
         let useBudgetExceeded = false;
-        const NON_NONE_DISPLAY = new Set(['block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'flow', 'flow-root', 'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-column', 'table-column-group', 'table-cell', 'table-caption', 'ruby', 'ruby-base', 'ruby-text', 'ruby-base-container', 'ruby-text-container', 'list-item', 'contents']);
-        const DISPLAY_OUTSIDE = new Set(['block', 'inline']);
-        const DISPLAY_INSIDE = new Set(['flow', 'flow-root', 'table', 'flex', 'grid', 'ruby']);
-        const isValidNonNoneDisplay = (val) => {
-          if (!val) return false;
-          const parts = val.split(/[ \t\r\n\f]+/);
-          if (parts.length === 1) return NON_NONE_DISPLAY.has(parts[0]);
-          if (parts.length > 3) return false;
-          let out = 0, inn = 0, li = 0, innVal = '';
-          for (const p of parts) {
-            if (DISPLAY_OUTSIDE.has(p)) { if (++out > 1) return false; }
-            else if (DISPLAY_INSIDE.has(p)) { if (++inn > 1) return false; innVal = p; }
-            else if (p === 'list-item') { if (++li > 1) return false; }
-            else return false;
-          }
-          if (li && inn && innVal !== 'flow' && innVal !== 'flow-root') return false;
-          return true;
-        };
         const allRealMainsOverride = (prop) => {
           if (realMainProbes.length === 0) return false;
           for (const probe of realMainProbes) {

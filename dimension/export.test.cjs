@@ -3101,5 +3101,13 @@ test('PR #73 R52 polish: top-level var() font names, --* math comment scan, real
   for (const disp of ['none', 'revert', 'revert-layer', 'unset', 'inherit', 'initial', 'invalid', 'block inline', 'flex grid', 'list-item flex', 'contents block']) {
     assert.equal(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}main{display:none;}.v{display:${disp};}`), '', scopedTwo)).pass, false, `R53 ARB-PR73-R52-002: ${disp} rejected`);
   }
-});
 
+  // R54 SEC-R53-001: parse-time invalid display values discarded so earlier display:none remains active
+  const singleMain = '<main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}#main{display:invalid;}'), '', singleMain)).pass, false, 'R54 SEC-R53-001: invalid #main display cannot clear main display:none');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}@media (min-width:1px){main{display:none;}}#main{display:invalid;}'), '', singleMain)).pass, false, 'R54 SEC-R53-001: @media main display:none + #main display:invalid still flags hidden main');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}#main{display:invalid !important;}'), '', singleMain)).pass, false, 'R54 SEC-R53-001: invalid !important display discarded');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}#main{display:block;}#main{display:invalid;}'), '', singleMain)).pass, true, 'R54 SEC-R53-001: valid block preserved when followed by invalid');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}.v{display:initial;}'), '', scopedTwo)).pass, false, 'R54 SEC-R53-001: CSS-wide initial kept and rejected by allRealMainsOverride');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{display:none;}#main{--d:block;display:var(--d);}'), '', singleMain)).pass, true, 'R54 SEC-R53-001: var(--d) kept at parse time');
+});

@@ -131,7 +131,7 @@ const SpatialCore = (function spatialCore() {
       if (Object.getPrototypeOf(pr) !== null) return false;
       const cd = Object.getOwnPropertyDescriptor(pr, 'constructor');
       const cdO = Object.getOwnPropertyDescriptor(o, 'constructor');
-      return !(cdO && (cdO.get || cdO.set)) && !!cd && cd.enumerable === false && typeof cd.value === 'function' && cd.value.name === 'Object' && cd.value.prototype === pr && /^function Object\(\) \{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(cd.value)) && !Object.getOwnPropertyDescriptor(pr, Symbol.toStringTag) && !Object.getOwnPropertyDescriptor(o, Symbol.toStringTag) && Object.prototype.toString.call(o) === '[object Object]';
+      return !(cdO && (cdO.get || cdO.set)) && !!cd && cd.enumerable === false && typeof cd.value === 'function' && cd.value.name === 'Object' && cd.value.prototype === pr && /^function Object\(\) \{[ \t\r\n]*\[native code\][ \t\r\n]*\}$/.test(Function.prototype.toString.call(cd.value)) && !Object.getOwnPropertyDescriptor(pr, Symbol.toStringTag) && !Object.getOwnPropertyDescriptor(o, Symbol.toStringTag) && Object.prototype.toString.call(o) === '[object Object]';
     } catch {
       return false;
     }
@@ -529,7 +529,7 @@ const SpatialCore = (function spatialCore() {
         if (l < 1e-9) continue;
         const n = d.map(x => x / l);
         const invM = (a.fixed ? 0 : 1 / a.m) + (b.fixed ? 0 : 1 / b.m);
-        const effDamping = invM > 0 ? (j.damping / (1 + j.damping * invM * subDt)) : j.damping;
+        const effDamping = (j.damping > 0 && invM > 0) ? (j.damping / (1 + j.damping * invM * subDt)) : 0;
         const q = j.k * (l - j.length) + effDamping * dot(sub(b.v, a.v), n);
         for (let i = 0; i < 3; i++) {
           forces[j.a][i] += q * n[i];
@@ -599,20 +599,32 @@ const SpatialCore = (function spatialCore() {
         if (Object.isFrozen(arr)) throw new TypeError('Body vector is frozen or read-only.');
         for (let k = 0; k < 3; k++) {
           const desc = Object.getOwnPropertyDescriptor(arr, k);
-          if (desc ? (desc.get || desc.set ? !desc.set : desc.writable === false) : !Object.isExtensible(arr)) {
+          if (desc ? (typeof desc.set === 'function' ? false : (desc.get || desc.set || desc.writable === false)) : !Object.isExtensible(arr)) {
             throw new TypeError('Body vector element is not writable.');
           }
         }
       }
     }
 
-    for (let i = 0; i < bs.length; i++) {
-      bs[i].p[0] = work[i].p[0];
-      bs[i].p[1] = work[i].p[1];
-      bs[i].p[2] = work[i].p[2];
-      bs[i].v[0] = work[i].v[0];
-      bs[i].v[1] = work[i].v[1];
-      bs[i].v[2] = work[i].v[2];
+    const prev = [];
+    try {
+      for (let i = 0; i < bs.length; i++) {
+        for (const prop of ['p', 'v']) {
+          const arr = bs[i][prop];
+          const next = work[i][prop];
+          for (let k = 0; k < 3; k++) {
+            prev.push([arr, k, arr[k]]);
+            arr[k] = next[k];
+          }
+        }
+      }
+    } catch (err) {
+      for (let j = prev.length - 1; j >= 0; j--) {
+        try {
+          prev[j][0][prev[j][1]] = prev[j][2];
+        } catch {}
+      }
+      throw err;
     }
 
     return s;

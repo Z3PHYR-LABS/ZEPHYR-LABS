@@ -822,6 +822,40 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     assert.deepEqual(sReadOnly.bodies[0].p, [0, 1, 0], 'R53 ARB-PR73-R52-003: bs[0].p untouched on non-writable bs[1].v[1]');
     assert.deepEqual(sReadOnly.bodies[0].v, [0, 0, 0], 'R53 ARB-PR73-R52-003: bs[0].v untouched on non-writable bs[1].v[1]');
     assert.deepEqual(sReadOnly.bodies[1].p, [2, 1, 0], 'R53 ARB-PR73-R52-003: bs[1].p untouched on non-writable bs[1].v[1]');
-  }
+  
+    // R54 SCI-R53-001 / ARB-PR73-R53-001: subnormal m=1e-320, k=1e-320, damping=0 stays finite (no 0*Infinity=NaN)
+    const subSp = { gravity: 0, bounce: 0.5, bodies: [{ p: [0, 0, 0], v: [0, 0, 0], m: 1e-320, r: 0.1, fixed: false }, { p: [2, 0, 0], v: [0, 0, 0], m: 1, r: 0.1, fixed: false }], springs: [{ a: 0, b: 1, length: 1, k: 1e-320, damping: 0 }] };
+    rscMod.step(subSp, 1 / 60);
+    assert.ok([...subSp.bodies[0].p, ...subSp.bodies[0].v].every(Number.isFinite), 'R54 SCI-R53-001: subnormal spring finite');
+
+    // R54 ARB-PR73-R53-002: reject U+00A0 in Object native code string
+    const nbspFmt = 'function Object() {\u00a0[native code]\u00a0}';
+    const cNbsp1 = loadWithCrossObjStr('core.js', nbspFmt);
+    const cNbsp2 = loadWithCrossObjStr('spatial-core.js', nbspFmt);
+    assert.throws(() => cNbsp1.api.validate(vmMod.runInContext(coreJson, cNbsp1.other)), 'R54 ARB-PR73-R53-002: core rejects U+00A0');
+    assert.throws(() => cNbsp2.api.migrate(vmMod.runInContext(spatialJson, cNbsp2.other)), 'R54 ARB-PR73-R53-002: spatial rejects U+00A0');
+
+    // R54 ARB-PR73-R53-003: Proxy set:false / throwing setter rolls back bs[0]; accessor with setter & writable:false allowed
+    const baseP = [2, 1, 0];
+    const proxyP = new Proxy([...baseP], { set(t, prop, val) { if (prop === '0') return false; t[prop] = val; return true; } });
+    const sProxy = { gravity: 9.8, bounce: 0.5, bodies: [{ p: [0, 1, 0], v: [0, 0, 0], m: 1, r: 0.1, fixed: false }, { p: proxyP, v: [0, 0, 0], m: 1, r: 0.1, fixed: false }], springs: [] };
+    assert.throws(() => rscMod.step(sProxy, 1 / 60), 'R54 ARB-PR73-R53-003: Proxy set:false throws');
+    assert.deepEqual(sProxy.bodies[0].p, [0, 1, 0], 'R54 ARB-PR73-R53-003: bs[0].p rolled back on Proxy set:false');
+    assert.deepEqual(sProxy.bodies[0].v, [0, 0, 0], 'R54 ARB-PR73-R53-003: bs[0].v rolled back on Proxy set:false');
+    const sThrow = { gravity: 9.8, bounce: 0.5, bodies: [{ p: [0, 1, 0], v: [0, 0, 0], m: 1, r: 0.1, fixed: false }, { p: [2, 1, 0], v: [0, 0, 0], m: 1, r: 0.1, fixed: false }], springs: [] };
+    let v0 = 0;
+    Object.defineProperty(sThrow.bodies[1].v, 0, { configurable: true, enumerable: true, get() { return v0; }, set() { throw new Error('boom'); } });
+    assert.throws(() => rscMod.step(sThrow, 1 / 60), /boom/, 'R54 ARB-PR73-R53-003: throwing setter throws');
+    assert.deepEqual(sThrow.bodies[0].p, [0, 1, 0], 'R54 ARB-PR73-R53-003: bs[0].p rolled back on throwing setter');
+    assert.deepEqual(sThrow.bodies[0].v, [0, 0, 0], 'R54 ARB-PR73-R53-003: bs[0].v rolled back on throwing setter');
+    assert.deepEqual(sThrow.bodies[1].p, [2, 1, 0], 'R54 ARB-PR73-R53-003: bs[1].p rolled back on throwing setter');
+    const sAcc = { gravity: 0, bounce: 0.5, bodies: [{ p: [0, 1, 0], v: [0, 0, 0], m: 1, r: 0.1, fixed: false }], springs: [] };
+    let p0 = 0;
+    Object.defineProperty(sAcc.bodies[0].p, 0, { configurable: true, enumerable: true, get() { return p0; }, set(v) { p0 = v; } });
+    assert.doesNotThrow(() => rscMod.step(sAcc, 1 / 60), 'R54 ARB-PR73-R53-003: valid accessor setter allowed');
+    const sGetOnly = { gravity: 0, bounce: 0.5, bodies: [{ p: [0, 1, 0], v: [0, 0, 0], m: 1, r: 0.1, fixed: false }], springs: [] };
+    Object.defineProperty(sGetOnly.bodies[0].p, 0, { configurable: true, enumerable: true, get() { return 0; } });
+    assert.throws(() => rscMod.step(sGetOnly, 1 / 60), 'R54 ARB-PR73-R53-003: getter-only accessor rejected');
+}
   console.log('Passed R45 comprehensive real RealityGhost + atomic rollback + projectionDeltaUg + mutant checks');
 })().catch(err => { console.error(err); process.exit(1); });
