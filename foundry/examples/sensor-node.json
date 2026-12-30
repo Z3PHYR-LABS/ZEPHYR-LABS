@@ -32,6 +32,7 @@
     "y": 1.002,
     "z": 1.001
   },
+  "caliperScaleNote": "Illustrative synthetic shrinkage placeholder for export-scaling tests; not physically caliper-measured",
   "parts": [
     {
       "id": "bme280_sensor",

@@ -1240,9 +1240,27 @@
       "prNumber": 73,
       "kind": "governance",
       "decisionRef": "HD-2026-12-26-02",
+      "headSha": "59ffec0490e8f3c13cb7b79db79257136a78f320",
+      "mergeCommit": "590c0609fd4dc18ec2dc4cf4c55ff55b687e4b70",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-26-02 Round 14 zero-deferral remediation: fix SCI-R14-01 (DimensionCore.timeline.sample()/pose() non-uniform cubic Catmull-Rom tangents & hemisphere-aligned non-uniform squad inner control points for C1 continuity), SCI-R14-02 (FoundrySlicer.auditHumanFit explicit 0/NaN portWidth/portHeight rejection & strict boolean connectorShroud.pass), SCI-R14-03 (FoundrySlicer.auditHumanFit safe button elevation/height ceiling_collision guard when pl.y omitted or non-finite), SCI-R14-04 (EnclosureMesh & FoundrySlicer reject NaN/non-finite button placement x/y/z instead of || 0 coercion), and SEC-R14-001 (desktop/after-pack.cjs readAsarFileList reject ASAR internal symlink entries); reconcile PR #72 SHAs & Round 13 findings and register Round 14"
+    },
+    {
+      "prNumber": 74,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-26-02",
+      "headSha": "109211a788de0a16e58ee55c43566b7d3d57a42b",
+      "mergeCommit": "093362e12da79aa15f7134b7c5a3a61a0f0014c7",
+      "excludedFromProductMilestones": true,
+      "scope": "HD-2026-12-26-02 R15 consolidated P2/P3 remediation (ARB-CR1-001/002, UX-CR1-001/002, UX-R15-01..05, ARB-001..003, SCI-R15-02-001/002, SCI-R15-001/002, ARB-R15-001/003, SEC-0001/0002, ARB-PR74-001..003, SCI-PR74-001/002) and R14 register closure (SCI-R14-01..04, SEC-R14-001)"
+    },
+    {
+      "prNumber": 75,
+      "kind": "governance",
+      "decisionRef": "HD-2026-12-26-02",
       "excludedFromProductMilestones": true,
       "mergeCommitResolution": "git_history_by_pr_number",
-      "scope": "HD-2026-12-26-02 Round 14 zero-deferral remediation: fix SCI-R14-01 (DimensionCore.timeline.sample()/pose() non-uniform cubic Catmull-Rom tangents & hemisphere-aligned non-uniform squad inner control points for C1 continuity), SCI-R14-02 (FoundrySlicer.auditHumanFit explicit 0/NaN portWidth/portHeight rejection & strict boolean connectorShroud.pass), SCI-R14-03 (FoundrySlicer.auditHumanFit safe button elevation/height ceiling_collision guard when pl.y omitted or non-finite), SCI-R14-04 (EnclosureMesh & FoundrySlicer reject NaN/non-finite button placement x/y/z instead of || 0 coercion), and SEC-R14-001 (desktop/after-pack.cjs readAsarFileList reject ASAR internal symlink entries); reconcile PR #72 SHAs & Round 13 findings and register Round 14"
+      "scope": "HD-2026-12-26-02 R16 post-merge reconciliation of PR #73/#74 SHAs and closure of CR1 P3 findings (ARB-001, ARB-003, UX-CR1-002)"
     }
   ],
   "rotation": {
@@ -1320,7 +1338,7 @@
       "currentlyReverifiedMilestones": 28,
       "mergedWithOpenDefects": 0,
       "releaseMilestonesCompleted": 6,
-      "governanceMergesExcluded": 37
+      "governanceMergesExcluded": 39
     }
   },
   "evidence": "Retrospective audit of PRs #1-#8 performed against live GitHub REST API metadata, GraphQL reviewThreads, and direct Node verification. PR #1, #2, #3, #4, #5, #8 confirmed clean at exact merged head SHAs (gate=true). PR #6 and PR #7 confirmed merged with unresolved P1 defects (gate=false). Remediation PR #9 passed all 10 GitHub Actions CI checks, 39 gate regression tests, 7/7 Reality mutations, 6/6 MotionScope mutations, Playwright browser/offline-export/MV3 installed tests, live verify-review-gate.cjs (exit 0), and clean authenticated Codex review (status: completed, has_any_findings: false, has_unresolved_findings: false) on exact head 711d52af8172f46233cd76f209dd11fb7764d40c before squash-merging to a71864dd2ce825aa7c2f5ef448d538a91563a93b (ADR-0009).",
