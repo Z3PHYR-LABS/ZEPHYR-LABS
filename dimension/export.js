@@ -1141,10 +1141,13 @@ function createDimensionExport() {
     const HEAD_ALLOWED_TAGS = new Set(['html', 'head', 'title', 'base', 'basefont', 'bgsound', 'link', 'meta', 'noframes', 'style', 'script', 'template', 'noscript']);
     const HEAD_NOSCRIPT_ALLOWED_TAGS = new Set(['basefont', 'bgsound', 'link', 'meta', 'noframes', 'style']);
     const VOID_TAGS = new Set(['area', 'base', 'basefont', 'bgsound', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
-    const P_CLOSE_TAGS = new Set(['address', 'article', 'aside', 'blockquote', 'details', 'dialog', 'dd', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'search', 'section', 'table', 'ul']);
+    const P_CLOSE_TAGS = new Set(['address', 'article', 'aside', 'blockquote', 'details', 'dialog', 'dd', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr', 'li', 'main', 'menu', 'nav', 'ol', 'p', 'pre', 'search', 'section', 'table', 'ul']);
+    const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+    const TABLE_TAGS = new Set(['table', 'tbody', 'thead', 'tfoot', 'tr', 'td', 'th', 'caption', 'colgroup']);
+    const TABLE_BODY_STOP = new Set(['tbody', 'tfoot', 'thead', 'table', 'template', 'html']);
+    const HTML_SPECIAL_NOT_ADP = new Set(['applet', 'area', 'article', 'aside', 'base', 'basefont', 'bgsound', 'blockquote', 'body', 'br', 'button', 'caption', 'center', 'col', 'colgroup', 'dd', 'details', 'dir', 'dl', 'dt', 'embed', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'frame', 'frameset', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'header', 'hgroup', 'hr', 'html', 'iframe', 'img', 'input', 'keygen', 'li', 'link', 'listing', 'main', 'marquee', 'menu', 'meta', 'nav', 'noembed', 'noframes', 'noscript', 'object', 'ol', 'optgroup', 'option', 'param', 'plaintext', 'pre', 'script', 'search', 'section', 'select', 'source', 'style', 'summary', 'table', 'tbody', 'td', 'template', 'textarea', 'tfoot', 'th', 'thead', 'title', 'tr', 'track', 'ul', 'wbr', 'xmp']);
     const HTML_SCOPE_STOP = new Set(['applet', 'caption', 'html', 'table', 'td', 'th', 'marquee', 'object', 'template']);
     const BUTTON_SCOPE_STOP = new Set([...HTML_SCOPE_STOP, 'button']);
-    const LIST_SCOPE_STOP = new Set([...HTML_SCOPE_STOP, 'ol', 'ul']);
     const TABLE_CELL_STOP = new Set(['html', 'table', 'template']);
     const BLOCK_CLOSE_GUARD = new Set([
       'address', 'applet', 'article', 'aside', 'blockquote', 'body', 'button', 'caption', 'center', 'colgroup',
@@ -1227,7 +1230,7 @@ function createDimensionExport() {
       const templateFrames = [];
       const nsStack = []; // { ns: 'svg'|'math', tag, ip: 'none'|'html'|'mathml-text', styleBuf: string|null }
       const domStack = [];
-      let openP = 0, openLi = 0, openDtDd = 0, openTdTh = 0;
+      let openP = 0, openLi = 0, openDtDd = 0, openTdTh = 0, openTable = 0, openForeignStyleCount = 0;
       const popDomTo = (newLen) => {
         while (domStack.length > newLen) {
           const dt = domStack.pop().tag;
@@ -1235,6 +1238,7 @@ function createDimensionExport() {
           else if (dt === 'li') openLi--;
           else if (dt === 'dt' || dt === 'dd') openDtDd--;
           else if (dt === 'td' || dt === 'th') openTdTh--;
+          if (TABLE_TAGS.has(dt)) openTable--;
         }
       };
       const pushDomNode = (nd) => {
@@ -1243,7 +1247,21 @@ function createDimensionExport() {
         else if (dt === 'li') openLi++;
         else if (dt === 'dt' || dt === 'dd') openDtDd++;
         else if (dt === 'td' || dt === 'th') openTdTh++;
+        if (TABLE_TAGS.has(dt)) openTable++;
         domStack.push(nd);
+      };
+      const recordNonHtmlSibling = () => {
+        if (templateFrames.length !== 0 || !headClosed) return;
+        const pf = domStack.length > 0 ? domStack[domStack.length - 1] : null;
+        if (pf) {
+          if (pf.lastChild) pf.lastChild.isLastChild = false;
+          pf.lastChild = null;
+          pf.childCount++;
+        } else {
+          if (bodyLastChild) bodyLastChild.isLastChild = false;
+          bodyLastChild = null;
+          bodyChildCount++;
+        }
       };
       const isForeignForTag = (tagName) => {
         if (nsStack.length === 0) return false;
@@ -1255,7 +1273,13 @@ function createDimensionExport() {
       const popNsTo = (newLen) => {
         while (nsStack.length > newLen) {
           const popped = nsStack.pop();
-          if (popped.styleBuf !== null && templateFrames.length === 0) styles.push(popped.styleBuf);
+          if (popped.styleBuf !== null) {
+            openForeignStyleCount--;
+            if (templateFrames.length === 0) styles.push(popped.styleBuf);
+          }
+          if (typeof popped.domStackLen === 'number' && domStack.length > popped.domStackLen) {
+            popDomTo(popped.domStackLen);
+          }
         }
       };
       const appendForeignStyleText = (chunk, isCdata = false) => {
@@ -1350,7 +1374,9 @@ function createDimensionExport() {
         if (styleVal) {
           inlineStyles.push({ tag: name, style: styleVal });
         }
-        if (!isForeignNow && nsStack.length === 0 && name !== 'html' && name !== 'body' && name !== 'head') {
+        const inBodyOrIp = headClosed || domStack.length > 0 || nsStack.length > 0;
+        if (!isForeignNow && inBodyOrIp && name !== 'html' && name !== 'body' && name !== 'head') {
+          if (inlineDomOverflow) return null;
           const parentFrame = domStack.length > 0 ? domStack[domStack.length - 1] : null;
           let isFirstChild;
           if (parentFrame) {
@@ -1491,7 +1517,7 @@ function createDimensionExport() {
               const savedLen = templateFrames.pop();
               popNsTo(savedLen);
             } else if (templateFrames.length === 0 && nsStack.length === 0) {
-              if ((endName === 'head' || endName === 'body' || endName === 'html' || endName === 'br') && !headClosed) {
+              if ((endName === 'br' || ((endName === 'head' || endName === 'body' || endName === 'html') && !(inHeadNoscript && scriptingDisabled))) && !headClosed) {
                 headClosed = true;
                 inHeadNoscript = false;
               } else if (endName === 'noscript' && inHeadNoscript && scriptingDisabled) {
@@ -1608,36 +1634,41 @@ function createDimensionExport() {
         }
         if (tagName === 'template') {
           if (!isForeignNow) {
+            recordNonHtmlSibling();
             templateFrames.push(nsStack.length);
             i = p;
             continue;
           }
           if (!selfClosing) {
-            nsStack.push({ ns: nsStack[nsStack.length - 1].ns, tag: 'template', ip: 'none', styleBuf: null });
+            nsStack.push({ ns: nsStack[nsStack.length - 1].ns, tag: 'template', ip: 'none', styleBuf: null, domStackLen: domStack.length });
           }
           i = p;
           continue;
         }
         if (!selfClosing) {
           if (tagName === 'svg' || tagName === 'math') {
-            nsStack.push({ ns: tagName, tag: tagName, ip: 'none', styleBuf: null });
+            if (!isForeignNow) recordNonHtmlSibling();
+            nsStack.push({ ns: tagName, tag: tagName, ip: 'none', styleBuf: null, domStackLen: domStack.length });
           } else if (isForeignNow) {
             const curNs = nsStack[nsStack.length - 1].ns;
             if (curNs === 'svg' && (tagName === 'foreignobject' || tagName === 'desc' || tagName === 'title')) {
-              nsStack.push({ ns: 'svg', tag: tagName, ip: 'html', styleBuf: null });
+              nsStack.push({ ns: 'svg', tag: tagName, ip: 'html', styleBuf: null, domStackLen: domStack.length });
             } else if (curNs === 'math' && (tagName === 'mi' || tagName === 'mo' || tagName === 'mn' || tagName === 'ms' || tagName === 'mtext')) {
-              nsStack.push({ ns: 'math', tag: tagName, ip: 'mathml-text', styleBuf: null });
+              nsStack.push({ ns: 'math', tag: tagName, ip: 'mathml-text', styleBuf: null, domStackLen: domStack.length });
             } else if (curNs === 'math' && (tagName === 'mglyph' || tagName === 'malignmark')) {
-              nsStack.push({ ns: 'math', tag: tagName, ip: 'none', styleBuf: null });
+              nsStack.push({ ns: 'math', tag: tagName, ip: 'none', styleBuf: null, domStackLen: domStack.length });
             } else if (curNs === 'math' && tagName === 'annotation-xml') {
               const enc = toAsciiLower(attrs.encoding || '');
-              nsStack.push({ ns: 'math', tag: 'annotation-xml', ip: (enc === 'text/html' || enc === 'application/xhtml+xml') ? 'html' : 'none', styleBuf: null });
+              nsStack.push({ ns: 'math', tag: 'annotation-xml', ip: (enc === 'text/html' || enc === 'application/xhtml+xml') ? 'html' : 'none', styleBuf: null, domStackLen: domStack.length });
             } else if (tagName === 'style') {
-              nsStack.push({ ns: curNs, tag: 'style', ip: 'none', styleBuf: '' });
+              openForeignStyleCount++;
+              nsStack.push({ ns: curNs, tag: 'style', ip: 'none', styleBuf: '', domStackLen: domStack.length });
+            } else if (openForeignStyleCount > 0 && nsStack.length < 256) {
+              nsStack.push({ ns: curNs, tag: tagName, ip: 'none', styleBuf: null, domStackLen: domStack.length });
             }
           }
         }
-        if (!isForeignNow && templateFrames.length === 0 && nsStack.length === 0) {
+        if (!isForeignNow && templateFrames.length === 0) {
           if (openP > 0 && P_CLOSE_TAGS.has(tagName)) {
             for (let di = domStack.length - 1; di >= 0; di--) {
               const dtg = domStack[di].tag;
@@ -1649,22 +1680,45 @@ function createDimensionExport() {
             for (let di = domStack.length - 1; di >= 0; di--) {
               const dtg = domStack[di].tag;
               if (dtg === 'li') { popDomTo(di); break; }
-              if (LIST_SCOPE_STOP.has(dtg) || dtg === 'menu') break;
+              if (HTML_SPECIAL_NOT_ADP.has(dtg)) break;
             }
           } else if ((tagName === 'dt' || tagName === 'dd') && openDtDd > 0) {
             for (let di = domStack.length - 1; di >= 0; di--) {
               const dtg = domStack[di].tag;
               if (dtg === 'dt' || dtg === 'dd') { popDomTo(di); break; }
-              if (HTML_SCOPE_STOP.has(dtg) || dtg === 'dl') break;
+              if (HTML_SPECIAL_NOT_ADP.has(dtg)) break;
             }
+          } else if (HEADING_TAGS.has(tagName) && domStack.length > 0 && HEADING_TAGS.has(domStack[domStack.length - 1].tag)) {
+            popDomTo(domStack.length - 1);
+          } else if (tagName === 'optgroup') {
+            if (domStack.length > 0 && domStack[domStack.length - 1].tag === 'option') popDomTo(domStack.length - 1);
+            if (domStack.length > 0 && domStack[domStack.length - 1].tag === 'optgroup') popDomTo(domStack.length - 1);
+          } else if (tagName === 'option' && domStack.length > 0 && domStack[domStack.length - 1].tag === 'option') {
+            popDomTo(domStack.length - 1);
           } else if ((tagName === 'td' || tagName === 'th') && openTdTh > 0) {
             for (let di = domStack.length - 1; di >= 0; di--) {
               const dtg = domStack[di].tag;
               if (dtg === 'td' || dtg === 'th') { popDomTo(di); break; }
               if (TABLE_CELL_STOP.has(dtg)) break;
             }
-          } else if (tagName === 'option' && domStack.length > 0 && domStack[domStack.length - 1].tag === 'option') {
-            popDomTo(domStack.length - 1);
+          } else if (tagName === 'tr' && openTable > 0) {
+            let foundBodyStop = -1;
+            for (let di = domStack.length - 1; di >= 0; di--) {
+              const dtg = domStack[di].tag;
+              if (TABLE_BODY_STOP.has(dtg)) {
+                if (dtg !== 'template' && dtg !== 'html') foundBodyStop = di;
+                break;
+              }
+            }
+            if (foundBodyStop >= 0) popDomTo(foundBodyStop + 1);
+          } else if ((tagName === 'tbody' || tagName === 'thead' || tagName === 'tfoot' || tagName === 'caption' || tagName === 'colgroup') && openTable > 0) {
+            let foundTbl = -1;
+            for (let di = domStack.length - 1; di >= 0; di--) {
+              const dtg = domStack[di].tag;
+              if (dtg === 'table') { foundTbl = di; break; }
+              if (dtg === 'template' || dtg === 'html') break;
+            }
+            if (foundTbl >= 0) popDomTo(foundTbl + 1);
           }
         }
         const domNode = pushTag(tagName, attrs, isForeignNow);
@@ -1688,7 +1742,7 @@ function createDimensionExport() {
             i = closeIdx >= 0 ? closeEnd : len;
             continue;
           }
-          if (templateFrames.length === 0 && domNode) {
+          if (templateFrames.length === 0 && domNode !== null) {
             pushDomNode(domNode);
           }
           i = p;
@@ -1761,7 +1815,7 @@ function createDimensionExport() {
           }
           i = closeIdx >= 0 ? closeEnd : len;
         } else {
-          if (domNode && !VOID_TAGS.has(tagName) && tagName !== 'html' && tagName !== 'body' && tagName !== 'head') {
+          if (domNode !== null && !VOID_TAGS.has(tagName) && tagName !== 'html' && tagName !== 'body' && tagName !== 'head') {
             pushDomNode(domNode);
           }
           i = p;
@@ -2153,7 +2207,7 @@ function createDimensionExport() {
       if (p < str.length && (str.charCodeAt(p) === 34 || str.charCodeAt(p) === 39)) return -1;
       while (p < str.length) {
         const ch = str.charCodeAt(p);
-        if (ch === 92) { p += 2; continue; }
+        if (ch === 92) { p += (str.charCodeAt(p + 1) === 13 && str.charCodeAt(p + 2) === 10) ? 3 : 2; continue; }
         if (ch === 41) return p + 1;
         p++;
       }
@@ -2190,8 +2244,10 @@ function createDimensionExport() {
         if (uEnd >= 0) { i = uEnd; continue; }
         if (ch === 34 || ch === 39) quote = ch;
         else if (ch === 40) paren++;
-        else if (ch === 41 && paren > 0) paren--;
-        else if (ch === 123) {
+        else if (ch === 41) {
+          if (paren > 0) paren--;
+          else if (onMalformed) onMalformed('Malformed CSS syntax: unmatched parenthesis in style block.');
+        } else if (ch === 123) {
           brace++;
           if (onMalformed) onMalformed('Unsupported nested CSS rule inside style block.');
         } else if (ch === 125) {
@@ -2355,7 +2411,13 @@ function createDimensionExport() {
     let inlineEscFlagged = false;
     let cssUrlFlagged = false;
     let cssEscFlagged = false;
+    let rawCssNulFlagged = false;
+    let rawInlineNulFlagged = false;
     const inspectCssSecurity = (raw) => {
+      if (!rawCssNulFlagged && raw.includes('\0')) {
+        rawCssNulFlagged = true;
+        findings.push({ rule: 'color-contrast', message: 'Malformed CSS syntax: NUL byte in stylesheet.' });
+      }
       const clean = getCleanCss(raw);
       if (!cssUrlFlagged && checkCssExternalUrls(clean)) {
         cssUrlFlagged = true;
@@ -2369,6 +2431,10 @@ function createDimensionExport() {
     const inspectDocCssSecurity = (doc, labelPrefix) => {
       if (!doc) return;
       for (const entry of doc.inlineStyles) {
+        if (!rawInlineNulFlagged && entry.style.includes('\0')) {
+          rawInlineNulFlagged = true;
+          findings.push({ rule: 'color-contrast', message: `${labelPrefix}Malformed CSS syntax: NUL byte in style block.` });
+        }
         const ik = `${entry.tag}\0${entry.style}`;
         if (seenInlineKeys.has(ik)) continue;
         seenInlineKeys.add(ik);
@@ -2519,7 +2585,7 @@ function createDimensionExport() {
       const MAX_TOTAL_EVALS = 50000;
       const INLINE_ORDER = 1e9;
       const auditStylesheetList = (cleanSheets, modeDoc, modeLabel) => {
-        if (cleanSheets.length === 0 && modeDoc.inlineEls.length === 0) return;
+        if (cleanSheets.length === 0 && modeDoc.inlineEls.length === 0 && !modeDoc.inlineDomOverflow && !(modeDoc.htmlNode && modeDoc.htmlNode.style) && !(modeDoc.bodyNode && modeDoc.bodyNode.style)) return;
         let totalStoredRules = 0;
         let totalEvals = 0;
         let nextRuleOrder = 0;
@@ -2640,8 +2706,8 @@ function createDimensionExport() {
         const elList = [];
       const mkEl = (tag, id, classes, attrs, parent) => {
         const effAttrs = Object.assign(Object.create(null), attrs || {});
-        if (id) effAttrs.id = id;
-        if (classes && classes.length > 0) effAttrs.class = classes.join(' ');
+        if (id && !('id' in effAttrs)) effAttrs.id = id;
+        if (classes && classes.length > 0 && !('class' in effAttrs)) effAttrs.class = classes.join(' ');
         const el = {
           tag, id: id || '', classes: new Set(classes || []), attrs: effAttrs,
           parent: parent || null, children: [], prevSibling: null, nextSibling: null
@@ -2702,8 +2768,6 @@ function createDimensionExport() {
         el.id = rNode.id || '';
         el.classes = new Set(rNode.classes || []);
         el.attrs = Object.assign(Object.create(null), rNode.attrs || {});
-        if (el.id) el.attrs.id = el.id;
-        if (rNode.classes && rNode.classes.length > 0) el.attrs.class = rNode.classes.join(' ');
         if (rNode.style) mergeInlineInto(el, rNode.style, orderBase);
       };
       applyRootNode(elHtml, modeDoc.htmlNode, INLINE_ORDER);
@@ -3097,6 +3161,8 @@ function createDimensionExport() {
         while (k < val.length) {
           const ch = val.charCodeAt(k);
           if (q) { const nxt = advanceQuote(val, k, q); k = nxt.i; q = nxt.quote; continue; }
+          const uEnd = skipUnquotedUrl(val, k);
+          if (uEnd >= 0) { k = uEnd; continue; }
           if (ch === 34 || ch === 39) q = ch;
           else if (ch === 40) depth++;
           else if (ch === 41) {
@@ -3117,6 +3183,8 @@ function createDimensionExport() {
         while (i < raw.length) {
           const ch = raw.charCodeAt(i);
           if (q) { const nxt = advanceQuote(raw, i, q); i = nxt.i; q = nxt.quote; continue; }
+          const uEnd = skipUnquotedUrl(raw, i);
+          if (uEnd >= 0) { i = uEnd; continue; }
           if (ch === 34 || ch === 39) { q = ch; i++; continue; }
           if (matchAsciiAt(raw, i, 'var(') && (i === 0 || !isCssIdentChar(raw.charCodeAt(i - 1)))) {
             let p = i + 4;
@@ -3262,7 +3330,16 @@ function createDimensionExport() {
 
         const htmlSt = styleOf(elHtml);
         const bodySt = styleOf(elBody);
-        const resolveRootBg = (el, st, parentBg, fallbackFg) => {
+        const resolveRootFg = (el, st, inhFg) => {
+          if (!st.color) return inhFg;
+          const res = getResolver(el);
+          const raw = res.resolveRaw(st.color.value);
+          if (raw === res.DEPTH_FAIL || !raw) return null;
+          const low = toAsciiLower(raw);
+          if (low === 'inherit' || low === 'currentcolor') return inhFg;
+          return parseLiteralColor(raw);
+        };
+        const resolveRootBg = (el, st, parentBg, resolvedFg) => {
           if (!st.bg) return null;
           const res = getResolver(el);
           const raw = res.resolveRaw(st.bg.value);
@@ -3270,12 +3347,13 @@ function createDimensionExport() {
           const low = toAsciiLower(raw);
           if (low === 'none') return st.bg.fromShorthand ? [0, 0, 0, 0] : null;
           if (low === 'inherit') return parentBg ? parentBg.slice() : [0, 0, 0, 0];
-          if (low === 'currentcolor') return st.color ? res.resolveColor(st.color.value, false, false) : fallbackFg;
+          if (low === 'currentcolor') return resolvedFg;
           return parseLiteralColor(raw);
         };
-        const htmlFgPre = htmlSt.color ? getResolver(elHtml).resolveColor(htmlSt.color.value, false, false) : [0, 0, 0, 1];
-        const htmlBgPre = resolveRootBg(elHtml, htmlSt, null, htmlFgPre || [0, 0, 0, 1]);
-        const bodyBgPre = resolveRootBg(elBody, bodySt, htmlBgPre, htmlFgPre || [0, 0, 0, 1]);
+        const htmlFgPre = resolveRootFg(elHtml, htmlSt, [0, 0, 0, 1]);
+        const bodyFgPre = resolveRootFg(elBody, bodySt, htmlFgPre);
+        const htmlBgPre = resolveRootBg(elHtml, htmlSt, null, htmlFgPre);
+        const bodyBgPre = resolveRootBg(elBody, bodySt, htmlBgPre, bodyFgPre);
         const propagateBodyBg = (!htmlSt.bg || (htmlBgPre && htmlBgPre[3] === 0)) && Boolean(bodyBgPre);
 
         const walkNode = (el, parentBgValid, inhColor, bgChangedSinceColor, parentOpacity, parentLayers, parentOwnBg, parentOwnOpacity) => {
@@ -3424,7 +3502,14 @@ function createDimensionExport() {
         };
 
         const fChains = feasibleActive.map(g => chainIdsOf(g));
-        const normHeader = (h) => matchAsciiAt(h, 0, '@media') ? toAsciiLower(trimAsciiWs(h.replace(/[ \t\n\f\r]+/g, ' ').replace(/\s*([():,])\s*/g, '$1'))) : h;
+        const normHeader = (h) => matchAsciiAt(h, 0, '@media')
+          ? toAsciiLower(trimAsciiWs(
+              h.replace(/[ \t\n\f\r]+/g, ' ')
+                .replace(/\([ \t\n\f\r]+/g, '(')
+                .replace(/[ \t\n\f\r]+\)/g, ')')
+                .replace(/[ \t\n\f\r]*([:,]|<=|>=|<|>|=|\/)[ \t\n\f\r]*/g, '$1')
+            ))
+          : h;
         const predKeyOf = (g) => {
           const parts = [];
           let cur = g;
@@ -3523,7 +3608,7 @@ function createDimensionExport() {
             for (const ei of eKeys) {
               const st = perEl.get(ei);
               const pKeys = Object.keys(st).sort();
-              for (const pk of pKeys) parts.push([ei, pk, st[pk].spec, Boolean(st[pk].important), st[pk].value]);
+              for (const pk of pKeys) parts.push([ei, pk, st[pk].spec, Boolean(st[pk].important), Boolean(st[pk].fromShorthand), st[pk].value]);
             }
             return JSON.stringify(parts);
           });
@@ -3797,7 +3882,7 @@ function createDimensionExport() {
             const rawLabel = (typeof ch.label === 'string' && ch.label.trim())
               ? ch.label.trim()
               : (idFallback || (typeof ch.title === 'string' && ch.title.trim()) || `Stage ${num}`);
-            return `    <button class="stage-btn" type="button" data-stage-idx="${idx}">${escapeHTML(num + ' ' + rawLabel)}</button>`;
+            return `    <button class="stage-btn" type="button" data-stage-idx="${idx}"><span class="stage-num">${escapeHTML(num + ' ')}</span>${escapeHTML(rawLabel)}</button>`;
           }),
           '  </div>'
         ].join('\n')
@@ -3838,6 +3923,7 @@ function createDimensionExport() {
     const mainHeight = isScroll ? '280vh' : '100vh';
 
     const scriptBody = [
+      `'use strict';`,
       curveEngine,
       storyEngine,
       factoryEngine,
@@ -3846,6 +3932,8 @@ function createDimensionExport() {
       `const mainEl = document.getElementById('main') || document.querySelector('main');`,
       `const rmMq = (typeof matchMedia === 'function') ? matchMedia('(prefers-reduced-motion: reduce)') : null;`,
       `const isReduced = () => Boolean(rmMq ? rmMq.matches : (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches));`,
+      `const MOBILE_LAYOUT_MQ = '(max-width: 559px), (orientation: portrait), (max-width: 768px) and (min-height: 701px)';`,
+      `const isMobileLayout = () => Boolean(typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(MOBILE_LAYOUT_MQ).matches);`,
       `function getScrollY() { return (typeof window !== 'undefined' && typeof window.scrollY === 'number' && Number.isFinite(window.scrollY)) ? window.scrollY : 0; }`,
       `function getInnerH() { const h = (typeof window !== 'undefined') ? window.innerHeight : undefined; return (typeof h === 'number' && Number.isFinite(h) && h > 0) ? h : 720; }`,
       `function syncLayoutVars() {`,
@@ -3965,7 +4053,7 @@ function createDimensionExport() {
       `    }`,
       `    navEl.classList.toggle('stage-nav-hidden', hide);`,
       `    navEl.inert = hide;`,
-      `    navEl.querySelectorAll('.stage-btn').forEach(b => { b.tabIndex = hide ? -1 : 0; });`,
+      `    navEl.querySelectorAll('.stage-btn').forEach(b => { b.tabIndex = hide ? -1 : (Number(b.getAttribute('data-stage-idx')) === currentStage ? 0 : -1); });`,
       `    if (hide) navEl.setAttribute('aria-hidden', 'true');`,
       `    else navEl.removeAttribute('aria-hidden');`,
       `  }`,
@@ -3999,6 +4087,8 @@ function createDimensionExport() {
       `    btns.forEach(btn => {`,
       `      const isAct = Number(btn.getAttribute('data-stage-idx')) === activeIdx;`,
       `      btn.classList.toggle('active', isAct);`,
+      `      const navHidden = Boolean(btn.closest('.stage-nav') && btn.closest('.stage-nav').inert);`,
+      `      btn.tabIndex = navHidden ? -1 : (isAct ? 0 : -1);`,
       `      if (isAct) { btn.setAttribute('aria-current', 'step'); actBtn = btn; }`,
       `      else btn.removeAttribute('aria-current');`,
       `    });`,
@@ -4020,14 +4110,14 @@ function createDimensionExport() {
       `    lastProgress = t;`,
       `    if (s.mode === 'scroll') {`,
       `      const activeIdx = resolveActiveStage(t);`,
-      `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
+      `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: activeIdx, useMobileCamera: isMobileLayout() });`,
       `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
       `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
       `      }`,
       `      syncStageButtons(activeIdx);`,
       `      syncStageNavVisibility();`,
       `    } else {`,
-      `      draw(s, t, { reducedMotion: reduced });`,
+      `      draw(s, t, { reducedMotion: reduced, useMobileCamera: isMobileLayout() });`,
       `    }`,
       `    if (s.mode !== 'scroll' && !reduced) {`,
       `      animId = requestAnimationFrame(tick);`,
@@ -4053,7 +4143,7 @@ function createDimensionExport() {
       `        activeIdx = resolveActiveStage(t);`,
       `      }`,
       `      lastProgress = t;`,
-      `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
+      `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: activeIdx, useMobileCamera: isMobileLayout() });`,
       `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
       `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
       `      }`,
@@ -4089,14 +4179,14 @@ function createDimensionExport() {
       `        activeIdx = resolveActiveStage(t);`,
       `      }`,
       `      lastProgress = t;`,
-      `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
+      `      draw(s, t, { reducedMotion: reduced, activeChapterIndex: activeIdx, useMobileCamera: isMobileLayout() });`,
       `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
       `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, t, { reducedMotion: reduced, activeChapterIndex: activeIdx });`,
       `      }`,
       `      syncStageButtons(activeIdx);`,
       `      syncStageNavVisibility();`,
       `    } else {`,
-      `      draw(s, t, { reducedMotion: reduced });`,
+      `      draw(s, t, { reducedMotion: reduced, useMobileCamera: isMobileLayout() });`,
       `    }`,
       `  }`,
       `  function onReducedChange() {`,
@@ -4105,7 +4195,7 @@ function createDimensionExport() {
       `      if (reduced) {`,
       `        if (animId) { cancelAnimationFrame(animId); animId = null; }`,
       `        lastProgress = 0;`,
-      `        draw(s, 0, { reducedMotion: true });`,
+      `        draw(s, 0, { reducedMotion: true, useMobileCamera: isMobileLayout() });`,
       `      } else if (running && !animId) {`,
       `        start = performance.now() - (lastProgress * s.duration * 1000);`,
       `        animId = requestAnimationFrame(tick);`,
@@ -4133,7 +4223,7 @@ function createDimensionExport() {
       `        clearPendingJumpTimer();`,
       `      }`,
       `      window.scrollTo({ top: targetTop, behavior: reduced ? 'auto' : 'smooth' });`,
-      `      draw(s, ch.progress, { reducedMotion: reduced, activeChapterIndex: idx });`,
+      `      draw(s, ch.progress, { reducedMotion: reduced, activeChapterIndex: idx, useMobileCamera: isMobileLayout() });`,
       `      if (typeof DimensionStory !== 'undefined' && s.story) {`,
       `        DimensionStory.syncStoryDOM(document.querySelector('.story-overlay'), s.story, ch.progress, { reducedMotion: reduced, activeChapterIndex: idx });`,
       `      }`,
@@ -4143,7 +4233,7 @@ function createDimensionExport() {
       `      running = false;`,
       `      if (animId) { cancelAnimationFrame(animId); animId = null; }`,
       `      lastProgress = ch.progress;`,
-      `      draw(s, ch.progress, { reducedMotion: reduced, activeChapterIndex: idx });`,
+      `      draw(s, ch.progress, { reducedMotion: reduced, activeChapterIndex: idx, useMobileCamera: isMobileLayout() });`,
       `      const overlayEl = document.querySelector('.story-overlay');`,
       `      if (overlayEl && typeof DimensionStory !== 'undefined' && s.story) {`,
       `        DimensionStory.syncStoryDOM(overlayEl, s.story, ch.progress, { reducedMotion: reduced, activeChapterIndex: idx });`,
@@ -4161,6 +4251,24 @@ function createDimensionExport() {
       `    btn.addEventListener('click', fn);`,
       `    stageBtnHandlers.push({ btn, fn });`,
       `  });`,
+      `  const stageNavEl = document.querySelector('.stage-nav');`,
+      `  function onStageNavKeydown(e) {`,
+      `    const btns = Array.from(document.querySelectorAll('.stage-nav [data-stage-idx]'));`,
+      `    if (!btns.length) return;`,
+      `    const cur = btns.indexOf(document.activeElement);`,
+      `    if (cur < 0) return;`,
+      `    let next = -1;`,
+      `    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (cur + 1) % btns.length;`,
+      `    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (cur - 1 + btns.length) % btns.length;`,
+      `    else if (e.key === 'Home') next = 0;`,
+      `    else if (e.key === 'End') next = btns.length - 1;`,
+      `    if (next >= 0) {`,
+      `      e.preventDefault();`,
+      `      btns.forEach((b, bi) => { b.tabIndex = bi === next ? 0 : -1; });`,
+      `      btns[next].focus();`,
+      `    }`,
+      `  }`,
+      `  if (stageNavEl) stageNavEl.addEventListener('keydown', onStageNavKeydown);`,
       `  if (s.mode === 'scroll') {`,
       `    window.addEventListener('scroll', onScroll, { passive: true });`,
       `    window.addEventListener('wheel', onDirectCancelJump, { passive: true });`,
@@ -4188,6 +4296,8 @@ function createDimensionExport() {
       `      if (animId) { cancelAnimationFrame(animId); animId = null; }`,
       `      for (const { btn, fn } of stageBtnHandlers) btn.removeEventListener('click', fn);`,
       `      stageBtnHandlers.length = 0;`,
+      `      if (stageNavEl) stageNavEl.removeEventListener('keydown', onStageNavKeydown);`,
+      `      if (window.jumpToStage === jumpToStage) delete window.jumpToStage;`,
       `      window.removeEventListener('scroll', onScroll);`,
       `      window.removeEventListener('wheel', onDirectCancelJump);`,
       `      window.removeEventListener('touchstart', onDirectCancelJump);`,
@@ -4234,9 +4344,9 @@ function createDimensionExport() {
       '    canvas { position: sticky; top: 60px; width: 100%; height: calc(100vh - 60px); display: block; outline: none; }',
       '    canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }',
       '    .webgl-fallback { position: absolute; inset: 120px 32px auto 32px; z-index: 25; max-width: 560px; padding: 16px 20px; border-radius: 8px; background: rgba(16, 16, 29, 0.92); border: 1px solid var(--border); color: var(--text); font-size: 14px; }',
-      '    .hero-banner { position: absolute; top: 16px; left: 32px; right: 32px; z-index: 20; max-width: 680px; max-height: calc((100vh - var(--header-h, 60px)) * 0.36); overflow-y: auto; pointer-events: auto; background: rgba(16, 16, 29, 0.90); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; backdrop-filter: blur(8px); box-sizing: border-box; overflow-wrap: anywhere; word-break: break-word; }',
-      '    .hero-banner h1 { margin: 0 0 6px 0; font-size: clamp(22px, 2.4vw, 30px); font-weight: 900; line-height: 1.15; letter-spacing: -0.02em; color: #ffffff; }',
-      '    .hero-banner p { margin: 0; font-size: 14px; color: #d1c7e8; line-height: 1.4; }',
+      '    .hero-banner { position: absolute; top: 16px; left: 32px; right: 32px; z-index: 20; max-width: 680px; max-height: calc((100vh - var(--header-h, 60px)) * 0.28); overflow-y: auto; pointer-events: auto; background: rgba(16, 16, 29, 0.90); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; backdrop-filter: blur(8px); box-sizing: border-box; overflow-wrap: anywhere; word-break: break-word; }',
+      '    .hero-banner h1 { margin: 0 0 6px 0; font-size: clamp(22px, 2.4vw, 30px); font-weight: 900; line-height: 1.18; letter-spacing: -0.02em; color: #ffffff; }',
+      '    .hero-banner p { margin: 0; font-size: 14px; color: #d1c7e8; line-height: 1.38; }',
       '    .stage-nav { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; background: var(--card-bg); color: var(--text); padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); box-shadow: 0 8px 32px rgba(0,0,0,0.6); backdrop-filter: blur(8px); width: max-content; max-width: calc(100vw - 24px); overflow-x: auto; justify-content: flex-start; box-sizing: border-box; transition: opacity .2s ease, visibility .2s ease; }',
       '    .stage-nav.stage-nav-hidden { opacity: 0; visibility: hidden; pointer-events: none; }',
       '    .stage-btn { flex: 0 0 auto; white-space: nowrap; display: inline-flex; align-items: center; min-height: 24px; background: transparent; border: 1px solid transparent; color: #bcb3cd; font-size: 12px; font-weight: 700; padding: 6px 14px; border-radius: 999px; cursor: pointer; transition: color .2s, background-color .2s, border-color .2s; }',
@@ -4259,23 +4369,31 @@ function createDimensionExport() {
       '    .story-overlay { margin-top: calc(-100vh + var(--header-h, 60px)); padding-bottom: 0; }',
       '    .story-chapter-section { height: auto; min-height: calc(100vh - var(--header-h, 60px)); padding: 24px 2rem 112px; }',
       '    .story-chapter-section:first-child { padding-top: var(--hero-clear, 160px); padding-bottom: 104px; align-items: flex-start; }',
-      '    .story-chapter-section:first-child .story-card { max-height: max(120px, calc(100vh - var(--header-h, 60px) - var(--hero-clear, 160px) - var(--nav-clear, 96px))); overflow-y: auto; }',
-      '    .story-card h2 { overflow-wrap: break-word; word-break: normal; }',
-      '    @media (min-width: 769px) and (min-aspect-ratio: 1/1) { .story-card { max-width: min(340px, max(215px, 27vw)); } }',
-      '    @media (min-width: 769px) and (max-width: 1080px) and (min-aspect-ratio: 1/1) { .story-card { max-width: min(260px, max(205px, 26vw)); padding: 0.72rem 0.85rem; } .story-card h2 { font-size: 1.05rem; } .story-card p { font-size: 0.82rem; line-height: 1.32; } }',
-      '    @media (min-width: 769px) and (min-aspect-ratio: 1/1) and (max-height: 700px) { .hero-banner { top: 10px; padding: 10px 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 3px; } .hero-banner p { font-size: 13px; line-height: 1.32; } .story-chapter-section { padding: 16px 20px 80px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 130px); padding-bottom: 80px; } .story-card { padding: 0.75rem 0.9rem; } .story-card h2 { font-size: 1.05rem; margin-bottom: 4px; } .story-card p { font-size: 0.82rem; line-height: 1.32; } .stage-nav { bottom: 14px; padding: 4px 8px; } }',
-      '    @media (min-width: 769px) and (max-width: 860px) and (min-aspect-ratio: 1/1) { .story-chapter-section { padding-left: 12px; padding-right: 12px; } .story-card { max-width: 184px; padding: 0.6rem 0.68rem; } .story-card h2 { font-size: 0.96rem; } .story-card p { font-size: 0.78rem; line-height: 1.26; } }',
-      '    @media (max-width: 768px), (max-aspect-ratio: 9999/10000) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 10px; left: 14px; right: 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 4px; } .hero-banner p { font-size: 13px; line-height: 1.35; } .stage-nav { bottom: 16px; padding: 4px 8px; } .story-chapter-section { padding: 16px 14px 104px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 140px); padding-bottom: 104px; align-items: flex-end; } .story-card { padding: 0.95rem 1.15rem; } .story-card h2 { font-size: 1.15rem; margin-bottom: 6px; } .story-card p { font-size: 0.88rem; line-height: 1.42; } footer { padding: 20px 16px 84px; } }',
-      '    @media (max-width: 440px) { .hero-banner { top: 8px; padding: 8px 12px; } .hero-banner h1 { font-size: 18px; margin-bottom: 3px; } .hero-banner p { font-size: 12px; line-height: 1.3; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 118px); align-items: flex-end; } .story-card { padding: 0.72rem 0.9rem; } .story-card h2 { font-size: 1.05rem; margin-bottom: 4px; } .story-card p { font-size: 0.78rem; line-height: 1.32; } .stage-nav { gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
-      '    @media (max-width: 768px) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } .skip-link { padding: 5px 12px; font-size: 13px; } .skip-link:focus { top: 6px; } .hero-banner { top: 6px; padding: 8px 12px; } .hero-banner h1 { font-size: 17px; line-height: 1.15; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 12px 12px 72px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 110px); padding-bottom: 72px; align-items: flex-end; } .story-card { padding: 0.65rem 0.85rem; } .story-badge { font-size: 10px; margin-bottom: 3px; } .story-card h2 { font-size: 1.0rem; margin-bottom: 3px; } .story-card p { font-size: 0.76rem; line-height: 1.28; } }',
-      '    @media (max-width: 768px) and (min-aspect-ratio: 1/1) and (max-height: 700px) { .story-chapter-section { padding: 12px 12px 54px; align-items: center; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 108px); padding-bottom: 54px; align-items: flex-start; } .story-card { max-width: min(200px, 29vw); padding: 0.55rem 0.7rem; } .story-badge { font-size: 10px; margin-bottom: 2px; } .story-card h2 { font-size: 0.96rem; margin-bottom: 3px; } .story-card p { font-size: 0.76rem; line-height: 1.24; } .stage-nav { bottom: 6px; padding: 3px 6px; } .stage-btn { padding: 4px 10px; } }',
-      '    @media (max-height: 450px) and (min-aspect-ratio: 1/1) { .stage-nav { bottom: 4px; padding: 2px 6px; } .stage-btn { padding: 3px 9px; min-height: 24px; } }',
-      '    @media (max-width: 440px) and (max-height: 620px) { .hero-banner { padding: 5px 10px; } .hero-banner h1 { font-size: 15px; line-height: 1.12; } .hero-banner p { font-size: 12px; line-height: 1.2; } .story-chapter-section { padding: 10px 10px 56px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 92px); padding-bottom: 56px; } .story-card { padding: 0.5rem 0.75rem; } .story-badge { font-size: 10px; margin-bottom: 2px; } .story-card h2 { font-size: 0.95rem; margin-bottom: 2px; } .story-card p { font-size: 0.75rem; line-height: 1.22; } .stage-nav { bottom: 6px; gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
-      '    @media (max-width: 440px) and (max-height: 520px) { header.site-header { flex-wrap: nowrap; padding: 2px 6px; gap: 4px; } header .brand { font-size: 11px; white-space: nowrap; } header .badge { display: none; } header nav { gap: 4px; flex-wrap: nowrap; } header nav a { font-size: 11px; padding: 2px 4px; min-height: 24px; white-space: nowrap; } .hero-banner { top: 3px; left: 6px; right: 6px; padding: 3px 6px; } .hero-banner h1 { font-size: 13px; line-height: 1.08; margin-bottom: 1px; } .hero-banner p { font-size: 12px; line-height: 1.1; } .story-chapter-section { padding: 6px 8px 44px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 68px); padding-bottom: 44px; } .story-card { padding: 0.35rem 0.55rem; } .story-badge { font-size: 10px; margin-bottom: 1px; } .story-card h2 { font-size: 0.94rem; margin-bottom: 1px; } .story-card p { font-size: 0.75rem; line-height: 1.14; } .stage-nav { bottom: 4px; } }',
-      '    @media (max-width: 440px) and (max-height: 430px) { .hero-banner h1 { font-size: 12px; margin-bottom: 0; } .hero-banner p { line-height: 1.06; } .story-card { padding: 0.25rem 0.45rem; } .story-badge { margin-bottom: 0; } .story-card h2 { font-size: 0.94rem; line-height: 1.06; margin-bottom: 0; } .story-card p { font-size: 0.75rem; line-height: 1.1; } .story-chapter-section { padding: 4px 6px 38px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 56px); padding-bottom: 38px; } }',
-      '    @media (max-width: 335px) { .stage-nav { gap: 3px; padding: 3px 4px; } .stage-btn { padding: 4px 5.5px; font-size: 10px; min-height: 24px; } }'
+      '    .story-card { max-height: max(108px, calc(100vh - var(--header-h, 60px) - var(--nav-clear, 88px) - 24px)); overflow-y: auto; }',
+      '    .story-chapter-section:first-child .story-card { max-height: max(96px, calc(100vh - var(--header-h, 60px) - var(--hero-clear, 160px) - var(--nav-clear, 88px))); overflow-y: auto; }',
+      '    .story-card h2 { line-height: 1.2; overflow-wrap: break-word; word-break: normal; }',
+      '    .story-card p { line-height: 1.3; }',
+      '    .story-badge { font-size: 10px; line-height: 1.2; }',
+      '    @media (min-width: 769px) and (orientation: landscape) { .story-card { max-width: min(340px, max(215px, 27vw)); } }',
+      '    @media (min-width: 769px) and (max-width: 1080px) and (orientation: landscape) { .story-card { max-width: min(260px, max(205px, 26vw)); padding: 0.72rem 0.85rem; } .story-card h2 { font-size: 1.05rem; line-height: 1.2; } .story-card p { font-size: 0.82rem; line-height: 1.32; } }',
+      '    @media (min-width: 769px) and (orientation: landscape) and (max-height: 700px) { .hero-banner { top: 10px; padding: 10px 14px; } .hero-banner h1 { font-size: 20px; line-height: 1.18; margin-bottom: 3px; } .hero-banner p { font-size: 13px; line-height: 1.28; } .story-chapter-section { padding: 16px 20px 80px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 130px); padding-bottom: 80px; } .story-card { padding: 0.75rem 0.9rem; } .story-card h2 { font-size: 1.05rem; line-height: 1.2; margin-bottom: 4px; } .story-card p { font-size: 0.82rem; line-height: 1.3; } .stage-nav { bottom: 14px; padding: 4px 8px; } }',
+      '    @media (min-width: 769px) and (max-width: 860px) and (orientation: landscape) { .story-chapter-section { padding-left: 12px; padding-right: 12px; } .story-card { max-width: 184px; padding: 0.6rem 0.68rem; } .story-card h2 { font-size: 0.96rem; line-height: 1.2; } .story-card p { font-size: 0.78rem; line-height: 1.26; } }',
+      '    @media (min-width: 560px) and (max-width: 768px) and (orientation: landscape) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } header .brand { font-size: 12px; } header nav a { font-size: 12px; } .hero-banner { top: 6px; left: 12px; right: 12px; padding: 6px 10px; } .hero-banner h1 { font-size: 16px; line-height: 1.18; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.26; } .story-chapter-section { padding: 12px 6px 54px; align-items: center; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 108px); padding-bottom: 54px; align-items: flex-start; } .story-card { max-width: min(176px, 26vw); padding: 0.45rem 0.55rem; } .story-badge { font-size: 10px; margin-bottom: 2px; } .story-card h2 { font-size: 0.88rem; line-height: 1.18; margin-bottom: 3px; } .story-card p { font-size: 0.76rem; line-height: 1.26; } .stage-nav { bottom: 6px; padding: 3px 6px; } .stage-btn { padding: 4px 10px; font-size: 12px; } }',
+      '    @media (max-width: 559px), (orientation: portrait), (max-width: 768px) and (min-height: 701px) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 12px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 8px; } header nav a { font-size: 12px; } .hero-banner { top: 10px; left: 14px; right: 14px; max-height: calc((100vh - var(--header-h, 60px)) * 0.28); } .hero-banner h1 { font-size: 19px; line-height: 1.18; margin-bottom: 3px; } .hero-banner p { font-size: 12px; line-height: 1.28; } .stage-nav { bottom: 14px; padding: 4px 8px; } .story-chapter-section { padding: 14px 14px 76px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 130px); padding-bottom: 76px; align-items: flex-end; } .story-card { width: 100%; max-width: 440px; padding: 0.85rem 1.05rem; max-height: max(96px, calc((100vh - var(--header-h, 60px)) * 0.34)); overflow-y: auto; } .story-card h2 { font-size: 1.1rem; line-height: 1.2; margin-bottom: 5px; } .story-card p { font-size: 0.84rem; line-height: 1.35; } footer { padding: 20px 16px 84px; } }',
+      '    @media (max-width: 440px) { .hero-banner { top: 8px; padding: 6px 10px; } .hero-banner h1 { font-size: 17px; line-height: 1.18; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.26; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 114px); align-items: flex-end; } .story-card { padding: 0.65rem 0.85rem; } .story-card h2 { font-size: 1.0rem; line-height: 1.18; margin-bottom: 3px; } .story-card p { font-size: 0.78rem; line-height: 1.28; } .stage-nav { gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 12px; min-height: 24px; } }',
+      '    @media (max-width: 768px) and (max-height: 700px) and (orientation: portrait), (max-width: 559px) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } .skip-link { padding: 5px 12px; font-size: 13px; } .skip-link:focus { top: 6px; } .hero-banner { top: 6px; padding: 6px 10px; } .hero-banner h1 { font-size: 16px; line-height: 1.18; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 10px 10px 58px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 102px); padding-bottom: 58px; align-items: flex-end; } .story-card { padding: 0.55rem 0.8rem; max-height: max(84px, calc((100vh - var(--header-h, 60px)) * 0.30)); } .story-badge { font-size: 10px; margin-bottom: 2px; } .story-card h2 { font-size: 0.98rem; line-height: 1.18; margin-bottom: 2px; } .story-card p { font-size: 0.75rem; line-height: 1.25; } }',
+      '    @media (max-height: 450px) and (orientation: landscape) { .stage-nav { bottom: 4px; padding: 2px 6px; } .stage-btn { padding: 3px 9px; min-height: 24px; font-size: 12px; } }',
+      '    @media (max-width: 559px) and (max-height: 620px), (orientation: portrait) and (max-height: 620px) { .hero-banner { padding: 5px 8px; } .hero-banner h1 { font-size: 15px; line-height: 1.18; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 8px 8px 48px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 88px); padding-bottom: 48px; } .story-card { padding: 0.45rem 0.65rem; max-height: max(76px, calc((100vh - var(--header-h, 60px)) * 0.28)); } .story-badge { font-size: 10px; margin-bottom: 2px; } .story-card h2 { font-size: 0.94rem; line-height: 1.18; margin-bottom: 2px; } .story-card p { font-size: 0.75rem; line-height: 1.25; } .stage-nav { bottom: 6px; gap: 4px; padding: 3px 5px; } .stage-btn { padding: 3px 6px; font-size: 12px; min-height: 24px; } }',
+      '    @media (max-width: 559px) and (max-height: 520px), (orientation: portrait) and (max-height: 520px) { header.site-header { flex-wrap: nowrap; padding: 2px 6px; gap: 4px; } header .brand { font-size: 12px; white-space: nowrap; } header .badge { display: none; } header nav { gap: 4px; flex-wrap: nowrap; } header nav a { font-size: 12px; padding: 2px 4px; min-height: 24px; white-space: nowrap; } .hero-banner { top: 3px; left: 6px; right: 6px; padding: 3px 6px; max-height: 76px; } .hero-banner h1 { font-size: 14px; line-height: 1.18; margin-bottom: 1px; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 4px 6px 40px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 82px); padding-bottom: 40px; } .story-card { padding: 0.35rem 0.55rem; max-height: max(72px, calc((100vh - var(--header-h, 60px)) * 0.27)); } .story-badge { font-size: 10px; margin-bottom: 1px; } .story-card h2 { font-size: 0.94rem; line-height: 1.18; margin-bottom: 1px; } .story-card p { font-size: 0.75rem; line-height: 1.25; } .stage-nav { bottom: 4px; } }',
+      '    @media (max-width: 359px) { .stage-num { display: none; } .stage-nav { gap: 3px; padding: 3px 4px; max-width: calc(100vw - 8px); } .stage-btn { padding: 4px 6px; font-size: 10.5px; min-height: 24px; } }',
+      '    @media (max-width: 440px) and (max-height: 360px) { .hero-banner { max-height: 50px; } .story-chapter-section { padding-bottom: 34px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 54px); padding-bottom: 34px; } .story-card { max-height: 38px; padding: 0.15rem 0.4rem; } .stage-nav { bottom: 2px; padding: 1px 4px; } .stage-btn { padding: 2px 5px; font-size: 10px; min-height: 24px; } }'
     ].join('\n').replace(/\r\n?/g, '\n');
     const csp = buildScriptCSP(scriptBody, styleBodyLs);
+    const badgeLabel = escapeHTML(
+      typeof options.badge === 'string' && options.badge.trim()
+        ? cleanTextOpt(options.badge, 40)
+        : (/zephyr sentinel-1/i.test(s.name || '') ? 'FLAGSHIP · OFFLINE 3D' : 'OFFLINE 3D')
+    );
     const html = [
       '<!doctype html><html lang="en">',
       '<head>',
@@ -4290,7 +4408,7 @@ function createDimensionExport() {
       '  <header class="site-header" role="banner">',
       '    <div class="brand">',
       '      <span>✳ ZEPHYR</span>',
-      '      <span class="badge">FLAGSHIP · OFFLINE 3D</span>',
+      `      <span class="badge">${badgeLabel}</span>`,
       '    </div>',
       '    <nav aria-label="Product navigation">',
       '      <a href="#main">Interactive 3D</a>',

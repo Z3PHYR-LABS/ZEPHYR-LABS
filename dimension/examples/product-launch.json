@@ -177,19 +177,19 @@
         "focalRadius": 3.35,
         "title": "Environmental Sensing & Fast Wake",
         "badge": "STAGE 03 · 66%",
-        "description": "Concept enclosure geometry featuring an illustrative atmospheric sensing zone (uncalibrated; lid-off access only, vent not modeled in primitive preview) and tactile wake button layout for bench prototyping.",
+        "description": "Illustrative atmospheric sensing zone (uncalibrated, lid-off prototype) and tactile wake button layout.",
         "camera": {
           "yaw": 2.1,
           "pitch": -0.2,
           "distance": 7.2,
-          "target": [0.62, -0.45, 1.2],
+          "target": [0.45, -0.45, 0.9],
           "fov": 40
         },
         "mobileCamera": {
           "yaw": 2.1,
           "pitch": -0.2,
           "distance": 16.5,
-          "target": [0.6, -2.7, 0],
+          "target": [0, -2.7, 0],
           "fov": 40
         }
       },

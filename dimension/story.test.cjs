@@ -1574,6 +1574,25 @@ test('PR #73 R34 falsification: sampleCamera ignores out-of-range options.focalR
   assert.equal(fr999.effectiveDistance, base.effectiveDistance, 'focalRadius=999 must be ignored');
 });
 
+test('PR #73 R35 falsification: sampleCamera bounds story.focalRadius (ARB-R34-014) and honors options.useMobileCamera', () => {
+  const stHigh = DimensionStory.defaultStory();
+  stHigh.focalRadius = 999;
+  const stZero = DimensionStory.defaultStory();
+  stZero.focalRadius = 0;
+  const stDef = DimensionStory.defaultStory();
+  stDef.focalRadius = 2.0;
+  const dDef = DimensionStory.sampleCamera(stDef, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0 }).effectiveDistance;
+  assert.equal(DimensionStory.sampleCamera(stHigh, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0 }).effectiveDistance, dDef);
+  assert.equal(DimensionStory.sampleCamera(stZero, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0 }).effectiveDistance, dDef);
+
+  const stMob = DimensionStory.defaultStory();
+  stMob.chapters[0].mobileCamera = { yaw: 1.5, pitch: -0.2, distance: 18, target: [0, -2, 0], fov: 45 };
+  const asMob = DimensionStory.sampleCamera(stMob, 0, { viewportWidth: 1024, viewportHeight: 1024, activeChapterIndex: 0, useMobileCamera: true });
+  const asDesk = DimensionStory.sampleCamera(stMob, 0, { viewportWidth: 1024, viewportHeight: 1024, activeChapterIndex: 0, useMobileCamera: false });
+  assert.equal(asMob.yaw, 1.5, 'useMobileCamera:true must select mobileCamera even at 1:1');
+  assert.notEqual(asDesk.yaw, 1.5, 'useMobileCamera:false must select desktop camera even at 1:1');
+});
+
 
 
 

@@ -5580,6 +5580,47 @@ test('PR #73 R34 falsification: collinear IEEE-754 cancellation parity (SCI-R33-
   assert.ok(Number.isFinite(res.area) && res.area > 0.9e295 && res.area < 1.1e295, `Expected finite area ~1e295, got ${res.area}`);
 });
 
+test('PR #73 R35 falsification: coordinate-ULP perturbation guard (SCI-R34-001, SCI-R34-002, ARB-R34-013)', () => {
+  const SlicerMod = require('./slicer.js');
+
+  // Shifted collinear triangles (0/500 false negatives)
+  const shift1 = [1e5, 1e5, 10];
+  const colShift1 = [[[shift1[0], shift1[1], shift1[2]], [shift1[0] + 100, shift1[1] + 100 * 3 / 17, shift1[2]], [shift1[0] + 50, shift1[1] + 50 * 3 / 17, shift1[2]]]];
+  const colShift2 = [[[1e9, 1e9, 10], [1e9 + 100, 1e9 + 100 * 7 / 13, 10], [1e9 + 33, 1e9 + 33 * 7 / 13, 10]]];
+  for (const [lbl, tri] of [['colShift1', colShift1], ['colShift2', colShift2]]) {
+    assert.throws(() => EnclosureMesh.audit(tri), /Degenerate/i, `${lbl}: audit`);
+    assert.throws(() => EnclosureMesh.auditTopology(tri), /Degenerate/i, `${lbl}: auditTopology`);
+    assert.strictEqual(SlicerMod.analyzeManifoldMesh(tri).reason, 'degenerate_triangle', `${lbl}: analyzeManifoldMesh`);
+    assert.strictEqual(SlicerMod.auditOverhangs(tri).downwardFacets, 0, `${lbl}: auditOverhangs`);
+    const stlBuf = EnclosureMesh.stl(tri);
+    const dv = new DataView(stlBuf);
+    assert.deepStrictEqual([dv.getFloat32(84, true), dv.getFloat32(88, true), dv.getFloat32(92, true)], [0, 0, 0], `${lbl}: stl() must emit [0,0,0] normal for canceled tri`);
+  }
+
+  // Deterministic 500-trial shifted collinear fuzz
+  let seed = 0x1234567;
+  const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 0x100000000; };
+  let falseNeg = 0;
+  for (let k = 0; k < 500; k++) {
+    const ox = (rnd() - 0.5) * 1e6, oy = (rnd() - 0.5) * 1e6, oz = 10 + (rnd() - 0.5) * 1e5;
+    const dx = 1 + rnd() * 200, dy = (rnd() - 0.5) * 200, dz = (rnd() - 0.5) * 200;
+    const t = 0.05 + rnd() * 0.9;
+    const tri = [[[ox, oy, oz], [ox + dx, oy + dy, oz + dz], [ox + dx * t, oy + dy * t, oz + dz * t]]];
+    try { EnclosureMesh.audit(tri); falseNeg++; } catch (_) {}
+  }
+  assert.strictEqual(falseNeg, 0, `Expected 0/500 shifted collinear false negatives, got ${falseNeg}`);
+
+  // Rotated 45° valid acute triangles accepted identically
+  const c45 = Math.SQRT1_2;
+  const rot45 = ([x, y, z]) => [x * c45 - y * c45, x * c45 + y * c45, z];
+  const validAcute = [[rot45([0, 0, 0]), rot45([1000, 0, 0]), rot45([500, 100, 0])]];
+  assert.doesNotThrow(() => EnclosureMesh.audit(validAcute));
+  assert.strictEqual(SlicerMod.analyzeManifoldMesh(validAcute).reason !== 'degenerate_triangle', true);
+  const shiftedValid = [[[1e5, 1e5, 0], [1e5 + 100, 1e5, 0], [1e5 + 50, 1e5 + 1, 0]]];
+  assert.doesNotThrow(() => EnclosureMesh.audit(shiftedValid));
+  assert.strictEqual(SlicerMod.analyzeManifoldMesh(shiftedValid).reason !== 'degenerate_triangle', true);
+});
+
 
 
 

@@ -569,8 +569,8 @@ test('PR #73 R20 falsification: universal >=4.5:1 contrast across mid-tone backg
   const blankLblScene = DimensionCore.loadProductLaunch();
   blankLblScene.story.chapters[0].label = '   ';
   const lsBlank = DimensionExport.exportLaunchSite(blankLblScene);
-  assert.match(lsBlank, /data-stage-idx="0">01 [^<\s]/);
-  assert.match(lsBlank, /draw\(s,\s*t,\s*\{\s*reducedMotion:\s*reduced,\s*activeChapterIndex:\s*activeIdx\s*\}\)/);
+  assert.match(lsBlank, /data-stage-idx="0">(?:<span class="stage-num">)?01 (?:<\/span>)?[^<\s]/);
+  assert.match(lsBlank, /draw\(s,\s*t,\s*\{\s*reducedMotion:\s*reduced,\s*activeChapterIndex:\s*activeIdx(?:,\s*useMobileCamera:\s*isMobileLayout\(\))?\s*\}\)/);
 });
 
 test('PR #73 R21 falsification: punctuation-only ch.id fallback, adaptive skip-link outline, CSS Color 4/var() auditAccessibility, and section-mapped scroll/resize/seek', () => {
@@ -579,7 +579,7 @@ test('PR #73 R21 falsification: punctuation-only ch.id fallback, adaptive skip-l
   delete sc.story.chapters[0].label;
   sc.story.chapters[0].title = 'Intro Beat';
   const ls = DimensionExport.exportLaunchSite({ ...sc, background: '#ffffff' });
-  assert.match(ls, /data-stage-idx="0">01 Intro Beat</);
+  assert.match(ls, /data-stage-idx="0">(?:<span class="stage-num">)?01 (?:<\/span>)?Intro Beat</);
   assert.match(ls, /\.skip-link:focus\s*\{[^}]*outline:\s*3px solid #f2eefc;/);
   assert.match(ls, /header\.site-header\s*\{[^}]*color:\s*#f2eefc;/);
   assert.match(ls, /@media \(max-width:\s*768px\) and \(max-height:\s*700px\)/);
@@ -1403,24 +1403,15 @@ test('PR #73 R32 falsification: full JS-disabled scanHtml pass (SEC-R31-001/002,
   );
   assert.equal(DimensionExport.auditAccessibility(nsInterleavedFp).pass, true, 'Interleaved <noscript><style> FP must pass in true DOM order');
 
-  // 5. SCI-R31-001 & ARB-R31-002: non-vacuous effSigs delimiter injection via CSS custom property value (reverting effSigs encoding alone fails)
+  // 5. SCI-R31-001 & ARB-R34-009: true same-slot effSigs delimiter collision test
   const effSigInj = st(
     'body{background:#000;color:#fff;--b:#fff;}'
     + 'footer{background:#fff;color:#000;}'
-    + '@media (min-width:1px){body{--a:x|1:--b@0,0,1=#000;}}'
-    + '@media (min-width:2px){body{--a:x;--b:#000;}}'
+    + '@media (min-width:1px){body{--a:x;--b:y|1:--b@0,0,0,1=#000;}}'
+    + '@media (min-width:2px){body{--a:x|1:--b@0,0,0,1=y;--b:#000;}}'
     + '@media (min-width:3px){footer{background:#000;color:var(--b);}}'
   );
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(effSigInj)).pass, false, 'SCI-R31-001/ARB-R31-002 non-vacuous effSigs injection must be caught');
-  const effSigInjDup = st(
-    'body{background:#000;color:#fff;--b:#fff;}'
-    + 'footer{background:#fff;color:#000;}'
-    + '@media (min-width:1px){body{--a:x|1:--b@0,0,0,1=#000;}}'
-    + '@media (min-width:2px){body{--a:x;--b:#000;}}'
-    + '@media (min-width:3px){body{--a:x|1:--b@0,0,0,1=#000;}}'
-    + '@media (min-width:4px){footer{background:#000;color:var(--b);}}'
-  );
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(effSigInjDup)).pass, false, 'effSigs duplicate-group delimiter injection must be caught');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(effSigInj)).pass, false, 'SCI-R31-001/ARB-R34-009 same-slot effSigs delimiter collision must be caught');
 
   // 6. ARB-R31-005: element inline style contrast audit + 1MB srcdoc <style> byte budget + srcdoc noscript weak CSP
   assert.ok(
@@ -1676,12 +1667,22 @@ test('PR #73 R34 falsification: SEC-R33-001..010, SCI-R33-001..010, ARB-R33-001.
     'SEC-R33-008: decoded ASCII whitespace entity &#x20; must not close <head>'
   );
 
-  // 3. SEC-R33-003: SVG/MathML <style> ignores descendant <desc> text, keeps direct text before/after
-  assert.equal(
-    DimensionExport.auditAccessibility(mkDoc('', '<svg><style>body{background:#fff<desc>/*</desc>;color:#fff;}</style></svg>')).pass,
-    false,
-    'SEC-R33-003: text inside <desc> must not comment out subsequent CSS in <style>'
-  );
+  // 3. SEC-R33-003 + SEC-R34-001 / ARB-R34-004: SVG/MathML <style> ignores ALL descendant elements
+  for (const [wrap, open, close] of [
+    ['desc', '<desc>/*', '</desc>'],
+    ['g', '<g>/*', '</g>'],
+    ['defs', '<defs>/*', '</defs>'],
+    ['script', '<script>/*', '</script>'],
+    ['a', '<a>/*', '</a>'],
+    ['mrow', '<mrow>/*', '</mrow>']
+  ]) {
+    const nsOpen = wrap === 'mrow' ? '<math>' : '<svg>';
+    const nsClose = wrap === 'mrow' ? '</math>' : '</svg>';
+    const rContrast = DimensionExport.auditAccessibility(mkDoc('', `${nsOpen}<style>body{background:#fff${open}${close};color:#fff;}</style>${nsClose}`));
+    assert.ok(rContrast.violations.some(v => /1\.00:1/.test(v.message)), `SEC-R34-001 (${wrap}): must report 1.00:1 contrast failure`);
+    const rImp = DimensionExport.auditAccessibility(mkDoc('', `${nsOpen}<style>${open}${close}@import "//evil.example";</style>${nsClose}`));
+    assert.ok(rImp.violations.some(v => v.rule === 'offline-zero-external'), `SEC-R34-001 (${wrap}): must detect @import "//evil.example"`);
+  }
   assert.equal(
     DimensionExport.auditAccessibility(mkDoc('', '<svg><style><desc>body{background:#000}</desc>body{background:#fff;color:#fff}</style></svg>')).pass,
     false,
@@ -1724,20 +1725,25 @@ test('PR #73 R34 falsification: SEC-R33-001..010, SCI-R33-001..010, ARB-R33-001.
     'SEC-R33-006/SCI-R33-002: distinct data-theme ancestors must not collide in dedup map'
   );
 
-  // 7. SEC-R33-007: legacy prefix with trailing ';' + &bne;/&nvgt;/&nvlt;
+  // 7. SEC-R33-007: non-vacuous &quot1; text vs attr + &bne;/&nvgt;/&nvlt; attribute selector matching
   assert.equal(
-    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<a href="?x=&amp1;">ok</a>', '&amp1;')).pass,
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<a href="x&quot1;" style="color:#fff">ok</a>')).pass,
     true,
-    'SEC-R33-007: &amp1; in attr stays literal while text preserves semicolon'
+    'SEC-R33-007: &quot1; in attr stays literal'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<p style="font-family:&quot1;x">ok</p>')).pass,
+    true,
+    'SEC-R33-007: &quot1; in attr must not decode into unclosed quote'
   );
   assert.ok(
-    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<a href="//evil.example">ok</a>', '&bne;&nvgt;&nvlt;')).violations.some(v => v.rule === 'offline-zero-external')
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<svg><style>body{background:#fff;color:#fff&quot1;}</style></svg>')).violations.length > 0,
+    'SEC-R33-007: &quot1; in foreign style text decodes as "1;'
   );
-  assert.equal(
-    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', '&bne;&nvgt;&nvlt;')).pass,
-    true,
-    'SEC-R33-007: &bne; &nvgt; &nvlt; decode to non-blank chars'
-  );
+  for (const [ent, ch] of [['&bne;', '=\u20e5'], ['&nvgt;', '>\u20d2'], ['&nvlt;', '<\u20d2']]) {
+    const r = DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}a[data-x="${ch}"]{color:#fff;}`), `<a data-x="${ent}" style="background:#fff">x</a>`));
+    assert.ok(r.violations.some(v => /1\.00:1/.test(v.message)), `SEC-R33-007: ${ent} must match data-x="${ch}" and fail 1.00:1`);
+  }
 
   // 8. SEC-R33-009: 5,000 nested <div style="a:1"> finishes < 100ms and fails closed
   const t0 = Date.now();
@@ -1795,11 +1801,15 @@ test('PR #73 R34 falsification: SEC-R33-001..010, SCI-R33-001..010, ARB-R33-001.
     'SCI-R33-008: <basefont> is void and does not wrap following elements'
   );
 
-  // 13. SCI-R33-010: html{background:inherit} triggers propagateBodyBg
+  // 13. SCI-R33-010 & SCI-R34-007: non-vacuous opacity:0.5 propagateBodyBg tests
   assert.equal(
-    DimensionExport.auditAccessibility(mkDoc(st('html{background:inherit;}body{background:#000;color:#fff;}'))).pass,
+    DimensionExport.auditAccessibility(mkDoc(st('html{background:inherit;}body{background:#000;color:#fff;opacity:0.5;}main{color:#fff;}'))).pass,
     true,
-    'SCI-R33-010: html{background:inherit} must propagate body background to canvas'
+    'SCI-R33-010: html{background:inherit} must propagate opaque #000 to canvas so opacity:0.5 white text yields #808080 on #000 (5.32:1 pass; false would yield #808080 on #808080 = 1.00:1 fail)'
+  );
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('html{color:#000;}body{color:inherit;background:currentcolor;opacity:0.5;}main{color:#fff;}'))).violations.some(v => v.rule === 'color-contrast'),
+    'SCI-R34-007: body{color:inherit;background:currentcolor;opacity:0.5} must inherit html color and fail contrast'
   );
 
   // 14. ARB-R33-008: real :first-child matching on inline-styled element
@@ -1817,4 +1827,119 @@ test('PR #73 R34 falsification: SEC-R33-001..010, SCI-R33-001..010, ARB-R33-001.
     const telCam = DimensionStory.sampleCamera(sc.story, 0.66, { viewportWidth: w, viewportHeight: h, activeChapterIndex: 2 });
     assert.ok(telCam.effectiveDistance < expCam.effectiveDistance, `UX-R33-006: ${w}x${h} telemetry (${telCam.effectiveDistance.toFixed(2)}) must be closer than exploded (${expCam.effectiveDistance.toFixed(2)})`);
   }
+});
+
+test('PR #73 R35 falsification: ARB-R34-001..012, SEC-R34-002..007, SCI-R34-004..009, UX-R34-010', () => {
+  const mkDoc = (css, extra = '', bodyAttrs = '', title = 'T', csp = "default-src 'none'; base-uri 'none'; form-action 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title>${css}</head><body${bodyAttrs ? ' ' + bodyAttrs : ''}><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">`;
+
+  // ARB-R34-001: body inline style with zero <style> tags and zero inlineEls
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc('', '', 'style="background:#fff;color:#fff"')).violations.some(v => /1\.00:1/.test(v.message)),
+    'ARB-R34-001: body style="background:#fff;color:#fff" without <style> must fail'
+  );
+
+  // ARB-R34-002 / SEC-R34-003: exiting <svg><foreignObject><div> pops orphaned HTML domStack frames
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div.dk{background:#000;color:#fff;}'), '<svg><foreignObject><div class="dk"></foreignObject></svg><p style="color:#fff">Outside</p>')).violations.some(v => v.rule === 'color-contrast'),
+    'ARB-R34-002/SEC-R34-003: unclosed <div class="dk"> inside foreignObject must not wrap following <p>'
+  );
+
+  // SCI-R34-004 / ARB-R34-005: HTML element inside <svg><foreignObject> gets mounted and audited
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}div.lt{background:#fff;}'), '<svg><foreignObject><div class="lt"><p style="color:#fff">Bad</p></div></foreignObject></svg>')).violations.some(v => /1\.00:1/.test(v.message)),
+    'SCI-R34-004/ARB-R34-005: HTML subtree inside <svg><foreignObject> must be mounted & audited'
+  );
+
+  // SEC-R34-002: non-HTML <svg>/<template> sibling prevents following <p> from matching :first-child
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}div>p:first-child{background:#fff;}'), '<div><svg></svg><p style="color:#fff">Second</p></div>')).pass,
+    true,
+    'SEC-R34-002: <svg> sibling must advance childCount so <p> is not :first-child'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}div>p:first-child{background:#fff;}'), '<div><template></template><p style="color:#fff">Second</p></div>')).pass,
+    true,
+    'SEC-R34-002: <template> sibling must advance childCount so <p> is not :first-child'
+  );
+
+  // ARB-R34-003 / SCI-R34-005 / SCI-R34-009: normHeader range operator spacing + not ( separation
+  const rangeMedia = st('body{background:#fff;color:#000;}@media (width >= 1px){footer{color:#fff;}}@media (width>=1px){footer{background:#000;color:#fff;}}');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(rangeMedia)).pass, true, 'ARB-R34-003: (width >= 1px) and (width>=1px) must collapse');
+  const notParen = st('body{background:#fff;color:#000;}@media not (max-width:1px){footer{color:#fff;background:#000;}}');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(notParen)).pass, true, 'ARB-R34-003: valid @media not (max-width:1px) passes');
+
+  // SCI-R34-006 / SEC-R34-005 / ARB-R34-008: HTML5 implicit close (<menu>, <h1>..<h2>, <option>, <td>, <tr>)
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}p{background:#000;color:#fff;}'), '<p><menu><span style="color:#fff">Out</span></menu>')).violations.some(v => v.rule === 'color-contrast'),
+    'SCI-R34-006: <menu> implicitly closes <p>'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}li.lt{background:#fff;color:#000;}li.dk{background:#000;color:#fff;}li.lt li.dk{background:#fff;color:#fff;}'), '<ul><li class="lt"><div style="a:1"><li class="dk"><span style="color:#fff">OK</span></div></ul>')).pass,
+    true,
+    'SCI-R34-006: <li> closes outer <li> across <div>'
+  );
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}h1.lt{background:#fff;}'), '<h1 class="lt"><h2 style="color:#fff">OK</h2>')).pass === true,
+    'ARB-R34-008: <h2> implicitly closes <h1>'
+  );
+
+  // ARB-R34-006: skipUnquotedUrl in parseVarCall & collectVarRefs
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{--u:url(x"y);--c:#fff;background:#fff;color:var(--c);}'))).violations.some(v => v.rule === 'color-contrast'),
+    'ARB-R34-006: unquoted url(x"y) in custom property must not break var() cycle/parsing'
+  );
+
+  // ARB-R34-007: case-sensitive attribute selectors preserve raw id/class on <body>
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}body[class="Dark"]{background:#fff;}'), '', 'class="Dark"')).violations.some(v => v.rule === 'color-contrast'),
+    'ARB-R34-007: body[class="Dark"] must match raw class case on <body>'
+  );
+
+  // ARB-R34-010: </body> inside <noscript> when JS-off does NOT close <head>
+  const nsHeadBodyClose = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><noscript></body></noscript>${cspMeta}<title>T</title>${st('body{background:#000;color:#fff;}')}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`;
+  assert.equal(DimensionExport.auditAccessibility(nsHeadBodyClose).pass, true, 'ARB-R34-010: </body> inside <head><noscript> must not close <head>');
+
+  // ARB-R34-012: unmatched ')' in inline style fails closed
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<p style="color:#fff)">Bad</p>')).pass,
+    false,
+    'ARB-R34-012: unmatched ) in inline style must fail closed'
+  );
+
+  // SEC-R34-006: raw NUL byte inside CSS comment /*\0*/ fails closed
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{/*\0*/background:#000;color:#fff;}'))).pass,
+    false,
+    'SEC-R34-006: raw NUL inside CSS comment must fail closed'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<p style="/*\0*/color:#fff">x</p>')).pass,
+    false,
+    'SEC-R34-006: raw NUL inside inline CSS comment must fail closed'
+  );
+
+  // SEC-R34-007: CRLF line continuation inside unquoted url()
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc('', '<p style="background:url(a\\\r\n)b);color:#fff">x</p>')).pass,
+    false,
+    'SEC-R34-007: backslash-CRLF inside unquoted url() must fail closed'
+  );
+
+  // SCI-R34-008: effSigs distinguishes fromShorthand on identical value "none"
+  const shNoneMedia = st(
+    'body{background:#000;color:#fff;}'
+    + '@media (min-width:1px){footer{background:none;}}'
+    + '@media (min-width:2px){footer{background-color:none;}}'
+    + '@media (min-width:3px){footer{color:#fff;}}'
+  );
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(shNoneMedia)).pass, false, 'SCI-R34-008: background:none vs background-color:none must not collide in effSigs');
+
+  // UX-R34-010: neutral badge for non-Sentinel scenes vs flagship badge for Sentinel-1
+  const custom = { schema: 1, name: 'Custom Bench', duration: 4, mode: 'time', background: '#10121e', objects: [{ id: 'c', shape: 'cube', color: '#5eead4', scale: 1, from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0] }] };
+  const customLs = DimensionExport.exportLaunchSite(custom);
+  assert.ok(customLs.includes('<span class="badge">OFFLINE 3D</span>'), 'UX-R34-010: non-Sentinel Launch Site must emit neutral OFFLINE 3D badge');
+  assert.ok(DimensionExport.exportLaunchSite(DimensionCore.loadProductLaunch()).includes('<span class="badge">FLAGSHIP · OFFLINE 3D</span>'));
+  assert.ok(DimensionExport.exportLaunchSite(custom, { badge: 'CUSTOM LAB' }).includes('<span class="badge">CUSTOM LAB</span>'));
 });

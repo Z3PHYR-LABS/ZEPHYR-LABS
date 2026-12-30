@@ -567,6 +567,7 @@
     stepBtn.onclick = () => {
       running = false;
       last = 0;
+      acc = 0;
       if (playBtn) playBtn.textContent = 'Run';
       advance();
       draw();
@@ -979,14 +980,14 @@
   // Main Animation Loop
   function loop(now) {
     rafId = null;
-    if (last && running) {
-      acc += Math.min(0.05, (now - last) / 1000);
-      while (acc >= dt) {
+    if (last && running && Number.isFinite(now)) {
+      acc += Math.max(0, Math.min(0.05, (now - last) / 1000));
+      while (acc >= dt && running) {
         advance();
         acc -= dt;
       }
     }
-    last = running ? now : 0;
+    last = (running && Number.isFinite(now)) ? now : 0;
     draw();
     if (running) {
       scheduleFrame();

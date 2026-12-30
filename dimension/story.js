@@ -355,7 +355,7 @@ function createDimensionStory() {
     const reducedMotion = !!options.reducedMotion;
     const width = options.viewportWidth || 1280;
     const height = options.viewportHeight || 720;
-    const baseFocalRadius = s.focalRadius || 2.0;
+    const baseFocalRadius = isFiniteNum(s.focalRadius, 0.1, 20) ? s.focalRadius : 2.0;
     const explicitFocalRadius = isFiniteNum(options.focalRadius, 0.1, 20) ? options.focalRadius : null;
     let focalRadius = explicitFocalRadius !== null ? explicitFocalRadius : baseFocalRadius;
 
@@ -395,11 +395,12 @@ function createDimensionStory() {
 
     let yaw, pitch, distance, fov, target;
 
+    const useMobileCam = typeof options.useMobileCamera === 'boolean' ? options.useMobileCamera : (width < height);
     if (reducedMotion) {
       // WCAG 2.1 SC 2.3.3: Clamps directly to the active chapter's canonical framing
       // eliminating continuous rotational fly-throughs that induce vestibular motion sickness.
       const snapCh = chapters[activeChapterIndex];
-      const snapCam = (width < height && snapCh.mobileCamera) ? snapCh.mobileCamera : snapCh.camera;
+      const snapCam = (useMobileCam && snapCh.mobileCamera) ? snapCh.mobileCamera : snapCh.camera;
       yaw = snapCam.yaw;
       pitch = Math.max(-1.45, Math.min(1.45, snapCam.pitch));
       distance = snapCam.distance;
@@ -444,7 +445,7 @@ function createDimensionStory() {
       }
 
       // Optional portrait/mobile camera waypoint override
-      if (width < height && (chA.mobileCamera || chB.mobileCamera)) {
+      if (useMobileCam && (chA.mobileCamera || chB.mobileCamera)) {
         const mA = chA.mobileCamera || chA.camera;
         const mB = chB.mobileCamera || chB.camera;
         yaw = mA.yaw + shortestAngleDelta(mA.yaw, mB.yaw) * cu;

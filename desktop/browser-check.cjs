@@ -1751,13 +1751,35 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       }
     }
 
-    // R33: Spatial Lab #reset updates #metrics synchronously before next rAF (UX-R32-007)
+    // R35: Foundry idle rAF === 0 over 500ms (UX-R34-007)
+    {
+      const fIdleCtx = await browser.newContext();
+      try {
+        const fIdlePage = await fIdleCtx.newPage();
+        await fIdlePage.addInitScript(() => {
+          window.__fRafCount = 0;
+          const orig = window.requestAnimationFrame.bind(window);
+          window.requestAnimationFrame = (cb) => { window.__fRafCount++; return orig(cb); };
+        });
+        await fIdlePage.goto(base + '/foundry/index.html', { waitUntil: 'networkidle' });
+        await fIdlePage.waitForTimeout(150);
+        const rBefore = await fIdlePage.evaluate(() => window.__fRafCount);
+        await fIdlePage.waitForTimeout(500);
+        const rAfter = await fIdlePage.evaluate(() => window.__fRafCount);
+        assert.equal(rAfter - rBefore, 0, `UX-R34-007: Foundry must schedule 0 idle rAFs over 500ms (got ${rAfter - rBefore})`);
+      } finally {
+        await fIdleCtx.close();
+      }
+    }
+
+    // R33/R35: Spatial Lab #add/#reset update #metrics synchronously and singular '1 elastic link' (UX-R32-007, UX-R34-012)
     {
       const spCtx = await browser.newContext();
       try {
         const spPage = await spCtx.newPage();
         await spPage.goto(base + '/reality/spatial.html', { waitUntil: 'networkidle' });
-        const initCount = Number((await spPage.locator('#metrics').textContent()).match(/(\d+) bodies/)[1]);
+        const initMetrics = await spPage.locator('#metrics').textContent();
+        const initCount = Number(initMetrics.match(/(\d+) bodies/)[1]);
         const afterAddImmediate = await spPage.evaluate(() => {
           document.getElementById('add').click();
           return document.getElementById('metrics').textContent;
@@ -1768,41 +1790,142 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
           return document.getElementById('metrics').textContent;
         });
         assert.match(syncResetText, new RegExp(`^0\\.00 s \\| ${initCount} bodies \\|`), `UX-R32-007: #reset must update #metrics synchronously before rAF (got "${syncResetText}")`);
+        await spPage.selectOption('#preset', 'oscillator');
+        const springMetrics = await spPage.locator('#metrics').textContent();
+        assert.match(springMetrics, /\| 1 elastic link \|/, `UX-R34-012: oscillator preset must display singular "1 elastic link" (got "${springMetrics}")`);
       } finally {
         await spCtx.close();
       }
     }
 
-    // R33: Launch Site destroy() removes [data-stage-idx] listeners and guards jumpToStage (UX-R32-004, ARB-R33-011)
+    // R33/R35: Launch Site destroy() removes EXACT listener refs, deletes window.jumpToStage, and toolbar Arrow keys rove focus (UX-R32-004, UX-R34-008, UX-R34-011, ARB-R34-017)
     {
       const lsCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
       try {
         const lsPage = await lsCtx.newPage();
-        const lsHtml = DimExpMod.exportLaunchSite(DimCoreMod.loadProductLaunch());
-        await lsPage.setContent(lsHtml, { waitUntil: 'load' });
-        const destroyCheck = await lsPage.evaluate(() => {
-          let calls = 0;
-          let removedStageListeners = 0;
-          const origScrollTo = window.scrollTo;
+        await lsPage.addInitScript(() => {
+          window.__addedListeners = [];
+          window.__removedExactCount = 0;
+          const origAdd = EventTarget.prototype.addEventListener;
           const origRemove = EventTarget.prototype.removeEventListener;
+          EventTarget.prototype.addEventListener = function(type, listener, opts) {
+            if (type === 'click' && this instanceof Element && this.hasAttribute('data-stage-idx')) {
+              window.__addedListeners.push({ el: this, type, listener });
+            }
+            return origAdd.call(this, type, listener, opts);
+          };
           EventTarget.prototype.removeEventListener = function(type, listener, opts) {
-            if (type === 'click' && this instanceof Element && this.hasAttribute('data-stage-idx')) removedStageListeners++;
+            if (type === 'click' && this instanceof Element && this.hasAttribute('data-stage-idx')) {
+              const hit = window.__addedListeners.some(r => r.el === this && r.type === type && r.listener === listener);
+              if (hit) window.__removedExactCount++;
+            }
             return origRemove.call(this, type, listener, opts);
           };
-          window.scrollTo = () => { calls++; };
-          window.__dimensionPlayer.destroy();
-          calls = 0;
-          window.jumpToStage(2);
-          const afterJump = calls;
-          document.querySelector('[data-stage-idx="1"]').click();
-          const afterClick = calls;
-          window.scrollTo = origScrollTo;
-          EventTarget.prototype.removeEventListener = origRemove;
-          return { afterJump, afterClick, removedStageListeners };
         });
-        assert.equal(destroyCheck.removedStageListeners, 4, `UX-R32-004/ARB-R33-011: destroy() must remove all 4 stage-btn click listeners (got ${destroyCheck.removedStageListeners})`);
-        assert.equal(destroyCheck.afterJump, 0, 'UX-R32-004: jumpToStage() must be a no-op after destroy()');
-        assert.equal(destroyCheck.afterClick, 0, 'UX-R32-004: stage button listeners must be removed on destroy()');
+        const osMod = require('node:os');
+        const fsMod = require('node:fs');
+        const tmpLsPath = path.join(osMod.tmpdir(), `zephyr-ls-destroy-${process.pid}.html`);
+        const lsHtml = DimExpMod.exportLaunchSite(DimCoreMod.loadProductLaunch());
+        fsMod.writeFileSync(tmpLsPath, lsHtml, 'utf8');
+        try {
+          await lsPage.goto('file://' + tmpLsPath, { waitUntil: 'load' });
+          const navFocus = await lsPage.evaluate(() => {
+            const btns = document.querySelectorAll('.stage-nav [data-stage-idx]');
+            btns[0].focus();
+            btns[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+            const afterRight = document.activeElement.getAttribute('data-stage-idx');
+            btns[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+            const afterLeft = document.activeElement.getAttribute('data-stage-idx');
+            return { afterRight, afterLeft };
+          });
+          assert.equal(navFocus.afterRight, '1', 'UX-R34-008: ArrowRight in .stage-nav must move focus to button 1');
+          assert.equal(navFocus.afterLeft, '0', 'UX-R34-008: ArrowLeft in .stage-nav must move focus back to button 0');
+          const destroyCheck = await lsPage.evaluate(() => {
+            let calls = 0;
+            const origScrollTo = window.scrollTo;
+            window.scrollTo = () => { calls++; };
+            const savedJump = window.jumpToStage;
+            window.__dimensionPlayer.destroy();
+            const jumpDeleted = window.jumpToStage === undefined;
+            calls = 0;
+            savedJump(2);
+            const afterJump = calls;
+            document.querySelector('[data-stage-idx="1"]').click();
+            const afterClick = calls;
+            window.scrollTo = origScrollTo;
+            return { afterJump, afterClick, jumpDeleted, removedExact: window.__removedExactCount, addedCount: window.__addedListeners.length };
+          });
+          assert.equal(destroyCheck.addedCount, 4, 'ARB-R34-017: expected 4 captured stage-btn click listeners');
+          assert.equal(destroyCheck.removedExact, 4, `ARB-R34-017: destroy() must remove exact listener refs for all 4 buttons (got ${destroyCheck.removedExact})`);
+          assert.equal(destroyCheck.jumpDeleted, true, 'UX-R34-011: destroy() must delete window.jumpToStage');
+          assert.equal(destroyCheck.afterJump, 0, 'UX-R32-004: saved jumpToStage() must be a no-op after destroy()');
+          assert.equal(destroyCheck.afterClick, 0, 'UX-R32-004: stage button listeners must be removed on destroy()');
+        } finally {
+          if (fsMod.existsSync(tmpLsPath)) fsMod.unlinkSync(tmpLsPath);
+        }
+      } finally {
+        await lsCtx.close();
+      }
+    }
+
+    // R35: Launch Site expanded viewport + 280x653 nav fit + custom 80/295-char bounds (UX-R34-001..006, UX-R34-013)
+    {
+      const lsHtml = DimExpMod.exportLaunchSite(DimCoreMod.loadProductLaunch());
+      const customScene = {
+        schema: 1,
+        name: 'A'.repeat(80),
+        description: 'B'.repeat(295),
+        duration: 6,
+        mode: 'scroll',
+        background: '#0a0b14',
+        objects: [{ id: 'box', shape: 'cube', color: '#5eead4', scale: [2, 1, 1], from: [0, 0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0, 0] }],
+        story: {
+          focalRadius: 3.0,
+          chapters: [
+            { id: 'c1', progress: 0, title: 'Overview of Systems', badge: 'STAGE 01', description: 'Short line.', camera: { yaw: 0.4, pitch: -0.2, distance: 9, target: [0, 0, 0], fov: 45 } },
+            { id: 'c2', progress: 1, title: 'Long Chapter Title Test', badge: 'STAGE 02', description: 'C'.repeat(295), camera: { yaw: 1.2, pitch: -0.3, distance: 10, target: [0, 0, 0], fov: 45 } }
+          ]
+        }
+      };
+      const customHtml = DimExpMod.exportLaunchSite(customScene);
+      const lsCtx = await browser.newContext();
+      try {
+        const lsPage = await lsCtx.newPage();
+        for (const [vw, vh] of [[1024, 1024], [768, 768], [769, 770], [480, 320], [320, 320], [440, 430], [280, 653]]) {
+          await lsPage.setViewportSize({ width: vw, height: vh });
+          await lsPage.setContent(lsHtml, { waitUntil: 'load' });
+          const m = await lsPage.evaluate(() => {
+            const nav = document.querySelector('.stage-nav');
+            const h2 = document.querySelector('.story-card h2');
+            const range = document.createRange();
+            let mwb = 0;
+            if (h2 && h2.firstChild && h2.firstChild.nodeType === 3) {
+              for (const wm of h2.firstChild.textContent.matchAll(/\S+/g)) {
+                range.setStart(h2.firstChild, wm.index);
+                range.setEnd(h2.firstChild, wm.index + wm[0].length);
+                if (range.getClientRects().length > 1) mwb++;
+              }
+            }
+            return {
+              hOv: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+              navOverflow: nav ? Math.max(0, nav.scrollWidth - nav.clientWidth) : 0,
+              mwb
+            };
+          });
+          assert.equal(m.hOv, 0, `UX-R34-013: ${vw}x${vh} horizontal overflow ${m.hOv}`);
+          assert.equal(m.mwb, 0, `UX-R34-013: ${vw}x${vh} h2 mid-word break`);
+          if (vw === 280) assert.equal(m.navOverflow, 0, `UX-R34-006: 280x653 .stage-nav must fit without overflow (got ${m.navOverflow})`);
+        }
+        await lsPage.setViewportSize({ width: 390, height: 844 });
+        await lsPage.setContent(customHtml, { waitUntil: 'load' });
+        const customCheck = await lsPage.evaluate(() => {
+          const hero = document.querySelector('.hero-banner').getBoundingClientRect();
+          const card = document.querySelector('.story-card').getBoundingClientRect();
+          const nav = document.querySelector('.stage-nav').getBoundingClientRect();
+          return { heroBottom: hero.bottom, cardBottom: card.bottom, navTop: nav.top, ih: window.innerHeight };
+        });
+        assert.ok(customCheck.cardBottom <= customCheck.navTop + 1, `UX-R34-004: custom scene card (${customCheck.cardBottom}) must stay above nav (${customCheck.navTop})`);
+        assert.ok(customCheck.heroBottom <= customCheck.ih * 0.45, `UX-R34-004: custom scene hero banner must stay bounded (${customCheck.heroBottom} vs ${customCheck.ih})`);
       } finally {
         await lsCtx.close();
       }

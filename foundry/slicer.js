@@ -47,6 +47,20 @@
     ];
   }
 
+  function isTriCanceled(a, b, c, sab, sac, eScale, sLen) {
+    const bc = [sac[0] - sab[0], sac[1] - sab[1], sac[2] - sab[2]];
+    const maxX = (a[0] === b[0] && c[0] === a[0]) ? 0 : Math.max(Math.abs(a[0]), Math.abs(b[0]), Math.abs(c[0])) / eScale;
+    const maxY = (a[1] === b[1] && c[1] === a[1]) ? 0 : Math.max(Math.abs(a[1]), Math.abs(b[1]), Math.abs(c[1])) / eScale;
+    const maxZ = (a[2] === b[2] && c[2] === a[2]) ? 0 : Math.max(Math.abs(a[2]), Math.abs(b[2]), Math.abs(c[2])) / eScale;
+    const sX = Math.hypot(sab[0], sac[0], bc[0]);
+    const sY = Math.hypot(sab[1], sac[1], bc[1]);
+    const sZ = Math.hypot(sab[2], sac[2], bc[2]);
+    const eX = ((maxY > 0 && sZ > 0 ? maxY * sZ : 0) + (maxZ > 0 && sY > 0 ? maxZ * sY : 0)) * Number.EPSILON;
+    const eY = ((maxZ > 0 && sX > 0 ? maxZ * sX : 0) + (maxX > 0 && sZ > 0 ? maxX * sZ : 0)) * Number.EPSILON;
+    const eZ = ((maxX > 0 && sY > 0 ? maxX * sY : 0) + (maxY > 0 && sX > 0 ? maxY * sX : 0)) * Number.EPSILON;
+    return sLen <= 1.5 * Math.hypot(eX, eY, eZ);
+  }
+
   function dot(a, b) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   }
@@ -600,13 +614,8 @@
         throw new Error('Invalid mesh: non-finite triangle normal in overhang audit.');
       }
       const scaledLen2 = (eScale * sLen) * eScale;
-      const errX = Math.abs(sab[1] * sac[2]) + Math.abs(sab[2] * sac[1]);
-      const errY = Math.abs(sab[2] * sac[0]) + Math.abs(sab[0] * sac[2]);
-      const errZ = Math.abs(sab[0] * sac[1]) + Math.abs(sab[1] * sac[0]);
-      const canceled = Math.abs(sn[0]) <= 16 * Number.EPSILON * errX
-        && Math.abs(sn[1]) <= 16 * Number.EPSILON * errY
-        && Math.abs(sn[2]) <= 16 * Number.EPSILON * errZ;
-      if (sLen === 0 || canceled || (Number.isFinite(scaledLen2) ? scaledLen2 <= 1e-9 : sLen <= 1e-12)) continue;
+      const canceled = isTriCanceled(a, b, c, sab, sac, eScale, sLen);
+      if (sLen === 0 || canceled || scaledLen2 <= 1e-9) continue;
 
       const nz = sn[2] / sLen;
       // Normal points downward
@@ -1582,12 +1591,7 @@
       const nz = sabx * sacy - saby * sacx;
       const sLen = Math.hypot(nx, ny, nz);
       const scaledLen2 = (eScale * sLen) * eScale;
-      const errX = Math.abs(saby * sacz) + Math.abs(sabz * sacy);
-      const errY = Math.abs(sabz * sacx) + Math.abs(sabx * sacz);
-      const errZ = Math.abs(sabx * sacy) + Math.abs(saby * sacx);
-      const canceled = Math.abs(nx) <= 16 * Number.EPSILON * errX
-        && Math.abs(ny) <= 16 * Number.EPSILON * errY
-        && Math.abs(nz) <= 16 * Number.EPSILON * errZ;
+      const canceled = isTriCanceled(a, b, c, [sabx, saby, sabz], [sacx, sacy, sacz], eScale, sLen);
       if (!Number.isFinite(sLen) || sLen === 0 || canceled || (Number.isFinite(scaledLen2) ? scaledLen2 <= 1e-9 : sLen <= 1e-12)) {
         return { ok: false, reason: 'degenerate_triangle' };
       }
