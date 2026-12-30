@@ -774,5 +774,54 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     assert.equal(els.play.textContent, 'Run'); assert.equal(els.error.textContent, 'sp-draw-fault');
     for (const k of ['metrics', 'kinetic', 'gravity', 'elastic', 'total']) assert.equal(els[k].textContent, '—');
   }
+  {
+    // R53 ARB-PR73-R52-001: cross-realm plain object accepts Firefox/WebKit native Object toString whitespace variants, rejects spoofed
+    const vmMod = require('node:vm');
+    const fsMod = require('node:fs');
+    const pathMod = require('node:path');
+    const loadWithCrossObjStr = (file, fmt) => {
+      const modObj = { exports: {} };
+      const ctx = vmMod.createContext({ module: modObj, exports: modObj.exports, console });
+      ctx.globalThis = ctx;
+      const other = vmMod.createContext({});
+      ctx.__otherObject = vmMod.runInContext('Object', other);
+      vmMod.runInContext(`const __orig = Function.prototype.toString; Function.prototype.toString = function(){ return this === globalThis.__otherObject ? ${JSON.stringify(fmt)} : __orig.call(this); };`, ctx);
+      vmMod.runInContext(fsMod.readFileSync(pathMod.join(__dirname, file), 'utf8'), ctx);
+      return { api: modObj.exports, other };
+    };
+    const coreJson = '({gravity:9.8,G:0,bounce:0.5,wall:true,bodies:[{id:"a",x:0,y:0,vx:0,vy:0,m:1,r:0.2,fixed:false}],springs:[]})';
+    const spatialJson = '({gravity:0,bounce:0.5,bodies:[{p:[0,0,0],v:[0,0,0],m:1,r:0.2,fixed:false}],springs:[]})';
+    for (const fmt of ['function Object() {\n    [native code]\n}', 'function Object() {\n[native code]\n}', 'function Object() { [native code] }']) {
+      const c1 = loadWithCrossObjStr('core.js', fmt);
+      const c2 = loadWithCrossObjStr('spatial-core.js', fmt);
+      assert.doesNotThrow(() => c1.api.validate(vmMod.runInContext(coreJson, c1.other)), fmt);
+      assert.doesNotThrow(() => c2.api.migrate(vmMod.runInContext(spatialJson, c2.other)), fmt);
+    }
+    const cBad1 = loadWithCrossObjStr('core.js', 'function Object() { return 1; }');
+    const cBad2 = loadWithCrossObjStr('spatial-core.js', 'function Object() { return 1; }');
+    assert.throws(() => cBad1.api.validate(vmMod.runInContext(coreJson, cBad1.other)));
+    assert.throws(() => cBad2.api.migrate(vmMod.runInContext(spatialJson, cBad2.other)));
+
+    // R53 SCI-R52-001: degenerate zero spring (k=0, damping=0) with subnormal mass m=1e-320 stays finite
+    const rscMod = require('./spatial-core.js');
+    const zeroSp = { gravity: 0, bounce: 0.5, bodies: [{ p: [0, 0, 0], v: [0, 0, 0], m: 1e-320, r: 0.1, fixed: false }, { p: [1, 0, 0], v: [0, 0, 0], m: 1, r: 0.1, fixed: false }], springs: [{ a: 0, b: 1, length: 1, k: 0, damping: 0 }] };
+    rscMod.step(zeroSp, 1 / 60);
+    assert.ok([...zeroSp.bodies[0].p, ...zeroSp.bodies[0].v].every(Number.isFinite), 'R53 SCI-R52-001: finite state');
+    assert.deepEqual(zeroSp.bodies[0].v, [0, 0, 0], 'R53 SCI-R52-001: zero velocity');
+
+    // R53 ARB-PR73-R52-003: frozen / non-writable bs[1].p or bs[1].v throws BEFORE mutating bs[0]
+    const sFrozen = { gravity: 9.8, bounce: 0.5, bodies: [{ p: [0, 1, 0], v: [0, 0, 0], m: 1, r: 0.1, fixed: false }, { p: [2, 1, 0], v: [0, 0, 0], m: 1, r: 0.1, fixed: false }], springs: [] };
+    Object.freeze(sFrozen.bodies[1].p);
+    assert.throws(() => rscMod.step(sFrozen, 1 / 60));
+    assert.deepEqual(sFrozen.bodies[0].p, [0, 1, 0], 'R53 ARB-PR73-R52-003: bs[0].p untouched on frozen bs[1].p');
+    assert.deepEqual(sFrozen.bodies[0].v, [0, 0, 0], 'R53 ARB-PR73-R52-003: bs[0].v untouched on frozen bs[1].p');
+
+    const sReadOnly = { gravity: 9.8, bounce: 0.5, bodies: [{ p: [0, 1, 0], v: [0, 0, 0], m: 1, r: 0.1, fixed: false }, { p: [2, 1, 0], v: [0, 0, 0], m: 1, r: 0.1, fixed: false }], springs: [] };
+    Object.defineProperty(sReadOnly.bodies[1].v, 1, { value: 0, writable: false });
+    assert.throws(() => rscMod.step(sReadOnly, 1 / 60));
+    assert.deepEqual(sReadOnly.bodies[0].p, [0, 1, 0], 'R53 ARB-PR73-R52-003: bs[0].p untouched on non-writable bs[1].v[1]');
+    assert.deepEqual(sReadOnly.bodies[0].v, [0, 0, 0], 'R53 ARB-PR73-R52-003: bs[0].v untouched on non-writable bs[1].v[1]');
+    assert.deepEqual(sReadOnly.bodies[1].p, [2, 1, 0], 'R53 ARB-PR73-R52-003: bs[1].p untouched on non-writable bs[1].v[1]');
+  }
   console.log('Passed R45 comprehensive real RealityGhost + atomic rollback + projectionDeltaUg + mutant checks');
 })().catch(err => { console.error(err); process.exit(1); });

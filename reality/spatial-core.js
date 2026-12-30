@@ -131,7 +131,7 @@ const SpatialCore = (function spatialCore() {
       if (Object.getPrototypeOf(pr) !== null) return false;
       const cd = Object.getOwnPropertyDescriptor(pr, 'constructor');
       const cdO = Object.getOwnPropertyDescriptor(o, 'constructor');
-      return !(cdO && (cdO.get || cdO.set)) && !!cd && cd.enumerable === false && typeof cd.value === 'function' && cd.value.name === 'Object' && cd.value.prototype === pr && /^function Object\(\) \{ \[native code\] \}$/.test(Function.prototype.toString.call(cd.value)) && !Object.getOwnPropertyDescriptor(pr, Symbol.toStringTag) && !Object.getOwnPropertyDescriptor(o, Symbol.toStringTag) && Object.prototype.toString.call(o) === '[object Object]';
+      return !(cdO && (cdO.get || cdO.set)) && !!cd && cd.enumerable === false && typeof cd.value === 'function' && cd.value.name === 'Object' && cd.value.prototype === pr && /^function Object\(\) \{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(cd.value)) && !Object.getOwnPropertyDescriptor(pr, Symbol.toStringTag) && !Object.getOwnPropertyDescriptor(o, Symbol.toStringTag) && Object.prototype.toString.call(o) === '[object Object]';
     } catch {
       return false;
     }
@@ -521,6 +521,7 @@ const SpatialCore = (function spatialCore() {
       const forces = work.map(b => [0, -s.gravity * b.m, 0]);
 
       for (const j of s.springs ?? []) {
+        if (j.k === 0 && j.damping === 0) continue;
         const a = work[j.a];
         const b = work[j.b];
         const d = sub(b.p, a.p);
@@ -589,6 +590,18 @@ const SpatialCore = (function spatialCore() {
         }
         if (![...b.p, ...b.v].every(Number.isFinite)) {
           throw Error('Numerical instability');
+        }
+      }
+    }
+
+    for (let i = 0; i < bs.length; i++) {
+      for (const arr of [bs[i].p, bs[i].v]) {
+        if (Object.isFrozen(arr)) throw new TypeError('Body vector is frozen or read-only.');
+        for (let k = 0; k < 3; k++) {
+          const desc = Object.getOwnPropertyDescriptor(arr, k);
+          if (desc ? (desc.get || desc.set ? !desc.set : desc.writable === false) : !Object.isExtensible(arr)) {
+            throw new TypeError('Body vector element is not writable.');
+          }
         }
       }
     }

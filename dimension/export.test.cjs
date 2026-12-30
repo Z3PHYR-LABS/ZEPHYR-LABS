@@ -3093,5 +3093,13 @@ test('PR #73 R52 polish: top-level var() font names, --* math comment scan, real
   assert.ok(overRes.violations.some(v => /max vars 512/i.test(v.message)), 'R52 UX-R51-02: reports max vars 512');
   assert.ok(!overRes.violations.some(v => /Unparseable background color "#fff" on Body/i.test(v.message)), 'R52 UX-R51-02: suppresses spurious Unparseable bg #fff');
   assert.ok(!overRes.violations.some(v => /Unparseable foreground color "#000" on Body/i.test(v.message)), 'R52 UX-R51-02: suppresses spurious Unparseable fg #000');
+
+  // ARB-PR73-R52-002: CSS Display L3 non-none values & two-keyword combos accepted; CSS-wide/none/invalid rejected
+  for (const disp of ['inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-column', 'table-column-group', 'table-cell', 'table-caption', 'ruby', 'ruby-base', 'ruby-text', 'ruby-base-container', 'ruby-text-container', 'list-item', 'flow-root', 'inline-grid', 'inline-flex', 'flex', 'grid', 'block', 'inline', 'inline-block', 'table', 'contents', 'block flow', 'inline flex', 'block flex', 'inline grid', 'block grid', 'inline table', 'inline flow-root', 'block flow-root', 'flex inline', 'inline list-item', 'inline flow-root list-item']) {
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}main{display:none;}.v{display:${disp};}`), '', scopedTwo)).pass, true, `R53 ARB-PR73-R52-002: ${disp} accepted`);
+  }
+  for (const disp of ['none', 'revert', 'revert-layer', 'unset', 'inherit', 'initial', 'invalid', 'block inline', 'flex grid', 'list-item flex', 'contents block']) {
+    assert.equal(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}main{display:none;}.v{display:${disp};}`), '', scopedTwo)).pass, false, `R53 ARB-PR73-R52-002: ${disp} rejected`);
+  }
 });
 

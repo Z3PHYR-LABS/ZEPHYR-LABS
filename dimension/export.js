@@ -5249,7 +5249,24 @@ function createDimensionExport() {
         let useExpansions = 0;
         const MAX_USE_EXPANSIONS = 256;
         let useBudgetExceeded = false;
-        const NON_NONE_DISPLAY = new Set(['block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'flow-root', 'table', 'list-item', 'contents', 'initial']);
+        const NON_NONE_DISPLAY = new Set(['block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'flow', 'flow-root', 'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-column', 'table-column-group', 'table-cell', 'table-caption', 'ruby', 'ruby-base', 'ruby-text', 'ruby-base-container', 'ruby-text-container', 'list-item', 'contents']);
+        const DISPLAY_OUTSIDE = new Set(['block', 'inline']);
+        const DISPLAY_INSIDE = new Set(['flow', 'flow-root', 'table', 'flex', 'grid', 'ruby']);
+        const isValidNonNoneDisplay = (val) => {
+          if (!val) return false;
+          const parts = val.split(/[ \t\r\n\f]+/);
+          if (parts.length === 1) return NON_NONE_DISPLAY.has(parts[0]);
+          if (parts.length > 3) return false;
+          let out = 0, inn = 0, li = 0, innVal = '';
+          for (const p of parts) {
+            if (DISPLAY_OUTSIDE.has(p)) { if (++out > 1) return false; }
+            else if (DISPLAY_INSIDE.has(p)) { if (++inn > 1) return false; innVal = p; }
+            else if (p === 'list-item') { if (++li > 1) return false; }
+            else return false;
+          }
+          if (li && inn && innVal !== 'flow' && innVal !== 'flow-root') return false;
+          return true;
+        };
         const allRealMainsOverride = (prop) => {
           if (realMainProbes.length === 0) return false;
           for (const probe of realMainProbes) {
@@ -5288,7 +5305,7 @@ function createDimensionExport() {
             const pvLow = (pvRaw !== pRes.DEPTH_FAIL && pvRaw) ? toAsciiLower(trimAsciiWs(pvRaw)) : '';
             if (prop === 'visibility') {
               if (pvLow !== 'visible' && pvLow !== 'initial') return false;
-            } else if (!NON_NONE_DISPLAY.has(pvLow)) {
+            } else if (!isValidNonNoneDisplay(pvLow)) {
               return false;
             }
           }
