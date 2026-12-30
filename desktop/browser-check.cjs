@@ -148,6 +148,7 @@ async function checkSinglePageForErrors(url) {
 }
 
 async function runBrowserChecks(root = DEFAULT_ROOT) {
+  const __r40PageErrors = [];
   const { chromium } = require('playwright');
   const server = createProductServer(root);
   await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -761,6 +762,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert.equal(await page.locator('#status').textContent(), 'Standalone HTML exported.');
     const launchHtml = await download('#export-launch');
     const mobilePage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    mobilePage.on("pageerror", e => __r40PageErrors.push("mobilePage: " + e.message));
     await mobilePage.setContent(launchHtml, { waitUntil: 'domcontentloaded' });
     const mobileWidths = await mobilePage.evaluate(() => ({
       docScrollWidth: document.documentElement.scrollWidth,
@@ -986,6 +988,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert.equal(Number(await page.locator('#bounce').inputValue()), 1, 'SCI-001/ARB-PR61-002: Undo after #bounce edit must restore bounce=1');
     // UX-PR61-002: mobile 390x844 header must not clip #undo/#redo buttons
     const mobileRealityPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    mobileRealityPage.on("pageerror", e => __r40PageErrors.push("mobileRealityPage: " + e.message));
     await mobileRealityPage.goto(base + '/reality/index.html');
     const realityHeaderBox = await mobileRealityPage.evaluate(() => {
       const h = document.querySelector('header').getBoundingClientRect();
@@ -1022,6 +1025,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     try {
       const msPort = msServer.address().port;
       const msPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    msPage.on("pageerror", e => __r40PageErrors.push("msPage: " + e.message));
       try {
         await msPage.goto(`http://127.0.0.1:${msPort}/report.html`, { waitUntil: 'networkidle' });
         await msPage.click('#demo');
@@ -1378,6 +1382,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         const lCtx = await browser.newContext({ viewport: vp, reducedMotion: 'reduce' });
         try {
           const lPage = await lCtx.newPage();
+    lPage.on("pageerror", e => __r40PageErrors.push("lPage: " + e.message));
           await lPage.setContent(launchHtmlR18, { waitUntil: 'load' });
           await lPage.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
           const layout = await lPage.evaluate(() => {
@@ -1455,6 +1460,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const nuCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
     try {
       const nuPage = await nuCtx.newPage();
+    nuPage.on("pageerror", e => __r40PageErrors.push("nuPage: " + e.message));
       await nuPage.setContent(DimExpMod.exportLaunchSite(nonUni), { waitUntil: 'load' });
       const sw = await nuPage.evaluate(() => document.documentElement.scrollWidth);
       assert.ok(sw <= 390, `R19: unbroken 296-char description must not overflow 390px viewport (got scrollWidth=${sw})`);
@@ -1473,6 +1479,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const impCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     try {
       const impPage = await impCtx.newPage();
+    impPage.on("pageerror", e => __r40PageErrors.push("impPage: " + e.message));
       await impPage.goto(base + '/dimension/index.html', { waitUntil: 'networkidle' });
       const badJson = JSON.stringify({ ...DimCoreMod.defaults(), mode: 'scroll', story: { chapters: [{ id: 'a', progress: 0, title: '<script>alert(1)</script>', camera: { yaw: 0, pitch: 0, distance: 8 } }, { id: 'b', progress: 1, title: 'Ok', camera: { yaw: 1, pitch: 0, distance: 8 } }] } });
       await impPage.locator('#import').setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(badJson, 'utf8') });
@@ -1489,6 +1496,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const wrapCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
     try {
       const wPage = await wrapCtx.newPage();
+    wPage.on("pageerror", e => __r40PageErrors.push("wPage: " + e.message));
       await wPage.setContent(DimExpMod.exportLaunchSite(wrapScene), { waitUntil: 'load' });
       const wMetrics = await wPage.evaluate(() => {
         const els = ['.hero-banner', '.hero-banner h1', '.hero-banner p', ...Array.from(document.querySelectorAll('.spec-card')).map((_, i) => `.spec-card:nth-of-type(${i + 1})`)];
@@ -1515,6 +1523,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const seCtx = await browser.newContext({ viewport: { width: 375, height: 667 }, reducedMotion: 'reduce' });
     try {
       const sePage = await seCtx.newPage();
+    sePage.on("pageerror", e => __r40PageErrors.push("sePage: " + e.message));
       await sePage.setContent(DimExpMod.exportLaunchSite(seScene), { waitUntil: 'load' });
       await sePage.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
       const se = await sePage.evaluate(() => {
@@ -1532,6 +1541,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const nuNpCtx = await browser.newContext({ viewport: { width: 1280, height: 720 }, reducedMotion: 'no-preference' });
     try {
       const npPage = await nuNpCtx.newPage();
+    npPage.on("pageerror", e => __r40PageErrors.push("npPage: " + e.message));
       await npPage.setContent(DimExpMod.exportLaunchSite(nonUni), { waitUntil: 'load' });
       await npPage.evaluate(() => window.jumpToStage(1));
       await npPage.waitForFunction(() => {
@@ -1555,6 +1565,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     const r21ImpCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     try {
       const ip = await r21ImpCtx.newPage();
+    ip.on("pageerror", e => __r40PageErrors.push("ip: " + e.message));
       await ip.goto(base + '/dimension/index.html', { waitUntil: 'networkidle' });
       const baseObj = DimCoreMod.defaults().objects[0];
       for (const [lbl, patch] of [
@@ -1614,6 +1625,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         ['exportLaunchSite', DimExpMod.exportLaunchSite(seScene, { footnote: longFoot })]
       ]) {
         const rp = await r23Ctx.newPage();
+    rp.on("pageerror", e => __r40PageErrors.push("rp: " + e.message));
         try {
           await rp.setContent(html, { waitUntil: 'load' });
           const sw = await rp.evaluate(() => document.documentElement.scrollWidth);
@@ -1623,6 +1635,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         }
       }
       const lp = await r23Ctx.newPage();
+    lp.on("pageerror", e => __r40PageErrors.push("lp: " + e.message));
       try {
         await lp.setContent(DimExpMod.exportLaunchSite(seScene), { waitUntil: 'load' });
         await lp.locator('.skip-link').focus();
@@ -1645,6 +1658,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         await lp.close();
       }
       const sp = await r23Ctx.newPage();
+    sp.on("pageerror", e => __r40PageErrors.push("sp: " + e.message));
       try {
         const stress12 = DimCoreMod.loadProductLaunch();
         stress12.name = 'A'.repeat(120);
@@ -1685,6 +1699,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         const eCtx = await browser.newContext({ viewport: vp });
         try {
           const ePage = await eCtx.newPage();
+    ePage.on("pageerror", e => __r40PageErrors.push("ePage: " + e.message));
           await ePage.setContent(html, { waitUntil: 'load' });
           const check = await ePage.evaluate(() => {
             const cards = Array.from(document.querySelectorAll('.story-card')).map(el => el.getBoundingClientRect());
@@ -1724,6 +1739,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const rCtx = await browser.newContext({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
       try {
         const rPage = await rCtx.newPage();
+    rPage.on("pageerror", e => __r40PageErrors.push("rPage: " + e.message));
         await rPage.addInitScript(() => {
           window.__rafCount = 0; window.__clearCount = 0;
           const origRaf = window.requestAnimationFrame.bind(window);
@@ -1756,6 +1772,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const fIdleCtx = await browser.newContext();
       try {
         const fIdlePage = await fIdleCtx.newPage();
+    fIdlePage.on("pageerror", e => __r40PageErrors.push("fIdlePage: " + e.message));
         await fIdlePage.addInitScript(() => {
           window.__fRafCount = 0;
           const orig = window.requestAnimationFrame.bind(window);
@@ -1777,6 +1794,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const spCtx = await browser.newContext();
       try {
         const spPage = await spCtx.newPage();
+    spPage.on("pageerror", e => __r40PageErrors.push("spPage: " + e.message));
         await spPage.goto(base + '/reality/spatial.html', { waitUntil: 'networkidle' });
         const initMetrics = await spPage.locator('#metrics').textContent();
         const initCount = Number(initMetrics.match(/(\d+) bodies/)[1]);
@@ -1803,6 +1821,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const lsCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
       try {
         const lsPage = await lsCtx.newPage();
+        lsPage.on("pageerror", e => __r40PageErrors.push("lsDestroyPage: " + e.message));
         await lsPage.addInitScript(() => {
           window.__addedListeners = [];
           window.__removedExactCount = 0;
@@ -1914,10 +1933,14 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const customHtml = DimExpMod.exportLaunchSite(customScene);
       const lsCtx = await browser.newContext();
       try {
-        for (const [vw, vh] of [[1024, 1024], [768, 768], [769, 770], [560, 320], [480, 320], [320, 320], [440, 430], [440, 360], [280, 653], [280, 400], [280, 241], [270, 400], [260, 400], [260, 241], [259, 241], [240, 300], [240, 241], [440, 240], [440, 200], [320, 240], [280, 240], [640, 240], [1000, 150], [1000, 100]]) {
+        for (const [vw, vh] of [[1024, 1024], [768, 768], [769, 770], [768, 241], [768, 150], [600, 250], [560, 320], [560, 241], [480, 320], [400, 211], [400, 150], [320, 320], [440, 430], [440, 360], [280, 653], [280, 400], [280, 241], [279, 241], [270, 400], [260, 400], [260, 241], [259, 241], [240, 300], [240, 241], [440, 240], [440, 200], [320, 240], [280, 240], [640, 240], [1000, 150], [1000, 100]]) {
           const lsPage = await lsCtx.newPage();
           const pageErrs = [];
+          const consoleErrs = [];
+          const reqFails = [];
           lsPage.on('pageerror', e => pageErrs.push(e.message));
+          lsPage.on('console', m => { if (m.type() === 'error') consoleErrs.push(m.text()); });
+          lsPage.on('requestfailed', r => reqFails.push(r.url()));
           try {
             await lsPage.setViewportSize({ width: vw, height: vh });
             await lsPage.setContent(lsHtml, { waitUntil: 'load' });
@@ -1926,6 +1949,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
               const cards = Array.from(document.querySelectorAll('.story-card'));
               const h2 = cards[0].querySelector('h2');
               const btn = nav.querySelector('.stage-btn');
+              const badge = cards[0].querySelector('.story-badge');
               const range = document.createRange();
               let mwb = 0;
               if (h2 && h2.firstChild && h2.firstChild.nodeType === 3) {
@@ -1955,22 +1979,26 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
                 mwb,
                 centerDelta,
                 btnFs: btn ? parseFloat(getComputedStyle(btn).fontSize) : 0,
+                badgeFs: badge && getComputedStyle(badge).display !== 'none' ? parseFloat(getComputedStyle(badge).fontSize) : 12,
                 cardsRect
               };
             });
             assert.equal(pageErrs.length, 0, `R38-UX-05: ${vw}x${vh} pageerrors: ${pageErrs.join('; ')}`);
+            assert.equal(consoleErrs.length, 0, `R40 #10: ${vw}x${vh} console errors: ${consoleErrs.join('; ')}`);
+            assert.equal(reqFails.length, 0, `R40 #10: ${vw}x${vh} requestfailed: ${reqFails.join('; ')}`);
             assert.equal(m.hOv, 0, `R39-UX-01/UX-05: ${vw}x${vh} horizontal overflow ${m.hOv}`);
             assert.equal(m.mwb, 0, `R38-UX-05: ${vw}x${vh} h2 mid-word break`);
+            assert.ok(m.badgeFs >= 12, `R40 #6: ${vw}x${vh} .story-badge must be >= 12px (got ${m.badgeFs})`);
             for (let ci = 0; ci < m.cardsRect.length; ci++) {
               assert.ok(m.cardsRect[ci].bot <= m.cardsRect[ci].navTop + 1, `R39-UX-05: ${vw}x${vh} ch${ci} overlapped nav (${m.cardsRect[ci].bot} > ${m.cardsRect[ci].navTop})`);
             }
             if ((vw === 280 && vh === 653) || (vw === 240 && vh === 300)) assert.equal(m.navOverflow, 0, `UX-R34-006/R38-UX-04: ${vw}x${vh} .stage-nav must fit without overflow (got ${m.navOverflow})`);
             if (vw === 1024 && vh === 1024) assert.ok(m.centerDelta <= 2, `UX-R35-010: 1024x1024 .story-card must be horizontally centered (delta=${m.centerDelta})`);
             assert.ok(m.btnFs >= 12, `R37-UX-05/R38-UX-04: ${vw}x${vh} .stage-btn must be >= 12px (got ${m.btnFs})`);
-            if ((vw === 320 && vh === 320) || (vw === 440 && vh === 360) || (vw === 280 && vh === 400) || (vw === 480 && vh === 320) || (vw === 440 && vh === 240) || (vw === 640 && vh === 240) || (vw === 440 && vh === 200) || (vw === 240 && vh === 300) || (vw === 560 && vh === 320) || (vw === 1000 && vh === 100)) {
+            if ((vw === 320 && vh === 320) || (vw === 440 && vh === 360) || (vw === 280 && vh === 400) || (vw === 480 && vh === 320) || (vw === 440 && vh === 240) || (vw === 640 && vh === 240) || (vw === 440 && vh === 200) || (vw === 240 && vh === 300) || (vw === 560 && vh === 320) || (vw === 1000 && vh === 100) || (vw === 240 && vh === 241) || (vw === 259 && vh === 241) || (vw === 260 && vh === 241) || (vw === 279 && vh === 241) || (vw === 400 && vh === 211) || (vw === 560 && vh === 241) || (vw === 600 && vh === 250) || (vw === 768 && vh === 241)) {
               for (let ci = 0; ci < m.cardsRect.length; ci++) {
                 const cc = m.cardsRect[ci];
-                assert.ok(cc.cl >= cc.sc - 1, `R39-UX-05: ${vw}x${vh} ch${ci} clipped (${cc.cl} < ${cc.sc})`);
+                assert.ok(cc.cl >= cc.sc - 1, `R40 #6: ${vw}x${vh} ch${ci} clipped (${cc.cl} < ${cc.sc})`);
               }
             }
           } finally {
@@ -2012,16 +2040,22 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             await rmCtx.close();
           }
         }
-        // R37-UX-02 / R39-UX-05: 40-char unbroken badge causes 0px horizontal overflow (fresh page per viewport)
-        for (const [vw, vh] of [[390, 844], [360, 640], [320, 640], [280, 653], [240, 300], [768, 700]]) {
+        // R37-UX-02 / R40 #10: 40-char unbroken badge causes 0px horizontal overflow (fresh page per viewport)
+        for (const [vw, vh] of [[390, 844], [360, 640], [320, 640], [280, 653], [240, 300], [560, 320], [640, 240], [768, 700]]) {
           const b40Page = await lsCtx.newPage();
           const bErrs = [];
+          const bConErrs = [];
+          const bReqFails = [];
           b40Page.on('pageerror', e => bErrs.push(e.message));
+          b40Page.on('console', m => { if (m.type() === 'error') bConErrs.push(m.text()); });
+          b40Page.on('requestfailed', r => bReqFails.push(r.url()));
           try {
             await b40Page.setViewportSize({ width: vw, height: vh });
             await b40Page.setContent(badge40Html, { waitUntil: 'load' });
             const bOv = await b40Page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
             assert.equal(bErrs.length, 0, `R38-UX-05: badge40 ${vw}x${vh} pageerrors: ${bErrs.join('; ')}`);
+            assert.equal(bConErrs.length, 0, `R40 #10: badge40 ${vw}x${vh} console errors: ${bConErrs.join('; ')}`);
+            assert.equal(bReqFails.length, 0, `R40 #10: badge40 ${vw}x${vh} requestfailed: ${bReqFails.join('; ')}`);
             assert.equal(bOv, 0, `R37-UX-02: 40-char badge overflowed at ${vw}x${vh} (${bOv}px)`);
           } finally {
             await b40Page.close();
@@ -2090,6 +2124,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       }
     }
 
+    assert.equal(__r40PageErrors.length, 0, "R40 #10 uncaught pageerrors: " + __r40PageErrors.join("; "));
     console.log('R14/R15/R16/R17 Dimension reduced-motion/canvas/UX, Launch Site layout, Reality/Foundry slider checks passed');
 
     assertCleanPageDiagnostics(diagnostics);

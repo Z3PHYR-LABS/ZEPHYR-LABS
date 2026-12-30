@@ -1652,6 +1652,36 @@ test('PR #73 R39 falsification: computeFramingDistance null/bad inputs, near >= 
   assert.ok(rMid.distance >= 3.0, `Expected pre-clamped endpoint interp >= 3.0 (got ${rMid.distance})`);
 });
 
+test('PR #73 R40 falsification: computeFramingDistance finite w/h & rawFocalRadius=2.0 & far>near, mobileCamera inheritance/yaw/pitch guards', () => {
+  for (const [w, h] of [[Infinity, Infinity], [NaN, 720], [0, -10], [1280, Infinity]]) {
+    const f = DimensionStory.computeFramingDistance({ distance: 10, fov: 45, near: 500, far: 100 }, w, h, NaN);
+    assert.ok(Number.isFinite(f.aspect) && f.aspect > 0, `non-finite aspect for ${w}x${h}`);
+    assert.ok(Number.isFinite(f.requiredDistance) && f.requiredDistance > 0, 'invalid rawFocalRadius must default to 2.0 (>0 requiredDistance)');
+    assert.ok(f.far > f.near, `far (${f.far}) must exceed near (${f.near})`);
+  }
+  const fBigNear = DimensionStory.computeFramingDistance({ distance: 10, fov: 45, near: 1e6, far: 100 }, 1280, 720, 2);
+  assert.ok(fBigNear.far > fBigNear.near, 'far must strictly exceed huge near');
+
+  const s = DimensionStory.defaultStory();
+  s.chapters[0].camera = { yaw: 0.5, pitch: -0.2, distance: 8, target: [1, 2, 3], fov: 50 };
+  s.chapters[1].camera = { yaw: 1.0, pitch: 0.1, distance: 14, target: [4, 5, 6], fov: 55 };
+  s.chapters[0].mobileCamera = { yaw: NaN, pitch: NaN };
+  s.chapters[1].mobileCamera = { yaw: 1.2, pitch: 0.2 };
+  const rRm = DimensionStory.sampleCamera(s, 0, { viewportWidth: 390, viewportHeight: 844, activeChapterIndex: 0, reducedMotion: true, useMobileCamera: true });
+  assert.equal(rRm.yaw, 0.5);
+  assert.equal(rRm.pitch, -0.2);
+  assert.equal(rRm.distance, 8);
+  assert.deepEqual(rRm.target, [1, 2, 3]);
+  const rMid = DimensionStory.sampleCamera(s, 0.25, { viewportWidth: 390, viewportHeight: 844, activeChapterIndex: 0, reducedMotion: false, useMobileCamera: true });
+  assert.ok(Number.isFinite(rMid.yaw) && Number.isFinite(rMid.pitch));
+  assert.ok(rMid.distance > 8 && rMid.distance < 14, `mobileCamera omitted distance must inherit dA=8..dB=14 (got ${rMid.distance})`);
+  assert.ok(rMid.target[0] > 1 && rMid.target[0] < 4, 'mobileCamera omitted target must inherit chapter target');
+  s.chapters[0].mobileCamera = { yaw: 0.5, pitch: -0.2, distance: 0.2 };
+  s.chapters[1].mobileCamera = { yaw: 1.0, pitch: 0.1, distance: 5.0 };
+  const rMobClamp = DimensionStory.sampleCamera(s, 0.25, { viewportWidth: 390, viewportHeight: 844, activeChapterIndex: 0, reducedMotion: false, useMobileCamera: true });
+  assert.ok(rMobClamp.distance >= 3.0, `mobileCamera distance must pre-clamp >= 1.0 before lerp (got ${rMobClamp.distance})`);
+});
+
 
 
 

@@ -5353,7 +5353,7 @@ test('PR #73 R27/R28 falsification: parseAsciiSTL mismatched facet & n3() short-
   const n3Short = 'solid x facet normal 0 ' + fLine(cube[0]) + '\n' + cube.slice(1).map(fLine).join('\n') + '\nendsolid ok\n';
   assert.strictEqual(EnclosureMesh.parseSTL(n3Short).watertight, true);
 
-  // 3. Closed positive-volume sliver fold (eLen=10000, hOpp=5e-10/2e-10, ~275 / ~110 ULPs) rejected specifically for self-intersection
+  // 3. Closed positive-volume sliver fold (eLen=10000, p2=[6000,5e-10,0] ~550 ULPs, p3=[4000,2e-10,0] ~440 ULPs) rejected specifically for self-intersection
   const p0 = [0, 0, 0], p1 = [10000, 0, 0], p2 = [6000, 5e-10, 0], p3 = [4000, 2e-10, 0], p4 = [5000, 5e-10, 1];
   const sliver = [[p0, p1, p2], [p1, p0, p3], [p2, p1, p4], [p0, p2, p4], [p3, p0, p4], [p1, p3, p4]].map(([a, b, c]) => [a, c, b]);
   assert.throws(() => EnclosureMesh.auditTopology(sliver), /Self-intersecting mesh detected between triangles 0 and 1/);
@@ -5730,6 +5730,12 @@ test('PR #73 R38 falsification: rotation-invariant 8.0*ULP isTriCanceled (R38-FO
   const dv = new DataView(EnclosureMesh.stl(arbR37));
   const n = [dv.getFloat32(84, true), dv.getFloat32(88, true), dv.getFloat32(92, true)];
   assert.ok(Math.abs(n[0]) < 1e-5 && Math.abs(n[1]) < 1e-5 && n[2] < -0.999, `ARB-R37-009: expected [0,0,-1], got ${JSON.stringify(n)}`);
+
+  // R40 #8: 1.5e154 right triangle has finite half-area 1.125e+308 in audit() and passes area computation in auditTopology()
+  const tri15 = [[[0, 0, 0], [1.5e154, 0, 0], [0, 1.5e154, 0]]];
+  const a15 = EnclosureMesh.audit(tri15);
+  assert.ok(Number.isFinite(a15.area) && Math.abs(a15.area - 1.125e+308) < 1e293, `R40: 1.5e154 audit area expected ~1.125e+308, got ${a15.area}`);
+  assert.throws(() => EnclosureMesh.auditTopology(tri15), /Open boundary edges/i, 'R40: 1.5e154 passes finite area computation in auditTopology() before open-edge check');
 });
 
 

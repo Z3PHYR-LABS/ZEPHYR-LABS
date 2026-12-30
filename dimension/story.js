@@ -313,12 +313,12 @@ function createDimensionStory() {
    */
   function computeFramingDistance(camera, width, height, rawFocalRadius = 2.0) {
     const cam = (camera && typeof camera === 'object') ? camera : {};
-    const w = Math.max(1, width || 1280);
-    const h = Math.max(1, height || 720);
+    const w = (typeof width === 'number' && Number.isFinite(width) && width > 0) ? Math.max(1, width) : 1280;
+    const h = (typeof height === 'number' && Number.isFinite(height) && height > 0) ? Math.max(1, height) : 720;
     const aspect = w / h;
     const fov = isFiniteNum(cam.fov, 1, 179) ? cam.fov : 45.0;
     const fovRad = (fov * Math.PI) / 180.0;
-    const focalRadius = isFiniteNum(rawFocalRadius, 0, 1e6) ? rawFocalRadius : 0;
+    const focalRadius = isFiniteNum(rawFocalRadius, 0, 1e6) ? rawFocalRadius : 2.0;
 
     // Half vertical angle
     const halfV = fovRad * 0.5;
@@ -332,11 +332,12 @@ function createDimensionStory() {
     const baseDist = isFiniteNum(cam.distance, 0, 1e6) ? cam.distance : requiredDistance;
     const effectiveDistance = Math.max(baseDist, requiredDistance);
 
-    // Dynamic depth clipping range: near plane >= 0.01, far plane expanded
-    // to enclose the required effective distance and focal radius
+    // Dynamic depth clipping range: near plane >= 0.01, far plane > near
+    // and expanded to enclose the required effective distance and focal radius
     const near = Math.max(0.01, (typeof cam.near === 'number' && Number.isFinite(cam.near)) ? cam.near : 0.1);
     const baseFar = (typeof cam.far === 'number' && Number.isFinite(cam.far)) ? cam.far : 100.0;
     const far = Math.max(baseFar, (effectiveDistance + focalRadius) * 2.0);
+    const safeFar = Math.max(far, near + Math.max(1.0, near * 0.01));
 
     return {
       aspect,
@@ -344,7 +345,7 @@ function createDimensionStory() {
       requiredDistance,
       effectiveDistance,
       near,
-      far
+      far: safeFar
     };
   }
 
@@ -404,11 +405,13 @@ function createDimensionStory() {
       // eliminating continuous rotational fly-throughs that induce vestibular motion sickness.
       const snapCh = chapters[activeChapterIndex];
       const snapCam = (useMobileCam && snapCh.mobileCamera) ? snapCh.mobileCamera : snapCh.camera;
-      yaw = snapCam.yaw;
-      pitch = Math.max(-1.45, Math.min(1.45, snapCam.pitch));
-      distance = isFiniteNum(snapCam.distance, 0, 1e6) ? Math.max(1.0, snapCam.distance) : (isFiniteNum(s.camera?.distance, 0, 1e6) ? Math.max(1.0, s.camera.distance) : 10.0);
+      const fallbackYaw = isFiniteNum(snapCh.camera?.yaw, -1e6, 1e6) ? snapCh.camera.yaw : 0;
+      const fallbackPitch = isFiniteNum(snapCh.camera?.pitch, -1.45, 1.45) ? snapCh.camera.pitch : 0;
+      yaw = isFiniteNum(snapCam.yaw, -1e6, 1e6) ? snapCam.yaw : fallbackYaw;
+      pitch = Math.max(-1.45, Math.min(1.45, isFiniteNum(snapCam.pitch, -1e6, 1e6) ? snapCam.pitch : fallbackPitch));
+      distance = isFiniteNum(snapCam.distance, 0, 1e6) ? Math.max(1.0, snapCam.distance) : (isFiniteNum(snapCh.camera?.distance, 0, 1e6) ? Math.max(1.0, snapCh.camera.distance) : (isFiniteNum(s.camera?.distance, 0, 1e6) ? Math.max(1.0, s.camera.distance) : 10.0));
       fov = isFiniteNum(snapCam.fov, 1, 179) ? snapCam.fov : (isFiniteNum(snapCh.camera?.fov, 1, 179) ? snapCh.camera.fov : 45.0);
-      target = snapCam.target ? snapCam.target.slice() : [0, 0, 0];
+      target = Array.isArray(snapCam.target) ? snapCam.target.slice() : (Array.isArray(snapCh.camera?.target) ? snapCh.camera.target.slice() : [0, 0, 0]);
       if (explicitFocalRadius === null) {
         focalRadius = isFiniteNum(snapCh.focalRadius, 0.1, 20) ? snapCh.focalRadius : baseFocalRadius;
       }
@@ -419,11 +422,16 @@ function createDimensionStory() {
       const cu = curve(u, easeMode);
 
       // Shortest-arc spherical interpolation for Yaw
-      const dYaw = shortestAngleDelta(chA.camera.yaw, chB.camera.yaw);
-      yaw = chA.camera.yaw + dYaw * cu;
+      const yA = isFiniteNum(chA.camera.yaw, -1e6, 1e6) ? chA.camera.yaw : 0;
+      const yB = isFiniteNum(chB.camera.yaw, -1e6, 1e6) ? chB.camera.yaw : yA;
+      const dYaw = shortestAngleDelta(yA, yB);
+      yaw = yA + dYaw * cu;
 
       // Pitch interpolation clamped to avoid polar singularity
+      const pA = isFiniteNum(chA.camera.pitch, -1e6, 1e6) ? chA.camera.pitch : 0;
+      const pB = isFiniteNum(chB.camera.pitch, -1e6, 1e6) ? chB.camera.pitch : pA;
       pitch = Math.max(-1.45, Math.min(1.45, chA.camera.pitch + (chB.camera.pitch - chA.camera.pitch) * cu));
+      if (!Number.isFinite(pitch)) pitch = Math.max(-1.45, Math.min(1.45, pA + (pB - pA) * cu));
 
       // Distance interpolation (clamp each endpoint >= 1.0 before interpolation)
       const dA = isFiniteNum(chA.camera.distance, 0, 1e6) ? Math.max(1.0, chA.camera.distance) : (isFiniteNum(s.camera?.distance, 0, 1e6) ? Math.max(1.0, s.camera.distance) : 10.0);
@@ -436,8 +444,8 @@ function createDimensionStory() {
       fov = fovA + (fovB - fovA) * cu;
 
       // Target interpolation
-      const tgtA = chA.camera.target || [0, 0, 0];
-      const tgtB = chB.camera.target || [0, 0, 0];
+      const tgtA = Array.isArray(chA.camera.target) ? chA.camera.target : [0, 0, 0];
+      const tgtB = Array.isArray(chB.camera.target) ? chB.camera.target : [0, 0, 0];
       target = [
         tgtA[0] + (tgtB[0] - tgtA[0]) * cu,
         tgtA[1] + (tgtB[1] - tgtA[1]) * cu,
@@ -453,16 +461,20 @@ function createDimensionStory() {
       if (useMobileCam && (chA.mobileCamera || chB.mobileCamera)) {
         const mA = chA.mobileCamera || chA.camera;
         const mB = chB.mobileCamera || chB.camera;
-        yaw = mA.yaw + shortestAngleDelta(mA.yaw, mB.yaw) * cu;
-        pitch = Math.max(-1.45, Math.min(1.45, mA.pitch + (mB.pitch - mA.pitch) * cu));
-        const mdA = isFiniteNum(mA.distance, 0, 1e6) ? Math.max(1.0, mA.distance) : distance;
-        const mdB = isFiniteNum(mB.distance, 0, 1e6) ? Math.max(1.0, mB.distance) : mdA;
+        const myA = isFiniteNum(mA.yaw, -1e6, 1e6) ? mA.yaw : yA;
+        const myB = isFiniteNum(mB.yaw, -1e6, 1e6) ? mB.yaw : yB;
+        yaw = myA + shortestAngleDelta(myA, myB) * cu;
+        const mpA = isFiniteNum(mA.pitch, -1e6, 1e6) ? mA.pitch : pA;
+        const mpB = isFiniteNum(mB.pitch, -1e6, 1e6) ? mB.pitch : pB;
+        pitch = Math.max(-1.45, Math.min(1.45, mpA + (mpB - mpA) * cu));
+        const mdA = isFiniteNum(mA.distance, 0, 1e6) ? Math.max(1.0, mA.distance) : dA;
+        const mdB = isFiniteNum(mB.distance, 0, 1e6) ? Math.max(1.0, mB.distance) : dB;
         distance = mdA + (mdB - mdA) * cu;
         const mfA = isFiniteNum(mA.fov, 1, 179) ? mA.fov : fovA;
         const mfB = isFiniteNum(mB.fov, 1, 179) ? mB.fov : fovB;
         fov = mfA + (mfB - mfA) * cu;
-        const mtA = mA.target || [0, 0, 0];
-        const mtB = mB.target || [0, 0, 0];
+        const mtA = Array.isArray(mA.target) ? mA.target : tgtA;
+        const mtB = Array.isArray(mB.target) ? mB.target : tgtB;
         target = [
           mtA[0] + (mtB[0] - mtA[0]) * cu,
           mtA[1] + (mtB[1] - mtA[1]) * cu,
@@ -625,7 +637,7 @@ function createDimensionStory() {
     const s = story || defaultStory();
     const count = Array.isArray(s.chapters) && s.chapters.length ? s.chapters.length : 3;
     const secHeight = (240 / count).toFixed(2);
-    return `.story-overlay{position:relative;margin-top:-100vh;padding-bottom:64px;pointer-events:none;z-index:2}.story-chapter-section{min-height:${secHeight}vh;height:auto;display:flex;align-items:center;padding:2rem;box-sizing:border-box}.story-card{pointer-events:auto;color:#f2eefc;background:rgba(18,17,27,0.88);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,0.18);border-radius:12px;padding:1.4rem 1.8rem;width:100%;max-width:440px;box-sizing:border-box;overflow-wrap:anywhere;word-break:break-word;box-shadow:0 8px 32px rgba(0,0,0,0.4);transition:opacity .25s ease,transform .25s ease}.story-card.active{border-color:#5eead4}.story-card:focus,.story-card:focus-visible{opacity:1!important;outline:2px solid #8b7cff;outline-offset:3px}.story-badge{display:inline-block;font:11px monospace;font-weight:700;letter-spacing:1px;color:#5eead4;margin-bottom:6px}.story-card h2{margin:0 0 8px;font-size:1.4rem;color:#f2eefc}.story-card p{margin:0;font-size:0.95rem;line-height:1.5;color:#bcb3cd}`;
+    return `.story-overlay{position:relative;margin-top:-100vh;padding-bottom:64px;pointer-events:none;z-index:2}.story-chapter-section{min-height:${secHeight}vh;height:auto;display:flex;align-items:center;padding:2rem;box-sizing:border-box}.story-card{pointer-events:auto;color:#f2eefc;background:rgba(18,17,27,0.88);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,0.18);border-radius:12px;padding:1.4rem 1.8rem;width:100%;max-width:440px;box-sizing:border-box;overflow-wrap:anywhere;word-break:break-word;box-shadow:0 8px 32px rgba(0,0,0,0.4);transition:opacity .25s ease,transform .25s ease}.story-card.active{border-color:#5eead4}.story-card:focus,.story-card:focus-visible{opacity:1!important;outline:2px solid #8b7cff;outline-offset:3px}.story-badge{display:inline-block;font:12px monospace;font-weight:700;letter-spacing:1px;color:#5eead4;margin-bottom:6px}.story-card h2{margin:0 0 8px;font-size:1.4rem;color:#f2eefc}.story-card p{margin:0;font-size:0.95rem;line-height:1.5;color:#bcb3cd}`;
   }
 
   /**

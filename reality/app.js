@@ -948,34 +948,42 @@
   }
 
     // Update Energy Metrics
-    const E = C.energy(scene);
-    const keEl = $('ke');
-    const peEl = $('pe');
-    const teEl = $('te');
-    if (keEl) keEl.textContent = E.kinetic.toFixed(2) + ' J';
-    if (peEl) peEl.textContent = E.potential.toFixed(2) + ' J';
-    if (teEl) teEl.textContent = E.total.toFixed(2) + ' J';
+    try {
+      const E = C.energy(scene);
+      const keEl = $('ke');
+      const peEl = $('pe');
+      const teEl = $('te');
+      if (keEl) keEl.textContent = E.kinetic.toFixed(2) + ' J';
+      if (peEl) peEl.textContent = E.potential.toFixed(2) + ' J';
+      if (teEl) teEl.textContent = E.total.toFixed(2) + ' J';
 
-    const clockEl = $('clock');
-    if (clockEl) clockEl.textContent = t.toFixed(2) + ' s';
+      const clockEl = $('clock');
+      if (clockEl) clockEl.textContent = t.toFixed(2) + ' s';
 
-    // Work-Energy Invariant Readouts
-    if (workEnergyTracker) {
-      const audit = workEnergyTracker.audit(scene, accumulatedStepWork);
-      const dissEl = $('we-diss');
-      const balEl = $('we-bal');
-      const driftEl = $('we-drift');
+      // Work-Energy Invariant Readouts
+      if (workEnergyTracker) {
+        const audit = workEnergyTracker.audit(scene, accumulatedStepWork);
+        const dissEl = $('we-diss');
+        const balEl = $('we-bal');
+        const driftEl = $('we-drift');
 
-      if (dissEl) dissEl.textContent = audit.totalWorkDissipated.toFixed(2) + ' J';
-      if (balEl) balEl.textContent = audit.balance.toFixed(2) + ' J';
-      if (driftEl) driftEl.textContent = (audit.relativeDrift * 100).toFixed(2) + '%';
+        if (dissEl) dissEl.textContent = audit.totalWorkDissipated.toFixed(2) + ' J';
+        if (balEl) balEl.textContent = audit.balance.toFixed(2) + ' J';
+        if (driftEl) driftEl.textContent = (audit.relativeDrift * 100).toFixed(2) + '%';
 
-      // Render Work-Energy Plot on Graph Canvas
-      if (gc && graphCanvas) {
-        workEnergyTracker.renderPlot(gc, graphCanvas.width || 900, graphCanvas.height || 120, {
-          mode: graphMode
-        });
+        // Render Work-Energy Plot on Graph Canvas
+        if (gc && graphCanvas) {
+          workEnergyTracker.renderPlot(gc, graphCanvas.width || 900, graphCanvas.height || 120, {
+            mode: graphMode
+          });
+        }
       }
+    } catch (e) {
+      running = false;
+      last = null;
+      acc = 0;
+      if (playBtn) playBtn.textContent = 'Run';
+      setStatus(e && e.message ? e.message : String(e));
     }
   }
 

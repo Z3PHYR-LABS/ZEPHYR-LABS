@@ -47,44 +47,73 @@ function createDimensionExport() {
    * HTML Entity encoder protecting against attribute and text-node XSS injection.
    */
   const BIDI_CTRL_RE = /(?:[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2800\ufff0-\ufffb\u{1d159}]|(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}|(?![\u200c\u200d])\p{Cf}|\p{Noncharacter_Code_Point})/gu;
-  const VS_BASE_RE = /(?:\p{Emoji}|\p{Extended_Pictographic}|[\u2600-\u27bf])/u;
+  const BIDI_CTRL_SINGLE_RE = /(?:[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2800\ufff0-\ufffb\u{1d159}]|(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}|(?![\u200c\u200d])\p{Cf}|\p{Noncharacter_Code_Point})/u;
+  const VS_BASE_RE = /^(?![#*0-9]$)(?:\p{Emoji}|\p{Extended_Pictographic}|[\u2600-\u27bf])$/u;
+  const COMBINING_MARK_RE = /^\p{M}$/u;
+  const isTagPayloadCp = (ch) => {
+    const cp = ch.codePointAt(0);
+    return (cp >= 0xe0030 && cp <= 0xe0039) || (cp >= 0xe0061 && cp <= 0xe007a);
+  };
+  const isKeycapBase = (ch) => ch === '#' || ch === '*' || (ch >= '0' && ch <= '9');
 
   function stripUnsafeChars(str) {
     const raw = String(str || '');
-    let paired = '';
+    const cps = [];
     for (let i = 0; i < raw.length; i++) {
       const c = raw.charCodeAt(i);
       if (c >= 0xd800 && c <= 0xdbff) {
         const nx = raw.charCodeAt(i + 1);
-        if (nx >= 0xdc00 && nx <= 0xdfff) { paired += raw[i] + raw[i + 1]; i++; }
+        if (nx >= 0xdc00 && nx <= 0xdfff) { cps.push(raw[i] + raw[i + 1]); i++; }
       } else if (c >= 0xdc00 && c <= 0xdfff) {
         continue;
       } else {
-        paired += raw[i];
+        cps.push(raw[i]);
       }
-    }
-    const cleaned = paired.replace(BIDI_CTRL_RE, '');
-    const cps = [];
-    for (let i = 0; i < cleaned.length; i++) {
-      const c = cleaned.charCodeAt(i);
-      if (c >= 0xd800 && c <= 0xdbff) { cps.push(cleaned[i] + cleaned[i + 1]); i++; }
-      else { cps.push(cleaned[i]); }
     }
     const isWs = (ch) => /^\s$/u.test(ch);
     const isJoiner = (ch) => ch === '\u200c' || ch === '\u200d';
     const isVs = (ch) => ch === '\ufe0e' || ch === '\ufe0f';
-    const isVisible = (ch) => !isWs(ch) && !isJoiner(ch) && !isVs(ch);
-    let out = '';
+    const isVisibleForJoiner = (ch) => !isWs(ch) && !isJoiner(ch) && !isVs(ch) && !COMBINING_MARK_RE.test(ch) && !BIDI_CTRL_SINGLE_RE.test(ch);
+    const out = [];
     let prevVis = false;
     let prevVsBase = false;
     let i = 0;
     while (i < cps.length) {
       const ch = cps[i];
+      // Preserve well-formed emoji subdivision flag tag sequences: U+1F3F4 + 1..16 tag payload + U+E007F
+      if (ch === '\u{1f3f4}') {
+        let k = i + 1;
+        while (k < cps.length && k - i <= 16 && isTagPayloadCp(cps[k])) k++;
+        if (k > i + 1 && k < cps.length && cps[k] === '\u{e007f}') {
+          for (let m = i; m <= k; m++) out.push(cps[m]);
+          prevVis = true;
+          prevVsBase = false;
+          i = k + 1;
+          continue;
+        }
+      }
+      // Preserve complete keycap sequences [#*0-9] + U+FE0F + U+20E3
+      if (isKeycapBase(ch) && cps[i + 1] === '\ufe0f' && cps[i + 2] === '\u20e3') {
+        out.push(ch, '\ufe0f', '\u20e3');
+        prevVis = true;
+        prevVsBase = false;
+        i += 3;
+        continue;
+      }
+      if (BIDI_CTRL_SINGLE_RE.test(ch)) {
+        i++;
+        continue;
+      }
       if (isJoiner(ch)) {
         let j = i;
-        while (j < cps.length && isJoiner(cps[j])) j++;
-        if (prevVis && j < cps.length && isVisible(cps[j])) {
-          out += ch;
+        let hasZwj = false, hasZwnj = false;
+        while (j < cps.length && isJoiner(cps[j])) {
+          if (cps[j] === '\u200d') hasZwj = true; else hasZwnj = true;
+          j++;
+        }
+        // Drop ambiguous mixed ZWJ+ZWNJ runs; keep single joiner only between visible chars (non-combining on right)
+        if (!(hasZwj && hasZwnj) && prevVis && j < cps.length && isVisibleForJoiner(cps[j])) {
+          out.push(ch);
         }
         prevVis = false;
         prevVsBase = false;
@@ -95,14 +124,16 @@ function createDimensionExport() {
         let j = i;
         while (j < cps.length && isVs(cps[j])) j++;
         if (prevVsBase) {
-          out += ch;
+          out.push(ch);
+          prevVis = true;
+        } else {
+          prevVis = false;
         }
         prevVsBase = false;
-        prevVis = false;
         i = j;
         continue;
       }
-      out += ch;
+      out.push(ch);
       if (isWs(ch)) {
         prevVis = false;
         prevVsBase = false;
@@ -112,7 +143,7 @@ function createDimensionExport() {
       }
       i++;
     }
-    return out;
+    return out.join('');
   }
 
   function clipUtf16Safe(str, maxUnits) {
@@ -131,10 +162,20 @@ function createDimensionExport() {
     let end = clipped.length;
     while (end > 0) {
       const ch = clipped[end - 1];
-      if (ch === ' ' || ch === '\u200c' || ch === '\u200d' || /\s/u.test(ch)) end--;
-      else break;
+      if (ch === ' ' || ch === '\u200c' || ch === '\u200d' || /\s/u.test(ch)) { end--; continue; }
+      if ((ch === '\ufe0e' || ch === '\ufe0f') && end >= 2 && isKeycapBase(clipped[end - 2])) { end--; continue; }
+      break;
     }
-    return end === clipped.length ? clipped : clipped.slice(0, end);
+    clipped = end === clipped.length ? clipped : clipped.slice(0, end);
+    // Strip truncated un-terminated flag tag payload after clipUtf16Safe (e.g. 🏴 + tag bytes without U+E007F)
+    const lastFlag = clipped.lastIndexOf('\u{1f3f4}');
+    if (lastFlag >= 0) {
+      const tail = clipped.slice(lastFlag + 2);
+      if (tail.length > 0 && !tail.includes('\u{e007f}') && /^(?:[\u{e0030}-\u{e0039}\u{e0061}-\u{e007a}]+)$/u.test(tail)) {
+        clipped = clipped.slice(0, lastFlag + 2);
+      }
+    }
+    return clipped;
   }
 
   function escapeHTML(str) {
@@ -1086,7 +1127,7 @@ function createDimensionExport() {
         return m;
       });
     };
-    const BLANK_TITLE_RE = /(?:[\x00-\x20\x7f-\xa0\u1680\u2800\u3000\ufff0-\ufffd\u{1d159}]|\p{Default_Ignorable_Code_Point}|\p{Cf}|\p{Noncharacter_Code_Point})/gu;
+    const BLANK_TITLE_RE = /(?:[\x00-\x20\x7f-\xa0\u2800\ufff0-\ufffd\u{1d159}]|\p{Z}|\p{M}|\p{Default_Ignorable_Code_Point}|\p{Cf}|\p{Noncharacter_Code_Point}|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff])/gu;
     const SAFE_MEDIA_DATA_RE = /^data:(?:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)|font\/(?:woff2?|ttf|otf)|audio\/(?:mpeg|ogg|wav|webm)|video\/(?:mp4|webm|ogg))(?:;[^,]*)?,/i;
     const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
     const isExternalUrl = (raw, allowSafeMediaData = false) => {
@@ -1331,8 +1372,8 @@ function createDimensionExport() {
           bodyChildCount++;
         }
       };
-      const FOREIGN_TEXT_IP_TAGS = new Set(['foreignobject', 'desc', 'title', 'mtext', 'mi', 'mo', 'mn', 'ms', 'annotation-xml']);
-      const registerDomBucket = (node, forceNoId = false) => {
+      const FOREIGN_TEXT_IP_TAGS = new Set(['foreignobject', 'math', 'mrow', 'mtext', 'mi', 'mo', 'mn', 'ms', 'annotation-xml']);
+      const registerDomBucket = (node) => {
         if (node.depth > 64) {
           inlineDomOverflow = true;
           return;
@@ -1340,9 +1381,7 @@ function createDimensionExport() {
         const pKey = node.parent || ROOT_KEY;
         let bMap = parentBucketMap.get(pKey);
         if (!bMap) { bMap = new Map(); parentBucketMap.set(pKey, bMap); }
-        const selfKey = forceNoId
-          ? JSON.stringify([node.tag, node.classes, node.style])
-          : JSON.stringify([node.tag, node.id, node.classes, getCanonAttrs(node), node.style]);
+        const selfKey = JSON.stringify([node.tag, node.id, node.classes, getCanonAttrs(node), node.style]);
         let bucket = bMap.get(selfKey);
         if (!bucket) {
           if (++distinctInlineBuckets > 256) {
@@ -1544,7 +1583,7 @@ function createDimensionExport() {
             bodyChildCount++;
           }
           if (styleVal || (nsStack.length > 0 && !VOID_TAGS.has(name))) {
-            registerDomBucket(node, !styleVal);
+            registerDomBucket(node);
           }
           return node;
         }
@@ -1644,10 +1683,13 @@ function createDimensionExport() {
               const fr = nsStack[si];
               if (fr.ip !== 'none') {
                 const upper = si + 1 < nsStack.length ? nsStack[si + 1].domStackLen : domStack.length;
+                let hasHtmlChild = false;
                 for (let dk = fr.innerDomMin; dk < upper; dk++) {
-                  if (domStack[dk].ns === 'html') { hasHtmlBarrier = true; barrierSi = si; break; }
+                  if (domStack[dk].ns === 'html') { hasHtmlChild = true; break; }
                 }
-                if (hasHtmlBarrier) break;
+                if (hasHtmlChild) { hasHtmlBarrier = true; barrierSi = si; break; }
+                if (fr.tag === endName) { matchedFrame = si; break; }
+                hasHtmlBarrier = true; barrierSi = si; break;
               }
               if (fr.tag === endName) { matchedFrame = si; break; }
             }
@@ -1665,10 +1707,14 @@ function createDimensionExport() {
                 if (dn.ns !== 'html') continue;
                 if (dn.tag === endName) {
                   popNsTo(barrierSi + 1);
-                  popDomTo(di);
+                  if (isInlineFmt && di < domStack.length - 1) {
+                    domStack.splice(di, 1);
+                  } else {
+                    popDomTo(di);
+                  }
                   break;
                 }
-                if (isInlineFmt ? BLOCK_CLOSE_GUARD.has(dn.tag) : (!selfIsStop && HTML_SCOPE_STOP.has(dn.tag))) break;
+                if (isInlineFmt ? HTML_SCOPE_STOP.has(dn.tag) : (!selfIsStop && HTML_SCOPE_STOP.has(dn.tag))) break;
               }
             } else if (templateFrames.length === 0 && (nsStack.length === 0 || !isForeignForTag(endName))) {
               let ignoreEndTag = false;
@@ -3718,12 +3764,14 @@ function createDimensionExport() {
           const layerBg = (el === elHtml && propagateBodyBg) ? bodyBgPre : ((el === elBody && propagateBodyBg) ? null : parsedOwnBg);
           const curLayers = (layerBg || ownOpacity < 1) ? parentLayers.concat([{ bg: layerBg, opacity: ownOpacity }]) : parentLayers;
 
+          let checkedSelf = false;
           if (bgValid && (!el.ns || el.ns === 'html' || el.hasDirectText)) {
             const shouldCheck = (el === elHtml
               ? (hasOwnColor || (hasOwnBg && !propagateBodyBg))
               : (hasOwnColor || curBgChanged || ownOpacity < 1 || (el === elBody && effOpacity < 1)))
               || (el !== elHtml && effOpacity < 1 && (hasOwnColor || curBgChanged));
             if (shouldCheck && curColor.valid && curColor.parsed) {
+              checkedSelf = true;
               const minRatio = (el.tag === 'h1' || el.tag === 'h2') ? 3.0 : 4.5;
               const visBg = compositeLayers(curLayers, null);
               const visFg = compositeLayers(curLayers, curColor.parsed);
@@ -3736,9 +3784,10 @@ function createDimensionExport() {
               }
             }
           }
+          const nextBgChanged = checkedSelf ? false : (curBgChanged || hasOwnColor || hasOwnBg);
 
           for (const child of el.children) {
-            walkNode(child, bgValid, curColor, curBgChanged, effOpacity, curLayers, parsedOwnBg, ownOpacity);
+            walkNode(child, bgValid, curColor, nextBgChanged, effOpacity, curLayers, parsedOwnBg, ownOpacity);
           }
         };
 
@@ -3792,6 +3841,8 @@ function createDimensionExport() {
         };
 
         const fChains = feasibleActive.map(g => chainIdsOf(g));
+        const CASE_SENS_PROPS = ['view-transition-name', 'scroll-timeline-name', 'view-timeline-name', 'counter-increment', 'list-style-type', 'container-name', 'animation-name', 'counter-reset', 'grid-area', 'animation'];
+        const CSS_WIDE_KWS = new Set(['none', 'initial', 'inherit', 'unset', 'revert', 'revert-layer']);
         const normHeader = (h) => {
           if (!matchAsciiAt(h, 0, '@media') && !matchAsciiAt(h, 0, '@supports')) return h;
           const isPrevOk = (ch) => /[A-Za-z0-9_%\)]/.test(ch);
@@ -3799,125 +3850,190 @@ function createDimensionExport() {
           let raw = trimAsciiWs(h);
           if (matchAsciiAt(raw, 0, '@media(')) raw = '@media (' + raw.slice(7);
           else if (matchAsciiAt(raw, 0, '@supports(')) raw = '@supports (' + raw.slice(10);
-          let out = '';
+          const parts = [];
+          let lastCh = '';
+          const pushStr = (s) => { if (!s) return; parts.push(s); lastCh = s[s.length - 1]; };
+          const trimTrailingSpace = () => {
+            while (parts.length > 0 && lastCh === ' ') {
+              const tail = parts[parts.length - 1];
+              if (tail.length === 1) parts.pop();
+              else parts[parts.length - 1] = tail.slice(0, -1);
+              lastCh = parts.length > 0 ? parts[parts.length - 1][parts[parts.length - 1].length - 1] : '';
+            }
+          };
+          const maybeSpaceAfterClose = (idx) => {
+            if (idx >= raw.length) return;
+            const kwLen = matchAsciiAt(raw, idx, 'and') ? 3 : (matchAsciiAt(raw, idx, 'or') ? 2 : 0);
+            if (kwLen > 0 && (idx + kwLen >= raw.length || !isCssIdentChar(raw.charCodeAt(idx + kwLen)))) {
+              pushStr(' ');
+            }
+          };
           let i = 0, quote = 0, selectorDepth = 0;
           const parenStack = [];
           while (i < raw.length) {
             const ch = raw[i];
             if (quote) {
-              out += ch;
-              if (ch === '\\' && i + 1 < raw.length) { out += raw[i + 1]; i += 2; continue; }
+              pushStr(ch);
+              if (ch === '\\' && i + 1 < raw.length) { pushStr(raw[i + 1]); i += 2; continue; }
               if (ch.charCodeAt(0) === quote) quote = 0;
               i++; continue;
             }
-            if (ch === '"' || ch === "'") { quote = ch.charCodeAt(0); out += ch; i++; continue; }
+            if (ch === '"' || ch === "'") { quote = ch.charCodeAt(0); pushStr(ch); i++; continue; }
             if (selectorDepth > 0) {
               if (isAsciiWs(ch.charCodeAt(0))) {
                 while (i < raw.length && isAsciiWs(raw.charCodeAt(i))) i++;
                 if (i >= raw.length) break;
-                if (out.length > 0 && out[out.length - 1] !== '(' && raw[i] !== ')') out += ' ';
+                if (parts.length > 0 && lastCh !== '(' && raw[i] !== ')') pushStr(' ');
                 continue;
               }
-              if (ch === '(') { parenStack.push('paren'); out += '('; i++; continue; }
+              if (ch === '(') { parenStack.push('paren'); pushStr('('); i++; continue; }
               if (ch === ')') {
-                if (out.endsWith(' ')) out = out.slice(0, -1);
+                trimTrailingSpace();
                 if (parenStack.length > 0 && parenStack.pop() === 'selector') selectorDepth--;
-                out += ')'; i++; continue;
+                pushStr(')');
+                i++;
+                maybeSpaceAfterClose(i);
+                continue;
               }
-              out += ch; i++; continue;
+              pushStr(ch); i++; continue;
             }
             if (isAsciiWs(ch.charCodeAt(0))) {
               while (i < raw.length && isAsciiWs(raw.charCodeAt(i))) i++;
               if (i >= raw.length) break;
-              if (out.length > 0 && out[out.length - 1] !== '(' && raw[i] !== ')') out += ' ';
+              if (parts.length > 0 && lastCh !== '(' && raw[i] !== ')') pushStr(' ');
               continue;
             }
             if (matchAsciiAt(raw, i, 'selector(') && (i === 0 || !isCssIdentChar(raw.charCodeAt(i - 1)))) {
-              out += 'selector(';
+              pushStr('selector(');
               parenStack.push('selector');
               selectorDepth++;
               i += 9; continue;
             }
             if (ch === '(') {
               parenStack.push('paren');
-              out += '('; i++; continue;
+              pushStr('('); i++; continue;
             }
             if (ch === ')') {
-              if (out.endsWith(' ')) out = out.slice(0, -1);
+              trimTrailingSpace();
               if (parenStack.length > 0 && parenStack.pop() === 'selector') selectorDepth--;
-              out += ')';
-              if (i + 1 < raw.length && (matchAsciiAt(raw, i + 1, 'and') || matchAsciiAt(raw, i + 1, 'or')) && (i + 4 >= raw.length || !isCssIdentChar(raw.charCodeAt(i + (matchAsciiAt(raw, i + 1, 'and') ? 4 : 3))))) {
-                out += ' ';
-              }
-              i++; continue;
+              pushStr(')');
+              i++;
+              maybeSpaceAfterClose(i);
+              continue;
             }
-            // Custom property declaration (--name: value) — preserve name AND value verbatim after ':'
+            // Custom property declaration (--name: value) — drop ws before ':', preserve value verbatim incl. \) escapes
             if (ch === '-' && raw[i + 1] === '-' && (i === 0 || !isCssIdentChar(raw.charCodeAt(i - 1)))) {
               let j = i + 2;
               while (j < raw.length && isCssIdentChar(raw.charCodeAt(j))) j++;
-              out += raw.slice(i, j);
-              i = j;
-              while (i < raw.length && isAsciiWs(raw.charCodeAt(i))) { out += raw[i]; i++; }
-              if (i < raw.length && raw[i] === ':') {
-                out += ':';
-                i++;
+              pushStr(raw.slice(i, j));
+              let k = j;
+              while (k < raw.length && isAsciiWs(raw.charCodeAt(k))) k++;
+              if (k < raw.length && raw[k] === ':') {
+                pushStr(':');
+                i = k + 1;
                 let depth = 0, vq = 0;
                 while (i < raw.length) {
                   const vc = raw[i];
                   if (vq) {
-                    out += vc;
-                    if (vc === '\\' && i + 1 < raw.length) { out += raw[i + 1]; i += 2; continue; }
+                    pushStr(vc);
+                    if (vc === '\\' && i + 1 < raw.length) { pushStr(raw[i + 1]); i += 2; continue; }
                     if (vc.charCodeAt(0) === vq) vq = 0;
                     i++; continue;
                   }
-                  if (vc === '"' || vc === "'") { vq = vc.charCodeAt(0); out += vc; i++; continue; }
-                  if (vc === '(') { depth++; out += vc; i++; continue; }
-                  if (vc === ')') { if (depth === 0) { if (parenStack.length > 0) parenStack.pop(); out += ')'; i++; break; } depth--; out += vc; i++; continue; }
-                  out += vc; i++;
+                  if (vc === '\\' && i + 1 < raw.length) { pushStr(vc + raw[i + 1]); i += 2; continue; }
+                  if (vc === '"' || vc === "'") { vq = vc.charCodeAt(0); pushStr(vc); i++; continue; }
+                  if (vc === '(') { depth++; pushStr(vc); i++; continue; }
+                  if (vc === ')') {
+                    if (depth === 0) {
+                      if (parenStack.length > 0) parenStack.pop();
+                      pushStr(')'); i++;
+                      maybeSpaceAfterClose(i);
+                      break;
+                    }
+                    depth--; pushStr(vc); i++; continue;
+                  }
+                  pushStr(vc); i++;
                 }
-                if (i < raw.length && (matchAsciiAt(raw, i, 'and') || matchAsciiAt(raw, i, 'or')) && (i + (matchAsciiAt(raw, i, 'and') ? 3 : 2) >= raw.length || !isCssIdentChar(raw.charCodeAt(i + (matchAsciiAt(raw, i, 'and') ? 3 : 2))))) {
-                  out += ' ';
-                }
+              } else {
+                i = j;
               }
               continue;
             }
-            // Case-sensitive animation-name / counter / list-style-type values preserved after ':'
-            if (matchAsciiAt(raw, i, 'animation-name') && (i === 0 || !isCssIdentChar(raw.charCodeAt(i - 1)))) {
-              out += 'animation-name';
-              i += 14;
+            // Case-sensitive <custom-ident> property declarations
+            let matchedProp = null;
+            if (i === 0 || !isCssIdentChar(raw.charCodeAt(i - 1))) {
+              for (const prop of CASE_SENS_PROPS) {
+                if (matchAsciiAt(raw, i, prop) && (i + prop.length >= raw.length || !isCssIdentChar(raw.charCodeAt(i + prop.length)))) {
+                  matchedProp = prop; break;
+                }
+              }
+            }
+            if (matchedProp) {
+              pushStr(matchedProp);
+              i += matchedProp.length;
               let j = i;
               while (j < raw.length && isAsciiWs(raw.charCodeAt(j))) j++;
               if (j < raw.length && raw[j] === ':') {
-                out += ':';
+                pushStr(':');
                 i = j + 1;
                 while (i < raw.length && isAsciiWs(raw.charCodeAt(i))) i++;
-                while (i < raw.length && raw[i] !== ')') { out += raw[i]; i++; }
-                continue;
+                const valParts = [];
+                let depth = 0, vq = 0;
+                while (i < raw.length) {
+                  const vc = raw[i];
+                  if (vq) {
+                    valParts.push(vc);
+                    if (vc === '\\' && i + 1 < raw.length) { valParts.push(raw[i + 1]); i += 2; continue; }
+                    if (vc.charCodeAt(0) === vq) vq = 0;
+                    i++; continue;
+                  }
+                  if (vc === '/' && raw[i + 1] === '*') {
+                    const ce = raw.indexOf('*/', i + 2);
+                    i = ce >= 0 ? ce + 2 : raw.length;
+                    continue;
+                  }
+                  if (vc === '\\' && i + 1 < raw.length) { valParts.push(vc + raw[i + 1]); i += 2; continue; }
+                  if (vc === '"' || vc === "'") { vq = vc.charCodeAt(0); valParts.push(vc); i++; continue; }
+                  if (vc === '(') { depth++; valParts.push(vc); i++; continue; }
+                  if (vc === ')') {
+                    if (depth === 0) break;
+                    depth--; valParts.push(vc); i++; continue;
+                  }
+                  valParts.push(vc); i++;
+                }
+                const valRaw = trimAsciiWs(valParts.join(''));
+                pushStr(CSS_WIDE_KWS.has(toAsciiLower(valRaw)) ? toAsciiLower(valRaw) : valRaw);
+                if (i < raw.length && raw[i] === ')') {
+                  if (parenStack.length > 0) parenStack.pop();
+                  pushStr(')'); i++;
+                  maybeSpaceAfterClose(i);
+                }
               }
               continue;
             }
             const two = raw.slice(i, i + 2);
             const op = (two === '<=' || two === '>=') ? two : ((ch === ':' || ch === ',' || ch === '/' || ch === '<' || ch === '>' || ch === '=') ? ch : '');
             if (op) {
-              const hadSpaceBefore = out.endsWith(' ');
-              const trimmedOut = hadSpaceBefore ? out.slice(0, -1) : out;
-              const prevCh = trimmedOut.length > 0 ? trimmedOut[trimmedOut.length - 1] : '';
+              const hadSpaceBefore = lastCh === ' ';
+              if (hadSpaceBefore) trimTrailingSpace();
+              const prevCh = lastCh;
               let j = i + op.length;
               while (j < raw.length && isAsciiWs(raw.charCodeAt(j))) j++;
               const nextCh = j < raw.length ? raw[j] : '';
               if (isPrevOk(prevCh) && isNextOk(nextCh)) {
-                out = trimmedOut + op;
+                pushStr(op);
                 i = j;
                 continue;
               }
-              out += op;
+              if (hadSpaceBefore) pushStr(' ');
+              pushStr(op);
               i += op.length;
               continue;
             }
-            out += toAsciiLower(ch);
+            pushStr(toAsciiLower(ch));
             i++;
           }
-          return trimAsciiWs(out);
+          return trimAsciiWs(parts.join(''));
         };
         const predKeyOf = (g) => {
           const parts = [];
@@ -4204,7 +4320,7 @@ function createDimensionExport() {
         body: doc.bodyNode,
         overflow: Boolean(doc.inlineDomOverflow),
         foreignOverflow: Boolean(doc.foreignNestingOverflow),
-        els: doc.inlineEls.map(e => [e.tag, e.id, e.classes, e.canonAttrs, e.style, Boolean(e.isFirstChild), Boolean(e.isLastChild), e.ancestors.map(a => [a.tag, a.id, a.classes, a.canonAttrs, a.style, Boolean(a.isFirstChild), Boolean(a.isLastChild)])])
+        els: doc.inlineEls.map(e => [e.tag, e.ns || 'html', Boolean(e.hasDirectText), e.id, e.classes, e.canonAttrs, e.style, Boolean(e.isFirstChild), Boolean(e.isLastChild), e.ancestors.map(a => [a.tag, a.ns || 'html', Boolean(a.hasDirectText), a.id, a.classes, a.canonAttrs, a.style, Boolean(a.isFirstChild), Boolean(a.isLastChild)])])
       });
       const auditDocContrast = (docOn, docOff, prefix) => {
         if (docOn.foreignNestingOverflow || (docOff && docOff.foreignNestingOverflow)) {
@@ -4754,7 +4870,7 @@ function createDimensionExport() {
       '    main#main:focus { outline: none; }',
       '    header.site-header { position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 14px 24px; background: rgba(10, 11, 20, 0.85); color: #f2eefc; backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); box-sizing: border-box; max-width: 100%; }',
       '    header .brand { font-size: 14px; font-weight: 800; letter-spacing: 0.1em; color: var(--accent); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }',
-      '    header .badge { font-size: 12px; padding: 3px 8px; background: rgba(94, 234, 212, 0.15); border: 1px solid var(--border); border-radius: 999px; text-transform: uppercase; color: var(--accent); max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; word-break: break-word; }',
+      '    header .badge { font-size: 12px; padding: 3px 8px; background: rgba(94, 234, 212, 0.15); border: 1px solid var(--border); border-radius: 10px; text-transform: uppercase; color: var(--accent); max-width: min(100%, 360px); box-sizing: border-box; overflow-wrap: anywhere; word-break: break-word; }',
       '    header nav { display: flex; flex-wrap: wrap; gap: 16px; min-width: 0; }',
       '    header nav a { color: #bcb3cd; text-decoration: none; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; min-height: 24px; padding: 4px 6px; }',
       '    header nav a:hover { color: var(--accent); }',
@@ -4763,8 +4879,8 @@ function createDimensionExport() {
       '    canvas { position: sticky; top: 60px; width: 100%; height: calc(100vh - 60px); display: block; outline: none; }',
       '    canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }',
       '    .webgl-fallback { position: absolute; inset: 120px 32px auto 32px; z-index: 25; max-width: 560px; padding: 16px 20px; border-radius: 8px; background: rgba(16, 16, 29, 0.92); border: 1px solid var(--border); color: var(--text); font-size: 14px; }',
-      '    .hero-banner { position: absolute; top: 16px; left: 32px; right: 32px; z-index: 20; max-width: 680px; max-height: calc((100vh - var(--header-h, 60px)) * 0.28); overflow-y: auto; pointer-events: auto; background: rgba(16, 16, 29, 0.90); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; backdrop-filter: blur(8px); box-sizing: border-box; overflow-wrap: anywhere; word-break: break-word; }',
-      '    .hero-banner h1 { margin: 0 0 6px 0; font-size: clamp(22px, 2.4vw, 30px); font-weight: 900; line-height: 1.18; letter-spacing: -0.02em; color: #ffffff; }',
+      '    .hero-banner { position: absolute; top: 16px; left: 32px; right: 32px; z-index: 20; max-width: 680px; max-height: none; overflow: hidden; pointer-events: auto; background: rgba(16, 16, 29, 0.90); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; backdrop-filter: blur(8px); box-sizing: border-box; overflow-wrap: anywhere; word-break: break-word; }',
+      '    .hero-banner h1 { margin: 0 0 6px 0; font-size: clamp(22px, 2.4vw, 30px); font-weight: 900; line-height: 1.18; letter-spacing: -0.02em; color: #ffffff; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }',
       '    .hero-banner p { margin: 0; font-size: 14px; color: #d1c7e8; line-height: 1.38; }',
       '    .stage-nav { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; background: var(--card-bg); color: var(--text); padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); box-shadow: 0 8px 32px rgba(0,0,0,0.6); backdrop-filter: blur(8px); width: max-content; max-width: calc(100vw - 24px); overflow-x: auto; justify-content: flex-start; box-sizing: border-box; transition: opacity .2s ease, visibility .2s ease; }',
       '    .stage-nav.stage-nav-hidden { opacity: 0; visibility: hidden; pointer-events: none; }',
@@ -4798,8 +4914,8 @@ function createDimensionExport() {
       '    @media (min-width: 769px) and (max-width: 1080px) and (orientation: landscape) { .story-card { max-width: min(260px, max(205px, 26vw)); padding: 0.72rem 0.85rem; } .story-card h2 { font-size: 1.05rem; line-height: 1.2; } .story-card p { font-size: 0.82rem; line-height: 1.32; } }',
       '    @media (min-width: 769px) and (orientation: landscape) and (max-height: 700px) { .hero-banner { top: 10px; padding: 10px 14px; } .hero-banner h1 { font-size: 20px; line-height: 1.18; margin-bottom: 3px; } .hero-banner p { font-size: 13px; line-height: 1.28; -webkit-line-clamp: 2; } .story-chapter-section { padding: 16px 20px 80px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 130px); padding-bottom: 80px; } .story-card { padding: 0.75rem 0.9rem; } .story-card h2 { font-size: 1.05rem; line-height: 1.2; margin-bottom: 4px; } .story-card p { font-size: 0.82rem; line-height: 1.3; } .stage-nav { bottom: 14px; padding: 4px 8px; } }',
       '    @media (min-width: 769px) and (max-width: 860px) and (orientation: landscape) { .story-chapter-section { padding-left: 12px; padding-right: 12px; } .story-card { max-width: 184px; padding: 0.6rem 0.68rem; } .story-card h2 { font-size: 0.96rem; line-height: 1.2; } .story-card p { font-size: 0.78rem; line-height: 1.26; } }',
-      '    @media (min-width: 560px) and (max-width: 768px) and (orientation: landscape) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } header .brand { font-size: 12px; } header nav a { font-size: 12px; } .hero-banner { top: 6px; left: 12px; right: 12px; padding: 6px 10px; } .hero-banner h1 { font-size: 16px; line-height: 1.18; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.26; -webkit-line-clamp: 2; } .story-chapter-section { padding: 12px 6px 54px; align-items: center; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 108px); padding-bottom: 54px; align-items: flex-start; } .story-card { max-width: min(176px, 26vw); padding: 0.45rem 0.55rem; } .story-badge { font-size: 12px; margin-bottom: 2px; } .story-card h2 { font-size: 0.88rem; line-height: 1.18; margin-bottom: 3px; } .story-card p { font-size: 0.76rem; line-height: 1.26; } .stage-nav { bottom: 6px; padding: 3px 6px; } .stage-btn { padding: 4px 10px; font-size: 12px; } }',
-      '    @media (min-width: 560px) and (orientation: landscape) and (max-height: 450px) { .hero-banner p { -webkit-line-clamp: 1; } .story-chapter-section { padding-bottom: 36px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 72px); padding-bottom: 36px; } .story-card { max-width: min(186px, 31vw); padding: 0.25rem 0.45rem; } .story-badge { font-size: 12px; margin-bottom: 0; } .story-card h2 { font-size: 0.84rem; margin-bottom: 0; } .story-card p { font-size: 0.75rem; line-height: 1.24; } }',
+      '    @media (min-width: 560px) and (max-width: 768px) and (orientation: landscape) and (max-height: 700px) { header.site-header { padding: 4px 10px; gap: 2px 6px; } header .brand { font-size: 12px; } header .badge { display: none; } header nav a { font-size: 12px; padding: 2px 4px; } .hero-banner { top: 4px; left: 12px; right: 12px; padding: 4px 8px; } .hero-banner h1 { font-size: 15px; line-height: 1.18; margin-bottom: 1px; -webkit-line-clamp: 1; } .hero-banner p { font-size: 12px; line-height: 1.24; -webkit-line-clamp: 1; } .story-chapter-section { padding: 6px 6px 40px; align-items: center; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 82px); padding-bottom: 40px; align-items: flex-start; } .story-card { max-width: min(210px, 32vw); padding: 0.3rem 0.5rem; } .story-badge { font-size: 12px; margin-bottom: 1px; } .story-card h2 { font-size: 0.86rem; line-height: 1.18; margin-bottom: 2px; } .story-card p { font-size: 0.75rem; line-height: 1.24; } .stage-nav { bottom: 4px; padding: 2px 6px; } .stage-btn { padding: 3px 9px; font-size: 12px; } }',
+      '    @media (min-width: 560px) and (orientation: landscape) and (max-height: 450px) { .hero-banner p { -webkit-line-clamp: 1; } .story-chapter-section { padding: 4px 6px 34px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 64px); padding-bottom: 34px; } .story-card { max-width: min(220px, 35vw); padding: 0.2rem 0.45rem; } .story-badge { font-size: 12px; margin-bottom: 0; } .story-card h2 { font-size: 0.84rem; margin-bottom: 0; } .story-card p { font-size: 0.75rem; line-height: 1.24; } }',
       '    @media (max-width: 559px), (orientation: portrait), (max-width: 768px) and (min-height: 701px) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 12px; gap: 6px; } header .badge { font-size: 12px; padding: 2px 6px; } header nav { gap: 8px; } header nav a { font-size: 12px; } .hero-banner { top: 10px; left: 14px; right: 14px; max-height: none; overflow: hidden; } .hero-banner h1 { font-size: 19px; line-height: 1.18; margin-bottom: 3px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .hero-banner p { font-size: 12px; line-height: 1.28; -webkit-line-clamp: 3; } .stage-nav { bottom: 14px; padding: 4px 8px; } .story-chapter-section { padding: 14px 14px 76px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 130px); padding-bottom: 76px; align-items: flex-end; } .story-card, .story-chapter-section:first-child .story-card { width: 100%; max-width: 440px; margin-left: auto; margin-right: auto; padding: 0.85rem 1.05rem; max-height: max(0px, min(calc((100vh - var(--header-h, 60px)) * 0.34), calc(100vh - var(--header-h, 60px) - var(--nav-clear, 44px) - 8px))); overflow-y: auto; } .story-card h2 { font-size: 1.1rem; line-height: 1.2; margin-bottom: 5px; } .story-card p { font-size: 0.84rem; line-height: 1.35; } footer { padding: 20px 16px 84px; } }',
       '    @media (max-width: 440px) { .hero-banner { top: 8px; padding: 6px 10px; } .hero-banner h1 { font-size: 17px; line-height: 1.18; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.26; -webkit-line-clamp: 2; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 114px); align-items: flex-end; } .story-card, .story-chapter-section:first-child .story-card { padding: 0.65rem 0.85rem; } .story-card h2 { font-size: 1.0rem; line-height: 1.18; margin-bottom: 3px; } .story-card p { font-size: 0.78rem; line-height: 1.28; } .stage-nav { gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 12px; min-height: 24px; } }',
       '    @media (max-width: 768px) and (max-height: 700px) and (orientation: portrait), (max-width: 559px) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } .skip-link { padding: 5px 12px; font-size: 13px; } .skip-link:focus { top: 6px; } .hero-banner { top: 6px; padding: 6px 10px; } .hero-banner h1 { font-size: 16px; line-height: 1.18; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 10px 10px 58px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 102px); padding-bottom: 58px; align-items: flex-end; } .story-card, .story-chapter-section:first-child .story-card { padding: 0.55rem 0.8rem; max-height: max(0px, min(calc((100vh - var(--header-h, 60px)) * 0.30), calc(100vh - var(--header-h, 60px) - var(--nav-clear, 44px) - 8px))); } .story-badge { font-size: 12px; margin-bottom: 2px; } .story-card h2 { font-size: 0.98rem; line-height: 1.18; margin-bottom: 2px; } .story-card p { font-size: 0.75rem; line-height: 1.25; } }',
@@ -4810,13 +4926,13 @@ function createDimensionExport() {
       '    @media (max-width: 279px) { header.site-header { flex-wrap: wrap; padding: 4px 6px; gap: 2px 6px; } header nav { flex-wrap: wrap; gap: 2px 6px; } .story-chapter-section, .story-chapter-section:first-child { padding-left: 4px; padding-right: 4px; padding-bottom: 34px; } .hero-banner { left: 4px; right: 4px; } .story-card, .story-chapter-section:first-child .story-card { padding-left: 0.35rem; padding-right: 0.35rem; max-height: max(0px, min(126px, calc(100vh - var(--header-h, 58px) - var(--nav-clear, 30px) - 6px))); } }',
       '    @media (max-width: 440px) and (max-height: 360px) { .hero-banner p { -webkit-line-clamp: 1; } .hero-banner h1 { -webkit-line-clamp: 1; } .story-chapter-section { padding: 4px 4px 32px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 68px); padding-bottom: 32px; } .story-card, .story-chapter-section:first-child .story-card { max-height: max(0px, min(108px, calc(100vh - var(--header-h, 58px) - var(--nav-clear, 30px) - 8px))); padding: 0 0.25rem; } .story-chapter-section:first-child .story-card { max-height: max(0px, min(108px, calc(100vh - var(--header-h, 58px) - var(--hero-clear, 68px) - var(--nav-clear, 30px) - 8px))); } .story-card h2 { font-size: 0.84rem; } .stage-nav { bottom: 2px; padding: 1px 4px; } .stage-btn { padding: 2px 6px; font-size: 12px; min-height: 24px; } }',
       '    @media (max-width: 359px) and (max-height: 360px) { .stage-btn { padding: 2px 5px; font-size: 12px; } }',
-      '    @media (max-width: 279px) and (max-height: 360px) { .story-card { max-height: max(0px, min(126px, calc(100vh - var(--header-h, 58px) - var(--nav-clear, 30px) - 6px))); } .story-chapter-section:first-child .story-card { max-height: max(0px, min(126px, calc(100vh - var(--header-h, 58px) - var(--hero-clear, 68px) - var(--nav-clear, 30px) - 6px))); } }',
-      '    @media (max-height: 240px) { header.site-header { padding: 2px 4px; gap: 2px; } header .brand { font-size: 12px; letter-spacing: 0.02em; } header nav a { font-size: 12px; padding: 2px 3px; } .hero-banner { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; border: 0; pointer-events: none; } .story-overlay { margin-top: calc(-100vh + var(--header-h, 32px)); } .story-chapter-section, .story-chapter-section:first-child { min-height: calc(100vh - var(--header-h, 32px)); padding: 2px 6px 30px; align-items: center; } .story-card, .story-chapter-section:first-child .story-card { width: auto; max-width: min(152px, calc(100vw - 12px)); margin-left: 0; margin-right: auto; padding: 0 0.3rem; max-height: max(0px, calc(100vh - var(--header-h, 32px) - var(--nav-clear, 30px) + 6px)); } .story-badge { font-size: 11px; line-height: 1.15; margin-bottom: 0; } .story-card h2 { font-size: 0.8rem; line-height: 1.15; margin-bottom: 0; } .story-card p { font-size: 0.75rem; line-height: 1.22; margin: 0; } .stage-nav { bottom: 2px; padding: 1px 4px; } .stage-btn { padding: 2px 6px; font-size: 12px; min-height: 24px; } }',
-      '    @media (min-width: 400px) and (max-height: 210px) { .story-card, .story-chapter-section:first-child .story-card { max-width: min(192px, calc(100vw - 12px)); } }',
+      '    @media (max-width: 279px) and (max-height: 360px) { .hero-banner { padding: 2px 4px; } .hero-banner h1 { font-size: 13px; -webkit-line-clamp: 1; margin-bottom: 0; } .hero-banner p { font-size: 12px; -webkit-line-clamp: 1; } .story-card { max-height: max(0px, min(126px, calc(100vh - var(--header-h, 58px) - var(--nav-clear, 30px) - 6px))); } .story-chapter-section:first-child .story-card { max-height: max(0px, min(126px, calc(100vh - var(--header-h, 58px) - var(--hero-clear, 68px) - var(--nav-clear, 30px) - 6px))); } }',
+      '    @media (max-height: 260px) { header.site-header { padding: 2px 4px; gap: 2px; } header .brand { font-size: 12px; letter-spacing: 0.02em; } header .badge { display: none; } header nav a { font-size: 12px; padding: 2px 3px; } .hero-banner { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; border: 0; pointer-events: none; } .story-overlay { margin-top: calc(-100vh + var(--header-h, 32px)); } .story-chapter-section, .story-chapter-section:first-child { min-height: calc(100vh - var(--header-h, 32px)); padding: 2px 6px 30px; align-items: center; } .story-card, .story-chapter-section:first-child .story-card { width: auto; max-width: min(176px, calc(100vw - 12px)); margin-left: 0; margin-right: auto; padding: 0 0.3rem; max-height: max(0px, calc(100vh - var(--header-h, 32px) - var(--nav-clear, 30px) + 6px)); } .story-badge { font-size: 12px; line-height: 1.15; margin-bottom: 0; } .story-card h2 { font-size: 0.8rem; line-height: 1.15; margin-bottom: 0; } .story-card p { font-size: 0.75rem; line-height: 1.22; margin: 0; } .stage-nav { bottom: 2px; padding: 1px 4px; } .stage-btn { padding: 2px 6px; font-size: 12px; min-height: 24px; } }',
+      '    @media (min-width: 400px) and (max-height: 215px) { .story-card, .story-chapter-section:first-child .story-card { max-width: min(210px, calc(100vw - 12px)); } }',
       '    @media (max-width: 279px) { .stage-nav { gap: 1px; padding: 2px 2px; max-width: calc(100vw - 2px); } .stage-btn { padding: 2px 2px; font-size: 12px; letter-spacing: 0; min-height: 24px; } }',
-      '    @media (max-width: 399px) and (max-height: 240px) { .story-chapter-section, .story-chapter-section:first-child { padding: 4px 6px 32px; align-items: flex-end; } .story-card, .story-chapter-section:first-child .story-card { width: 100%; max-width: calc(100vw - 12px); margin-left: auto; margin-right: auto; padding: 0.12rem 0.35rem; } }',
-      '    @media (max-height: 150px) { .story-badge { display: none; } .story-card p { display: none; } .story-card, .story-chapter-section:first-child .story-card { padding: 0 6px; border-width: 0; max-height: max(0px, calc(100vh - var(--header-h, 32px) - var(--nav-clear, 28px) - 4px)); } .story-card h2 { font-size: 0.8rem; line-height: 1.18; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }',
-      '    @media (min-width: 769px) and (max-height: 150px) { .story-card, .story-chapter-section:first-child .story-card { max-width: min(320px, calc(100vw - 12px)); } }'
+      '    @media (max-width: 399px) and (max-height: 260px) { .story-chapter-section, .story-chapter-section:first-child { padding: 2px 6px 34px; align-items: flex-end; } .story-card, .story-chapter-section:first-child .story-card { width: 100%; max-width: calc(100vw - 12px); margin-left: auto; margin-right: auto; padding: 0.1rem 0.3rem; } }',
+      '    @media (min-width: 440px) and (max-height: 240px) and (min-height: 216px) { .story-card, .story-chapter-section:first-child .story-card { max-width: min(152px, calc(100vw - 12px)); } }',
+      '    @media (max-height: 150px) { .story-badge { display: none; } .story-card p { display: none; } .story-card, .story-chapter-section:first-child .story-card { padding: 0 6px; border-width: 0; max-width: min(320px, calc(100vw - 12px)); max-height: max(0px, calc(100vh - var(--header-h, 32px) - var(--nav-clear, 28px) - 4px)); } .story-card h2 { font-size: 0.8rem; line-height: 1.18; white-space: normal; overflow-wrap: break-word; } }'
     ].join('\n').replace(/\r\n?/g, '\n');
     const csp = buildScriptCSP(scriptBody, styleBodyLs);
     const cleanedBadge = typeof options.badge === 'string' ? cleanTextOpt(options.badge, 40) : '';
