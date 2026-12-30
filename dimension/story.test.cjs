@@ -1712,7 +1712,7 @@ test('PR #73 R42 #9 falsification: zero visible base rejected, near<=1e18, opts=
   const s = DimensionStory.defaultStory();
   for (const bad of ['\u0301', '\u20dd', '\u200d\u200c', '\ufe0f']) {
     s.chapters[0].title = bad;
-    assert.throws(() => DimensionStory.validateStory(s), /must not be empty|prohibited/i, `R42 #9: zero-visible title U+${bad.codePointAt(0).toString(16)} rejected`);
+    assert.throws(() => DimensionStory.validateStory(s), /must not be empty|prohibited|misplaced/i, `R42 #9: zero-visible title U+${bad.codePointAt(0).toString(16)} rejected`);
   }
   const fHuge = DimensionStory.computeFramingDistance({ distance: 10, fov: 45, near: 1e35, far: 1e36 }, 1280, 720, 2);
   assert.ok(fHuge.near <= 1e18 && Number.isFinite(Math.fround(fHuge.near)) && Number.isFinite(Math.fround(fHuge.far)) && fHuge.far > fHuge.near, 'R42 #9: near/far finite in float32');
@@ -1793,7 +1793,17 @@ test('PR #73 R43 #6 falsification: Braille/Default_Ignorable rejection, escapeHT
   for (const badJoin of ['\u200c', 'a\u200c', '\u200da', 'a\u200d\u200db', 'a\u200c\u200db', 'A\ufe0f', 'a\ufe0e', '\u{1f3f4}\u{e0075}\u{e0073}\u{e007f}', 'A\u0301\u0301\u0301\u0301\u0301']) {
     const sb = DimensionStory.defaultStory();
     sb.chapters[0].title = badJoin;
-    assert.throws(() => DimensionStory.validateStory(sb), /prohibited|unsupported|excessive|empty/i, `R46 #8: bad sequence rejected in validateStory: ${JSON.stringify(badJoin)}`);
+    assert.throws(() => DimensionStory.validateStory(sb), /prohibited|unsupported|excessive|misplaced|empty/i, `R46 #8: bad sequence rejected in validateStory: ${JSON.stringify(badJoin)}`);
+  }
+  // R47 #8: joiner before invalid U+1F3F4 tag stripped, keycap initializes combCount=2 (max 4 \p{M}), distinct misplaced error message
+  assert.equal(DimensionStory.escapeHTML('a\u200d\u{1f3f4}\u{e0061}'), 'a', 'R47 #8: joiner before invalid tag flag dropped');
+  assert.equal(DimensionStory.escapeHTML('1\ufe0f\u20e3\u0301\u0301\u0301\u0301'), '1\ufe0f\u20e3\u0301\u0301', 'R47 #8: keycap starts combCount=2 capping total marks at 4');
+  {
+    const sb = DimensionStory.defaultStory();
+    sb.chapters[0].title = 'A\u200d\u200dB';
+    assert.throws(() => DimensionStory.validateStory(sb), /misplaced combining mark, joiner, or variation selector/i, 'R47 #8: misplaced joiner message');
+    sb.chapters[0].title = '1\ufe0f\u20e3\u0301\u0301\u0301';
+    assert.throws(() => DimensionStory.validateStory(sb), /excessive combining marks/i, 'R47 #8: keycap + 3 marks = 5 > 4');
   }
   for (const goodJoin of ['می\u200cخواهم', '👨‍👩‍👧‍👦', '1\ufe0f\u20e3', '\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}', '\u0627\u0651\u064e\u0653\u0654']) {
     const sg = DimensionStory.defaultStory();

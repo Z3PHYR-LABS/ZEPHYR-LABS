@@ -176,11 +176,17 @@ const SpatialCore = (function spatialCore() {
       if (b.color !== undefined && !hex(b.color)) {
         throw Error('Invalid experiment: body ' + idx + ' has invalid color.');
       }
+      if (b.id !== undefined && typeof b.id !== 'string') {
+        throw Error('Invalid experiment: body ' + idx + ' id must be a string.');
+      }
+      if (b.fixed !== undefined && typeof b.fixed !== 'boolean') {
+        throw Error('Invalid experiment: body ' + idx + ' fixed must be a boolean.');
+      }
       if (isReservedBodyId(b.id)) {
         throw Error('Invalid body ID ' + b.id);
       }
       if (typeof b.id === 'string' && validIdRe.test(b.id)) {
-        reservedIds.add(b.id);
+        reservedIds.add(b.id.toLowerCase());
       }
     }
 
@@ -190,26 +196,26 @@ const SpatialCore = (function spatialCore() {
       const hasExplicitValidId = typeof b.id === 'string' && validIdRe.test(b.id) && !isReservedBodyId(b.id);
       const baseId = hasExplicitValidId ? b.id : 'body-' + idx;
       let id = baseId;
-      if (usedIds.has(id) || (!hasExplicitValidId && reservedIds.has(id))) {
+      if (usedIds.has(id.toLowerCase()) || (!hasExplicitValidId && reservedIds.has(id.toLowerCase()))) {
         let suffix = 1;
         do {
           const suffixStr = '-' + suffix;
           id = baseId.slice(0, Math.max(1, 64 - suffixStr.length)) + suffixStr;
           suffix++;
-        } while (usedIds.has(id) || reservedIds.has(id));
+        } while (usedIds.has(id.toLowerCase()) || reservedIds.has(id.toLowerCase()));
       }
-      usedIds.add(id);
+      usedIds.add(id.toLowerCase());
 
-      const fixed = !!b.fixed;
+      const fixed = b.fixed === true;
       const p = [...b.p];
       const v = fixed ? [0, 0, 0] : (b.v !== undefined ? [...b.v] : [0, 0, 0]);
       const m = b.m !== undefined ? b.m : 1.0;
       const r = b.r !== undefined ? b.r : 0.42;
       const color = b.color !== undefined ? b.color : (fixed ? '#dfb36f' : colors[idx % 4]);
 
-      bodyIdToIndex.set(id, bodies.length);
-      if (b.id && typeof b.id === 'string' && !bodyIdToIndex.has(b.id)) {
-        bodyIdToIndex.set(b.id, bodies.length);
+      bodyIdToIndex.set(id.toLowerCase(), bodies.length);
+      if (b.id && typeof b.id === 'string' && !bodyIdToIndex.has(b.id.toLowerCase())) {
+        bodyIdToIndex.set(b.id.toLowerCase(), bodies.length);
       }
 
       bodies.push({ id, p, v, m, r, fixed, color });
@@ -237,12 +243,12 @@ const SpatialCore = (function spatialCore() {
       let b = j.b;
 
       if (typeof a === 'string') {
-        if (!bodyIdToIndex.has(a)) throw Error('Invalid spring: dangling body ID ' + a);
-        a = bodyIdToIndex.get(a);
+        if (!bodyIdToIndex.has(a.toLowerCase())) throw Error('Invalid spring: dangling body ID ' + a);
+        a = bodyIdToIndex.get(a.toLowerCase());
       }
       if (typeof b === 'string') {
-        if (!bodyIdToIndex.has(b)) throw Error('Invalid spring: dangling body ID ' + b);
-        b = bodyIdToIndex.get(b);
+        if (!bodyIdToIndex.has(b.toLowerCase())) throw Error('Invalid spring: dangling body ID ' + b);
+        b = bodyIdToIndex.get(b.toLowerCase());
       }
 
       if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0 || a >= bodies.length || b >= bodies.length || a === b) {
@@ -274,8 +280,8 @@ const SpatialCore = (function spatialCore() {
     for (const j of springs) {
       const capA = bodies[j.a].fixed ? 1.0 : Math.min(1.0, (240 * bodies[j.a].m) / Math.max(1e-9, dampingOnBody[j.a]));
       const capB = bodies[j.b].fixed ? 1.0 : Math.min(1.0, (240 * bodies[j.b].m) / Math.max(1e-9, dampingOnBody[j.b]));
-      const scale = Math.min(capA, capB);
-      j.damping *= scale;
+      const rawScale = Math.min(capA, capB);
+      j.damping *= rawScale < 1.0 ? rawScale * (1 - 1e-12) : 1.0;
     }
 
     return {
@@ -293,6 +299,8 @@ const SpatialCore = (function spatialCore() {
 
   function validate(s) {
     if (!s || typeof s !== 'object' || Array.isArray(s)) throw Error('Invalid experiment');
+    const sProto = Object.getPrototypeOf(s);
+    if (sProto !== Object.prototype && sProto !== null) throw Error('Invalid experiment');
 
     const rawSchema = s.schema;
     if (rawSchema !== undefined) {
@@ -301,14 +309,15 @@ const SpatialCore = (function spatialCore() {
       }
     }
 
-    if (!f(s.gravity, -50, 50) || !f(s.bounce, 0, 1) || !Array.isArray(s.bodies) || s.bodies.length < 1 || s.bodies.length > 32 || !Array.isArray(s.springs ?? []) || (s.springs ?? []).length > 64) {
+    if (s.springs !== undefined && !Array.isArray(s.springs)) throw Error('Invalid experiment');
+    if (!f(s.gravity, -50, 50) || !f(s.bounce, 0, 1) || !Array.isArray(s.bodies) || s.bodies.length < 1 || s.bodies.length > 32 || (s.springs ?? []).length > 64) {
       throw Error('Invalid experiment');
     }
 
     const ids = new Set();
     for (let i = 0; i < s.bodies.length; i++) {
       const b = s.bodies[i];
-      if (!b || typeof b !== 'object') throw Error('Invalid body ' + i);
+      if (!b || typeof b !== 'object' || Array.isArray(b)) throw Error('Invalid body ' + i);
       if (b.id === null || (b.id !== undefined && (typeof b.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(b.id) || isReservedBodyId(b.id)))) {
         throw Error('Invalid body ID ' + b.id);
       }

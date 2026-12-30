@@ -159,19 +159,38 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     assert.equal(leg.schema, 1);
     assert.equal(leg.bodies.length, 1);
 
-    // R46 #12: Kill M14 (ghost floor), M15 (ghost ceiling), M16 (ghost pair), plus zero-v G=10 / k=100 overlap delta-U
+    // R46/R47 #12/#10: Kill M14 (ghost floor), M15 (ghost ceiling), M16 (ghost pair), X-wall left/right, plus G=-5, fixed KE=0, damping rescale round-trip, case-insensitive migrate, 80-body G=10 160-spring O(N^2+S)
     for (const [label, sc] of [
       ['M14 ghost floor', { gravity: 9.8, G: 0, bounce: 1, wall: true, springs: [], bodies: [{ id: 'a', x: 6, y: 7.7, vx: 0, vy: 0, m: 2, r: 0.4, fixed: false }] }],
       ['M15 ghost ceiling', { gravity: 9.8, G: 0, bounce: 1, wall: true, springs: [], bodies: [{ id: 'a', x: 6, y: 0.3, vx: 0, vy: 0, m: 2, r: 0.4, fixed: false }] }],
       ['M16 ghost pair', { gravity: 9.8, G: 0, bounce: 1, wall: false, springs: [], bodies: [{ id: 'a', x: 6, y: 4.0, vx: 0, vy: 0, m: 1, r: 0.5, fixed: true }, { id: 'b', x: 6, y: 4.8, vx: 0, vy: 0, m: 2, r: 0.5, fixed: false }] }],
+      ['ghost left X-wall G=10', { gravity: 0, G: 10, bounce: 1, wall: true, springs: [], bodies: [{ id: 'a', x: 0.25, y: 4, vx: 0, vy: 0, m: 2, r: 0.4, fixed: false }, { id: 'b', x: 1.5, y: 4, vx: 0, vy: 0, m: 3, r: 0.4, fixed: true }] }],
+      ['ghost right X-wall G=10', { gravity: 0, G: 10, bounce: 1, wall: true, springs: [], bodies: [{ id: 'a', x: 11.75, y: 4, vx: 0, vy: 0, m: 2, r: 0.4, fixed: false }, { id: 'b', x: 10.5, y: 4, vx: 0, vy: 0, m: 3, r: 0.4, fixed: true }] }],
       ['ghost G=10 overlap', { gravity: 0, G: 10, bounce: 1, wall: false, springs: [], bodies: [{ id: 'a', x: 5.8, y: 4, vx: 0, vy: 0, m: 2, r: 0.4, fixed: false }, { id: 'b', x: 6.2, y: 4, vx: 0, vy: 0, m: 3, r: 0.4, fixed: false }] }],
+      ['ghost G=-5 overlap', { gravity: 0, G: -5, bounce: 1, wall: false, springs: [], bodies: [{ id: 'a', x: 5.8, y: 4, vx: 0, vy: 0, m: 2, r: 0.4, fixed: false }, { id: 'b', x: 6.2, y: 4, vx: 0, vy: 0, m: 3, r: 0.4, fixed: false }] }],
       ['ghost k=100 overlap', { gravity: 0, G: 0, bounce: 1, wall: false, springs: [{ a: 'a', b: 'b', length: 2, k: 100, damping: 0 }], bodies: [{ id: 'a', x: 5.8, y: 4, vx: 0, vy: 0, m: 2, r: 0.4, fixed: false }, { id: 'b', x: 6.2, y: 4, vx: 0, vy: 0, m: 3, r: 0.4, fixed: false }] }]
     ]) {
       const e0 = RG.computeSceneEnergy(sc).total;
       const r = RG.stepWithWorkEnergy(JSON.parse(JSON.stringify(sc)), 1e-6);
       const res = Math.abs((RG.computeSceneEnergy(r.scene).total - r.stepDissipatedWork) - e0);
-      assert.ok(res < 1e-4, `R46 SCI-R45-008/011: ${label} residual must be < 1e-4 J (got ${res.toExponential(3)})`);
+      assert.ok(res < 1e-4, `R47 SCI-R46-009: ${label} residual must be < 1e-4 J (got ${res.toExponential(3)})`);
     }
+    // Fixed body KE === 0 in RealityCore.energy & SpatialCore damping/case-insensitive round-trip
+    assert.equal(c.energy({ gravity: 0, G: 0, bounce: 1, wall: false, springs: [], bodies: [{ id: 'f', x: 0, y: 0, vx: 10, vy: 10, m: 5, r: 0.3, fixed: true }] }).kinetic, 0, 'R47: fixed body KE must be 0');
+    assert.throws(() => c.validate({ gravity: 0, G: 0, bounce: 1, wall: false, springs: [], bodies: [{ id: 'Orb', x: 0, y: 0, vx: 0, vy: 0, m: 1, r: 0.3, fixed: false }, { id: 'orb', x: 1, y: 0, vx: 0, vy: 0, m: 1, r: 0.3, fixed: false }] }), /Invalid body/i, 'R47: RealityCore case-insensitive dup ID rejected');
+    assert.throws(() => c.validate({ gravity: 0, G: 0, bounce: 1, wall: false, springs: [], bodies: [{ id: 'bad id', x: 0, y: 0, vx: 0, vy: 0, m: 1, r: 0.3, fixed: false }] }), /Invalid body/i, 'R47: RealityCore bad charset ID rejected');
+    assert.throws(() => SP.migrate({ bodies: [{ p: [0, 0, 0], fixed: 'false' }] }), /fixed must be a boolean/i, 'R47: non-boolean fixed rejected');
+    assert.throws(() => SP.migrate({ bodies: [{ p: [0, 0, 0], id: 123 }] }), /id must be a string/i, 'R47: non-string id rejected');
+    assert.throws(() => SP.validate({ ...SP.preset('oscillator'), springs: null }), /Invalid experiment/i, 'R47: springs:null rejected');
+    const ciMig = SP.migrate({ bodies: [{ id: 'Orb', p: [0, 0, 0] }, { id: 'orb', p: [1, 0, 0] }], springs: [{ a: 'ORB', b: 'orb-1', length: 1, k: 10, damping: 0 }] });
+    assert.doesNotThrow(() => SP.validate(ciMig), 'R47: case-insensitive migrate round-trips through validate');
+    const dampRt = SP.migrate({ bodies: [{ id: 'a', p: [0, 0, 0], m: 0.01 }, { id: 'b', p: [1, 0, 0], m: 1, fixed: true }, { id: 'c', p: [2, 0, 0], m: 1, fixed: true }, { id: 'd', p: [3, 0, 0], m: 1, fixed: true }], springs: [{ a: 0, b: 1, k: 1, damping: 10 }, { a: 0, b: 2, k: 1, damping: 10 }, { a: 0, b: 3, k: 1, damping: 10 }] });
+    assert.doesNotThrow(() => SP.validate(dampRt), 'R47: damping rescale (1-1e-12) round-trips cleanly');
+    const bs80 = Array.from({ length: 80 }, (_, i) => ({ id: 'b' + i, x: 5.5 + (i % 8) * 0.1, y: 3.5 + Math.floor(i / 8) * 0.1, vx: 0.1, vy: 0, m: 1, r: 0.25, fixed: false }));
+    const sp160 = Array.from({ length: 160 }, (_, i) => ({ a: 'b' + (i % 80), b: 'b' + ((i + 1 + (i >= 80 ? 2 : 0)) % 80), length: 0.5, k: 20, damping: 0 }));
+    const t80 = performance.now();
+    RG.stepWithWorkEnergy({ gravity: 0, G: 10, bounce: 1, wall: true, bodies: bs80, springs: sp160 }, 1 / 240);
+    assert.ok(performance.now() - t80 < 500, `R47: 80-body G=10 160-spring O(N^2+S) took ${performance.now() - t80}ms`);
   }
 
   // --- reality/app.js ---
@@ -287,6 +306,14 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
         const cDiss = ctx.realStepInt(ceilSc, 1 / 240);
         const cRes = Math.abs((c.energy(ceilSc).total - cDiss) - ce0);
         assert.ok(cRes < 1e-11, `R46 M13: ${method} ceiling bounce residual < 1e-11 J (got ${cRes.toExponential(3)})`);
+        const leftSc = { schema: 1, gravity: 0, G: 10, bounce: 1, wall: true, springs: [], bodies: [{ id: 'l', x: 0.25, y: 4, vx: 0, vy: 0, m: 2, r: 0.4, fixed: false }, { id: 'o', x: 1.5, y: 4, vx: 0, vy: 0, m: 3, r: 0.4, fixed: true }] };
+        const le0 = c.energy(leftSc).total;
+        const lDiss = ctx.realStepInt(leftSc, 1e-5);
+        assert.ok(Math.abs((c.energy(leftSc).total - lDiss) - le0) < 1e-4, `R47 SCI-R46-009: ${method} left X-wall G=10 residual < 1e-4 J`);
+        const rightSc = { schema: 1, gravity: 0, G: 10, bounce: 1, wall: true, springs: [], bodies: [{ id: 'r', x: 11.75, y: 4, vx: 0, vy: 0, m: 2, r: 0.4, fixed: false }, { id: 'o', x: 10.5, y: 4, vx: 0, vy: 0, m: 3, r: 0.4, fixed: true }] };
+        const re0 = c.energy(rightSc).total;
+        const rDiss = ctx.realStepInt(rightSc, 1e-5);
+        assert.ok(Math.abs((c.energy(rightSc).total - rDiss) - re0) < 1e-4, `R47 SCI-R46-009: ${method} right X-wall G=10 residual < 1e-4 J`);
         const pairSc = { schema: 1, gravity: 9.8, G: 0, bounce: 0.8, wall: false, springs: [], bodies: [{ id: 'a', x: 6, y: 4.0, vx: 0, vy: 0.0, m: 1.0, r: 0.5, fixed: true, color: '#fff' }, { id: 'b', x: 6, y: 4.8, vx: 0, vy: -0.5, m: 2.0, r: 0.5, fixed: false, color: '#fff' }] };
         const pe0 = c.energy(pairSc).total;
         const pDiss = ctx.realStepInt(pairSc, 1 / 240);
@@ -470,6 +497,7 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     const rmSrc = extractBlockAfter(src, 'rmMq.addEventListener("change",e=>');
     const addSrc = extractBlockAfter(src, '$("add").onclick=()=>');
     const loadSpSrc = extractBlockAfter(src, '$("load").onchange=async e=>');
+    const setErrSrc = extractFn(src, 'function setErr(');
     let stepsDone = 0, stepFaultAfter = false, shouldThrow = false, energyObj = { kinetic: 1, gravity: 2, elastic: 3, total: 6 }, energyThrows = false, linkThrows = false, drawThrows = false, drawCalls = 0, resetCalls = 0;
     const els = { add: { disabled: false }, 'add-hint': { textContent: '' }, play: { textContent: 'Pause' }, error: { textContent: '' }, metrics: { textContent: 'ok' }, kinetic: { textContent: '1 J' }, gravity: { textContent: '2 J' }, elastic: { textContent: '3 J' }, total: { textContent: '6 J' } };
     const ctx = vm.createContext({
@@ -488,7 +516,7 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
       graph: () => {}, scheduleFrame: () => {}, requestAnimationFrame: () => 1,
       $: (id) => els[id]
     });
-    vm.runInContext(`${syncAddSrc}; ${readoutsSrc}; ${loopSrc}; this.syncAddBtn = syncAddBtn; this.renderReadouts = renderReadouts; this.loop = loop; this.pauseClick = () => ${pauseSrc}; this.rmChange = (e) => ${rmSrc}; this.addClick = () => ${addSrc}; this.loadChange = async (e) => ${loadSpSrc};`, ctx);
+    vm.runInContext(`${syncAddSrc}; ${readoutsSrc}; ${loopSrc}; ${setErrSrc}; this.syncAddBtn = syncAddBtn; this.renderReadouts = renderReadouts; this.loop = loop; this.pauseClick = () => ${pauseSrc}; this.rmChange = (e) => ${rmSrc}; this.addClick = () => ${addSrc}; this.loadChange = async (e) => ${loadSpSrc};`, ctx);
 
     ctx.loop(0); assert.equal(ctx.last, 0);
     ctx.loop(16); assert.ok(stepsDone >= 3);
@@ -527,6 +555,8 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     await ctx.loadChange({ target: { files: [{ size: 50, text: async () => JSON.stringify({ bodies: [] }) }], value: 'empty.json' } });
     assert.equal(resetCalls, 0, 'R44: empty bodies must not call reset');
     assert.equal(els.error.textContent, 'Invalid spatial experiment: bodies array must not be empty.');
+    await ctx.loadChange({ target: { files: [{ size: 50, text: async () => JSON.stringify({ bodies: [] }) }], value: 'empty2.json' } });
+    assert.equal(els.error.textContent, 'Invalid spatial experiment: bodies array must not be empty.\u00a0', 'R47 #9: consecutive identical #error toggles NBSP');
 
     // step() fault rolls back t/steps/p/v, resets metrics & all 4 energy readouts, play='Run', skips draw()
     ctx.s.bodies[0].p[0] = 5; ctx.s.bodies[0].v[0] = 6; const spT = ctx.t, spSt = ctx.steps, spDc = drawCalls;

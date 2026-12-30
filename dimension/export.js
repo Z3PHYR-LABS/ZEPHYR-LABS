@@ -118,13 +118,13 @@ function createDimensionExport() {
           continue;
         }
       }
-      // Preserve complete keycap sequences [#*0-9] + U+FE0F + U+20E3
+      // Preserve complete keycap sequences [#*0-9] + U+FE0F + U+20E3 (initialize combCount=2 for \uFE0F+\u20E3 marks)
       if (isKeycapBase(ch) && cps[i + 1] === '\ufe0f' && cps[i + 2] === '\u20e3') {
         out.push(ch, '\ufe0f', '\u20e3');
         prevVis = true;
         prevVsBase = false;
         seenBase = true;
-        combCount = 0;
+        combCount = 2;
         i += 3;
         continue;
       }
@@ -139,8 +139,13 @@ function createDimensionExport() {
       if (isJoiner(ch)) {
         let j = i;
         while (j < cps.length && isJoiner(cps[j])) j++;
-        // Drop repeated or mixed joiner runs (j - i > 1); keep single joiner only between visible chars (non-combining on right)
-        if (j - i === 1 && prevVis && j < cps.length && isVisibleForJoiner(cps[j])) {
+        let nextOk = j < cps.length && isVisibleForJoiner(cps[j]);
+        if (nextOk && cps[j] === '\u{1f3f4}') {
+          let k = j + 1, code = '';
+          while (k < cps.length && k - j <= 16 && isTagPayloadCp(cps[k])) { code += String.fromCharCode(cps[k].codePointAt(0) - 0xe0000); k++; }
+          nextOk = k > j + 1 && k < cps.length && cps[k] === '\u{e007f}' && RGI_SUBDIV_FLAGS.has(code);
+        }
+        if (j - i === 1 && prevVis && nextOk) {
           out.push(ch);
         }
         prevVis = false;
@@ -1452,14 +1457,17 @@ function createDimensionExport() {
         let bucket = bMap.get(selfKey);
         if (!bucket) {
           const isPlainHtmlText = node.ns === 'html' && !node.style && !node._aaaCloned && !node._inForeign;
-          if (isPlainHtmlText) {
-            if (++distinctHtmlTextBuckets > 2048) {
+          if (!node._bucketRegistered) {
+            if (isPlainHtmlText) {
+              if (++distinctHtmlTextBuckets > 2048) {
+                inlineDomOverflow = true;
+                return;
+              }
+            } else if (++distinctInlineBuckets > 256) {
               inlineDomOverflow = true;
               return;
             }
-          } else if (++distinctInlineBuckets > 256) {
-            inlineDomOverflow = true;
-            return;
+            node._bucketRegistered = true;
           }
           bucket = { first: node.isFirstChild ? node : null, mid: node.isFirstChild ? null : node, last: node };
           bMap.set(selfKey, bucket);
@@ -1632,6 +1640,10 @@ function createDimensionExport() {
         const inBodyOrIp = headState === 2 || domStack.length > 0 || nsStack.length > 0;
         if (!isForeignNow && inBodyOrIp && name !== 'html' && name !== 'body' && name !== 'head') {
           if (inlineDomOverflow) return null;
+          if (needsFmtReconstruct && nsStack.length === 0 && !VOID_TAGS.has(name) && !FURTHEST_BLOCK_TAGS.has(name) && !RAWTEXT_TAGS.has(name)) {
+            reconstructActiveFmt();
+            if (inlineDomOverflow) return null;
+          }
           const parentFrame = domStack.length > 0 ? domStack[domStack.length - 1] : null;
           let isFirstChild;
           if (parentFrame) {
@@ -1665,15 +1677,17 @@ function createDimensionExport() {
             bodyLastChild = node;
             bodyChildCount++;
           }
+          if (nsStack.length > 0) node._inForeign = true;
           if (name === 'input') {
             const inType = toAsciiLower(trimAsciiWs(attrs.type || 'text'));
-            const NON_TEXT_INPUT_TYPES = new Set(['hidden', 'checkbox', 'radio', 'range', 'color', 'image']);
-            if (!NON_TEXT_INPUT_TYPES.has(inType) && typeof attrs.value === 'string' && trimAsciiWs(attrs.value).length > 0) {
+            const SKIP_INPUT_TYPES = new Set(['hidden', 'checkbox', 'radio', 'range', 'color', 'image', 'file']);
+            const valStr = typeof attrs.value === 'string' ? attrs.value.trim() : '';
+            const isDefaultBtn = (inType === 'submit' || inType === 'reset') && attrs.value === undefined;
+            if (!SKIP_INPUT_TYPES.has(inType) && (valStr.length > 0 || isDefaultBtn)) {
               node.hasDirectText = true;
               registerDomBucket(node);
             }
           }
-          if (nsStack.length > 0) node._inForeign = true;
           if (styleVal || (nsStack.length > 0 && !VOID_TAGS.has(name)) || (!isForeignNow && name === 'main' && domStack.length > 0)) {
             registerDomBucket(node);
           }
@@ -1886,12 +1900,32 @@ function createDimensionExport() {
             blk._kids = [reopened];
           }
         }
-        // Keep openBlocks (fb..lastBlk) on domStack with exact parents and depth; close non-block tailNodes
+        // Keep openBlocks (fb..lastBlk) on domStack with exact parents and depth, reopening intermediate inline formatting elements (e.g. <em>) around openBlocks
         let curD = d + 1;
         for (let bi = 1; bi < openBlocks.length; bi++) {
           const tn = openBlocks[bi];
           const prevBlk = openBlocks[bi - 1];
-          if (tn.parent !== prevBlk) attachChild(prevBlk, tn, curD);
+          const pIdx = tailNodes.indexOf(prevBlk);
+          const tIdx = tailNodes.indexOf(tn);
+          let attachParent = prevBlk;
+          for (let mi = pIdx + 1; mi < tIdx; mi++) {
+            const mid = tailNodes[mi];
+            if (mid.ns === 'html' && INLINE_FMT_TAGS.has(mid.tag)) {
+              if (inlineDomOverflow || ++aaaCloneCount > MAX_AAA_CLONES || curD > 64) {
+                inlineDomOverflow = true;
+                return;
+              }
+              const midClone = Object.assign(Object.create(null), mid, {
+                parent: null, depth: 0, isFirstChild: false, isLastChild: true,
+                hasDirectText: false, childCount: 0, lastChild: null, _kids: null, _aaaCloned: true
+              });
+              attachChild(attachParent, midClone, curD++);
+              pushDomNode(midClone);
+              registerDomBucket(midClone);
+              attachParent = midClone;
+            }
+          }
+          if (tn.parent !== attachParent) attachChild(attachParent, tn, curD);
           else bumpDepth(tn, curD);
           curD++;
           pushDomNode(tn);
@@ -2055,7 +2089,13 @@ function createDimensionExport() {
                           const ai = activeFmt.indexOf(domStack[di]);
                           if (ai >= 0) activeFmt.splice(ai, 1);
                           popDomTo(di);
-                          needsFmtReconstruct = false;
+                          let stillMissing = false;
+                          for (let ak = activeFmt.length - 1; ak >= 0; ak--) {
+                            const afe = activeFmt[ak];
+                            if (afe._marker) break;
+                            if (!domStack.includes(afe)) { stillMissing = true; break; }
+                          }
+                          needsFmtReconstruct = stillMissing;
                         }
                         break;
                       }
@@ -2066,7 +2106,17 @@ function createDimensionExport() {
                   const selfIsStop = HTML_SCOPE_STOP.has(endName);
                   for (let di = domStack.length - 1; di >= domMin; di--) {
                     const dtg = domStack[di].tag;
-                    if (dtg === endName) { popDomTo(di); break; }
+                    if (dtg === endName) {
+                      popDomTo(di);
+                      if (['table', 'td', 'th', 'caption', 'applet', 'marquee', 'object', 'template'].includes(endName)) {
+                        while (activeFmt.length > 0) {
+                          const poppedAf = activeFmt.pop();
+                          if (poppedAf._marker && poppedAf.tag === endName) break;
+                        }
+                        needsFmtReconstruct = false;
+                      }
+                      break;
+                    }
                     if (!selfIsStop && HTML_SCOPE_STOP.has(dtg)) break;
                   }
                 }
@@ -2417,6 +2467,9 @@ function createDimensionExport() {
           if (domNode !== null && !VOID_TAGS.has(tagName) && tagName !== 'html' && tagName !== 'body' && tagName !== 'head') {
             pushDomNode(domNode);
             if (INLINE_FMT_TAGS.has(tagName) && activeFmt.length < 64) activeFmt.push(domNode);
+            else if (['table', 'td', 'th', 'caption', 'applet', 'marquee', 'object', 'template'].includes(tagName) && activeFmt.length < 128) {
+              activeFmt.push({ _marker: true, tag: tagName });
+            }
           }
           i = p;
         }
@@ -2446,6 +2499,8 @@ function createDimensionExport() {
               canonAttrs: getCanonAttrs(nd), style: nd.style,
               hasDirectText: Boolean(nd.hasDirectText),
               isFirstChild: nd.isFirstChild, isLastChild: nd.isLastChild,
+              _inForeign: Boolean(nd._inForeign),
+              _aaaCloned: Boolean(nd._aaaCloned),
               ancestors
             });
           }
@@ -2560,13 +2615,89 @@ function createDimensionExport() {
       findings.push({ rule: 'security-csp', message: 'Missing strict Content-Security-Policy meta tag' });
     }
 
-    // 7b. SEC-R44-009 / R46 #5: intersect CSP script hashes across policies & recursively audit jsOffDoc + srcdocDocs
+    // 7b. SEC-R44-009 / R46 #5 / R47 #6: CSP3 first-directive-wins, hash intersection, BigInt FIPS 180-4 SHA-384/512 browser fallback
     const nodeCrypto = (typeof require === 'function') ? (() => { try { return require('node:crypto'); } catch { return null; } })() : null;
+    const sha512FamilyBase64 = (alg, str) => {
+      const bytes = [];
+      for (let i = 0; i < str.length; i++) {
+        let cp = str.charCodeAt(i);
+        if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < str.length) {
+          const lo = str.charCodeAt(i + 1);
+          if (lo >= 0xdc00 && lo <= 0xdfff) { cp = ((cp - 0xd800) << 10) + (lo - 0xdc00) + 0x10000; i++; }
+          else cp = 0xfffd;
+        } else if (cp >= 0xdc00 && cp <= 0xdfff) cp = 0xfffd;
+        if (cp < 0x80) bytes.push(cp);
+        else if (cp < 0x800) bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+        else if (cp < 0x10000) bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+        else bytes.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+      }
+      const K64 = [
+        0x428a2f98d728ae22n,0x7137449123ef65cdn,0xb5c0fbcfec4d3b2fn,0xe9b5dba58189dbbcn,0x3956c25bf348b538n,0x59f111f1b605d019n,0x923f82a4af194f9bn,0xab1c5ed5da6d8118n,
+        0xd807aa98a3030242n,0x12835b0145706fben,0x243185be4ee4b28cn,0x550c7dc3d5ffb4e2n,0x72be5d74f27b896fn,0x80deb1fe3b1696b1n,0x9bdc06a725c71235n,0xc19bf174cf692694n,
+        0xe49b69c19ef14ad2n,0xefbe4786384f25e3n,0x0fc19dc68b8cd5b5n,0x240ca1cc77ac9c65n,0x2de92c6f592b0275n,0x4a7484aa6ea6e483n,0x5cb0a9dcbd41fbd4n,0x76f988da831153b5n,
+        0x983e5152ee66dfabn,0xa831c66d2db43210n,0xb00327c898fb213fn,0xbf597fc7beef0ee4n,0xc6e00bf33da88fc2n,0xd5a79147930aa725n,0x06ca6351e003826fn,0x142929670a0e6e70n,
+        0x27b70a8546d22ffcn,0x2e1b21385c26c926n,0x4d2c6dfc5ac42aedn,0x53380d139d95b3dfn,0x650a73548baf63den,0x766a0abb3c77b2a8n,0x81c2c92e47edaee6n,0x92722c851482353bn,
+        0xa2bfe8a14cf10364n,0xa81a664bbc423001n,0xc24b8b70d0f89791n,0xc76c51a30654be30n,0xd192e819d6ef5218n,0xd69906245565a910n,0xf40e35855771202an,0x106aa07032bbd1b8n,
+        0x19a4c116b8d2d0c8n,0x1e376c085141ab53n,0x2748774cdf8eeb99n,0x34b0bcb5e19b48a8n,0x391c0cb3c5c95a63n,0x4ed8aa4ae3418acbn,0x5b9cca4f7763e373n,0x682e6ff3d6b2b8a3n,
+        0x748f82ee5defb2fcn,0x78a5636f43172f60n,0x84c87814a1f0ab72n,0x8cc702081a6439ecn,0x90befffa23631e28n,0xa4506cebde82bde9n,0xbef9a3f7b2c67915n,0xc67178f2e372532bn,
+        0xca273eceea26619cn,0xd186b8c721c0c207n,0xeada7dd6cde0eb1en,0xf57d4f7fee6ed178n,0x06f067aa72176fban,0x0a637dc5a2c898a6n,0x113f9804bef90daen,0x1b710b35131c471bn,
+        0x28db77f523047d84n,0x32caab7b40c72493n,0x3c9ebe0a15c9bebcn,0x431d67c49c100d4cn,0x4cc5d4becb3e42b6n,0x597f299cfc657e2an,0x5fcb6fab3ad6faecn,0x6c44198c4a475817n
+      ];
+      const M = 0xffffffffffffffffn;
+      const rotr = (x, n) => ((x >> BigInt(n)) | (x << BigInt(64 - n))) & M;
+      let H = alg === 'sha384'
+        ? [0xcbbb9d5dc1059ed8n,0x629a292a367cd507n,0x9159015a3070dd17n,0x152fecd8f70e5939n,0x67332667ffc00b31n,0x8eb44a8768581511n,0xdb0c2e0d64f98fa7n,0x47b5481dbefa4fa4n]
+        : [0x6a09e667f3bcc908n,0xbb67ae8584caa73bn,0x3c6ef372fe94f82bn,0xa54ff53a5f1d36f1n,0x510e527fade682d1n,0x9b05688c2b3e6c1fn,0x1f83d9abfb41bd6bn,0x5be0cd19137e2179n];
+      const bitLen = BigInt(bytes.length) * 8n;
+      bytes.push(0x80);
+      while ((bytes.length % 128) !== 112) bytes.push(0);
+      for (let i = 0; i < 8; i++) bytes.push(0);
+      for (let i = 7; i >= 0; i--) bytes.push(Number((bitLen >> BigInt(i * 8)) & 0xffn));
+      const W = new Array(80);
+      for (let off = 0; off < bytes.length; off += 128) {
+        for (let t = 0; t < 16; t++) {
+          let v = 0n;
+          for (let j = 0; j < 8; j++) v = (v << 8n) | BigInt(bytes[off + t * 8 + j]);
+          W[t] = v;
+        }
+        for (let t = 16; t < 80; t++) {
+          const s0 = rotr(W[t - 15], 1) ^ rotr(W[t - 15], 8) ^ (W[t - 15] >> 7n);
+          const s1 = rotr(W[t - 2], 19) ^ rotr(W[t - 2], 61) ^ (W[t - 2] >> 6n);
+          W[t] = (W[t - 16] + s0 + W[t - 7] + s1) & M;
+        }
+        let [a, b, c, d, e, f, g, h] = H;
+        for (let t = 0; t < 80; t++) {
+          const S1 = rotr(e, 14) ^ rotr(e, 18) ^ rotr(e, 41);
+          const ch = (e & f) ^ ((~e & M) & g);
+          const T1 = (h + S1 + ch + K64[t] + W[t]) & M;
+          const S0 = rotr(a, 28) ^ rotr(a, 34) ^ rotr(a, 39);
+          const maj = (a & b) ^ (a & c) ^ (b & c);
+          const T2 = (S0 + maj) & M;
+          h = g; g = f; f = e; e = (d + T1) & M; d = c; c = b; b = a; a = (T1 + T2) & M;
+        }
+        H = [(H[0]+a)&M,(H[1]+b)&M,(H[2]+c)&M,(H[3]+d)&M,(H[4]+e)&M,(H[5]+f)&M,(H[6]+g)&M,(H[7]+h)&M];
+      }
+      const words = alg === 'sha384' ? 6 : 8;
+      const digest = [];
+      for (let i = 0; i < words; i++) {
+        for (let j = 7; j >= 0; j--) digest.push(Number((H[i] >> BigInt(j * 8)) & 0xffn));
+      }
+      const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+      let out = '';
+      for (let i = 0; i < digest.length; i += 3) {
+        const b0 = digest[i], b1 = i + 1 < digest.length ? digest[i + 1] : 0, b2 = i + 2 < digest.length ? digest[i + 2] : 0;
+        out += B64[b0 >> 2] + B64[((b0 & 3) << 4) | (b1 >> 4)];
+        out += i + 1 < digest.length ? B64[((b1 & 15) << 2) | (b2 >> 6)] : '=';
+        out += i + 2 < digest.length ? B64[b2 & 63] : '=';
+      }
+      return out;
+    };
     const hashBase64 = (alg, str) => {
       if (nodeCrypto && typeof nodeCrypto.createHash === 'function') {
         return nodeCrypto.createHash(alg).update(str, 'utf8').digest('base64');
       }
       if (alg === 'sha256') return sha256Base64(str);
+      if (alg === 'sha384' || alg === 'sha512') return sha512FamilyBase64(alg, str);
       return null;
     };
     const computeAllowedScriptHashes = (headCspMetas, inherited) => {
@@ -2575,11 +2706,14 @@ function createDimensionExport() {
         if (typeof cm.content !== 'string') continue;
         const elemHashes = new Set();
         const srcHashes = new Set();
+        const seenPolicyDirs = new Set();
         let hasElemDir = false;
         let hasSrcDir = false;
         for (const rawDir of cm.content.split(';')) {
           const parts = trimAsciiWs(rawDir).split(/[ \t\n\f\r]+/);
           const dName = toAsciiLower(parts[0] || '');
+          if (!dName || seenPolicyDirs.has(dName)) continue;
+          seenPolicyDirs.add(dName);
           if (dName !== 'script-src-elem' && dName !== 'script-src') continue;
           if (dName === 'script-src-elem') hasElemDir = true;
           else hasSrcDir = true;
@@ -2773,7 +2907,9 @@ function createDimensionExport() {
           if (m.index > segStart) {
             outParts.push(src.slice(segStart, m.index));
             lastOutCh = src.charCodeAt(m.index - 1);
-            prevWasEscaped = false;
+            let bsCnt = 0, bi = m.index - 2;
+            while (bi >= segStart && src.charCodeAt(bi) === 92) { bsCnt++; bi--; }
+            prevWasEscaped = (bsCnt % 2) === 1;
           }
           let p = m.index;
           while (p + 1 < src.length && src.charCodeAt(p) === 47 && src.charCodeAt(p + 1) === 42) {
@@ -2783,9 +2919,10 @@ function createDimensionExport() {
           }
           const nextCh = p < src.length ? src.charCodeAt(p) : 0;
           const prevIdent = prevWasEscaped || isCssIdentChar(lastOutCh);
-          const needsSpace = (prevIdent && (isCssIdentChar(nextCh) || nextCh === 40 || nextCh === 92 || nextCh === 42))
+          const needsSep = (prevIdent && (isCssIdentChar(nextCh) || nextCh === 40 || nextCh === 92 || nextCh === 42))
+            || (lastOutCh === 93 && (isCssIdentChar(nextCh) || nextCh === 42))
             || (lastOutCh >= 48 && lastOutCh <= 57 && nextCh === 46);
-          if (needsSpace) { outParts.push(' '); lastOutCh = 32; prevWasEscaped = false; }
+          if (needsSep) { outParts.push('\u0001'); lastOutCh = 1; prevWasEscaped = false; }
           segStart = p;
           re.lastIndex = segStart;
         } else if (tok === '\\') {
@@ -3107,13 +3244,45 @@ function createDimensionExport() {
           if (!pt || pt.includes('/') || pt.includes('(') || pt.includes(')') || pt.includes('"') || pt.includes("'")) return false;
           if (/^[+-]?(?:\d+\.?\d*|\.\d+)/i.test(pt)) return false;
           if (parts.length === 1 && /^(?:inherit|initial|unset|revert|revert-layer|default)$/i.test(pt)) return false;
-          if (!/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(pt)) return false;
+          if (!/^(?:[a-zA-Z_\u0080-\uffff-][a-zA-Z0-9_\u0080-\uffff-]*)$/.test(pt)) return false;
         }
       }
       return true;
     };
+    const isValidCalcExpr = (s) => {
+      const m = s.match(/^(?:calc|clamp|min|max)\(([\s\S]*)\)$/i);
+      if (!m) return false;
+      const body = trimAsciiWs(m[1]);
+      if (!body) return false;
+      if (/^[+\-*/]|[+\-*/]$/.test(body)) return false;
+      if (/\(\s*\)/.test(body)) return false;
+      return true;
+    };
+    const isValidLineHeightStr = (lh) => {
+      if (!lh) return false;
+      const t = trimAsciiWs(lh);
+      if (!t) return false;
+      if (/^normal$/i.test(t)) return true;
+      if (/^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|px|pt|rem|em|ex|ch|lh|rlh|vw|vh|vmin|vmax)?$/i.test(t)) return true;
+      if (/^(?:var|calc|clamp|min|max)\(/i.test(t)) {
+        const oi = t.indexOf('(');
+        if (oi < 0 || !t.endsWith(')')) return false;
+        let d = 0, q2 = 0;
+        for (let si = oi; si < t.length; si++) {
+          const sc = t.charCodeAt(si);
+          if (q2) { if (sc === 92 && si + 1 < t.length) { si++; continue; } if (sc === q2) q2 = 0; continue; }
+          if (sc === 34 || sc === 39) q2 = sc;
+          else if (sc === 40) d++;
+          else if (sc === 41) { d--; if (d === 0 && si !== t.length - 1) return false; if (d < 0) return false; }
+        }
+        if (d !== 0 || q2 !== 0) return false;
+        if (/^var\(/i.test(t)) return true;
+        return isValidCalcExpr(t);
+      }
+      return false;
+    };
     const parseFontShorthand = (rawVal) => {
-      const out = { weight: 'normal', size: rawVal, family: null, unparseable: true };
+      const out = { weight: 'normal', size: rawVal, family: null, lineHeight: null, unparseable: true };
       if (!rawVal || typeof rawVal !== 'string') return out;
       const trimmed = trimAsciiWs(rawVal);
       if (!trimmed) return out;
@@ -3162,44 +3331,62 @@ function createDimensionExport() {
         }
         return d === 0 && q2 === 0;
       };
-      const isValidLineHeight = (lh) => {
-        if (!lh) return false;
-        if (/^normal$/i.test(lh)) return true;
-        if (/^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|px|pt|rem|em|ex|ch|lh|rlh|vw|vh|vmin|vmax)?$/i.test(lh)) return true;
-        if (/^(?:var|calc|clamp|min|max)\(/i.test(lh)) return hasBalancedFn(lh);
-        return false;
-      };
+      const isValidLineHeight = isValidLineHeightStr;
       const isValidFamList = (famToks) => {
         if (famToks.length === 0) return null;
         const famStr = trimAsciiWs(famToks.join(' '));
         if (!famStr) return null;
-        if (/^var\(/i.test(famStr) && hasBalancedFn(famStr)) return famStr;
-        return isValidFontFamilyStr(famStr) ? famStr : null;
+        const items = [];
+        let cs = 0, q = 0, pd = 0;
+        for (let i = 0; i < famStr.length; i++) {
+          const ch = famStr.charCodeAt(i);
+          if (q) { if (ch === 92 && i + 1 < famStr.length) { i++; continue; } if (ch === q) q = 0; continue; }
+          if (ch === 34 || ch === 39) q = ch;
+          else if (ch === 40) pd++;
+          else if (ch === 41) { if (pd === 0) return null; pd--; }
+          else if (ch === 44 && pd === 0) { items.push(trimAsciiWs(famStr.slice(cs, i))); cs = i + 1; }
+        }
+        if (q !== 0 || pd !== 0) return null;
+        items.push(trimAsciiWs(famStr.slice(cs)));
+        if (items.length === 0) return null;
+        for (const it of items) {
+          if (!it) return null;
+          if (/^var\(/i.test(it) && hasBalancedFn(it)) continue;
+          if (!isValidFontFamilyStr(it)) return null;
+        }
+        return famStr;
       };
       const validateSlashAndFamily = (ti, tk, slashIdx) => {
         let famStart = ti + 1;
+        let lhVal = null;
         if (slashIdx >= 0) {
           if (slashIdx === tk.length - 1) {
-            if (ti + 1 >= toks.length || !isValidLineHeight(toks[ti + 1])) return null;
+            lhVal = toks[ti + 1];
+            if (ti + 1 >= toks.length || !isValidLineHeight(lhVal)) return null;
             famStart = ti + 2;
           } else {
-            if (!isValidLineHeight(tk.slice(slashIdx + 1))) return null;
+            lhVal = tk.slice(slashIdx + 1);
+            if (!isValidLineHeight(lhVal)) return null;
             famStart = ti + 1;
           }
         } else if (toks[ti + 1] === '/') {
-          if (ti + 2 >= toks.length || !isValidLineHeight(toks[ti + 2])) return null;
+          lhVal = toks[ti + 2];
+          if (ti + 2 >= toks.length || !isValidLineHeight(lhVal)) return null;
           famStart = ti + 3;
         } else if (toks[ti + 1] && toks[ti + 1].startsWith('/')) {
           const inlineLh = toks[ti + 1].slice(1);
           if (inlineLh) {
-            if (!isValidLineHeight(inlineLh)) return null;
+            lhVal = inlineLh;
+            if (!isValidLineHeight(lhVal)) return null;
             famStart = ti + 2;
           } else {
-            if (ti + 2 >= toks.length || !isValidLineHeight(toks[ti + 2])) return null;
+            lhVal = toks[ti + 2];
+            if (ti + 2 >= toks.length || !isValidLineHeight(lhVal)) return null;
             famStart = ti + 3;
           }
         }
-        return isValidFamList(toks.slice(famStart));
+        const fam = isValidFamList(toks.slice(famStart));
+        return fam ? { fam, lh: lhVal } : null;
       };
       for (let ti = 0; ti < toks.length; ti++) {
         const tk = toks[ti];
@@ -3245,27 +3432,27 @@ function createDimensionExport() {
           sawStretch = true; continue;
         }
         if (/^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|pt|rem|em)$/i.test(clean)) {
-          const fam = validateSlashAndFamily(ti, tk, slashIdx);
-          if (!fam) return out;
+          const sf = validateSlashAndFamily(ti, tk, slashIdx);
+          if (!sf) return out;
           if (sawWeight && weightVar !== null) return out;
-          return { weight: weightVar !== null ? weightVar : (weight !== null ? weight : 'normal'), size: clean, family: fam, unparseable: false };
+          return { weight: weightVar !== null ? weightVar : (weight !== null ? weight : 'normal'), size: clean, family: sf.fam, lineHeight: sf.lh, unparseable: false };
         }
         if (matchAsciiAt(clean, 0, 'var(')) {
           if (slashIdx >= 0 || (toks[ti + 1] && toks[ti + 1].startsWith('/'))) {
-            const fam = validateSlashAndFamily(ti, tk, slashIdx);
-            if (!fam) return out;
+            const sf = validateSlashAndFamily(ti, tk, slashIdx);
+            if (!sf) return out;
             if (sawWeight && weightVar !== null) return out;
-            return { weight: weightVar !== null ? weightVar : (weight !== null ? weight : 'normal'), size: clean, family: fam, unparseable: false };
+            return { weight: weightVar !== null ? weightVar : (weight !== null ? weight : 'normal'), size: clean, family: sf.fam, lineHeight: sf.lh, unparseable: false };
           }
           if (weightVar === null) { weightVar = clean; weightVarIdx = ti; }
           continue;
         }
         if (/^(?:calc|clamp|min|max)\(/i.test(clean)) {
-          return { weight: weight !== null ? weight : 'normal', size: clean, family: null, unparseable: true };
+          return { weight: weight !== null ? weight : 'normal', size: clean, family: null, lineHeight: null, unparseable: true };
         }
         if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|vw|vh|vmin|vmax|vi|vb|svw|svh|lvw|lvh|dvw|dvh|ch|ex|ic|cap|lh|rlh|cm|mm|q|in|pc|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(clean)
           || /^(?:xx-small|x-small|small|medium|large|x-large|xx-large|xxx-large|smaller|larger|math)$/i.test(clean)) {
-          return { weight: weight !== null ? weight : 'normal', size: clean, family: null, unparseable: true };
+          return { weight: weight !== null ? weight : 'normal', size: clean, family: null, lineHeight: null, unparseable: true };
         }
         return out;
       }
@@ -3273,7 +3460,7 @@ function createDimensionExport() {
         const fam = isValidFamList(toks.slice(weightVarIdx + 1));
         if (fam) {
           if (sawWeight && weightVarIdx !== toks.length - 2) return out;
-          return { weight: weight !== null ? weight : 'normal', size: weightVar, family: fam, unparseable: false };
+          return { weight: weight !== null ? weight : 'normal', size: weightVar, family: fam, lineHeight: null, unparseable: false };
         }
       }
       return out;
@@ -3300,9 +3487,12 @@ function createDimensionExport() {
         };
         if (key === 'font') {
           const fsh = parseFontShorthand(parsed.value);
-          setSlot('font-size', fsh.size, true, fsh.unparseable ? { unparseableShorthand: true } : null);
+          const extra = {};
+          if (fsh.unparseable) extra.unparseableShorthand = true;
+          if (fsh.family && /var\(/i.test(fsh.family)) extra.shorthandFamily = fsh.family;
+          if (fsh.lineHeight && /var\(/i.test(fsh.lineHeight)) extra.shorthandLineHeight = fsh.lineHeight;
+          setSlot('font-size', fsh.size, true, extra);
           setSlot('font-weight', fsh.weight, true);
-          if (fsh.family && /var\(/i.test(fsh.family)) setSlot('font-family', fsh.family, true);
         } else {
           const slot = (key === 'background' || key === 'background-color') ? 'bg' : key;
           setSlot(slot, parsed.value, key === 'background');
@@ -3706,6 +3896,11 @@ function createDimensionExport() {
       const MAX_COND_GROUPS = 64;
       const MAX_TOTAL_RULES = 2000;
       const MAX_TOTAL_EVALS = 50000;
+      const MAX_DOC_USE_EXPANSIONS = 1024;
+      const MAX_DOC_NODE_VISITS = 200000;
+      let docUseExpansions = 0;
+      let docNodeVisits = 0;
+      let docBudgetExceeded = false;
       const INLINE_ORDER = 1e9;
       const seenMalformedInline = new Set();
       const auditStylesheetList = (cleanSheets, modeDoc, modeLabel, rawSheets = null) => {
@@ -4296,7 +4491,11 @@ function createDimensionExport() {
       }
 
       const mergeProp = (target, key, decl, spec) => {
-        const entry = { value: decl.value, important: decl.important, spec, order: decl.order, fromShorthand: Boolean(decl.fromShorthand), unparseableShorthand: Boolean(decl.unparseableShorthand) };
+        const entry = {
+          value: decl.value, important: decl.important, spec, order: decl.order,
+          fromShorthand: Boolean(decl.fromShorthand), unparseableShorthand: Boolean(decl.unparseableShorthand),
+          shorthandFamily: decl.shorthandFamily || null, shorthandLineHeight: decl.shorthandLineHeight || null
+        };
         const prev = target[key];
         if (!prev) { target[key] = entry; return; }
         if (decl.important !== prev.important) {
@@ -4563,7 +4762,12 @@ function createDimensionExport() {
         const MAX_USE_EXPANSIONS = 256;
         let useBudgetExceeded = false;
         const walkNode = (el, parentBgValid, inhColor, bgChangedSinceColor, parentOpacity, parentLayers, parentOwnBg, parentOwnOpacity, inhSvgFill, inhWeight, inhFontPx, inSvgTextCtx, inDefs = false, activeUseIds = null, inhVis = 'visible', inhVisSource = '') => {
-          if (cssComplexityFailed) return;
+          if (cssComplexityFailed || docBudgetExceeded) return;
+          if (++docNodeVisits > MAX_DOC_NODE_VISITS) {
+            docBudgetExceeded = true;
+            findings.push({ rule: 'color-contrast', message: `${ctxLabel}DOM contrast traversal complexity exceeded audit budget.` });
+            return;
+          }
           if (el.ns === 'svg' && el.tag === 'defs') return;
           const st = styleOf(el);
           const resolver = getResolver(el);
@@ -4599,13 +4803,12 @@ function createDimensionExport() {
           if (st.visibility) {
             const visRaw = resolver.resolveRaw(st.visibility.value);
             const visLow = (visRaw !== resolver.DEPTH_FAIL && visRaw) ? toAsciiLower(trimAsciiWs(visRaw)) : '';
-            if (visLow === 'visible' || visLow === 'initial' || visLow === 'unset') {
+            if (visLow === 'visible' || visLow === 'initial') {
               curVis = 'visible'; curVisSource = ''; hasOwnVis = true;
             } else if (visLow === 'hidden' || visLow === 'collapse') {
               curVis = visLow; curVisSource = elLabel; hasOwnVis = true;
-            } else if (visLow !== 'inherit') {
-              curVis = 'visible'; curVisSource = '';
             }
+            // unset, inherit, revert, revert-layer, IACVT (''), DEPTH_FAIL, invalid -> inherit inhVis/inhVisSource
           }
           if (curVis !== 'visible' && (el === elHtml || el === elBody || isMainSelf)) {
             const msg = hasOwnVis
@@ -4710,10 +4913,32 @@ function createDimensionExport() {
               curFontPx = px !== null ? px : null; // dynamic/unparseable (calc/vw/clamp/var) fails closed to 4.5:1
             }
           }
-          if (st['font-family'] && st['font-family'].fromShorthand) {
-            const famRes = resolver.resolveRaw(st['font-family'].value);
-            if (famRes === resolver.DEPTH_FAIL || !famRes || !isValidFontFamilyStr(famRes)) {
-              curFontPx = null;
+          if (st['font-size'] && st['font-size'].fromShorthand) {
+            if (st['font-size'].shorthandFamily) {
+              const sfStr = st['font-size'].shorthandFamily;
+              const fItems = [];
+              let cs = 0, fq = 0, fpd = 0;
+              for (let fi = 0; fi < sfStr.length; fi++) {
+                const fc = sfStr.charCodeAt(fi);
+                if (fq) { if (fc === 92 && fi + 1 < sfStr.length) { fi++; continue; } if (fc === fq) fq = 0; continue; }
+                if (fc === 34 || fc === 39) fq = fc;
+                else if (fc === 40) fpd++;
+                else if (fc === 41) { if (fpd > 0) fpd--; }
+                else if (fc === 44 && fpd === 0) { fItems.push(trimAsciiWs(sfStr.slice(cs, fi))); cs = fi + 1; }
+              }
+              fItems.push(trimAsciiWs(sfStr.slice(cs)));
+              const resolvedParts = [];
+              let famOk = fItems.length > 0;
+              for (const fi of fItems) {
+                const fRes = /var\(/i.test(fi) ? resolver.resolveRaw(fi) : fi;
+                if (fRes === resolver.DEPTH_FAIL || !fRes || !isValidFontFamilyStr(fRes)) { famOk = false; break; }
+                resolvedParts.push(fRes);
+              }
+              if (!famOk) curFontPx = null;
+            }
+            if (st['font-size'].shorthandLineHeight) {
+              const lhRes = resolver.resolveRaw(st['font-size'].shorthandLineHeight);
+              if (lhRes === resolver.DEPTH_FAIL || !lhRes || !isValidLineHeightStr(lhRes)) curFontPx = null;
             }
           }
 
@@ -4785,9 +5010,10 @@ function createDimensionExport() {
               const target = defsById.get(targetId);
               const used = activeUseIds || new Set();
               if (target && !used.has(targetId)) {
-                if (used.size >= 8 || ++useExpansions > MAX_USE_EXPANSIONS) {
+                if (used.size >= 8 || ++useExpansions > MAX_USE_EXPANSIONS || ++docUseExpansions > MAX_DOC_USE_EXPANSIONS) {
                   if (!useBudgetExceeded) {
                     useBudgetExceeded = true;
+                    if (docUseExpansions > MAX_DOC_USE_EXPANSIONS) docBudgetExceeded = true;
                     findings.push({ rule: 'color-contrast', message: `${ctxLabel}SVG <use> expansion complexity exceeded audit budget.` });
                   }
                 } else {
@@ -6174,11 +6400,15 @@ function createDimensionExport() {
       '    @media (max-width: 279px) { .stage-nav { gap: 1px; padding: 2px 2px; max-width: calc(100vw - 2px); } .stage-btn { padding: 2px 2px; font-size: 12px; letter-spacing: 0; min-height: 24px; } }',
       '    @media (max-width: 399px) and (max-height: 265px) { .story-chapter-section, .story-chapter-section:first-child { padding: 2px 6px 34px; align-items: flex-end; } .story-card, .story-chapter-section:first-child .story-card { width: 100%; max-width: calc(100vw - 12px); margin-left: auto; margin-right: auto; padding: 0.1rem 0.3rem; } }',
       '    @media (min-width: 560px) and (max-height: 360px) { .story-card, .story-chapter-section:first-child .story-card { max-width: 440px; } }',
-      '    @media (max-height: 170px) { header.site-header { padding: 1px 3px; gap: 1px 2px; } header nav { gap: 1px 2px; } header nav a { padding: 1px 2px; } }',
-      '    @media (min-width: 295px) and (max-height: 170px) { header.site-header { flex-wrap: nowrap; } header nav { flex-wrap: nowrap; } header nav a { white-space: nowrap; } }',
-      '    @media (max-width: 294px) and (max-height: 170px) { header.site-header { flex-wrap: nowrap; padding: 1px 2px; gap: 2px; overflow: hidden; } header .brand { flex: 0 0 auto; font-size: 12px; letter-spacing: 0; white-space: nowrap; } header nav { flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; gap: 1px; } header nav a { font-size: 12px; padding: 1px 2px; min-height: 24px; white-space: nowrap; letter-spacing: -0.02em; } .story-badge { display: none; } .story-card h2 { line-height: 1.12; } .story-card p { line-height: 1.18; } }',
-      '    @media (max-width: 265px) and (max-height: 620px) { header.site-header { padding: 1px 2px; gap: 1px; } header .brand { font-size: 12px; letter-spacing: -0.03em; } header nav { gap: 1px; } header nav a { font-size: 12px; padding: 1px 1px; letter-spacing: -0.045em; } }',
-      '    @media (max-width: 249px) and (max-height: 620px) { header.site-header { flex-wrap: wrap; padding: 1px 3px; gap: 0 4px; } header nav { flex-wrap: nowrap; gap: 4px; } header nav a { letter-spacing: -0.02em; min-height: 24px; padding: 1px 2px; } }',
+      '    @media (max-height: 185px) { header.site-header { padding: 1px 3px; gap: 1px 2px; } header nav { gap: 1px 2px; } header nav a { padding: 1px 2px; } }',
+      '    @media (min-width: 295px) and (max-height: 185px) { header.site-header { flex-wrap: nowrap; } header nav { flex-wrap: nowrap; } header nav a { white-space: nowrap; } }',
+      '    @media (max-width: 294px) and (max-height: 185px) { header.site-header { flex-wrap: nowrap; padding: 1px 2px; gap: 2px; overflow: hidden; } header .brand { flex: 0 0 auto; font-size: 12px; letter-spacing: 0; white-space: nowrap; } header nav { flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; gap: 1px; } header nav a { font-size: 12px; padding: 1px 2px; min-height: 24px; white-space: nowrap; letter-spacing: -0.02em; } .story-badge { display: none; } .story-card h2 { line-height: 1.12; } .story-card p { line-height: 1.18; } }',
+      '    @media (max-width: 274px) and (max-height: 620px) { header.site-header { padding: 1px 2px; gap: 1px; } header .brand { font-size: 12px; letter-spacing: -0.04em; } header nav { gap: 2px; } header nav a { font-size: 12px; padding: 1px 1px; letter-spacing: -0.045em; } }',
+      '    @media (max-width: 256px) and (max-height: 620px) { header.site-header { padding: 1px 1px; gap: 0; } header .brand { font-size: 12px; letter-spacing: -0.055em; } header nav { gap: 1px; } header nav a { font-size: 12px; padding: 1px 0; letter-spacing: -0.055em; } }',
+      '    @media (max-width: 249px) and (min-height: 186px) and (max-height: 620px) { header.site-header { flex-wrap: wrap; padding: 1px 3px; gap: 0 4px; } header nav { flex-wrap: nowrap; gap: 4px; } header nav a { letter-spacing: -0.02em; min-height: 24px; padding: 1px 2px; } }',
+      '    @media (max-width: 249px) and (max-height: 185px) { header.site-header { flex-wrap: nowrap; padding: 1px 1px; gap: 2px; overflow: hidden; } header .brand { font-size: 12px; letter-spacing: -0.06em; } header nav { gap: 2px; } header nav a { font-size: 12px; padding: 1px 0; letter-spacing: -0.06em; } }',
+      '    @media (max-width: 310px) and (max-height: 158px) { .story-badge { display: none; } .story-card h2 { font-size: 0.78rem; line-height: 1.08; } .story-card p { font-size: 0.75rem; line-height: 1.12; } }',
+      '    @media (max-width: 248px) and (max-height: 155px) { .story-card, .story-chapter-section:first-child .story-card { border-width: 0; padding: 0 3px; max-height: max(0px, calc(100vh - var(--header-h, 29px) - var(--nav-clear, 28px) - 2px)); } .story-card h2 { font-size: 0.75rem; line-height: 1.05; } .story-card p { line-height: 1.08; } }',
       '    @media (max-height: 150px) { .story-badge { display: none; } .story-card p { display: none; } .story-card, .story-chapter-section:first-child .story-card { width: 100%; padding: 0 6px; border-width: 0; max-width: min(388px, calc(100vw - 12px)); max-height: max(0px, calc(100vh - var(--header-h, 32px) - var(--nav-clear, 28px) - 4px)); } .story-card h2 { font-size: 0.8rem; line-height: 1.18; white-space: normal; overflow-wrap: break-word; } }',
       '    @media (max-width: 260px) and (max-height: 150px) { .story-card h2 { font-size: 0.75rem; line-height: 1.12; } }',
       '    @media (min-width: 769px) and (max-height: 150px) { .story-card, .story-chapter-section:first-child .story-card { max-width: min(840px, calc(100vw - 24px)); } }',

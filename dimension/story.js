@@ -107,19 +107,24 @@ function createDimensionStory() {
     if (/\u{1f3f4}[\u{e0020}-\u{e007f}]/u.test(valForCtrlCheck)) {
       throw new Error(`Chapter ${ch.id} ${field} contains unsupported flag tag sequence.`);
     }
-    if (ctrlRe.test(valForCtrlCheck) || defIgnRe.test(valForCtrlCheck)) {
+    if (ctrlRe.test(valForCtrlCheck) || defIgnRe.test(valForCtrlCheck) || /(?:^|[^\ud800-\udbff])[\udc00-\udfff]|[\ud800-\udbff](?![\udc00-\udfff])/.test(val)) {
       throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
     }
     if (stripUnsafeChars(val) !== val) {
       let cc = 0, hasExcessComb = false;
-      for (const chCp of val) {
+      const vCps = Array.from(val);
+      for (let vi = 0; vi < vCps.length; vi++) {
+        const chCp = vCps[vi];
+        if (isKeycapBase(chCp) && vi + 2 < vCps.length && vCps[vi + 1] === '\ufe0f' && vCps[vi + 2] === '\u20e3') {
+          cc = 2; vi += 2; continue;
+        }
         if (COMBINING_MARK_RE.test(chCp)) { if (++cc > 4) { hasExcessComb = true; break; } }
         else if (!isJoinerCp(chCp) && !isVsCp(chCp)) cc = 0;
       }
       if (hasExcessComb) {
         throw new Error(`Chapter ${ch.id} ${field} contains excessive combining marks.`);
       }
-      throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
+      throw new Error(`Chapter ${ch.id} ${field} contains misplaced combining mark, joiner, or variation selector.`);
     }
     if (required && valForCtrlCheck.replace(/[\u200c\u200d\ufe0e\ufe0f\u2800\u{1d159}]|\p{M}|\p{Z}|\p{C}/gu, '').length === 0) {
       throw new Error(`Chapter ${ch.id} ${field} must not be empty.`);
@@ -663,6 +668,16 @@ function createDimensionStory() {
   const isJoinerCp = (ch) => ch === '\u200c' || ch === '\u200d';
   const isVsCp = (ch) => ch === '\ufe0e' || ch === '\ufe0f';
   const isKeycapBase = (ch) => ch === '#' || ch === '*' || (ch >= '0' && ch <= '9');
+  const isValidRgiFlagStart = (cps, idx) => {
+    if (cps[idx] !== '\u{1f3f4}') return false;
+    let k = idx + 1;
+    let code = '';
+    while (k < cps.length && k - idx <= 16 && isTagPayloadCp(cps[k])) {
+      code += String.fromCharCode(cps[k].codePointAt(0) - 0xe0000);
+      k++;
+    }
+    return k > idx + 1 && k < cps.length && cps[k] === '\u{e007f}' && RGI_SUBDIV_FLAGS.has(code);
+  };
 
   function stripUnsafeChars(str) {
     const raw = String(str || '');
@@ -722,13 +737,13 @@ function createDimensionStory() {
           continue;
         }
       }
-      // Preserve complete keycap sequences [#*0-9] + U+FE0F + U+20E3
+      // Preserve complete keycap sequences [#*0-9] + U+FE0F + U+20E3 (initialize combCount=2 for \uFE0F+\u20E3 marks)
       if (isKeycapBase(ch) && cps[i + 1] === '\ufe0f' && cps[i + 2] === '\u20e3') {
         out.push(ch, '\ufe0f', '\u20e3');
         prevVis = true;
         prevVsBase = false;
         seenBase = true;
-        combCount = 0;
+        combCount = 2;
         i += 3;
         continue;
       }
@@ -743,8 +758,9 @@ function createDimensionStory() {
       if (isJoiner(ch)) {
         let j = i;
         while (j < cps.length && isJoiner(cps[j])) j++;
-        // Drop repeated or mixed joiner runs (j - i > 1); keep single joiner only between visible chars (non-combining on right)
-        if (j - i === 1 && prevVis && j < cps.length && isVisibleForJoiner(cps[j])) {
+        // Drop repeated or mixed joiner runs (j - i > 1) and joiners before invalid U+1F3F4 tag sequences
+        const nextOk = j < cps.length && isVisibleForJoiner(cps[j]) && (cps[j] !== '\u{1f3f4}' || isValidRgiFlagStart(cps, j));
+        if (j - i === 1 && prevVis && nextOk) {
           out.push(ch);
         }
         prevVis = false;

@@ -293,7 +293,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       return { top: rect.top, bottom: rect.bottom };
     });
     assert.ok(spSticky.bottom > 0 && spSticky.top >= 0, `R45 #11: spatial.html 390x844 sticky #error must stay in viewport when scrolled (top=${spSticky.top}, bottom=${spSticky.bottom})`);
-    const extractStruct = (txt) => { const m = txt.match(/\|\s*\d+\s*bodies\s*\|\s*\d+\s*elastic link[s]?/); return m ? m[0] : txt; };
+    const extractStruct = (txt) => { const m = txt.match(/\|\s*\d+\s*bod(?:y|ies)\s*\|\s*\d+\s*elastic link[s]?/); return m ? m[0] : txt; };
     const spMetricsBefore = extractStruct(await page.locator('#metrics').textContent());
     for (const badPayload of ['{"bodies":[null]}', '{"bodies":[null,"junk",123]}', '{"bodies":[{}]}', '{"bodies":[]}', '{"gravity":999,"bodies":[{"p":[0,0,0]}]}', '{"bounce":5,"bodies":[{"p":[0,0,0]}]}', '{"bodies":[{"id":"__proto__","p":[0,0,0]}]}']) {
       await page.setInputFiles('#load', { name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(badPayload) });
@@ -2301,8 +2301,8 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         } finally {
           await custPage.close();
         }
-        // R44 #11 / R45 #11 / R46 #12: flagship 260..280x150..166 single-row header, .brand unclipped, ch0/ch1 unclipped & 260x400 ch0..ch3
-        for (const [vw, vh] of [[260, 160], [260, 161], [260, 166], [270, 150], [270, 160], [270, 161], [270, 166], [280, 150], [280, 160], [280, 161], [280, 166]]) {
+        // R44 #11 / R45 #11 / R46 #12 / R47 #10: flagship narrow 240..280x150..166 single-row header, .brand unclipped, ch0/ch1 unclipped & hdrH<=32
+        for (const [vw, vh] of [[240, 150], [240, 160], [240, 166], [250, 150], [250, 160], [250, 166], [260, 160], [260, 161], [260, 166], [266, 150], [266, 160], [266, 166], [267, 160], [268, 160], [269, 160], [270, 150], [270, 160], [270, 161], [270, 166], [280, 150], [280, 160], [280, 161], [280, 166]]) {
           const ep = await lsCtx.newPage();
           attachR40Listeners(ep, `edge-${vw}x${vh}`);
           try {
@@ -2321,12 +2321,36 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
                 ch1Clip: cards[1] ? cards[1].scrollHeight > cards[1].clientHeight : false
               };
             });
-            assert.equal(ov.hOv, 0, `R46 #12: ${vw}x${vh} hOv=${ov.hOv}`);
-            assert.equal(ov.brOv, 0, `R46 #12: ${vw}x${vh} .brand truncated (brOv=${ov.brOv})`);
-            assert.equal(ov.navOv, 0, `R46 #12: ${vw}x${vh} navOv=${ov.navOv}`);
-            assert.ok(ov.hdrH <= 33, `R46 #12: ${vw}x${vh} header must stay single-row <= 33px (got ${ov.hdrH})`);
-            assert.equal(ov.ch0Clip, false, `R46 #12: ${vw}x${vh} ch0 must be unclipped`);
-            assert.equal(ov.ch1Clip, false, `R46 #12: ${vw}x${vh} ch1 must be unclipped`);
+            assert.equal(ov.hOv, 0, `R47 #10: ${vw}x${vh} hOv=${ov.hOv}`);
+            assert.equal(ov.brOv, 0, `R47 #10: ${vw}x${vh} .brand truncated (brOv=${ov.brOv})`);
+            assert.equal(ov.navOv, 0, `R47 #10: ${vw}x${vh} navOv=${ov.navOv}`);
+            assert.ok(ov.hdrH <= 32, `R47 #10: ${vw}x${vh} header must stay single-row <= 32px (got ${ov.hdrH})`);
+            assert.equal(ov.ch0Clip, false, `R47 #10: ${vw}x${vh} ch0 must be unclipped`);
+            assert.equal(ov.ch1Clip, false, `R47 #10: ${vw}x${vh} ch1 must be unclipped`);
+          } finally {
+            await ep.close();
+          }
+        }
+        // R47 #10: narrow 240/250/266..269 x 360/620 navOv=0 & hdrPct<=16%
+        for (const [vw, vh] of [[240, 360], [250, 360], [266, 360], [267, 360], [268, 360], [269, 360], [289, 360], [250, 620], [266, 620], [360, 640], [390, 844], [768, 700]]) {
+          const ep = await lsCtx.newPage();
+          attachR40Listeners(ep, `narrow-${vw}x${vh}`);
+          try {
+            await ep.setViewportSize({ width: vw, height: vh });
+            await ep.setContent(lsHtml, { waitUntil: 'load' });
+            await ep.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+            const ov = await ep.evaluate(() => {
+              const hdr = document.querySelector('header.site-header');
+              const hn = document.querySelector('header nav');
+              return {
+                hdrPct: hdr.getBoundingClientRect().height / window.innerHeight * 100,
+                hOv: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+                navOv: hn ? Math.max(0, hn.scrollWidth - hn.clientWidth) : 0
+              };
+            });
+            assert.equal(ov.hOv, 0, `R47 #10: ${vw}x${vh} hOv=${ov.hOv}`);
+            assert.equal(ov.navOv, 0, `R47 #10: ${vw}x${vh} navOv=${ov.navOv}`);
+            assert.ok(ov.hdrPct <= 16.0, `R47 #10: ${vw}x${vh} hdrPct=${ov.hdrPct.toFixed(2)}% > 16%`);
           } finally {
             await ep.close();
           }

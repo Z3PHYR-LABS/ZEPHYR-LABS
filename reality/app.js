@@ -306,10 +306,12 @@
 
   function saveDraft() {
     try {
-      if (typeof localStorage === 'undefined') return;
+      if (typeof localStorage === 'undefined') return true;
       localStorage.setItem(AUTOSAVE_KEY, snapshotState());
+      return true;
     } catch (_) {
       setStatus('Autosave unavailable (storage quota or disabled); export JSON to keep changes.', true);
+      return false;
     }
   }
 
@@ -574,14 +576,14 @@
         try { prevSnap = snapshotState(); } catch (_) {}
         integratorMethod = nextMethod;
         syncIntegratorUI();
-        saveDraft();
+        const savedOk = saveDraft() !== false;
         if (prevSnap !== null) {
           undoStack.push(prevSnap);
           if (undoStack.length > MAX_HISTORY) undoStack.shift();
           redoStack.length = 0;
           syncHistoryButtons();
         }
-        setStatus(`Integrator set to ${INTEGRATOR_LABELS[integratorMethod]}.`);
+        if (savedOk) setStatus(`Integrator set to ${INTEGRATOR_LABELS[integratorMethod]}.`);
         scheduleFrame();
       } catch (err) {
         restoreUiTransaction(tx);
@@ -600,8 +602,9 @@
       integratorMethod = Object.hasOwn(INTEGRATOR_LABELS, parsed.integrator) ? parsed.integrator : 'semi-implicit';
       if (presetSelect) presetSelect.value = currentPreset;
       syncIntegratorUI();
-      saveDraft();
+      const savedOk = saveDraft() !== false;
       syncHistoryButtons();
+      return savedOk;
     } catch (err) {
       restoreUiTransaction(tx);
       throw err;
@@ -615,7 +618,7 @@
       let snapWarn = false;
       try { current = snapshotState(); } catch (_) { current = null; snapWarn = true; }
       const target = undoStack[undoStack.length - 1];
-      applyHistorySnapshot(target);
+      const savedOk = applyHistorySnapshot(target) !== false;
       pendingParamSnapshot = null;
       undoStack.pop();
       if (current !== null) {
@@ -623,7 +626,7 @@
         if (redoStack.length > MAX_HISTORY) redoStack.shift();
       }
       syncHistoryButtons();
-      setStatus(snapWarn ? 'Undid last change (previous live state could not be saved for redo).' : 'Undid last change.');
+      if (savedOk) setStatus(snapWarn ? 'Undid last change (previous live state could not be saved for redo).' : 'Undid last change.');
     } catch (err) {
       setStatus(err.message, true);
     }
@@ -636,7 +639,7 @@
       let snapWarn = false;
       try { current = snapshotState(); } catch (_) { current = null; snapWarn = true; }
       const target = redoStack[redoStack.length - 1];
-      applyHistorySnapshot(target);
+      const savedOk = applyHistorySnapshot(target) !== false;
       pendingParamSnapshot = null;
       redoStack.pop();
       if (current !== null) {
@@ -644,7 +647,7 @@
         if (undoStack.length > MAX_HISTORY) undoStack.shift();
       }
       syncHistoryButtons();
-      setStatus(snapWarn ? 'Redid change (previous live state could not be saved for undo).' : 'Redid change.');
+      if (savedOk) setStatus(snapWarn ? 'Redid change (previous live state could not be saved for undo).' : 'Redid change.');
     } catch (err) {
       setStatus(err.message, true);
     }
@@ -841,8 +844,8 @@
         accumulatedStepWork = 0;
         if (workEnergyTracker) workEnergyTracker.reset(initial);
         placing = false;
-        saveDraft();
-        setStatus('Body added.');
+        const savedOk = saveDraft() !== false;
+        if (savedOk) setStatus('Body added.');
         scheduleFrame();
         return;
       }
@@ -951,6 +954,8 @@
       return u;
     };
     const hasAnyU = g !== 0 || Gval !== 0 || springs.length > 0;
+    const uBeforeProj = hasAnyU ? computeProjU() : 0;
+    let anyProjected = false;
     for (let i = 0; i < bs.length; i++) {
       for (let j = i + 1; j < bs.length; j++) {
         const a = bs[i], b = bs[j];
@@ -959,13 +964,12 @@
         const nx = d > 1e-8 ? dx / d : 1, ny = d > 1e-8 ? dy / d : 0;
         const ia = a.fixed ? 0 : 1 / a.m, ib = b.fixed ? 0 : 1 / b.m, sum = ia + ib;
         if (!sum) continue;
-        const uBefore = hasAnyU ? computeProjU() : 0;
         const overlap = rr - d;
         a.x -= nx * overlap * ia / sum;
         a.y -= ny * overlap * ia / sum;
         b.x += nx * overlap * ib / sum;
         b.y += ny * overlap * ib / sum;
-        if (hasAnyU) dissWork += (computeProjU() - uBefore);
+        anyProjected = true;
         const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
         if (rel < 0) {
           const impulse = -(1 + sc.bounce) * rel / sum;
@@ -981,18 +985,16 @@
       for (const b of bs) {
         if (b.fixed) continue;
         if (b.x < b.r) {
-          const uBefore = (Gval !== 0 || springs.length > 0) ? computeProjU() : 0;
           b.x = b.r;
-          if (Gval !== 0 || springs.length > 0) dissWork += (computeProjU() - uBefore);
+          anyProjected = true;
           if (b.vx < 0) {
             const vn = b.vx;
             b.vx = -b.vx * sc.bounce;
             if (sc.bounce < 1) dissWork -= 0.5 * b.m * vn * vn * (1 - sc.bounce * sc.bounce);
           }
         } else if (b.x > 12 - b.r) {
-          const uBefore = (Gval !== 0 || springs.length > 0) ? computeProjU() : 0;
           b.x = 12 - b.r;
-          if (Gval !== 0 || springs.length > 0) dissWork += (computeProjU() - uBefore);
+          anyProjected = true;
           if (b.vx > 0) {
             const vn = b.vx;
             b.vx = -b.vx * sc.bounce;
@@ -1000,18 +1002,16 @@
           }
         }
         if (b.y < b.r) {
-          const uBefore = hasAnyU ? computeProjU() : 0;
           b.y = b.r;
-          if (hasAnyU) dissWork += (computeProjU() - uBefore);
+          anyProjected = true;
           if (b.vy < 0) {
             const vn = b.vy;
             b.vy = -b.vy * sc.bounce;
             if (sc.bounce < 1) dissWork -= 0.5 * b.m * vn * vn * (1 - sc.bounce * sc.bounce);
           }
         } else if (b.y > 8 - b.r) {
-          const uBefore = hasAnyU ? computeProjU() : 0;
           b.y = 8 - b.r;
-          if (hasAnyU) dissWork += (computeProjU() - uBefore);
+          anyProjected = true;
           if (b.vy > 0) {
             const vn = b.vy;
             b.vy = -b.vy * sc.bounce;
@@ -1019,6 +1019,9 @@
           }
         }
       }
+    }
+    if (anyProjected && hasAnyU) {
+      dissWork += (computeProjU() - uBeforeProj);
     }
     if (bs.some(b => ![b.x, b.y, b.vx, b.vy].every(Number.isFinite))) {
       throw Error('Simulation became unstable; reset or lower stiffness.');

@@ -12,7 +12,7 @@ const RealityCore=(function makeCore(){
   const reserved=new Set(["__proto__","constructor","prototype","tostring","valueof","hasownproperty","isprototypeof","propertyisenumerable","tolocalestring","__definegetter__","__definesetter__","__lookupgetter__","__lookupsetter__"]);
   if(!s||!finite(s.gravity,-30,30)||!finite(s.G,0,20)||!finite(s.bounce,0,1)||typeof s.wall!=="boolean"||!Array.isArray(s.bodies)||s.bodies.length<1||!Array.isArray(s.springs)||s.bodies.length>80||s.springs.length>160)throw Error("Invalid scene parameters.");
   const ids=new Set();
-  for(const b of s.bodies){if(!b||typeof b.id!=="string"||b.id.length===0||b.id.length>60||reserved.has(b.id.toLowerCase())||ids.has(b.id)||!finite(b.x,-100,100)||!finite(b.y,-100,100)||!finite(b.vx,-100,100)||!finite(b.vy,-100,100)||!finite(b.m,.01,100)||!finite(b.r,.02,1)||typeof b.fixed!=="boolean")throw Error("Invalid body.");ids.add(b.id);}
+  for(const b of s.bodies){if(!b||Array.isArray(b)||typeof b.id!=="string"||!/^[a-zA-Z0-9_-]{1,60}$/.test(b.id)||reserved.has(b.id.toLowerCase())||ids.has(b.id.toLowerCase())||!finite(b.x,-100,100)||!finite(b.y,-100,100)||!finite(b.vx,-100,100)||!finite(b.vy,-100,100)||!finite(b.m,.01,100)||!finite(b.r,.02,1)||typeof b.fixed!=="boolean")throw Error("Invalid body.");ids.add(b.id.toLowerCase());}
   for(const l of s.springs)if(!l||!ids.has(l.a)||!ids.has(l.b)||l.a===l.b||!finite(l.length,.05,20)||!finite(l.k,0,250)||!finite(l.damping,0,20))throw Error("Invalid spring.");
   return {gravity:s.gravity,G:s.G,bounce:s.bounce,wall:s.wall,bodies:s.bodies.map(b=>({id:b.id,x:b.x,y:b.y,vx:b.vx,vy:b.vy,m:b.m,r:b.r,fixed:b.fixed})),springs:s.springs.map(l=>({a:l.a,b:l.b,length:l.length,k:l.k,damping:l.damping}))};
  }
@@ -29,7 +29,7 @@ const RealityCore=(function makeCore(){
   if(bs.some(b=>![b.x,b.y,b.vx,b.vy].every(Number.isFinite)))throw Error("Simulation became unstable; reset or lower stiffness.");
   return s;
  }
- function energy(s){let kinetic=0,potential=0;for(const b of s.bodies){kinetic+=.5*b.m*(b.vx*b.vx+b.vy*b.vy);potential+=b.m*s.gravity*(8-b.y);}for(const l of s.springs){const a=s.bodies.find(b=>b.id===l.a),b=s.bodies.find(b=>b.id===l.b);potential+=.5*l.k*(Math.hypot(a.x-b.x,a.y-b.y)-l.length)**2;}for(let i=0;i<s.bodies.length;i++)for(let j=i+1;j<s.bodies.length;j++){const a=s.bodies[i],b=s.bodies[j];potential-=s.G*a.m*b.m/Math.sqrt((a.x-b.x)**2+(a.y-b.y)**2+.01);}return {kinetic,potential,total:kinetic+potential};}
+ function energy(s){let kinetic=0,potential=0;for(const b of s.bodies){if(!b.fixed)kinetic+=.5*b.m*(b.vx*b.vx+b.vy*b.vy);potential+=b.m*s.gravity*(8-b.y);}for(const l of s.springs){const a=s.bodies.find(b=>b.id===l.a),b=s.bodies.find(b=>b.id===l.b);potential+=.5*l.k*(Math.hypot(a.x-b.x,a.y-b.y)-l.length)**2;}for(let i=0;i<s.bodies.length;i++)for(let j=i+1;j<s.bodies.length;j++){const a=s.bodies[i],b=s.bodies[j];potential-=s.G*a.m*b.m/Math.sqrt((a.x-b.x)**2+(a.y-b.y)**2+.01);}return {kinetic,potential,total:kinetic+potential};}
   return {
     preset,
     validate,
