@@ -4180,17 +4180,186 @@ function createDimensionExport() {
             flagCssMalformed('Malformed CSS syntax: unmatched parenthesis, bracket, or brace.');
           }
         };
-        const RAW_CALC_CMT_OP_RE = /\bfont\s*:[^;{}]*?\b(?:calc|clamp|min|max|abs|sign|round|sin|cos|tan|sqrt|pow|exp|log|hypot)\([^;{}]*?(?:\/\*[\s\S]*?\*\/[+-]|[+-]\/\*[\s\S]*?\*\/)/i;
+        const RAW_MATH_PROPS = new Set(['font', 'font-size', 'line-height']);
+        const RAW_MATH_FUNCS = new Set(['calc', 'clamp', 'min', 'max', 'abs', 'sign', 'round', 'sin', 'cos', 'tan', 'sqrt', 'pow', 'exp', 'log', 'hypot']);
+        const hasRawCalcCommentAbuttingOp = (rawCss) => {
+          if (!rawCss || !rawCss.includes('/*') || !rawCss.includes('(')) return false;
+          const n = rawCss.length;
+          let i = 0;
+          let prop = '';
+          let inValue = false;
+          let inTargetProp = false;
+          let quote = 0;
+          const parenStack = [];
+          let prevKind = 'open';
+          let lastWasComment = false;
+          let lastIdent = '';
+          let afterHyphen = false;
+          const resetDecl = () => {
+            prop = '';
+            inValue = false;
+            inTargetProp = false;
+            parenStack.length = 0;
+            prevKind = 'open';
+            lastWasComment = false;
+            lastIdent = '';
+            afterHyphen = false;
+          };
+          while (i < n) {
+            const ch = rawCss.charCodeAt(i);
+            if (quote) {
+              const nxt = advanceQuote(rawCss, i, quote);
+              i = nxt.i;
+              quote = nxt.quote;
+              if (!quote) { prevKind = 'value'; lastWasComment = false; lastIdent = ''; afterHyphen = false; }
+              continue;
+            }
+            if (ch === 34 || ch === 39) {
+              quote = ch;
+              i++;
+              continue;
+            }
+            if (ch === 47 && rawCss.charCodeAt(i + 1) === 42) {
+              const ce = rawCss.indexOf('*/', i + 2);
+              i = ce < 0 ? n : ce + 2;
+              if (!inValue) {
+                if (prop.length < 64) prop += ' ';
+              } else if (parenStack.length > 0 && parenStack[parenStack.length - 1]) {
+                lastWasComment = true;
+              }
+              lastIdent = '';
+              afterHyphen = false;
+              continue;
+            }
+            if (ch === 123 || ch === 125 || ch === 59) {
+              resetDecl();
+              i++;
+              continue;
+            }
+            if (!inValue) {
+              if (ch === 58) {
+                inTargetProp = RAW_MATH_PROPS.has(trimAsciiWs(prop));
+                inValue = true;
+                prevKind = 'open';
+                lastWasComment = false;
+                lastIdent = '';
+                afterHyphen = false;
+                i++;
+                continue;
+              }
+              if (ch === 40) {
+                prop = '';
+                i++;
+                continue;
+              }
+              if (isAsciiWs(ch)) {
+                if (prop && prop.length < 64) prop += ' ';
+              } else if (prop.length < 64) {
+                prop += (ch >= 65 && ch <= 90) ? String.fromCharCode(ch + 32) : rawCss[i];
+              }
+              i++;
+              continue;
+            }
+            if (!inTargetProp) { i++; continue; }
+            if (isAsciiWs(ch)) {
+              lastWasComment = false;
+              lastIdent = '';
+              afterHyphen = false;
+              i++;
+              continue;
+            }
+            const topIsMath = parenStack.length > 0 && parenStack[parenStack.length - 1];
+            if (ch === 40) {
+              const isMath = RAW_MATH_FUNCS.has(lastIdent) || (topIsMath && lastIdent === '' && !afterHyphen);
+              parenStack.push(isMath);
+              prevKind = 'open';
+              lastWasComment = false;
+              lastIdent = '';
+              afterHyphen = false;
+              i++;
+              continue;
+            }
+            if (ch === 41) {
+              if (parenStack.length > 0) parenStack.pop();
+              prevKind = 'value';
+              lastWasComment = false;
+              lastIdent = '';
+              afterHyphen = false;
+              i++;
+              continue;
+            }
+            if (ch === 44) {
+              prevKind = 'comma';
+              lastWasComment = false;
+              lastIdent = '';
+              afterHyphen = false;
+              i++;
+              continue;
+            }
+            if (ch === 43 || ch === 45) {
+              if (topIsMath && prevKind === 'value') {
+                if (lastWasComment || (rawCss.charCodeAt(i + 1) === 47 && rawCss.charCodeAt(i + 2) === 42)) {
+                  return true;
+                }
+              }
+              afterHyphen = ch === 45 && lastIdent !== '';
+              prevKind = 'op';
+              lastWasComment = false;
+              lastIdent = '';
+              i++;
+              continue;
+            }
+            if (ch === 42 || ch === 47) {
+              prevKind = 'op';
+              lastWasComment = false;
+              lastIdent = '';
+              afterHyphen = false;
+              i++;
+              continue;
+            }
+            if (ch === 92 && i + 1 < n) {
+              i += 2;
+              prevKind = 'value';
+              lastWasComment = false;
+              lastIdent = '';
+              afterHyphen = false;
+              continue;
+            }
+            if ((ch >= 97 && ch <= 122) || (ch >= 65 && ch <= 90) || (ch >= 48 && ch <= 57) || ch === 95 || ch === 46 || ch === 37) {
+              let j = i;
+              let id = '';
+              while (j < n) {
+                const cj = rawCss.charCodeAt(j);
+                if ((cj >= 97 && cj <= 122) || (cj >= 65 && cj <= 90) || (cj >= 48 && cj <= 57) || cj === 95 || cj === 46 || cj === 37) {
+                  if (id.length < 32) id += (cj >= 65 && cj <= 90) ? String.fromCharCode(cj + 32) : rawCss[j];
+                  j++;
+                } else break;
+              }
+              lastIdent = afterHyphen ? '-blocked' : id;
+              afterHyphen = false;
+              prevKind = 'value';
+              lastWasComment = false;
+              i = j;
+              continue;
+            }
+            prevKind = 'other';
+            lastWasComment = false;
+            lastIdent = '';
+            afterHyphen = false;
+            i++;
+          }
+          return false;
+        };
         for (let si = 0; si < cleanSheets.length; si++) {
           if (cssComplexityFailed) break;
-          if (rawSheets && rawSheets[si] && RAW_CALC_CMT_OP_RE.test(rawSheets[si])) {
+          if (rawSheets && rawSheets[si] && hasRawCalcCommentAbuttingOp(rawSheets[si])) {
             findings.push({ rule: 'color-contrast', message: `${modeLabel}Malformed font math comment token (missing whitespace around +/-)` });
           }
           const rawHdrs = (rawSheets && rawSheets[si] && rawSheets[si].includes('/*')) ? extractRawRuleHeaders(rawSheets[si]) : { supports: [], selectors: [] };
           parseSheet(cleanSheets[si], baseRules, condGroups, rawHdrs.supports, rawHdrs.selectors);
         }
         for (const entry of modeDoc.inlineStyles) {
-          if (RAW_CALC_CMT_OP_RE.test(entry.style)) {
+          if (hasRawCalcCommentAbuttingOp(entry.style)) {
             findings.push({ rule: 'color-contrast', message: `${modeLabel}Malformed font math comment token (missing whitespace around +/-)` });
           }
         }
@@ -4304,7 +4473,23 @@ function createDimensionExport() {
             }
             return child;
           };
-          const realMainCount = (modeDoc.tags.get('main') || []).length;
+          const realMains = modeDoc.tags.get('main') || [];
+          const realMainCount = realMains.length;
+          if (realMainCount > 1) {
+            let allTopMainsVis = true;
+            let allTopMainsImp = true;
+            for (const attrs of realMains) {
+              const stRaw = attrs && typeof attrs.style === 'string' ? attrs.style : '';
+              if (!stRaw) { allTopMainsVis = false; break; }
+              const visDecl = parseDecls(getCleanCss(stRaw), INLINE_ORDER, () => {}).visibility;
+              const visLow = visDecl && typeof visDecl.value === 'string' ? trimAsciiWs(toAsciiLower(visDecl.value)) : '';
+              if (visLow !== 'visible') { allTopMainsVis = false; break; }
+              if (!visDecl.important) allTopMainsImp = false;
+            }
+            if (allTopMainsVis) {
+              mergeInlineInto(elMain, allTopMainsImp ? 'visibility:visible !important' : 'visibility:visible', INLINE_ORDER + 511);
+            }
+          }
           for (let iei = 0; iei < uniqueInlineEls.length; iei++) {
             const ie = uniqueInlineEls[iei];
             if (realMainCount === 1 && ie.ancestors.length === 0 && ie.tag === 'main' && (ie.ns === 'html' || !ie.ns)) {
@@ -4811,10 +4996,16 @@ function createDimensionExport() {
             }
             return null;
           };
+          const MAX_NESTED_VAR_CALLS = 128;
+          const MAX_NESTED_VAR_LEN = 4096;
+          const nestedMemo = new Map();
+          let nestedVarCalls = 0;
           const resolveNestedVars = (raw, depth = 0) => {
             if (!raw || typeof raw !== 'string') return raw;
-            if (depth > 32) return DEPTH_FAIL;
+            if (depth > 32 || raw.length > MAX_NESTED_VAR_LEN || nestedVarCalls > MAX_NESTED_VAR_CALLS) return DEPTH_FAIL;
+            if (nestedMemo.has(raw)) return nestedMemo.get(raw);
             if (!/var\(/i.test(raw)) return trimAsciiWs(raw);
+            if (++nestedVarCalls > MAX_NESTED_VAR_CALLS) return DEPTH_FAIL;
             let out = '';
             let i = 0;
             while (i < raw.length) {
@@ -4842,13 +5033,27 @@ function createDimensionExport() {
                   val = resolveNestedVars(val, depth + 1);
                   if (val === DEPTH_FAIL || val === null) return val;
                 }
+                if (out.length + val.length > MAX_NESTED_VAR_LEN) {
+                  nestedMemo.set(raw, DEPTH_FAIL);
+                  return DEPTH_FAIL;
+                }
                 out += val;
                 i = k + 1;
               } else {
+                if (out.length >= MAX_NESTED_VAR_LEN) {
+                  nestedMemo.set(raw, DEPTH_FAIL);
+                  return DEPTH_FAIL;
+                }
                 out += raw[i++];
               }
             }
-            return trimAsciiWs(out);
+            const res = trimAsciiWs(out);
+            if (res.length > MAX_NESTED_VAR_LEN) {
+              nestedMemo.set(raw, DEPTH_FAIL);
+              return DEPTH_FAIL;
+            }
+            nestedMemo.set(raw, res);
+            return res;
           };
           const evalVar = (name) => {
             if (tooManyVars || cyclic.has(name) || !varsMap.has(name)) return null;

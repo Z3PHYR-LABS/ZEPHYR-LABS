@@ -114,21 +114,23 @@ const SpatialCore = (function spatialCore() {
     return preset(name);
   }
 
+  function isPlainObject(o) {
+    if (!o || typeof o !== 'object' || Array.isArray(o) || o === Object.prototype) return false;
+    const pr = Object.getPrototypeOf(o);
+    if (pr === null) return !(Object.getOwnPropertyDescriptor(o, 'constructor')?.value?.prototype === o);
+    if (pr === Object.prototype) return true;
+    if (Object.getPrototypeOf(pr) !== null) return false;
+    const cd = Object.getOwnPropertyDescriptor(pr, 'constructor');
+    return !!cd && !cd.enumerable && typeof cd.value === 'function' && cd.value.name === 'Object' && Object.prototype.toString.call(o) === '[object Object]' && !Object.getOwnPropertyDescriptor(pr, Symbol.toStringTag);
+  }
+
   function migrate(s) {
     if (s === undefined) return defaults();
-    if (!s || typeof s !== 'object' || Array.isArray(s)) {
-      throw Error('Invalid experiment: top-level value must be a plain object.');
-    }
-    const proto = Object.getPrototypeOf(s);
-    if (proto !== null && Object.getPrototypeOf(proto) !== null) {
+    if (!isPlainObject(s)) {
       throw Error('Invalid experiment: top-level value must be a plain object.');
     }
     if (Object.keys(s).length === 0) return defaults();
-    const isPlainObjEarly = (o) => {
-      if (!o || typeof o !== 'object' || Array.isArray(o)) return false;
-      const pr = Object.getPrototypeOf(o);
-      return pr === null || Object.getPrototypeOf(pr) === null;
-    };
+    const isPlainObjEarly = isPlainObject;
     if (Array.isArray(s.bodies)) {
       for (let i = 0; i < s.bodies.length; i++) {
         if (!isPlainObjEarly(s.bodies[i])) {
@@ -322,9 +324,7 @@ const SpatialCore = (function spatialCore() {
   }
 
   function validate(s) {
-    if (!s || typeof s !== 'object' || Array.isArray(s)) throw Error('Invalid experiment');
-    const sProto = Object.getPrototypeOf(s);
-    if (sProto !== null && Object.getPrototypeOf(sProto) !== null) throw Error('Invalid experiment');
+    if (!isPlainObject(s)) throw Error('Invalid experiment');
 
     const rawSchema = s.schema;
     if (rawSchema !== undefined) {
@@ -339,11 +339,7 @@ const SpatialCore = (function spatialCore() {
     }
 
     const ids = new Set();
-    const isPlainObj = (o) => {
-      if (!o || typeof o !== 'object' || Array.isArray(o)) return false;
-      const pr = Object.getPrototypeOf(o);
-      return pr === null || Object.getPrototypeOf(pr) === null;
-    };
+    const isPlainObj = isPlainObject;
     for (let i = 0; i < s.bodies.length; i++) {
       const b = s.bodies[i];
       if (!isPlainObj(b)) throw Error('Invalid body ' + i);
@@ -404,14 +400,35 @@ const SpatialCore = (function spatialCore() {
     if (typeof dt !== 'number' || !Number.isFinite(dt) || dt <= 0 || dt > 0.1) {
       throw Error('Invalid dt: must be a positive finite number <= 0.1');
     }
+    if (!s || !Array.isArray(s.bodies)) {
+      throw Error('Invalid experiment');
+    }
+    if (s.springs !== undefined && !Array.isArray(s.springs)) {
+      throw Error('Invalid spring');
+    }
+    if ((s.springs?.length ?? 0) > 64) {
+      throw Error('Too many springs.');
+    }
 
     const bs = s.bodies;
     for (const b of bs) {
-      if (!b.fixed && (typeof b.m !== 'number' || !Number.isFinite(b.m) || b.m <= 0)) {
+      if (!b.fixed && (typeof b.m !== 'number' || !Number.isFinite(b.m))) {
+        throw Error('Non-finite body mass.');
+      }
+      if (!b.fixed && b.m <= 0) {
         throw Error('Invalid body mass: non-fixed body mass must be a positive finite number');
       }
       if (![...b.p, ...b.v].every(Number.isFinite)) {
         throw Error('Numerical instability');
+      }
+    }
+
+    for (const j of s.springs ?? []) {
+      if (!j || typeof j.k !== 'number' || !Number.isFinite(j.k) || typeof j.damping !== 'number' || !Number.isFinite(j.damping) || typeof j.length !== 'number' || !Number.isFinite(j.length)) {
+        throw Error('Non-finite spring parameter.');
+      }
+      if (j.k < 0 || j.damping < 0) {
+        throw Error('Invalid spring');
       }
     }
 
@@ -420,6 +437,7 @@ const SpatialCore = (function spatialCore() {
     }
 
     let maxCourant = 1;
+    let maxSub = 1;
     for (let i = 0; i < bs.length; i++) {
       if (bs[i].fixed) continue;
       let cTotal = 0;
@@ -430,11 +448,21 @@ const SpatialCore = (function spatialCore() {
           kTotal += j.k;
         }
       }
-      const rate = (cTotal / bs[i].m) * dt + Math.sqrt(kTotal / bs[i].m) * dt;
+      const cRate = (cTotal / bs[i].m) * dt;
+      const kRate = Math.sqrt(kTotal / bs[i].m) * dt;
+      const rate = cRate + kRate;
+      const sub = cRate * 2 + kRate * 16;
+      if (!Number.isFinite(cTotal) || !Number.isFinite(kTotal) || !Number.isFinite(rate) || !Number.isFinite(sub)) {
+        throw Error('Non-finite spring parameter.');
+      }
       if (rate > maxCourant) maxCourant = rate;
+      if (sub > maxSub) maxSub = sub;
+    }
+    if (!Number.isFinite(maxCourant) || !Number.isFinite(maxSub)) {
+      throw Error('Non-finite spring parameter.');
     }
     const MAX_SUBSTEPS = 2048;
-    const neededSubsteps = Math.max(1, Math.ceil(maxCourant * 16));
+    const neededSubsteps = Math.max(1, Math.ceil(maxSub));
     if (neededSubsteps > MAX_SUBSTEPS) {
       throw Error(`Simulation became unstable; Courant rate ${maxCourant.toFixed(2)} exceeds stability limit for maxSubsteps=${MAX_SUBSTEPS}.`);
     }

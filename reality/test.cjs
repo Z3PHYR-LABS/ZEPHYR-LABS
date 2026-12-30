@@ -239,6 +239,40 @@ const c=require("./core.js");console.log("Passed",(function checks(c){const ok=(
     assert.throws(() => c.validate(rcNpB), /Invalid body/i, 'R49 #9: RealityCore.validate rejects non-plain body');
     const rcNpS = c.preset('spring'); rcNpS.springs[0] = Object.assign([], { a: rcNpS.springs[0].a, b: rcNpS.springs[0].b, length: 1, k: 10, damping: 0 });
     assert.throws(() => c.validate(rcNpS), /Invalid spring/i, 'R49 #9: RealityCore.validate rejects Array spring');
+
+    // R50 #4: tightened isPlain (reject Object.prototype, null-proto subclass, double-wrapped null-proto; accept {}, Object.create(null), vm JSON.parse) + SpatialCore.step guards/damping
+    const vmMod = require('node:vm');
+    class BareNull extends null { constructor() { return Object.create(new.target.prototype); } }
+    const doubleNull = Object.create(Object.create(null));
+    const bareInst = new BareNull();
+    const vmProto = vmMod.runInNewContext('Object.prototype');
+    const vmPlain = vmMod.runInNewContext('JSON.parse("{}")');
+    for (const bad of [Object.prototype, vmProto, bareInst, doubleNull]) {
+      assert.throws(() => c.validate(bad), /Invalid scene/i, 'R50 #4: RealityCore rejects non-plain scene');
+      const rcBad = c.preset('spring');
+      const pBad = (bad === Object.prototype || bad === vmProto) ? bad : Object.assign(Object.create(Object.getPrototypeOf(bad)), rcBad.bodies[0]);
+      assert.throws(() => c.validate(Object.assign({}, rcBad, { bodies: [pBad] })), /Invalid body/i, 'R50 #4: RealityCore rejects non-plain body');
+      assert.throws(() => SP.validate(pBad), /Invalid experiment/i, 'R50 #4: SpatialCore.validate rejects non-plain root');
+      assert.throws(() => SP.migrate(pBad), /plain object/i, 'R50 #4: SpatialCore.migrate rejects non-plain root');
+    }
+    const rcFromNull = Object.assign(Object.create(null), c.preset('spring'));
+    assert.ok(c.validate(rcFromNull), 'R50 #4: RealityCore accepts Object.create(null)');
+    const rcFromVm = Object.assign(vmPlain, c.preset('spring'));
+    assert.ok(c.validate(rcFromVm), 'R50 #4: RealityCore accepts cross-realm vm JSON.parse("{}")');
+    const spFromVm = Object.assign(vmMod.runInNewContext('JSON.parse("{}")'), SP.preset('oscillator'));
+    assert.ok(SP.validate(spFromVm), 'R50 #4: SpatialCore accepts cross-realm vm JSON.parse("{}")');
+    const spFromNull = Object.assign(Object.create(null), SP.preset('oscillator'));
+    assert.ok(SP.validate(spFromNull), 'R50 #4: SpatialCore accepts Object.create(null)');
+
+    const spBase = () => ({ schema: 1, gravity: 0, bounce: 1, bodies: [{ id: 'a', p: [0, 2, 0], v: [0, 0, 0], m: 0.01, r: 0.2, fixed: false, color: '#fff' }, { id: 'b', p: [1, 2, 0], v: [0, 0, 0], m: 1, r: 0.2, fixed: true, color: '#fff' }], springs: [{ a: 0, b: 1, length: 1, k: 250, damping: 20 }] });
+    assert.throws(() => SP.step({ ...spBase(), springs: [{ a: 0, b: 1, length: 1, k: NaN, damping: 0 }] }, 0.01), /Non-finite spring parameter/i, 'R50 #4: non-finite j.k throws');
+    assert.throws(() => SP.step({ ...spBase(), springs: [{ a: 0, b: 1, length: 1, k: 10, damping: Infinity }] }, 0.01), /Non-finite spring parameter/i, 'R50 #4: non-finite j.damping throws');
+    const nanM = spBase(); nanM.bodies[0].m = NaN;
+    assert.throws(() => SP.step(nanM, 0.01), /Non-finite body mass/i, 'R50 #4: non-finite b.m throws');
+    assert.throws(() => SP.step({ ...spBase(), springs: Array.from({ length: 65 }, () => ({ a: 0, b: 1, length: 1, k: 1, damping: 0 })) }, 0.01), /Too many springs/i, 'R50 #4: >64 springs throws');
+    const modDamped = spBase(); modDamped.bodies[0].p[0] = -0.2;
+    SP.step(modDamped, 0.1);
+    assert.ok(modDamped.bodies[0].p.every(Number.isFinite) && modDamped.bodies[0].v.every(Number.isFinite), 'R50 #4: m=0.01, k=250, damping=20, dt=0.1 steps cleanly');
   }
 
   // --- reality/app.js ---

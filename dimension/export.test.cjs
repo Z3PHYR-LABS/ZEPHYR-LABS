@@ -2966,3 +2966,52 @@ test('PR #73 R49 falsification: sha512 trailing lone surrogate (#1), lenPow CSS 
   const singleMainDoc = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">${cspMeta}<title>T</title>${st('body{background:#fff;color:#000;}main{visibility:hidden;}')}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1" style="visibility:visible"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`;
   assert.equal(DimensionExport.auditAccessibility(singleMainDoc).pass, true, 'R49 #6: single-<main> inline visibility:visible overrides stylesheet hidden');
 });
+
+test('PR #73 R50 regression: resolveNestedVars DoS (#1), O(N) raw calc comment op scanner + ReDoS (#2), multi-<main> inline visibility:visible (#3)', () => {
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">`;
+  const mkDoc = (css, bodyExtra = '', mainTag = '<main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>') =>
+    `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">${cspMeta}<title>T</title>${css}</head><body><a href="#main" class="skip-link">S</a>${mainTag}${bodyExtra}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+
+  // #1: n=18, n=24 doubling chains and 16-level doubling fallback chain finish <50ms failing closed
+  for (const n of [18, 24]) {
+    const vars = [':root{--v0:1px;'];
+    for (let i = 1; i <= n; i++) vars.push(`--v${i}:var(--v${i - 1}) var(--v${i - 1});`);
+    vars.push(`}body{background:#fff;color:#000;}p{font-size:calc(16px + var(--v${n}));color:#777;}`);
+    const t0 = performance.now();
+    const res = DimensionExport.auditAccessibility(mkDoc(st(vars.join('')), '<p>X</p>'));
+    assert.ok(performance.now() - t0 < 50, `R50 #1: n=${n} doubling chain <50ms`);
+    assert.equal(res.pass, false, `R50 #1: n=${n} doubling chain fails closed`);
+  }
+  const fbVars = [':root{--u16:1px;'];
+  for (let i = 15; i >= 0; i--) fbVars.push(`--u${i}:var(--miss${i}, var(--u${i + 1}) var(--u${i + 1}));`);
+  fbVars.push('}body{background:#fff;color:#000;}p{font-size:calc(16px + var(--u0));color:#777;}');
+  const tf0 = performance.now();
+  const fbRes = DimensionExport.auditAccessibility(mkDoc(st(fbVars.join('')), '<p>X</p>'));
+  assert.ok(performance.now() - tf0 < 50, 'R50 #1: 16-level fallback doubling chain <50ms');
+  assert.equal(fbRes.pass, false, 'R50 #1: 16-level fallback doubling chain fails closed');
+
+  // #2: flagged & NOT flagged raw comment +/- cases + ReDoS <50ms
+  for (const bad of ['font:calc(16px+/*c*/2px) sans-serif;', 'font/**/:calc(16px+/*c*/2px) sans-serif;', 'font-size:calc(16px+/*c*/2px);', 'line-height:calc(1+/*c*/0.5);']) {
+    assert.ok(DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}p{${bad}}`), '<p>X</p>')).violations.some(v => /comment token/i.test(v.message)), `R50 #2: flagged "${bad}"`);
+  }
+  for (const ok of ['font:calc(16px + /*c*/-2px) sans-serif;', 'font: 16px/calc(10px) "a/*c*/+b";', 'font:calc(16px + 2px) "A/*c*/-B";', '--font:calc(16px + 2px) /*c*/-1;']) {
+    assert.ok(!DimensionExport.auditAccessibility(mkDoc(st(`body{background:#fff;color:#000;}p{${ok}}`), '<p>X</p>')).violations.some(v => /comment token/i.test(v.message)), `R50 #2: NOT flagged "${ok}"`);
+  }
+  for (const [label, css, extra] of [
+    ['style-2000', st('body{background:#fff;color:#000;}p{font:' + ' calc(1/*x*/'.repeat(2000) + '}'), '<p>X</p>'],
+    ['inline-1500', st('body{background:#fff;color:#000;}'), `<p style="font:${' calc('.repeat(1500)}${'/*a'.repeat(1500)}">X</p>`]
+  ]) {
+    const tr0 = performance.now();
+    DimensionExport.auditAccessibility(mkDoc(css, extra));
+    assert.ok(performance.now() - tr0 < 50, `R50 #2: ReDoS ${label} <50ms`);
+  }
+
+  // #3: multi-<main> inline visibility:visible requires ALL top-level <main> elements
+  const twoVis = '<main id="main" tabindex="-1" style="visibility:visible"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main><main style="visibility:visible"><p>B</p></main>';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{visibility:hidden;}'), '', twoVis)).pass, true, 'R50 #3: all multi-<main> inline visibility:visible passes');
+  const oneVisOnePlain = '<main id="main" tabindex="-1" style="visibility:visible"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main><main><p>B</p></main>';
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{visibility:hidden;}'), '', oneVisOnePlain)).pass, false, 'R50 #3: partial multi-<main> visibility:visible stays hidden');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}main{visibility:hidden !important;}'), '', twoVis)).pass, false, 'R50 #3: non-important multi-<main> loses to !important hidden');
+});
+
