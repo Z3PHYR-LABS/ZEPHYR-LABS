@@ -397,6 +397,7 @@
     initial = C.validate(newScene);
     t = 0;
     acc = 0;
+    last = 0;
     stepCount = 0;
     accumulatedStepWork = 0;
 
@@ -565,6 +566,7 @@
   if (stepBtn) {
     stepBtn.onclick = () => {
       running = false;
+      last = 0;
       if (playBtn) playBtn.textContent = 'Run';
       advance();
       draw();

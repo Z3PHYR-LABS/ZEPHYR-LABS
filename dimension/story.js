@@ -356,7 +356,7 @@ function createDimensionStory() {
     const width = options.viewportWidth || 1280;
     const height = options.viewportHeight || 720;
     const baseFocalRadius = s.focalRadius || 2.0;
-    const explicitFocalRadius = isFiniteNum(options.focalRadius) ? options.focalRadius : null;
+    const explicitFocalRadius = isFiniteNum(options.focalRadius, 0.1, 20) ? options.focalRadius : null;
     let focalRadius = explicitFocalRadius !== null ? explicitFocalRadius : baseFocalRadius;
 
     // Find bounding chapters

@@ -1403,7 +1403,7 @@ test('PR #73 R32 falsification: full JS-disabled scanHtml pass (SEC-R31-001/002,
   );
   assert.equal(DimensionExport.auditAccessibility(nsInterleavedFp).pass, true, 'Interleaved <noscript><style> FP must pass in true DOM order');
 
-  // 5. SCI-R31-001 & ARB-R31-002: non-vacuous effSigs delimiter injection via CSS custom property value (ARB-R32-005)
+  // 5. SCI-R31-001 & ARB-R31-002: non-vacuous effSigs delimiter injection via CSS custom property value (reverting effSigs encoding alone fails)
   const effSigInj = st(
     'body{background:#000;color:#fff;--b:#fff;}'
     + 'footer{background:#fff;color:#000;}'
@@ -1412,6 +1412,15 @@ test('PR #73 R32 falsification: full JS-disabled scanHtml pass (SEC-R31-001/002,
     + '@media (min-width:3px){footer{background:#000;color:var(--b);}}'
   );
   assert.equal(DimensionExport.auditAccessibility(mkDoc(effSigInj)).pass, false, 'SCI-R31-001/ARB-R31-002 non-vacuous effSigs injection must be caught');
+  const effSigInjDup = st(
+    'body{background:#000;color:#fff;--b:#fff;}'
+    + 'footer{background:#fff;color:#000;}'
+    + '@media (min-width:1px){body{--a:x|1:--b@0,0,0,1=#000;}}'
+    + '@media (min-width:2px){body{--a:x;--b:#000;}}'
+    + '@media (min-width:3px){body{--a:x|1:--b@0,0,0,1=#000;}}'
+    + '@media (min-width:4px){footer{background:#000;color:var(--b);}}'
+  );
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(effSigInjDup)).pass, false, 'effSigs duplicate-group delimiter injection must be caught');
 
   // 6. ARB-R31-005: element inline style contrast audit + 1MB srcdoc <style> byte budget + srcdoc noscript weak CSP
   assert.ok(
@@ -1600,13 +1609,13 @@ test('PR #73 R33 falsification: skipTagRest (SEC-R32-001), HTML5 entities & Win1
     'SCI-R32-002/ARB-R32-001: DOM-only <noscript><p class="footnote"> must trigger JS-off audit'
   );
 
-  // 6. SCI-R32-008: identical @media blocks collapse into single atomic unit
+  // 6. SCI-R32-008 & ARB-R33-006: identical @media blocks collapse into single atomic unit (genuinely fails if not collapsed)
   const identicalMedia = st(
-    'body{background:#000;color:#fff;}'
+    'body{background:#fff;color:#000;}'
     + '@media (min-width:1px){footer{color:#fff;}}'
-    + '@media  (min-width:1px) {footer{background:#fff;color:#000;}}'
+    + '@media  (min-width: 1px) {footer{background:#000;color:#fff;}}'
   );
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(identicalMedia)).pass, true, 'SCI-R32-008: identical @media blocks must not fail on unreachable subset');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(identicalMedia)).pass, true, 'SCI-R32-008: identical @media blocks with colon spacing must collapse cleanly');
 
   // 7. UX-R32-002: no transition on .skip-link in exportHTML and exportESMHTML
   const sc = DimensionCore.loadProductLaunch();
@@ -1629,4 +1638,183 @@ test('PR #73 R33 falsification: skipTagRest (SEC-R32-001), HTML5 entities & Win1
     assert.ok(telCam.effectiveDistance < expCam.effectiveDistance, `SCI-R32-007: ${w}x${h} telemetry (${telCam.effectiveDistance}) must be closer than exploded (${expCam.effectiveDistance})`);
   }
   assert.doesNotMatch(JSON.stringify(sc.story), /parametric environmental telemetry in a parametric/i, 'UX-R32-006: no duplicate "parametric"');
+});
+
+test('PR #73 R34 falsification: SEC-R33-001..010, SCI-R33-001..010, ARB-R33-001..009, UX-R33-006', () => {
+  const mkDoc = (css, extra = '', title = 'T', csp = "default-src 'none'; base-uri 'none'; form-action 'none'") => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${title}</title>${css}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main>${extra}</body></html>`;
+  const st = s => `<style>${s}</style>`;
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">`;
+
+  // 1. SEC-R33-001: leading '=' in attribute name (HTML5 §13.2.5.32)
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), `<div = 'x' style="color:#fff">Hidden</div>`)).pass,
+    false,
+    'SEC-R33-001: leading = attr name must not swallow style="color:#fff"'
+  );
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), `<script></script = 'x'><meta http-equiv="Content-Security-Policy" content="default-src *">`)).violations.some(v => v.rule === 'security-csp'),
+    'SEC-R33-001: skipTagRest must handle leading = in end tag'
+  );
+
+  // 2. SEC-R33-002 & SEC-R33-008: head closing on </body>, </br>, <noframes> allowed, entity ws not closing head
+  assert.ok(
+    DimensionExport.auditAccessibility(`<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>T</title>${st('body{background:#000;color:#fff;}')}</body>${cspMeta}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`).violations.some(v => v.rule === 'security-csp'),
+    'SEC-R33-002: </body> must close <head>'
+  );
+  assert.ok(
+    DimensionExport.auditAccessibility(`<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>T</title>${st('body{background:#000;color:#fff;}')}</br>${cspMeta}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`).violations.some(v => v.rule === 'security-csp'),
+    'SEC-R33-002: </br> must close <head>'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(`<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><noframes></noframes>${cspMeta}<title>T</title>${st('body{background:#000;color:#fff;}')}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`).pass,
+    true,
+    'SEC-R33-002: <noframes> is allowed in <head>'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(`<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">&#x20;${cspMeta}<title>T</title>${st('body{background:#000;color:#fff;}')}</head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`).pass,
+    true,
+    'SEC-R33-008: decoded ASCII whitespace entity &#x20; must not close <head>'
+  );
+
+  // 3. SEC-R33-003: SVG/MathML <style> ignores descendant <desc> text, keeps direct text before/after
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc('', '<svg><style>body{background:#fff<desc>/*</desc>;color:#fff;}</style></svg>')).pass,
+    false,
+    'SEC-R33-003: text inside <desc> must not comment out subsequent CSS in <style>'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc('', '<svg><style><desc>body{background:#000}</desc>body{background:#fff;color:#fff}</style></svg>')).pass,
+    false,
+    'SEC-R33-003: <desc> CSS must be ignored so white-on-white fails'
+  );
+
+  // 4. SEC-R33-004 / SCI-R33-001: <noscript><iframe srcdoc> audited unconditionally even with identical outer CSS
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<noscript><iframe srcdoc="<p style=&quot;color:#fff&quot;>bad</p>"></iframe></noscript>')).pass,
+    false,
+    'SEC-R33-004/SCI-R33-001: <noscript><iframe srcdoc> must be audited even when outer stylesheets match'
+  );
+
+  // 5. SEC-R33-005 & SCI-R33-009: unquoted url(x"y), unmatched '}', unclosed '"'
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc('', '<p style="background:url(x&quot;y);color:#fff;">Bad</p>')).pass,
+    false,
+    'SEC-R33-005: unquoted url(x"y) inline must not bleed quote into color:#fff'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('p{background:url(x"y);}body{background:#fff;color:#fff;}'))).pass,
+    false,
+    'SEC-R33-005: unquoted url(x"y) in <style> must not bleed quote into next rule'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<p style="color:#fff}">Bad</p>')).pass,
+    false,
+    'SCI-R33-009: unmatched } in inline style must fail closed'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<p style="font-family:&quot;x">Bad</p>')).pass,
+    false,
+    'SCI-R33-009: unclosed quote in inline style must fail closed'
+  );
+
+  // 6. SEC-R33-006 / SCI-R33-002: canonical sorted attrs on ancestor buckets
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div[data-theme="dark"]{background:#000;color:#fff;}'), '<div data-theme="dark"><p style="color:#fff">OK</p></div><div data-theme="light"><p style="color:#fff">BAD</p></div>')).pass,
+    false,
+    'SEC-R33-006/SCI-R33-002: distinct data-theme ancestors must not collide in dedup map'
+  );
+
+  // 7. SEC-R33-007: legacy prefix with trailing ';' + &bne;/&nvgt;/&nvlt;
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<a href="?x=&amp1;">ok</a>', '&amp1;')).pass,
+    true,
+    'SEC-R33-007: &amp1; in attr stays literal while text preserves semicolon'
+  );
+  assert.ok(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<a href="//evil.example">ok</a>', '&bne;&nvgt;&nvlt;')).violations.some(v => v.rule === 'offline-zero-external')
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '', '&bne;&nvgt;&nvlt;')).pass,
+    true,
+    'SEC-R33-007: &bne; &nvgt; &nvlt; decode to non-blank chars'
+  );
+
+  // 8. SEC-R33-009: 5,000 nested <div style="a:1"> finishes < 100ms and fails closed
+  const t0 = Date.now();
+  const deepHtml = '<div style="a:1">'.repeat(5000) + 'x' + '</div>'.repeat(5000);
+  const deepRes = DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), deepHtml));
+  const deepMs = Date.now() - t0;
+  assert.equal(deepRes.pass, false, 'SEC-R33-009: 5000 nested inline divs must fail closed');
+  assert.ok(deepMs < 100, `SEC-R33-009: 5000 nested divs must be linear < 100ms (took ${deepMs}ms)`);
+
+  // 9. SEC-R33-010 & SCI-R33-006: <html>/<body> first-wins attributes + selector matching
+  assert.equal(
+    DimensionExport.auditAccessibility(`<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">${cspMeta}<title>T</title>${st('body.dark{background:#000;color:#fff;}#b{color:#fff;}')}</head><body id="b" class="dark" style="background:#000"><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main><body style="background:#fff"></body></html>`).pass,
+    true,
+    'SEC-R33-010/SCI-R33-006: first <body> wins over duplicate <body style="background:#fff"> and matches body.dark/#b'
+  );
+
+  // 10. SCI-R33-003: background-color: none fails closed
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc('', '<p style="background:#fff;background-color:none;color:#fff">Bad</p>')).pass,
+    false,
+    'SCI-R33-003: background-color:none must fail closed as unparseable'
+  );
+
+  // 11. SCI-R33-007: NUL byte in CSS fails closed
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;\0color:#fff;}'))).pass,
+    false,
+    'SCI-R33-007: NUL byte in stylesheet must fail closed'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}'), '<p style="color:\0#fff">x</p>')).pass,
+    false,
+    'SCI-R33-007: NUL byte in inline style must fail closed'
+  );
+
+  // 12. SCI-R33-008: <basefont> void, <li> implicit close, </b> scoped, foreign inline style ignored for HTML contrast
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}ul{background:#000;color:#fff;}'), '<ul><li style="color:#fff">1<li style="color:#fff">2</ul>')).pass,
+    true,
+    'SCI-R33-008: implicit <li> close keeps sibling inside <ul>'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div.dk{background:#000;color:#fff;}'), '<div class="dk"><b></b><p style="color:#fff">OK</p></div>')).pass,
+    true,
+    'SCI-R33-008: </b> must not close <div>'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<svg><text style="color:#fff">svg text</text></svg>')).pass,
+    true,
+    'SCI-R33-008: foreign SVG inline style must not falsely trigger HTML text contrast failure'
+  );
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div.dk{background:#000;color:#fff;}'), '<basefont><div class="dk"><p style="color:#fff">OK</p></div>')).pass,
+    true,
+    'SCI-R33-008: <basefont> is void and does not wrap following elements'
+  );
+
+  // 13. SCI-R33-010: html{background:inherit} triggers propagateBodyBg
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('html{background:inherit;}body{background:#000;color:#fff;}'))).pass,
+    true,
+    'SCI-R33-010: html{background:inherit} must propagate body background to canvas'
+  );
+
+  // 14. ARB-R33-008: real :first-child matching on inline-styled element
+  assert.equal(
+    DimensionExport.auditAccessibility(mkDoc(st('body{background:#000;color:#fff;}p:first-child{background:#fff;}'), '<div><p style="color:#fff">First</p></div>')).pass,
+    false,
+    'ARB-R33-008: p:first-child{background:#fff} must match real first-child <p style="color:#fff">'
+  );
+
+  // 15. UX-R33-006: telemetry close-up on BOTH desktop and portrait mobile
+  const DimensionStory = require('./story.js');
+  const sc = DimensionCore.loadProductLaunch();
+  for (const [w, h] of [[1440, 900], [1280, 720], [1024, 768], [768, 1024], [390, 844], [360, 640], [320, 480]]) {
+    const expCam = DimensionStory.sampleCamera(sc.story, 0.33, { viewportWidth: w, viewportHeight: h, activeChapterIndex: 1 });
+    const telCam = DimensionStory.sampleCamera(sc.story, 0.66, { viewportWidth: w, viewportHeight: h, activeChapterIndex: 2 });
+    assert.ok(telCam.effectiveDistance < expCam.effectiveDistance, `UX-R33-006: ${w}x${h} telemetry (${telCam.effectiveDistance.toFixed(2)}) must be closer than exploded (${expCam.effectiveDistance.toFixed(2)})`);
+  }
 });

@@ -204,10 +204,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       spatialLinkContrast.ratio >= 4.5,
       `UX-0602: a[href="spatial.html"] contrast must be >= 4.5:1, got ${spatialLinkContrast.ratio.toFixed(2)}:1 (${spatialLinkContrast.fgStr} on ${spatialLinkContrast.bgStr})`
     );
-    const workerRes = await page.evaluate(async () => {
-      const r = await fetch('./sweep-worker.js');
-      return r.status;
-    });
+    const workerRes = (await page.request.get(base + '/reality/sweep-worker.js')).status();
     assert.equal(workerRes, 200, 'reality/sweep-worker.js must be served with HTTP 200');
     await page.click('#play');
     await page.selectOption('#preset', 'collision');
@@ -699,10 +696,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     assert.equal(await page.locator('#status').textContent(), '');
     const dimExportLoaded = await page.evaluate(() => typeof globalThis.DimensionExport === 'object' && typeof globalThis.DimensionExport.exportHTML === 'function');
     assert.equal(dimExportLoaded, true, 'dimension/export.js must be served and loaded (never silently fall back)');
-    const launchJsonStatus = await page.evaluate(async () => {
-      const r = await fetch('./examples/product-launch.json');
-      return r.status;
-    });
+    const launchJsonStatus = (await page.request.get(base + '/dimension/examples/product-launch.json')).status();
     assert.equal(launchJsonStatus, 200, 'dimension/examples/product-launch.json must be served with HTTP 200');
     assert(await page.locator('#view').evaluate(c => !!c.getContext('webgl')));
     await page.locator('#timeline').fill('500');
@@ -1764,10 +1758,9 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         const spPage = await spCtx.newPage();
         await spPage.goto(base + '/reality/spatial.html', { waitUntil: 'networkidle' });
         const initCount = Number((await spPage.locator('#metrics').textContent()).match(/(\d+) bodies/)[1]);
-        await spPage.locator('#add').click();
         const afterAddImmediate = await spPage.evaluate(() => {
-          const m = document.getElementById('metrics').textContent;
-          return m;
+          document.getElementById('add').click();
+          return document.getElementById('metrics').textContent;
         });
         assert.match(afterAddImmediate, new RegExp(`\\| ${initCount + 1} bodies \\|`), 'UX-R32-007: #add must update #metrics synchronously');
         const syncResetText = await spPage.evaluate(() => {
@@ -1780,7 +1773,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       }
     }
 
-    // R33: Launch Site destroy() removes [data-stage-idx] listeners and guards jumpToStage (UX-R32-004)
+    // R33: Launch Site destroy() removes [data-stage-idx] listeners and guards jumpToStage (UX-R32-004, ARB-R33-011)
     {
       const lsCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
       try {
@@ -1789,7 +1782,13 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         await lsPage.setContent(lsHtml, { waitUntil: 'load' });
         const destroyCheck = await lsPage.evaluate(() => {
           let calls = 0;
+          let removedStageListeners = 0;
           const origScrollTo = window.scrollTo;
+          const origRemove = EventTarget.prototype.removeEventListener;
+          EventTarget.prototype.removeEventListener = function(type, listener, opts) {
+            if (type === 'click' && this instanceof Element && this.hasAttribute('data-stage-idx')) removedStageListeners++;
+            return origRemove.call(this, type, listener, opts);
+          };
           window.scrollTo = () => { calls++; };
           window.__dimensionPlayer.destroy();
           calls = 0;
@@ -1798,8 +1797,10 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
           document.querySelector('[data-stage-idx="1"]').click();
           const afterClick = calls;
           window.scrollTo = origScrollTo;
-          return { afterJump, afterClick };
+          EventTarget.prototype.removeEventListener = origRemove;
+          return { afterJump, afterClick, removedStageListeners };
         });
+        assert.equal(destroyCheck.removedStageListeners, 4, `UX-R32-004/ARB-R33-011: destroy() must remove all 4 stage-btn click listeners (got ${destroyCheck.removedStageListeners})`);
         assert.equal(destroyCheck.afterJump, 0, 'UX-R32-004: jumpToStage() must be a no-op after destroy()');
         assert.equal(destroyCheck.afterClick, 0, 'UX-R32-004: stage button listeners must be removed on destroy()');
       } finally {

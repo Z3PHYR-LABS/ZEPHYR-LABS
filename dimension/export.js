@@ -985,7 +985,8 @@ function createDimensionExport() {
       Hat: '^', lowbar: '_', UnderBar: '_', grave: '`', DiacriticalGrave: '`',
       lcub: '{', lbrace: '{', vert: '|', verbar: '|', VerticalLine: '|',
       rcub: '}', rbrace: '}', tilde: '\u02dc', DiacriticalTilde: '\u02dc', fjlig: 'fj',
-      colon: ':', Colon: '\u2237', Proportion: '\u2237', sol: '/', bsol: '\\', Tab: '\t', NewLine: '\n'
+      colon: ':', Colon: '\u2237', Proportion: '\u2237', sol: '/', bsol: '\\', Tab: '\t', NewLine: '\n',
+      bne: '=\u20e5', nvgt: '>\u20d2', nvlt: '<\u20d2'
     });
     const WIN1252_C1 = {
       0x80: 0x20ac, 0x82: 0x201a, 0x83: 0x0192, 0x84: 0x201e, 0x85: 0x2026,
@@ -1006,12 +1007,12 @@ function createDimensionExport() {
           const mapped = hasOwn.call(WIN1252_C1, cp) ? WIN1252_C1[cp] : cp;
           return String.fromCodePoint(mapped);
         }
-        if (semi === ';') {
-          return hasOwn.call(NAMED_HTML_ENTITIES, ent) ? NAMED_HTML_ENTITIES[ent] : m;
+        if (semi === ';' && hasOwn.call(NAMED_HTML_ENTITIES, ent)) {
+          return NAMED_HTML_ENTITIES[ent];
         }
-        const nextCh = full.charCodeAt(offset + m.length);
+        const nextCh = semi === ';' ? 59 : full.charCodeAt(offset + m.length);
         const isAttrBlocked = inAttr && (nextCh === 61 || (nextCh >= 48 && nextCh <= 57) || (nextCh >= 65 && nextCh <= 90) || (nextCh >= 97 && nextCh <= 122));
-        if (LEGACY_NO_SEMI_ENTITIES.has(ent)) {
+        if (semi !== ';' && LEGACY_NO_SEMI_ENTITIES.has(ent)) {
           return isAttrBlocked ? m : NAMED_HTML_ENTITIES[ent];
         }
         for (const leg of LEGACY_NO_SEMI_SORTED) {
@@ -1020,7 +1021,7 @@ function createDimensionExport() {
             if (inAttr && (afterCh === 61 || (afterCh >= 48 && afterCh <= 57) || (afterCh >= 65 && afterCh <= 90) || (afterCh >= 97 && afterCh <= 122))) {
               return m;
             }
-            return NAMED_HTML_ENTITIES[leg] + ent.slice(leg.length);
+            return NAMED_HTML_ENTITIES[leg] + ent.slice(leg.length) + semi;
           }
         }
         return m;
@@ -1137,10 +1138,30 @@ function createDimensionExport() {
       return total;
     };
     const HAS_NOSCRIPT_RE = /<noscript[\s/>]|<noscript$/i;
-    const HEAD_ALLOWED_TAGS = new Set(['html', 'head', 'title', 'base', 'basefont', 'bgsound', 'link', 'meta', 'style', 'script', 'template', 'noscript']);
+    const HEAD_ALLOWED_TAGS = new Set(['html', 'head', 'title', 'base', 'basefont', 'bgsound', 'link', 'meta', 'noframes', 'style', 'script', 'template', 'noscript']);
     const HEAD_NOSCRIPT_ALLOWED_TAGS = new Set(['basefont', 'bgsound', 'link', 'meta', 'noframes', 'style']);
-    const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+    const VOID_TAGS = new Set(['area', 'base', 'basefont', 'bgsound', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
     const P_CLOSE_TAGS = new Set(['address', 'article', 'aside', 'blockquote', 'details', 'dialog', 'dd', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'search', 'section', 'table', 'ul']);
+    const HTML_SCOPE_STOP = new Set(['applet', 'caption', 'html', 'table', 'td', 'th', 'marquee', 'object', 'template']);
+    const BUTTON_SCOPE_STOP = new Set([...HTML_SCOPE_STOP, 'button']);
+    const LIST_SCOPE_STOP = new Set([...HTML_SCOPE_STOP, 'ol', 'ul']);
+    const TABLE_CELL_STOP = new Set(['html', 'table', 'template']);
+    const BLOCK_CLOSE_GUARD = new Set([
+      'address', 'applet', 'article', 'aside', 'blockquote', 'body', 'button', 'caption', 'center', 'colgroup',
+      'dd', 'details', 'dialog', 'dir', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form',
+      'frame', 'frameset', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'header', 'hgroup', 'html', 'iframe',
+      'li', 'listing', 'main', 'marquee', 'menu', 'nav', 'noembed', 'noframes', 'noscript', 'object', 'ol', 'p',
+      'plaintext', 'pre', 'script', 'search', 'section', 'select', 'style', 'summary', 'table', 'tbody', 'td',
+      'template', 'textarea', 'tfoot', 'th', 'thead', 'title', 'tr', 'ul', 'xmp'
+    ]);
+    const INLINE_FMT_TAGS = new Set(['a', 'b', 'big', 'code', 'em', 'font', 'i', 'nobr', 's', 'small', 'strike', 'strong', 'tt', 'u']);
+    const getCanonAttrs = (node) => {
+      if (node.canonAttrs === null) {
+        const keys = Object.keys(node.attrs).filter(k => k !== 'style').sort();
+        node.canonAttrs = keys.map(k => [k, node.attrs[k]]);
+      }
+      return node.canonAttrs;
+    };
     const parseClassTokens = (raw) => (typeof raw === 'string' && raw.trim()) ? raw.split(/[ \t\n\f\r]+/).filter(Boolean).map(toAsciiLower) : [];
     const skipTagRest = (src, startIdx) => {
       let p = startIdx;
@@ -1155,9 +1176,10 @@ function createDimensionExport() {
           p++;
           continue;
         }
+        const ks = p;
         while (p < n) {
           const ac = src.charCodeAt(p);
-          if (ac <= 32 ? (ac === 32 || ac === 9 || ac === 10 || ac === 12 || ac === 13) : (ac === 61 || ac === 62 || ac === 47)) break;
+          if (ac <= 32 ? (ac === 32 || ac === 9 || ac === 10 || ac === 12 || ac === 13) : ((ac === 61 && p > ks) || ac === 62 || ac === 47)) break;
           p++;
         }
         ch = src.charCodeAt(p);
@@ -1189,6 +1211,14 @@ function createDimensionExport() {
       const resourceUrls = [];
       const extraCspMetas = [];
       const headCspMetas = [];
+      const htmlNode = { id: '', classes: [], attrs: Object.create(null), style: '' };
+      const bodyNode = { id: '', classes: [], attrs: Object.create(null), style: '' };
+      const ROOT_KEY = Symbol('ROOT_KEY');
+      const parentBucketMap = new Map();
+      let distinctInlineBuckets = 0;
+      let inlineDomOverflow = false;
+      let bodyChildCount = 0;
+      let bodyLastChild = null;
       let titleText = null;
       let hasDoctype = false;
       let sawPreDoctypeContent = false;
@@ -1197,6 +1227,24 @@ function createDimensionExport() {
       const templateFrames = [];
       const nsStack = []; // { ns: 'svg'|'math', tag, ip: 'none'|'html'|'mathml-text', styleBuf: string|null }
       const domStack = [];
+      let openP = 0, openLi = 0, openDtDd = 0, openTdTh = 0;
+      const popDomTo = (newLen) => {
+        while (domStack.length > newLen) {
+          const dt = domStack.pop().tag;
+          if (dt === 'p') openP--;
+          else if (dt === 'li') openLi--;
+          else if (dt === 'dt' || dt === 'dd') openDtDd--;
+          else if (dt === 'td' || dt === 'th') openTdTh--;
+        }
+      };
+      const pushDomNode = (nd) => {
+        const dt = nd.tag;
+        if (dt === 'p') openP++;
+        else if (dt === 'li') openLi++;
+        else if (dt === 'dt' || dt === 'dd') openDtDd++;
+        else if (dt === 'td' || dt === 'th') openTdTh++;
+        domStack.push(nd);
+      };
       const isForeignForTag = (tagName) => {
         if (nsStack.length === 0) return false;
         const top = nsStack[nsStack.length - 1];
@@ -1212,12 +1260,9 @@ function createDimensionExport() {
       };
       const appendForeignStyleText = (chunk, isCdata = false) => {
         if (!chunk || templateFrames.length > 0 || nsStack.length === 0) return;
-        const minFrame = templateFrames.length > 0 ? templateFrames[templateFrames.length - 1] : 0;
-        for (let si = nsStack.length - 1; si >= minFrame; si--) {
-          if (nsStack[si].styleBuf !== null) {
-            nsStack[si].styleBuf += (!isCdata && chunk.includes('&')) ? decodeHtmlEntities(chunk, false) : chunk;
-            break;
-          }
+        const top = nsStack[nsStack.length - 1];
+        if (top.styleBuf !== null) {
+          top.styleBuf += (!isCdata && chunk.includes('&')) ? decodeHtmlEntities(chunk, false) : chunk;
         }
       };
       const len = src.length;
@@ -1226,13 +1271,22 @@ function createDimensionExport() {
         if (typeof url === 'string') resourceUrls.push({ url, allowSafeMediaData: Boolean(allowSafeMediaData) });
       };
       const pushTag = (name, attrs, isForeignNow) => {
-        if (templateFrames.length > 0) return;
+        if (templateFrames.length > 0) return null;
         if (!isForeignNow) {
           let list = tags.get(name);
           if (!list) { list = []; tags.set(name, list); }
           list.push(attrs);
           if (name === 'meta' && toAsciiLower(attrs['http-equiv'] || '') === 'content-security-policy' && !headClosed && nsStack.length === 0) {
             headCspMetas.push(attrs);
+          }
+          if (name === 'html' || name === 'body') {
+            const target = name === 'html' ? htmlNode : bodyNode;
+            for (const k of Object.keys(attrs)) {
+              if (!(k in target.attrs)) target.attrs[k] = attrs[k];
+            }
+            target.id = typeof target.attrs.id === 'string' ? trimAsciiWs(target.attrs.id) : '';
+            target.classes = parseClassTokens(target.attrs.class);
+            target.style = (typeof target.attrs.style === 'string' && target.attrs.style.trim()) ? target.attrs.style : '';
           }
         }
         if (typeof attrs.src === 'string') pushUrl(attrs.src, SAFE_MEDIA_SRC_TAGS.has(name));
@@ -1279,7 +1333,7 @@ function createDimensionExport() {
           } else {
             const subOn = scanHtml(attrs.srcdoc, depth + 1, false);
             const subOff = HAS_NOSCRIPT_RE.test(attrs.srcdoc) ? scanHtml(attrs.srcdoc, depth + 1, true) : null;
-            srcdocDocs.push({ docOn: subOn, docOff: subOff });
+            srcdocDocs.push({ rawSrcdoc: attrs.srcdoc, docOn: subOn, docOff: subOff });
             const onBytes = sumBytes(subOn.styles) + sumInlineBytes(subOn.inlineStyles) + subOn.srcdocCssBytes;
             const offBytes = subOff ? (sumBytes(subOff.styles) + sumInlineBytes(subOff.inlineStyles) + subOff.srcdocCssBytes) : 0;
             srcdocCssBytes += Math.max(onBytes, offBytes);
@@ -1295,24 +1349,72 @@ function createDimensionExport() {
         const styleVal = (typeof attrs.style === 'string' && attrs.style.trim()) ? attrs.style : '';
         if (styleVal) {
           inlineStyles.push({ tag: name, style: styleVal });
-          const idVal = typeof attrs.id === 'string' ? trimAsciiWs(attrs.id) : '';
-          const clsArr = parseClassTokens(attrs.class);
-          inlineEls.push({
-            tag: name,
-            id: idVal,
-            classes: clsArr,
-            attrs: Object.assign(Object.create(null), attrs),
-            style: styleVal,
-            ancestors: (name === 'html' || name === 'body') ? [] : domStack.map(n => ({ tag: n.tag, id: n.id, classes: n.classes, attrs: n.attrs, style: n.style }))
-          });
         }
+        if (!isForeignNow && nsStack.length === 0 && name !== 'html' && name !== 'body' && name !== 'head') {
+          const parentFrame = domStack.length > 0 ? domStack[domStack.length - 1] : null;
+          let isFirstChild;
+          if (parentFrame) {
+            isFirstChild = parentFrame.childCount === 0;
+            if (parentFrame.lastChild) parentFrame.lastChild.isLastChild = false;
+          } else {
+            isFirstChild = bodyChildCount === 0;
+            if (bodyLastChild) bodyLastChild.isLastChild = false;
+          }
+          const node = {
+            tag: name,
+            id: typeof attrs.id === 'string' ? trimAsciiWs(attrs.id) : '',
+            classes: parseClassTokens(attrs.class),
+            attrs: Object.assign(Object.create(null), attrs),
+            canonAttrs: null,
+            style: styleVal,
+            parent: parentFrame,
+            depth: domStack.length,
+            isFirstChild,
+            isLastChild: true,
+            childCount: 0,
+            lastChild: null
+          };
+          if (parentFrame) {
+            parentFrame.lastChild = node;
+            parentFrame.childCount++;
+          } else {
+            bodyLastChild = node;
+            bodyChildCount++;
+          }
+          if (styleVal) {
+            if (node.depth > 64) {
+              inlineDomOverflow = true;
+            } else {
+              const pKey = parentFrame || ROOT_KEY;
+              let bMap = parentBucketMap.get(pKey);
+              if (!bMap) { bMap = new Map(); parentBucketMap.set(pKey, bMap); }
+              const selfKey = JSON.stringify([node.tag, node.id, node.classes, getCanonAttrs(node), node.style]);
+              let bucket = bMap.get(selfKey);
+              if (!bucket) {
+                if (++distinctInlineBuckets > 256) {
+                  inlineDomOverflow = true;
+                } else {
+                  bucket = { first: node.isFirstChild ? node : null, mid: node.isFirstChild ? null : node, last: node };
+                  bMap.set(selfKey, bucket);
+                }
+              } else {
+                if (node.isFirstChild && !bucket.first) bucket.first = node;
+                else if (!node.isFirstChild && !bucket.mid) bucket.mid = node;
+                bucket.last = node;
+              }
+            }
+          }
+          return node;
+        }
+        return null;
       };
       const isNameBound = (ch) => Number.isNaN(ch) || isAsciiWs(ch) || ch === 62 || ch === 47;
       while (i < len) {
         const lt = src.indexOf('<', i);
         if (lt < 0) {
           const tail = src.slice(i);
-          if (trimAsciiWs(tail).length > 0) {
+          const decodedTail = tail.includes('&') ? decodeHtmlEntities(tail, false) : tail;
+          if (trimAsciiWs(decodedTail).length > 0) {
             if (!sawPreDoctypeContent) sawPreDoctypeContent = true;
             if (templateFrames.length === 0 && nsStack.length === 0) { headClosed = true; inHeadNoscript = false; }
           }
@@ -1321,7 +1423,8 @@ function createDimensionExport() {
         }
         if (lt > i) {
           const seg = src.slice(i, lt);
-          if (trimAsciiWs(seg).length > 0) {
+          const decodedSeg = seg.includes('&') ? decodeHtmlEntities(seg, false) : seg;
+          if (trimAsciiWs(decodedSeg).length > 0) {
             if (!sawPreDoctypeContent) sawPreDoctypeContent = true;
             if (templateFrames.length === 0 && nsStack.length === 0) { headClosed = true; inHeadNoscript = false; }
           }
@@ -1388,14 +1491,25 @@ function createDimensionExport() {
               const savedLen = templateFrames.pop();
               popNsTo(savedLen);
             } else if (templateFrames.length === 0 && nsStack.length === 0) {
-              if (endName === 'head' && !headClosed) {
+              if ((endName === 'head' || endName === 'body' || endName === 'html' || endName === 'br') && !headClosed) {
                 headClosed = true;
                 inHeadNoscript = false;
               } else if (endName === 'noscript' && inHeadNoscript && scriptingDisabled) {
                 inHeadNoscript = false;
               }
-              for (let di = domStack.length - 1; di >= 0; di--) {
-                if (domStack[di].tag === endName) { domStack.length = di; break; }
+              if (INLINE_FMT_TAGS.has(endName)) {
+                for (let di = domStack.length - 1; di >= 0; di--) {
+                  const dtg = domStack[di].tag;
+                  if (dtg === endName) { popDomTo(di); break; }
+                  if (BLOCK_CLOSE_GUARD.has(dtg)) break;
+                }
+              } else {
+                const selfIsStop = HTML_SCOPE_STOP.has(endName);
+                for (let di = domStack.length - 1; di >= 0; di--) {
+                  const dtg = domStack[di].tag;
+                  if (dtg === endName) { popDomTo(di); break; }
+                  if (!selfIsStop && HTML_SCOPE_STOP.has(dtg)) break;
+                }
               }
             }
             i = skipTagRest(src, p);
@@ -1432,7 +1546,7 @@ function createDimensionExport() {
           let isUpper = false;
           while (p < len) {
             const ac = src.charCodeAt(p);
-            if (ac <= 32 ? (ac === 32 || ac === 9 || ac === 10 || ac === 12 || ac === 13) : (ac === 61 || ac === 62 || ac === 47)) break;
+            if (ac <= 32 ? (ac === 32 || ac === 9 || ac === 10 || ac === 12 || ac === 13) : ((ac === 61 && p > ks) || ac === 62 || ac === 47)) break;
             if (ac >= 65 && ac <= 90) isUpper = true;
             p++;
           }
@@ -1523,10 +1637,37 @@ function createDimensionExport() {
             }
           }
         }
-        if (!isForeignNow && templateFrames.length === 0 && P_CLOSE_TAGS.has(tagName) && domStack.length > 0 && domStack[domStack.length - 1].tag === 'p') {
-          domStack.pop();
+        if (!isForeignNow && templateFrames.length === 0 && nsStack.length === 0) {
+          if (openP > 0 && P_CLOSE_TAGS.has(tagName)) {
+            for (let di = domStack.length - 1; di >= 0; di--) {
+              const dtg = domStack[di].tag;
+              if (dtg === 'p') { popDomTo(di); break; }
+              if (BUTTON_SCOPE_STOP.has(dtg)) break;
+            }
+          }
+          if (tagName === 'li' && openLi > 0) {
+            for (let di = domStack.length - 1; di >= 0; di--) {
+              const dtg = domStack[di].tag;
+              if (dtg === 'li') { popDomTo(di); break; }
+              if (LIST_SCOPE_STOP.has(dtg) || dtg === 'menu') break;
+            }
+          } else if ((tagName === 'dt' || tagName === 'dd') && openDtDd > 0) {
+            for (let di = domStack.length - 1; di >= 0; di--) {
+              const dtg = domStack[di].tag;
+              if (dtg === 'dt' || dtg === 'dd') { popDomTo(di); break; }
+              if (HTML_SCOPE_STOP.has(dtg) || dtg === 'dl') break;
+            }
+          } else if ((tagName === 'td' || tagName === 'th') && openTdTh > 0) {
+            for (let di = domStack.length - 1; di >= 0; di--) {
+              const dtg = domStack[di].tag;
+              if (dtg === 'td' || dtg === 'th') { popDomTo(di); break; }
+              if (TABLE_CELL_STOP.has(dtg)) break;
+            }
+          } else if (tagName === 'option' && domStack.length > 0 && domStack[domStack.length - 1].tag === 'option') {
+            popDomTo(domStack.length - 1);
+          }
         }
-        pushTag(tagName, attrs, isForeignNow);
+        const domNode = pushTag(tagName, attrs, isForeignNow);
         if (isForeignNow) {
           i = p;
           continue;
@@ -1547,9 +1688,8 @@ function createDimensionExport() {
             i = closeIdx >= 0 ? closeEnd : len;
             continue;
           }
-          if (templateFrames.length === 0) {
-            const stV = (typeof attrs.style === 'string' && attrs.style.trim()) ? attrs.style : '';
-            domStack.push({ tag: 'noscript', id: typeof attrs.id === 'string' ? trimAsciiWs(attrs.id) : '', classes: parseClassTokens(attrs.class), attrs: Object.assign(Object.create(null), attrs), style: stV });
+          if (templateFrames.length === 0 && domNode) {
+            pushDomNode(domNode);
           }
           i = p;
           continue;
@@ -1621,15 +1761,41 @@ function createDimensionExport() {
           }
           i = closeIdx >= 0 ? closeEnd : len;
         } else {
-          if (templateFrames.length === 0 && nsStack.length === 0 && !VOID_TAGS.has(tagName) && tagName !== 'html' && tagName !== 'body' && tagName !== 'head') {
-            const stV = (typeof attrs.style === 'string' && attrs.style.trim()) ? attrs.style : '';
-            domStack.push({ tag: tagName, id: typeof attrs.id === 'string' ? trimAsciiWs(attrs.id) : '', classes: parseClassTokens(attrs.class), attrs: Object.assign(Object.create(null), attrs), style: stV });
+          if (domNode && !VOID_TAGS.has(tagName) && tagName !== 'html' && tagName !== 'body' && tagName !== 'head') {
+            pushDomNode(domNode);
           }
           i = p;
         }
       }
       popNsTo(0);
-      return { tags, styles, srcdocDocs, srcdocCssBytes, inlineStyles, inlineEls, titleText, hasDoctype, resourceUrls, extraCspMetas, headCspMetas };
+      for (const bMap of parentBucketMap.values()) {
+        for (const bucket of bMap.values()) {
+          const picks = [];
+          for (const nd of [bucket.first, bucket.mid, bucket.last]) {
+            if (nd && !picks.includes(nd)) picks.push(nd);
+          }
+          for (const nd of picks) {
+            const ancestors = [];
+            let cur = nd.parent;
+            while (cur) {
+              ancestors.push({
+                tag: cur.tag, id: cur.id, classes: cur.classes, attrs: cur.attrs,
+                canonAttrs: getCanonAttrs(cur), style: cur.style,
+                isFirstChild: cur.isFirstChild, isLastChild: cur.isLastChild
+              });
+              cur = cur.parent;
+            }
+            ancestors.reverse();
+            inlineEls.push({
+              tag: nd.tag, id: nd.id, classes: nd.classes, attrs: nd.attrs,
+              canonAttrs: getCanonAttrs(nd), style: nd.style,
+              isFirstChild: nd.isFirstChild, isLastChild: nd.isLastChild,
+              ancestors
+            });
+          }
+        }
+      }
+      return { tags, styles, srcdocDocs, srcdocCssBytes, inlineStyles, inlineEls, htmlNode, bodyNode, inlineDomOverflow, titleText, hasDoctype, resourceUrls, extraCspMetas, headCspMetas };
     };
 
     const parsedDoc = scanHtml(htmlString, 0, false);
@@ -1980,8 +2146,23 @@ function createDimensionExport() {
       }
       return { value: s0, important: false };
     };
+    const skipUnquotedUrl = (str, idx, onUnclosed) => {
+      if (!matchAsciiAt(str, idx, 'url(') || (idx > 0 && isCssIdentChar(str.charCodeAt(idx - 1)))) return -1;
+      let p = idx + 4;
+      while (p < str.length && isAsciiWs(str.charCodeAt(p))) p++;
+      if (p < str.length && (str.charCodeAt(p) === 34 || str.charCodeAt(p) === 39)) return -1;
+      while (p < str.length) {
+        const ch = str.charCodeAt(p);
+        if (ch === 92) { p += 2; continue; }
+        if (ch === 41) return p + 1;
+        p++;
+      }
+      if (onUnclosed) onUnclosed('Malformed CSS syntax: unclosed url() token.');
+      return str.length;
+    };
     const parseDecls = (bodyStr, ruleOrder, onMalformed) => {
       const out = Object.create(null);
+      if (bodyStr.includes('\0') && onMalformed) onMalformed('Malformed CSS syntax: NUL byte in style block.');
       let i = 0, start = 0, quote = 0, paren = 0, brace = 0;
       const commit = (seg, declOff) => {
         if (seg.includes('{')) return;
@@ -1992,7 +2173,7 @@ function createDimensionExport() {
         const key = rawKey.startsWith('--') ? rawKey : toAsciiLower(rawKey);
         const parsed = stripTrailingImportant(seg.slice(ci + 1));
         const slot = (key === 'background' || key === 'background-color') ? 'bg' : key;
-        const cand = { value: parsed.value, important: parsed.important, order: ruleOrder + declOff * 1e-6 };
+        const cand = { value: parsed.value, important: parsed.important, order: ruleOrder + declOff * 1e-6, fromShorthand: key === 'background' };
         const prev = out[slot];
         if (!prev || (cand.important && !prev.important) || (cand.important === prev.important)) {
           out[slot] = cand;
@@ -2005,20 +2186,29 @@ function createDimensionExport() {
           i = nxt.i; quote = nxt.quote;
           continue;
         }
+        const uEnd = skipUnquotedUrl(bodyStr, i, onMalformed);
+        if (uEnd >= 0) { i = uEnd; continue; }
         if (ch === 34 || ch === 39) quote = ch;
         else if (ch === 40) paren++;
         else if (ch === 41 && paren > 0) paren--;
         else if (ch === 123) {
           brace++;
           if (onMalformed) onMalformed('Unsupported nested CSS rule inside style block.');
-        } else if (ch === 125 && brace > 0) {
-          brace--;
-          if (brace === 0) start = i + 1;
+        } else if (ch === 125) {
+          if (brace > 0) {
+            brace--;
+            if (brace === 0) start = i + 1;
+          } else if (onMalformed) {
+            onMalformed('Malformed CSS syntax: unmatched brace in style block.');
+          }
         } else if (ch === 59 && paren === 0 && brace === 0) {
           commit(bodyStr.slice(start, i), start);
           start = i + 1;
         }
         i++;
+      }
+      if (quote !== 0 || paren !== 0 || brace !== 0) {
+        if (onMalformed) onMalformed('Malformed CSS syntax: unclosed quote, parenthesis, or brace in style block.');
       }
       if (start < bodyStr.length && brace === 0) commit(bodyStr.slice(start), start);
       return out;
@@ -2343,6 +2533,7 @@ function createDimensionExport() {
           }
         };
         const parseSheet = (cleanCss, destBase, destConds) => {
+          if (cleanCss.includes('\0')) flagCssMalformed('Malformed CSS syntax: NUL byte in stylesheet.');
           const condStack = [];
           let ci = 0, cHeaderStart = 0, cQuote = 0, cParen = 0, cBracket = 0;
           const cLen = cleanCss.length;
@@ -2353,6 +2544,8 @@ function createDimensionExport() {
               ci = nxt.i; cQuote = nxt.quote;
               continue;
             }
+            const uEnd = skipUnquotedUrl(cleanCss, ci, flagCssMalformed);
+            if (uEnd >= 0) { ci = uEnd; continue; }
             if (ch === 34 || ch === 39) { cQuote = ch; ci++; continue; }
             if (ch === 40) { cParen++; ci++; continue; }
             if (ch === 41) {
@@ -2400,6 +2593,8 @@ function createDimensionExport() {
               while (bj < cLen && bDepth > 0) {
                 const bch = cleanCss.charCodeAt(bj);
                 if (bq) { const nxt = advanceQuote(cleanCss, bj, bq); bj = nxt.i; bq = nxt.quote; continue; }
+                const buEnd = skipUnquotedUrl(cleanCss, bj, flagCssMalformed);
+                if (buEnd >= 0) { bj = buEnd; continue; }
                 if (bch === 34 || bch === 39) bq = bch;
                 else if (bch === 123) bDepth++;
                 else if (bch === 125) bDepth--;
@@ -2492,57 +2687,69 @@ function createDimensionExport() {
       const elFooter = mkEl('footer', '', [], { role: 'contentinfo' }, elBody);
       mkEl('p', '', [], {}, elFooter);
 
+      const mergeInlineInto = (el, styleRaw, orderBase) => {
+        const decls = parseDecls(getCleanCss(styleRaw), orderBase, flagCssMalformed);
+        if (!el.inlineDecls) el.inlineDecls = Object.create(null);
+        for (const [k, d] of Object.entries(decls)) {
+          const prev = el.inlineDecls[k];
+          if (!prev || (d.important && !prev.important) || (d.important === prev.important)) {
+            el.inlineDecls[k] = d;
+          }
+        }
+      };
+      const applyRootNode = (el, rNode, orderBase) => {
+        if (!rNode) return;
+        el.id = rNode.id || '';
+        el.classes = new Set(rNode.classes || []);
+        el.attrs = Object.assign(Object.create(null), rNode.attrs || {});
+        if (el.id) el.attrs.id = el.id;
+        if (rNode.classes && rNode.classes.length > 0) el.attrs.class = rNode.classes.join(' ');
+        if (rNode.style) mergeInlineInto(el, rNode.style, orderBase);
+      };
+      applyRootNode(elHtml, modeDoc.htmlNode, INLINE_ORDER);
+      applyRootNode(elBody, modeDoc.bodyNode, INLINE_ORDER + 1);
+
       // Mount inline-styled elements (and deduplicated HTML ancestor subtrees) into the DOM
-      const seenInlineElKeys = new Set();
-      const uniqueInlineEls = [];
-      for (const ie of modeDoc.inlineEls) {
-        const ik = JSON.stringify([ie.tag, ie.id, ie.classes, ie.style, ie.ancestors.map(a => [a.tag, a.id, a.classes, a.style])]);
-        if (seenInlineElKeys.has(ik)) continue;
-        seenInlineElKeys.add(ik);
-        uniqueInlineEls.push(ie);
-      }
-      if (uniqueInlineEls.length > 256) {
+      if (modeDoc.inlineDomOverflow) {
         flagComplexity('Inline style DOM complexity exceeded audit budget.');
       } else {
-        const mergeInlineInto = (el, styleRaw, orderBase) => {
-          const decls = parseDecls(getCleanCss(styleRaw), orderBase, flagCssMalformed);
-          if (!el.inlineDecls) el.inlineDecls = Object.create(null);
-          for (const [k, d] of Object.entries(decls)) {
-            const prev = el.inlineDecls[k];
-            if (!prev || (d.important && !prev.important) || (d.important === prev.important)) {
-              el.inlineDecls[k] = d;
+        const seenInlineElKeys = new Set();
+        const uniqueInlineEls = [];
+        for (const ie of modeDoc.inlineEls) {
+          const ik = JSON.stringify([ie.tag, ie.id, ie.classes, ie.canonAttrs, ie.style, Boolean(ie.isFirstChild), Boolean(ie.isLastChild), ie.ancestors.map(a => [a.tag, a.id, a.classes, a.canonAttrs, a.style, Boolean(a.isFirstChild), Boolean(a.isLastChild)])]);
+          if (seenInlineElKeys.has(ik)) continue;
+          seenInlineElKeys.add(ik);
+          uniqueInlineEls.push(ie);
+        }
+        if (uniqueInlineEls.length > 256) {
+          flagComplexity('Inline style DOM complexity exceeded audit budget.');
+        } else {
+          const ancChildMaps = new Map();
+          const getOrMountAnc = (parentEl, a) => {
+            let cmap = ancChildMaps.get(parentEl);
+            if (!cmap) { cmap = new Map(); ancChildMaps.set(parentEl, cmap); }
+            const ak = JSON.stringify([a.tag, a.id, a.classes, a.canonAttrs, a.style, Boolean(a.isFirstChild), Boolean(a.isLastChild)]);
+            let child = cmap.get(ak);
+            if (!child) {
+              child = mkEl(a.tag, a.id, a.classes, a.attrs, parentEl);
+              child.realFirstChild = a.isFirstChild;
+              child.realLastChild = a.isLastChild;
+              if (a.style) mergeInlineInto(child, a.style, INLINE_ORDER + elList.length);
+              cmap.set(ak, child);
             }
+            return child;
+          };
+          for (let iei = 0; iei < uniqueInlineEls.length; iei++) {
+            const ie = uniqueInlineEls[iei];
+            let curParent = elBody;
+            for (const anc of ie.ancestors) {
+              curParent = getOrMountAnc(curParent, anc);
+            }
+            const node = mkEl(ie.tag, ie.id, ie.classes, ie.attrs, curParent);
+            node.realFirstChild = ie.isFirstChild;
+            node.realLastChild = ie.isLastChild;
+            mergeInlineInto(node, ie.style, INLINE_ORDER + iei + 512);
           }
-        };
-        const ancChildMaps = new Map();
-        const getOrMountAnc = (parentEl, a) => {
-          let cmap = ancChildMaps.get(parentEl);
-          if (!cmap) { cmap = new Map(); ancChildMaps.set(parentEl, cmap); }
-          const ak = JSON.stringify([a.tag, a.id, a.classes, a.style]);
-          let child = cmap.get(ak);
-          if (!child) {
-            child = mkEl(a.tag, a.id, a.classes, a.attrs, parentEl);
-            if (a.style) mergeInlineInto(child, a.style, INLINE_ORDER + elList.length);
-            cmap.set(ak, child);
-          }
-          return child;
-        };
-        for (let iei = 0; iei < uniqueInlineEls.length; iei++) {
-          const ie = uniqueInlineEls[iei];
-          if (ie.tag === 'html') {
-            mergeInlineInto(elHtml, ie.style, INLINE_ORDER + iei);
-            continue;
-          }
-          if (ie.tag === 'body') {
-            mergeInlineInto(elBody, ie.style, INLINE_ORDER + iei);
-            continue;
-          }
-          let curParent = elBody;
-          for (const anc of ie.ancestors) {
-            curParent = getOrMountAnc(curParent, anc);
-          }
-          const node = mkEl(ie.tag, ie.id, ie.classes, ie.attrs, curParent);
-          mergeInlineInto(node, ie.style, INLINE_ORDER + iei + 512);
         }
       }
 
@@ -2774,10 +2981,12 @@ function createDimensionExport() {
                 if (matched && el !== elHtml) matched = false;
               } else if (pName === 'first-child') {
                 spec = addSpec(spec, [0, 0, 1, 0]);
-                if (matched && (!el || el.prevSibling !== null)) matched = false;
+                const isFirst = el && (el.realFirstChild !== undefined ? el.realFirstChild : el.prevSibling === null);
+                if (matched && !isFirst) matched = false;
               } else if (pName === 'last-child') {
                 spec = addSpec(spec, [0, 0, 1, 0]);
-                if (matched && (!el || el.nextSibling !== null)) matched = false;
+                const isLast = el && (el.realLastChild !== undefined ? el.realLastChild : el.nextSibling === null);
+                if (matched && !isLast) matched = false;
               } else if (IGNORED_PSEUDOS.has(pName)) {
                 spec = addSpec(spec, [0, 0, 1, 0]);
                 matched = false;
@@ -2871,14 +3080,14 @@ function createDimensionExport() {
 
       const mergeProp = (target, key, decl, spec) => {
         const prev = target[key];
-        if (!prev) { target[key] = { value: decl.value, important: decl.important, spec, order: decl.order }; return; }
+        if (!prev) { target[key] = { value: decl.value, important: decl.important, spec, order: decl.order, fromShorthand: Boolean(decl.fromShorthand) }; return; }
         if (decl.important !== prev.important) {
-          if (decl.important) target[key] = { value: decl.value, important: decl.important, spec, order: decl.order };
+          if (decl.important) target[key] = { value: decl.value, important: decl.important, spec, order: decl.order, fromShorthand: Boolean(decl.fromShorthand) };
           return;
         }
         const sc = cmpSpec(spec, prev.spec);
         if (sc > 0 || (sc === 0 && decl.order >= prev.order)) {
-          target[key] = { value: decl.value, important: decl.important, spec, order: decl.order };
+          target[key] = { value: decl.value, important: decl.important, spec, order: decl.order, fromShorthand: Boolean(decl.fromShorthand) };
         }
       };
       const parseVarCall = (val) => {
@@ -3039,11 +3248,11 @@ function createDimensionExport() {
               if (tooManyVars) return DEPTH_FAIL;
               return resolveExpr(raw);
             },
-            resolveColor(raw, isBg = false) {
+            resolveColor(raw, isBg = false, allowNone = false) {
               if (tooManyVars) return null;
               const out = resolveExpr(raw);
               if (out === DEPTH_FAIL || !out) return null;
-              if (isBg && toAsciiLower(out) === 'none') return [0, 0, 0, 0];
+              if (isBg && allowNone && toAsciiLower(out) === 'none') return [0, 0, 0, 0];
               return parseLiteralColor(out);
             }
           };
@@ -3053,8 +3262,20 @@ function createDimensionExport() {
 
         const htmlSt = styleOf(elHtml);
         const bodySt = styleOf(elBody);
-        const htmlBgPre = htmlSt.bg ? getResolver(elHtml).resolveColor(htmlSt.bg.value, true) : null;
-        const bodyBgPre = bodySt.bg ? getResolver(elBody).resolveColor(bodySt.bg.value, true) : null;
+        const resolveRootBg = (el, st, parentBg, fallbackFg) => {
+          if (!st.bg) return null;
+          const res = getResolver(el);
+          const raw = res.resolveRaw(st.bg.value);
+          if (raw === res.DEPTH_FAIL || !raw) return null;
+          const low = toAsciiLower(raw);
+          if (low === 'none') return st.bg.fromShorthand ? [0, 0, 0, 0] : null;
+          if (low === 'inherit') return parentBg ? parentBg.slice() : [0, 0, 0, 0];
+          if (low === 'currentcolor') return st.color ? res.resolveColor(st.color.value, false, false) : fallbackFg;
+          return parseLiteralColor(raw);
+        };
+        const htmlFgPre = htmlSt.color ? getResolver(elHtml).resolveColor(htmlSt.color.value, false, false) : [0, 0, 0, 1];
+        const htmlBgPre = resolveRootBg(elHtml, htmlSt, null, htmlFgPre || [0, 0, 0, 1]);
+        const bodyBgPre = resolveRootBg(elBody, bodySt, htmlBgPre, htmlFgPre || [0, 0, 0, 1]);
         const propagateBodyBg = (!htmlSt.bg || (htmlBgPre && htmlBgPre[3] === 0)) && Boolean(bodyBgPre);
 
         const walkNode = (el, parentBgValid, inhColor, bgChangedSinceColor, parentOpacity, parentLayers, parentOwnBg, parentOwnOpacity) => {
@@ -3109,7 +3330,7 @@ function createDimensionExport() {
             if (parentBgValid) {
               const bgRaw = resolver.resolveRaw(st.bg.value);
               const bgLow = (bgRaw !== resolver.DEPTH_FAIL && bgRaw) ? toAsciiLower(bgRaw) : '';
-              if (bgLow === 'none') {
+              if (bgLow === 'none' && st.bg.fromShorthand) {
                 parsedOwnBg = [0, 0, 0, 0];
               } else if (bgLow === 'inherit') {
                 parsedOwnBg = parentOwnBg ? parentOwnBg.slice() : [0, 0, 0, 0];
@@ -3203,12 +3424,12 @@ function createDimensionExport() {
         };
 
         const fChains = feasibleActive.map(g => chainIdsOf(g));
-        const normHeader = (h) => matchAsciiAt(h, 0, '@media') ? toAsciiLower(trimAsciiWs(h.replace(/[ \t\n\f\r]+/g, ' '))) : h;
+        const normHeader = (h) => matchAsciiAt(h, 0, '@media') ? toAsciiLower(trimAsciiWs(h.replace(/[ \t\n\f\r]+/g, ' ').replace(/\s*([():,])\s*/g, '$1'))) : h;
         const predKeyOf = (g) => {
           const parts = [];
           let cur = g;
           while (cur) { parts.push(normHeader(cur.header)); cur = cur.parentId >= 0 ? modeConds[cur.parentId] : null; }
-          return parts.reverse().join('\0');
+          return JSON.stringify(parts.reverse());
         };
         const predBucketMap = new Map();
         for (let i = 0; i < feasibleActive.length; i++) {
@@ -3484,14 +3705,18 @@ function createDimensionExport() {
       };
 
       const docHasFootnote = (doc) => (doc.tags.get('p') || []).some(a => typeof a.class === 'string' && a.class.split(/[ \t\n\f\r]+/).includes('footnote'));
-      const inlineElsSig = (doc) => JSON.stringify(doc.inlineEls.map(e => [e.tag, e.id, e.classes, e.style, e.ancestors.map(a => [a.tag, a.id, a.classes, a.style])]));
+      const inlineElsSig = (doc) => JSON.stringify({
+        html: doc.htmlNode,
+        body: doc.bodyNode,
+        overflow: Boolean(doc.inlineDomOverflow),
+        els: doc.inlineEls.map(e => [e.tag, e.id, e.classes, e.canonAttrs, e.style, Boolean(e.isFirstChild), Boolean(e.isLastChild), e.ancestors.map(a => [a.tag, a.id, a.classes, a.canonAttrs, a.style, Boolean(a.isFirstChild), Boolean(a.isLastChild)])])
+      });
       const auditDocContrast = (docOn, docOff, prefix) => {
         const onClean = docOn.styles.map(getCleanCss);
         auditStylesheetList(onClean, docOn, prefix);
-        let offDiffers = false;
         if (docOff) {
           const offClean = docOff.styles.map(getCleanCss);
-          offDiffers = offClean.length !== onClean.length
+          const offDiffers = offClean.length !== onClean.length
             || offClean.some((s, idx) => s !== onClean[idx])
             || docHasFootnote(docOn) !== docHasFootnote(docOff)
             || inlineElsSig(docOn) !== inlineElsSig(docOff);
@@ -3499,12 +3724,15 @@ function createDimensionExport() {
             auditStylesheetList(offClean, docOff, `${prefix}[noscript] `);
           }
         }
+        const auditedSrcdocs = new Set();
         for (const sd of docOn.srcdocDocs) {
+          auditedSrcdocs.add(sd.rawSrcdoc);
           auditDocContrast(sd.docOn, sd.docOff, `${prefix}[srcdoc] `);
         }
-        if (offDiffers && docOff && docOff.srcdocDocs.length > docOn.srcdocDocs.length) {
-          for (let sdi = docOn.srcdocDocs.length; sdi < docOff.srcdocDocs.length; sdi++) {
-            const sd = docOff.srcdocDocs[sdi];
+        if (docOff) {
+          for (const sd of docOff.srcdocDocs) {
+            if (auditedSrcdocs.has(sd.rawSrcdoc)) continue;
+            auditedSrcdocs.add(sd.rawSrcdoc);
             auditDocContrast(sd.docOn, sd.docOff, `${prefix}[noscript] [srcdoc] `);
           }
         }
@@ -4009,7 +4237,7 @@ function createDimensionExport() {
       '    .hero-banner { position: absolute; top: 16px; left: 32px; right: 32px; z-index: 20; max-width: 680px; max-height: calc((100vh - var(--header-h, 60px)) * 0.36); overflow-y: auto; pointer-events: auto; background: rgba(16, 16, 29, 0.90); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; backdrop-filter: blur(8px); box-sizing: border-box; overflow-wrap: anywhere; word-break: break-word; }',
       '    .hero-banner h1 { margin: 0 0 6px 0; font-size: clamp(22px, 2.4vw, 30px); font-weight: 900; line-height: 1.15; letter-spacing: -0.02em; color: #ffffff; }',
       '    .hero-banner p { margin: 0; font-size: 14px; color: #d1c7e8; line-height: 1.4; }',
-      '    .stage-nav { position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; background: var(--card-bg); color: var(--text); padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); box-shadow: 0 8px 32px rgba(0,0,0,0.6); backdrop-filter: blur(8px); width: max-content; max-width: calc(100vw - 24px); overflow-x: auto; justify-content: flex-start; box-sizing: border-box; transition: opacity .2s ease, visibility .2s ease; }',
+      '    .stage-nav { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; background: var(--card-bg); color: var(--text); padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); box-shadow: 0 8px 32px rgba(0,0,0,0.6); backdrop-filter: blur(8px); width: max-content; max-width: calc(100vw - 24px); overflow-x: auto; justify-content: flex-start; box-sizing: border-box; transition: opacity .2s ease, visibility .2s ease; }',
       '    .stage-nav.stage-nav-hidden { opacity: 0; visibility: hidden; pointer-events: none; }',
       '    .stage-btn { flex: 0 0 auto; white-space: nowrap; display: inline-flex; align-items: center; min-height: 24px; background: transparent; border: 1px solid transparent; color: #bcb3cd; font-size: 12px; font-weight: 700; padding: 6px 14px; border-radius: 999px; cursor: pointer; transition: color .2s, background-color .2s, border-color .2s; }',
       '    .stage-btn:hover { color: #ffffff; background: rgba(255,255,255,0.08); }',
@@ -4033,14 +4261,18 @@ function createDimensionExport() {
       '    .story-chapter-section:first-child { padding-top: var(--hero-clear, 160px); padding-bottom: 104px; align-items: flex-start; }',
       '    .story-chapter-section:first-child .story-card { max-height: max(120px, calc(100vh - var(--header-h, 60px) - var(--hero-clear, 160px) - var(--nav-clear, 96px))); overflow-y: auto; }',
       '    .story-card h2 { overflow-wrap: break-word; word-break: normal; }',
-      '    @media (min-width: 769px) and (min-aspect-ratio: 1/1) { .story-card { max-width: min(340px, max(220px, 28vw)); } }',
-      '    @media (min-width: 769px) and (min-aspect-ratio: 1/1) and (max-height: 700px) { .hero-banner { top: 10px; padding: 10px 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 3px; } .hero-banner p { font-size: 13px; line-height: 1.32; } .story-chapter-section { padding: 16px 20px 88px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 130px); padding-bottom: 84px; } .story-card { padding: 0.9rem 1.15rem; } .story-card h2 { font-size: 1.12rem; margin-bottom: 5px; } .story-card p { font-size: 0.85rem; line-height: 1.36; } .stage-nav { bottom: 20px; padding: 4px 8px; } }',
-      '    @media (max-width: 768px), (max-aspect-ratio: 1/1) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 10px; left: 14px; right: 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 4px; } .hero-banner p { font-size: 13px; line-height: 1.35; } .stage-nav { bottom: 16px; padding: 4px 8px; } .story-chapter-section { padding: 16px 14px 104px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 140px); padding-bottom: 104px; align-items: flex-end; } .story-card { padding: 0.95rem 1.15rem; } .story-card h2 { font-size: 1.15rem; margin-bottom: 6px; } .story-card p { font-size: 0.88rem; line-height: 1.42; } footer { padding: 20px 16px 84px; } }',
-      '    @media (max-width: 440px) { .hero-banner { top: 8px; padding: 8px 12px; } .hero-banner h1 { font-size: 18px; margin-bottom: 3px; } .hero-banner p { font-size: 12px; line-height: 1.3; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 118px); align-items: flex-end; } .story-card { padding: 0.75rem 0.95rem; } .story-card h2 { font-size: 1.05rem; margin-bottom: 4px; } .story-card p { font-size: 0.82rem; line-height: 1.35; } .stage-nav { gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
-      '    @media (max-width: 768px) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } .skip-link { padding: 5px 12px; font-size: 13px; } .skip-link:focus { top: 6px; } .hero-banner { top: 6px; padding: 8px 12px; } .hero-banner h1 { font-size: 17px; line-height: 1.15; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 12px 12px 72px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 110px); padding-bottom: 72px; align-items: flex-end; } .story-card { padding: 0.7rem 0.95rem; } .story-badge { font-size: 10px; margin-bottom: 3px; } .story-card h2 { font-size: 1.02rem; margin-bottom: 4px; } .story-card p { font-size: 0.80rem; line-height: 1.32; } }',
-      '    @media (min-width: 520px) and (max-width: 768px) and (max-height: 700px) and (min-aspect-ratio: 4/5) { .story-chapter-section { padding: 14px 12px 68px; align-items: center; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 118px); padding-bottom: 68px; align-items: flex-start; } .story-card { max-width: 145px; padding: 0.45rem 0.5rem; } .story-card h2 { font-size: 0.76rem; margin-bottom: 2px; } .story-card p { font-size: 0.66rem; line-height: 1.22; } }',
-      '    @media (max-width: 440px) and (max-height: 620px) { .hero-banner { padding: 6px 10px; } .hero-banner h1 { font-size: 15px; line-height: 1.12; } .hero-banner p { font-size: 11px; line-height: 1.2; } .story-card { padding: 0.55rem 0.8rem; } .story-card h2 { font-size: 0.94rem; margin-bottom: 2px; } .story-card p { font-size: 0.74rem; line-height: 1.24; } .stage-nav { bottom: 8px; gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
-      '    @media (max-width: 440px) and (max-height: 520px) { header.site-header { padding: 4px 10px; gap: 2px 6px; } .hero-banner { top: 4px; padding: 4px 8px; } .hero-banner h1 { font-size: 13px; line-height: 1.1; margin-bottom: 1px; } .hero-banner p { font-size: 10px; line-height: 1.15; } .story-chapter-section { padding: 8px 10px 56px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 82px); padding-bottom: 56px; } .story-card { padding: 0.4rem 0.65rem; } .story-badge { font-size: 9px; margin-bottom: 1px; } .story-card h2 { font-size: 0.86rem; margin-bottom: 1px; } .story-card p { font-size: 0.68rem; line-height: 1.18; } .stage-nav { bottom: 4px; } }',
+      '    @media (min-width: 769px) and (min-aspect-ratio: 1/1) { .story-card { max-width: min(340px, max(215px, 27vw)); } }',
+      '    @media (min-width: 769px) and (max-width: 1080px) and (min-aspect-ratio: 1/1) { .story-card { max-width: min(260px, max(205px, 26vw)); padding: 0.72rem 0.85rem; } .story-card h2 { font-size: 1.05rem; } .story-card p { font-size: 0.82rem; line-height: 1.32; } }',
+      '    @media (min-width: 769px) and (min-aspect-ratio: 1/1) and (max-height: 700px) { .hero-banner { top: 10px; padding: 10px 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 3px; } .hero-banner p { font-size: 13px; line-height: 1.32; } .story-chapter-section { padding: 16px 20px 80px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 130px); padding-bottom: 80px; } .story-card { padding: 0.75rem 0.9rem; } .story-card h2 { font-size: 1.05rem; margin-bottom: 4px; } .story-card p { font-size: 0.82rem; line-height: 1.32; } .stage-nav { bottom: 14px; padding: 4px 8px; } }',
+      '    @media (min-width: 769px) and (max-width: 860px) and (min-aspect-ratio: 1/1) { .story-chapter-section { padding-left: 12px; padding-right: 12px; } .story-card { max-width: 184px; padding: 0.6rem 0.68rem; } .story-card h2 { font-size: 0.96rem; } .story-card p { font-size: 0.78rem; line-height: 1.26; } }',
+      '    @media (max-width: 768px), (max-aspect-ratio: 9999/10000) { header.site-header { padding: 10px 14px; gap: 6px 10px; } header .brand { font-size: 13px; gap: 6px; } header .badge { font-size: 10px; padding: 2px 6px; } header nav { gap: 10px; } .hero-banner { top: 10px; left: 14px; right: 14px; } .hero-banner h1 { font-size: 20px; margin-bottom: 4px; } .hero-banner p { font-size: 13px; line-height: 1.35; } .stage-nav { bottom: 16px; padding: 4px 8px; } .story-chapter-section { padding: 16px 14px 104px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 140px); padding-bottom: 104px; align-items: flex-end; } .story-card { padding: 0.95rem 1.15rem; } .story-card h2 { font-size: 1.15rem; margin-bottom: 6px; } .story-card p { font-size: 0.88rem; line-height: 1.42; } footer { padding: 20px 16px 84px; } }',
+      '    @media (max-width: 440px) { .hero-banner { top: 8px; padding: 8px 12px; } .hero-banner h1 { font-size: 18px; margin-bottom: 3px; } .hero-banner p { font-size: 12px; line-height: 1.3; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 118px); align-items: flex-end; } .story-card { padding: 0.72rem 0.9rem; } .story-card h2 { font-size: 1.05rem; margin-bottom: 4px; } .story-card p { font-size: 0.78rem; line-height: 1.32; } .stage-nav { gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
+      '    @media (max-width: 768px) and (max-height: 700px) { header.site-header { padding: 6px 12px; gap: 4px 8px; } .skip-link { padding: 5px 12px; font-size: 13px; } .skip-link:focus { top: 6px; } .hero-banner { top: 6px; padding: 8px 12px; } .hero-banner h1 { font-size: 17px; line-height: 1.15; margin-bottom: 2px; } .hero-banner p { font-size: 12px; line-height: 1.25; } .story-chapter-section { padding: 12px 12px 72px; align-items: flex-end; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 110px); padding-bottom: 72px; align-items: flex-end; } .story-card { padding: 0.65rem 0.85rem; } .story-badge { font-size: 10px; margin-bottom: 3px; } .story-card h2 { font-size: 1.0rem; margin-bottom: 3px; } .story-card p { font-size: 0.76rem; line-height: 1.28; } }',
+      '    @media (max-width: 768px) and (min-aspect-ratio: 1/1) and (max-height: 700px) { .story-chapter-section { padding: 12px 12px 54px; align-items: center; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 108px); padding-bottom: 54px; align-items: flex-start; } .story-card { max-width: min(200px, 29vw); padding: 0.55rem 0.7rem; } .story-badge { font-size: 10px; margin-bottom: 2px; } .story-card h2 { font-size: 0.96rem; margin-bottom: 3px; } .story-card p { font-size: 0.76rem; line-height: 1.24; } .stage-nav { bottom: 6px; padding: 3px 6px; } .stage-btn { padding: 4px 10px; } }',
+      '    @media (max-height: 450px) and (min-aspect-ratio: 1/1) { .stage-nav { bottom: 4px; padding: 2px 6px; } .stage-btn { padding: 3px 9px; min-height: 24px; } }',
+      '    @media (max-width: 440px) and (max-height: 620px) { .hero-banner { padding: 5px 10px; } .hero-banner h1 { font-size: 15px; line-height: 1.12; } .hero-banner p { font-size: 12px; line-height: 1.2; } .story-chapter-section { padding: 10px 10px 56px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 92px); padding-bottom: 56px; } .story-card { padding: 0.5rem 0.75rem; } .story-badge { font-size: 10px; margin-bottom: 2px; } .story-card h2 { font-size: 0.95rem; margin-bottom: 2px; } .story-card p { font-size: 0.75rem; line-height: 1.22; } .stage-nav { bottom: 6px; gap: 4px; padding: 3px 5px; scrollbar-width: thin; } .stage-btn { padding: 4px 7px; font-size: 10.5px; min-height: 24px; } }',
+      '    @media (max-width: 440px) and (max-height: 520px) { header.site-header { flex-wrap: nowrap; padding: 2px 6px; gap: 4px; } header .brand { font-size: 11px; white-space: nowrap; } header .badge { display: none; } header nav { gap: 4px; flex-wrap: nowrap; } header nav a { font-size: 11px; padding: 2px 4px; min-height: 24px; white-space: nowrap; } .hero-banner { top: 3px; left: 6px; right: 6px; padding: 3px 6px; } .hero-banner h1 { font-size: 13px; line-height: 1.08; margin-bottom: 1px; } .hero-banner p { font-size: 12px; line-height: 1.1; } .story-chapter-section { padding: 6px 8px 44px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 68px); padding-bottom: 44px; } .story-card { padding: 0.35rem 0.55rem; } .story-badge { font-size: 10px; margin-bottom: 1px; } .story-card h2 { font-size: 0.94rem; margin-bottom: 1px; } .story-card p { font-size: 0.75rem; line-height: 1.14; } .stage-nav { bottom: 4px; } }',
+      '    @media (max-width: 440px) and (max-height: 430px) { .hero-banner h1 { font-size: 12px; margin-bottom: 0; } .hero-banner p { line-height: 1.06; } .story-card { padding: 0.25rem 0.45rem; } .story-badge { margin-bottom: 0; } .story-card h2 { font-size: 0.94rem; line-height: 1.06; margin-bottom: 0; } .story-card p { font-size: 0.75rem; line-height: 1.1; } .story-chapter-section { padding: 4px 6px 38px; } .story-chapter-section:first-child { padding-top: var(--hero-clear, 56px); padding-bottom: 38px; } }',
       '    @media (max-width: 335px) { .stage-nav { gap: 3px; padding: 3px 4px; } .stage-btn { padding: 4px 5.5px; font-size: 10px; min-height: 24px; } }'
     ].join('\n').replace(/\r\n?/g, '\n');
     const csp = buildScriptCSP(scriptBody, styleBodyLs);

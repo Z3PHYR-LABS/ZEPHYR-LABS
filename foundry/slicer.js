@@ -592,13 +592,21 @@
         throw new Error('Invalid mesh: non-finite triangle normal in overhang audit.');
       }
       if (eScale === 0) continue;
-      const sn = cross([ab[0] / eScale, ab[1] / eScale, ab[2] / eScale], [ac[0] / eScale, ac[1] / eScale, ac[2] / eScale]);
+      const sab = [ab[0] / eScale, ab[1] / eScale, ab[2] / eScale];
+      const sac = [ac[0] / eScale, ac[1] / eScale, ac[2] / eScale];
+      const sn = cross(sab, sac);
       const sLen = Math.hypot(sn[0], sn[1], sn[2]);
       if (!Number.isFinite(sLen)) {
         throw new Error('Invalid mesh: non-finite triangle normal in overhang audit.');
       }
-      const scaledLen2 = eScale * eScale * sLen;
-      if (sLen === 0 || (Number.isFinite(scaledLen2) ? scaledLen2 <= 1e-9 : sLen <= 1e-12)) continue;
+      const scaledLen2 = (eScale * sLen) * eScale;
+      const errX = Math.abs(sab[1] * sac[2]) + Math.abs(sab[2] * sac[1]);
+      const errY = Math.abs(sab[2] * sac[0]) + Math.abs(sab[0] * sac[2]);
+      const errZ = Math.abs(sab[0] * sac[1]) + Math.abs(sab[1] * sac[0]);
+      const canceled = Math.abs(sn[0]) <= 16 * Number.EPSILON * errX
+        && Math.abs(sn[1]) <= 16 * Number.EPSILON * errY
+        && Math.abs(sn[2]) <= 16 * Number.EPSILON * errZ;
+      if (sLen === 0 || canceled || (Number.isFinite(scaledLen2) ? scaledLen2 <= 1e-9 : sLen <= 1e-12)) continue;
 
       const nz = sn[2] / sLen;
       // Normal points downward
@@ -1573,8 +1581,14 @@
       const ny = sabz * sacx - sabx * sacz;
       const nz = sabx * sacy - saby * sacx;
       const sLen = Math.hypot(nx, ny, nz);
-      const scaledLen2 = eScale * eScale * sLen;
-      if (!Number.isFinite(sLen) || sLen === 0 || (Number.isFinite(scaledLen2) ? scaledLen2 <= 1e-9 : sLen <= 1e-12)) {
+      const scaledLen2 = (eScale * sLen) * eScale;
+      const errX = Math.abs(saby * sacz) + Math.abs(sabz * sacy);
+      const errY = Math.abs(sabz * sacx) + Math.abs(sabx * sacz);
+      const errZ = Math.abs(sabx * sacy) + Math.abs(saby * sacx);
+      const canceled = Math.abs(nx) <= 16 * Number.EPSILON * errX
+        && Math.abs(ny) <= 16 * Number.EPSILON * errY
+        && Math.abs(nz) <= 16 * Number.EPSILON * errZ;
+      if (!Number.isFinite(sLen) || sLen === 0 || canceled || (Number.isFinite(scaledLen2) ? scaledLen2 <= 1e-9 : sLen <= 1e-12)) {
         return { ok: false, reason: 'degenerate_triangle' };
       }
 

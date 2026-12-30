@@ -1565,6 +1565,15 @@ test('PR #73 R26 falsification: case-insensitive reserved IDs rejected in valida
   assert.equal(DimensionStory.escapeHTML('A\uD800B\uDC00C'), 'ABC');
 });
 
+test('PR #73 R34 falsification: sampleCamera ignores out-of-range options.focalRadius 0 and 999 (SCI-R33-011)', () => {
+  const st = DimensionStory.defaultStory();
+  const base = DimensionStory.sampleCamera(st, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0 });
+  const fr0 = DimensionStory.sampleCamera(st, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, focalRadius: 0 });
+  const fr999 = DimensionStory.sampleCamera(st, 0, { viewportWidth: 1280, viewportHeight: 720, activeChapterIndex: 0, focalRadius: 999 });
+  assert.equal(fr0.effectiveDistance, base.effectiveDistance, 'focalRadius=0 must be ignored');
+  assert.equal(fr999.effectiveDistance, base.effectiveDistance, 'focalRadius=999 must be ignored');
+});
+
 
 
 

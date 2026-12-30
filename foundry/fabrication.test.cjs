@@ -5561,6 +5561,25 @@ test('PR #73 R33 falsification: high-aspect sliver degeneracy parity across all 
   assert.strictEqual(SlicerMod.analyzeManifoldMesh(octa).reason, 'volume_overflow');
 });
 
+test('PR #73 R34 falsification: collinear IEEE-754 cancellation parity (SCI-R33-004) and overflow-safe scaledLen2 at 2e154 (SCI-R33-005, ARB-R33-004)', () => {
+  const SlicerMod = require('./slicer.js');
+
+  const col1 = [[[0, 0, 10], [1e9, 1e8, 10], [1e8, 1e7, 10]]];
+  const b2 = [3e6, 7e6, 11e6];
+  const col2 = [[[0, 0, 0], b2, [b2[0] * 3 / 17, b2[1] * 3 / 17, b2[2] * 3 / 17]]];
+  for (const [lbl, tri] of [['col1', col1], ['col2', col2]]) {
+    assert.throws(() => EnclosureMesh.audit(tri), /Degenerate/i, `${lbl}: audit must reject collinear cancellation`);
+    assert.throws(() => EnclosureMesh.auditTopology(tri), /Degenerate/i, `${lbl}: auditTopology must reject collinear cancellation`);
+    assert.strictEqual(SlicerMod.analyzeManifoldMesh(tri).reason, 'degenerate_triangle', `${lbl}: analyzeManifoldMesh must return degenerate_triangle`);
+    assert.strictEqual(SlicerMod.auditOverhangs(tri).downwardFacets, 0, `${lbl}: auditOverhangs must skip collinear cancellation`);
+  }
+
+  // Huge valid triangle whose eScale*eScale overflows Infinity, while (eScale*sLen)*eScale = 2e295 is finite
+  const hugeValid = [[[0, 0, 0], [2e154, 0, 0], [1e154, 1e141, 0]]];
+  const res = EnclosureMesh.audit(hugeValid);
+  assert.ok(Number.isFinite(res.area) && res.area > 0.9e295 && res.area < 1.1e295, `Expected finite area ~1e295, got ${res.area}`);
+});
+
 
 
 
