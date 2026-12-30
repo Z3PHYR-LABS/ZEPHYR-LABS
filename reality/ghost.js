@@ -261,6 +261,8 @@
       getGhosts,
       getSnapshotCount: () => snapshots.length,
       truncateSnapshots: (n) => { if (Number.isInteger(n) && n >= 0 && n < snapshots.length) snapshots.length = n; },
+      captureCheckpoint: () => snapshots.slice(),
+      restoreCheckpoint: (cp) => { if (Array.isArray(cp)) { snapshots.length = 0; for (const item of cp) snapshots.push(item); } },
       setSweepTrails,
       clearSweepTrails,
       getSweepTrails,
@@ -635,11 +637,22 @@
     function record(scene, t = 0, workInStep = 0) {
       if (!scene) return null;
       const energy = computeSceneEnergy(scene);
+      if (!energy || !isFiniteNumber(energy.kinetic) || !isFiniteNumber(energy.potential) || !isFiniteNumber(energy.total)) {
+        throw new Error('Non-finite energy detected in work-energy record.');
+      }
+      const prevWork = accumulatedWork;
       const nextWork = accumulatedWork + (isFiniteNumber(workInStep) ? workInStep : 0);
+      if (!Number.isFinite(nextWork)) {
+        throw new Error('Accumulated work overflowed finite bounds in work-energy record.');
+      }
       accumulatedWork = nextWork;
       const balance = energy.total - accumulatedWork;
       const denom = Math.abs(initialEnergy) > 1e-6 ? Math.abs(initialEnergy) : 1.0;
       const drift = Math.abs(balance - initialEnergy) / denom;
+      if (!Number.isFinite(balance) || !Number.isFinite(drift)) {
+        accumulatedWork = prevWork;
+        throw new Error('Non-finite work-energy balance or drift detected.');
+      }
 
       const recordPoint = {
         t: Number(t) || 0,

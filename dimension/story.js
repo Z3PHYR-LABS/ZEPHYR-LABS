@@ -103,7 +103,7 @@ function createDimensionStory() {
     const ctrlRe = allowNewlines
       ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\u2800\ufeff\ufff0-\ufffb\ufffe\uffff\u{1d159}\u{E0000}-\u{E007F}]/u
       : /[\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\u2800\ufeff\ufff0-\ufffb\ufffe\uffff\u{1d159}\u{E0000}-\u{E007F}]/u;
-    const defIgnRe = /(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}|\p{Noncharacter_Code_Point}/u;
+    const defIgnRe = /(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}|(?![\u200c\u200d])\p{Cf}|\p{Noncharacter_Code_Point}/u;
     if (ctrlRe.test(valForCtrlCheck) || defIgnRe.test(valForCtrlCheck)) {
       throw new Error(`Chapter ${ch.id} ${field} contains prohibited control characters.`);
     }
@@ -344,13 +344,16 @@ function createDimensionStory() {
     const effectiveDistance = Math.max(baseDist, requiredDistance);
 
     // Dynamic depth clipping range: near plane never clips focal sphere, far / near <= 1e6 while enclosing sphere
-    const rawNear = Math.min(1e18, Math.max(0.01, (typeof cam.near === 'number' && Number.isFinite(cam.near)) ? cam.near : 0.1));
-    const near = Math.min(rawNear, Math.max(0.01, effectiveDistance * 0.9));
-    const baseFar = (typeof cam.far === 'number' && Number.isFinite(cam.far)) ? cam.far : 100.0;
+    const rawNear = Math.min(1e18, Math.max(1e-7, (typeof cam.near === 'number' && Number.isFinite(cam.near) && cam.near > 0) ? cam.near : 0.1));
+    const maxSafeNear = Math.max(1e-7, (effectiveDistance - focalRadius > 0 ? Math.min(effectiveDistance * 0.9, (effectiveDistance - focalRadius) * 0.9) : effectiveDistance * 0.9));
+    let near = Math.min(rawNear, maxSafeNear);
+    const rawBaseFar = (typeof cam.far === 'number' && Number.isFinite(cam.far) && cam.far > 0) ? cam.far : 100.0;
+    const baseFar = Math.max(near * 1.01, Math.min(rawBaseFar, near * 1e6));
     const far = Math.max(baseFar, (effectiveDistance + focalRadius) * 2.0);
-    const minReqFar = (effectiveDistance + focalRadius) * 2.0;
-    const cappedFar = Math.min(far, Math.max(minReqFar, near * 1e6));
-    const safeFar = Math.min(1e30, Math.max(cappedFar, near + Math.max(1.0, near * 0.01)));
+    if (far / near > 1e6) {
+      near = Math.min(maxSafeNear, far / 1e6);
+    }
+    const safeFar = Math.min(1e30, Math.max(far, near * 1.01));
 
     return {
       aspect,
@@ -625,52 +628,132 @@ function createDimensionStory() {
   /**
    * Encodes HTML special characters to prevent attribute and text XSS breakout.
    */
-  const BIDI_CTRL_RE = /(?:[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\ufeff\ufff0-\ufffb\ufffe\uffff\u{1d159}\u{E0000}-\u{E007F}]|(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}|\p{Noncharacter_Code_Point})/gu;
+  const BIDI_CTRL_RE = /(?:[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2800\ufff0-\ufffb\u{1d159}]|(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}|(?![\u200c\u200d])\p{Cf}|\p{Noncharacter_Code_Point})/gu;
+  const BIDI_CTRL_SINGLE_RE = /(?:[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2800\ufff0-\ufffb\u{1d159}]|(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}|(?![\u200c\u200d])\p{Cf}|\p{Noncharacter_Code_Point})/u;
+  const VS_BASE_RE = /^(?![#*0-9]$)(?!\p{Emoji_Modifier}$)(?!\p{Regional_Indicator}$)(?:\p{Emoji}|\p{Extended_Pictographic}|[\u2600-\u27bf])$/u;
+  const COMBINING_MARK_RE = /^\p{M}$/u;
+  const RGI_SUBDIV_FLAGS = new Set(['gbeng', 'gbsct', 'gbwls']);
+  const isTagPayloadCp = (ch) => {
+    const cp = ch.codePointAt(0);
+    return (cp >= 0xe0030 && cp <= 0xe0039) || (cp >= 0xe0061 && cp <= 0xe007a);
+  };
+  const isKeycapBase = (ch) => ch === '#' || ch === '*' || (ch >= '0' && ch <= '9');
+
+  function stripUnsafeChars(str) {
+    const raw = String(str || '');
+    const cps = [];
+    for (let i = 0; i < raw.length; i++) {
+      const c = raw.charCodeAt(i);
+      if (c >= 0xd800 && c <= 0xdbff) {
+        const nx = raw.charCodeAt(i + 1);
+        if (nx >= 0xdc00 && nx <= 0xdfff) { cps.push(raw[i] + raw[i + 1]); i++; }
+      } else if (c >= 0xdc00 && c <= 0xdfff) {
+        continue;
+      } else {
+        cps.push(raw[i]);
+      }
+    }
+    const isWs = (ch) => /^\s$/u.test(ch);
+    const isJoiner = (ch) => ch === '\u200c' || ch === '\u200d';
+    const isVs = (ch) => ch === '\ufe0e' || ch === '\ufe0f';
+    const isVisibleForJoiner = (ch) => !isWs(ch) && !isJoiner(ch) && !isVs(ch) && !COMBINING_MARK_RE.test(ch) && !BIDI_CTRL_SINGLE_RE.test(ch);
+    const out = [];
+    let prevVis = false;
+    let prevVsBase = false;
+    let seenBase = false;
+    let i = 0;
+    while (i < cps.length) {
+      const ch = cps[i];
+      // Strict 3-RGI subdivision flag allowlist: gbeng, gbsct, gbwls only
+      if (ch === '\u{1f3f4}') {
+        let k = i + 1;
+        let code = '';
+        while (k < cps.length && k - i <= 16 && isTagPayloadCp(cps[k])) {
+          code += String.fromCharCode(cps[k].codePointAt(0) - 0xe0000);
+          k++;
+        }
+        if (k > i + 1 && k < cps.length && cps[k] === '\u{e007f}' && RGI_SUBDIV_FLAGS.has(code)) {
+          for (let m = i; m <= k; m++) out.push(cps[m]);
+          prevVis = true;
+          prevVsBase = false;
+          seenBase = true;
+          i = k + 1;
+          continue;
+        }
+      }
+      // Preserve complete keycap sequences [#*0-9] + U+FE0F + U+20E3
+      if (isKeycapBase(ch) && cps[i + 1] === '\ufe0f' && cps[i + 2] === '\u20e3') {
+        out.push(ch, '\ufe0f', '\u20e3');
+        prevVis = true;
+        prevVsBase = false;
+        seenBase = true;
+        i += 3;
+        continue;
+      }
+      if (BIDI_CTRL_SINGLE_RE.test(ch)) {
+        prevVis = false;
+        prevVsBase = false;
+        seenBase = false;
+        i++;
+        continue;
+      }
+      if (isJoiner(ch)) {
+        let j = i;
+        while (j < cps.length && isJoiner(cps[j])) j++;
+        // Drop repeated or mixed joiner runs (j - i > 1); keep single joiner only between visible chars (non-combining on right)
+        if (j - i === 1 && prevVis && j < cps.length && isVisibleForJoiner(cps[j])) {
+          out.push(ch);
+        }
+        prevVis = false;
+        prevVsBase = false;
+        i = j;
+        continue;
+      }
+      if (isVs(ch)) {
+        let j = i;
+        while (j < cps.length && isVs(cps[j])) j++;
+        if (prevVsBase) {
+          out.push(ch);
+          prevVis = true;
+        } else {
+          prevVis = false;
+        }
+        prevVsBase = false;
+        i = j;
+        continue;
+      }
+      out.push(ch);
+      if (isWs(ch)) {
+        prevVis = false;
+        prevVsBase = false;
+        seenBase = false;
+      } else if (COMBINING_MARK_RE.test(ch) && !seenBase) {
+        out.pop();
+        prevVis = false;
+        prevVsBase = false;
+      } else {
+        prevVis = true;
+        seenBase = true;
+        prevVsBase = VS_BASE_RE.test(ch);
+      }
+      i++;
+    }
+    return out.join('');
+  }
 
   const RESERVED_PROTO_NAMES = new Set(['__proto__', 'constructor', 'prototype', ...Object.getOwnPropertyNames(Object.prototype)].map(x => x.toLowerCase()));
   function isReservedId(id) {
     return typeof id === 'string' && RESERVED_PROTO_NAMES.has(id.toLowerCase());
   }
 
-  const RGI_ESC_FLAGS = new Set(['gbeng', 'gbsct', 'gbwls']);
-  const RGI_FLAG_SPLIT_RE = /(\u{1F3F4}[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{1,16}\u{E007F})/gu;
   function escapeHTML(str) {
-    const raw = String(str || '');
-    let noSurr = '';
-    for (let i = 0; i < raw.length; i++) {
-      const c = raw.charCodeAt(i);
-      if (c >= 0xd800 && c <= 0xdbff) {
-        const nx = raw.charCodeAt(i + 1);
-        if (nx >= 0xdc00 && nx <= 0xdfff) { noSurr += raw[i] + raw[i + 1]; i++; }
-      } else if (c >= 0xdc00 && c <= 0xdfff) {
-        continue;
-      } else {
-        noSurr += raw[i];
-      }
-    }
-    const parts = noSurr.split(RGI_FLAG_SPLIT_RE);
-    let seenBase = false;
-    return parts.map((part, idx) => {
-      if (idx % 2 === 1) {
-        let code = '';
-        for (const ch of part.slice(2, -2)) code += String.fromCharCode(ch.codePointAt(0) - 0xe0000);
-        if (RGI_ESC_FLAGS.has(code)) { seenBase = true; return part; }
-      }
-      const cleaned = part.replace(BIDI_CTRL_RE, '').replace(/[\u2028\u2029]/g, ' ');
-      let out = '';
-      for (const ch of cleaned) {
-        if (/^\s$/u.test(ch)) { seenBase = false; out += ch; }
-        else if (/^\p{M}$/u.test(ch) && !seenBase) { continue; }
-        else if (ch === '\u200c' || ch === '\u200d' || ch === '\ufe0e' || ch === '\ufe0f') { out += ch; }
-        else { seenBase = true; out += ch; }
-      }
-      return out
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    }).join('');
+    return stripUnsafeChars(String(str || ''))
+      .replace(/[\u2028\u2029]/g, ' ')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   /**
@@ -697,9 +780,12 @@ function createDimensionStory() {
       const desc = escapeHTML(ch.description || '');
       const pct = Math.round(ch.progress * 100);
       const stageNum = String(idx + 1).padStart(2, '0');
-      const rawBadge = (typeof ch.eyebrow === 'string' && ch.eyebrow.trim())
-        ? ch.eyebrow.trim()
-        : ((typeof ch.badge === 'string' && ch.badge.trim()) ? ch.badge.trim() : `STAGE ${stageNum} · ${pct}%`);
+      const isBlankVisible = (val) => val.replace(/[\u200c\u200d\ufe0e\ufe0f]|\p{M}|\p{Z}|\p{C}/gu, '').length === 0;
+      const cleanEyebrow = typeof ch.eyebrow === 'string' ? stripUnsafeChars(ch.eyebrow).trim() : '';
+      const cleanChBadge = typeof ch.badge === 'string' ? stripUnsafeChars(ch.badge).trim() : '';
+      const rawBadge = (cleanEyebrow && !isBlankVisible(cleanEyebrow))
+        ? cleanEyebrow
+        : ((cleanChBadge && !isBlankVisible(cleanChBadge)) ? cleanChBadge : `STAGE ${stageNum} · ${pct}%`);
       const badge = escapeHTML(rawBadge);
       return `<section class='story-chapter-section'><article class='story-card' data-story-chapter='${id}' tabindex='0' role='region' aria-roledescription='story chapter' aria-label='Chapter ${idx + 1}: ${title}'><span class='story-badge'>${badge}</span><h2>${title}</h2><p>${desc}</p></article></section>`;
     });

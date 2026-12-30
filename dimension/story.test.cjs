@@ -1733,7 +1733,7 @@ test('PR #73 R43 #6 falsification: Braille/Default_Ignorable rejection, escapeHT
     assert.throws(() => DimensionStory.validateStory(s), /prohibited|empty/i, `R43 #6: filler U+${ch.codePointAt(0).toString(16)} rejected`);
   }
   assert.equal(DimensionStory.escapeHTML('\u0301AB'), 'AB', 'R43 #6: escapeHTML strips leading orphan combining mark');
-  assert.equal(DimensionStory.escapeHTML('🏴󠁧󠁢󠁥󠁮󠁧󠁿\u200b\u0301'), '🏴󠁧󠁢󠁥󠁮󠁧󠁿\u0301', 'R43 #6: escapeHTML seenBase keeps combining mark after flag');
+  assert.equal(DimensionStory.escapeHTML('\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}\u200b\u0301'), '\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}', 'R44 #7: stripUnsafeChars parity resets seenBase on U+200B');
   const f = DimensionStory.computeFramingDistance({ distance: 10, fov: 45, near: 50, far: 1e30 }, 1280, 720, 2);
   assert.ok(f.near <= f.effectiveDistance * 0.9, `R43 #6: near clamped <= 0.9*effectiveDistance (got ${f.near} vs ${f.effectiveDistance})`);
   assert.ok(f.far / f.near <= 1e6 + 1, `R43 #6: far/near <= 1e6 (got ${f.far / f.near})`);
@@ -1747,6 +1747,29 @@ test('PR #73 R43 #6 falsification: Braille/Default_Ignorable rejection, escapeHT
   sMobLo.chapters[0].mobileCamera = { yaw: 0, pitch: -5, distance: 10, fov: 45, target: [0, 0, 0] };
   sMobLo.chapters[1].mobileCamera = { yaw: 0, pitch: -5, distance: 10, fov: 45, target: [0, 0, 0] };
   assert.equal(DimensionStory.sampleCamera(sMobLo, 0.25, { viewportWidth: 390, viewportHeight: 844 }).pitch, -1.45, 'R43 #6 (Mutant 3b): mobileCamera pitch <-1.45 clamped');
+
+  // R44 #7: \p{Cf} rejection, buildStoryOverlay eyebrow/badge fallback & escaping, extreme computeFramingDistance
+  const sCf = DimensionStory.defaultStory();
+  for (const cf of ['\u0600', '\u0890', '\u06dd']) {
+    sCf.chapters[0].title = 'A' + cf + 'B';
+    assert.throws(() => DimensionStory.validateStory(sCf), /prohibited/i, `R44 #7: Cf U+${cf.codePointAt(0).toString(16)} rejected`);
+  }
+  const sOv = DimensionStory.defaultStory();
+  sOv.chapters[0].eyebrow = '\u0301\u200c\u202e';
+  sOv.chapters[0].badge = '\u0301';
+  const ovHtml = DimensionStory.buildStoryOverlay(sOv);
+  assert.ok(ovHtml.includes("<span class='story-badge'>STAGE 01 · 0%</span>"), 'R44 #7: blank sanitized eyebrow/badge falls back to STAGE 01 · 0%');
+  sOv.chapters[0].eyebrow = '<img src=x onerror=alert(1)>';
+  assert.ok(DimensionStory.buildStoryOverlay(sOv).includes('&lt;img src=x onerror=alert(1)&gt;'), 'R44 #7: buildStoryOverlay escapes eyebrow HTML');
+
+  const fTiny = DimensionStory.computeFramingDistance({ distance: 0.005, fov: 45, near: 0.1, far: 100 }, 1280, 720, 1e-4);
+  assert.ok(fTiny.near > 0 && fTiny.near < fTiny.effectiveDistance - 1e-4 && fTiny.near <= 0.9 * fTiny.effectiveDistance, `R44 #7: tiny near=${fTiny.near} eff=${fTiny.effectiveDistance}`);
+  assert.ok(fTiny.far / fTiny.near <= 1e6 + 1, `R44 #7: tiny far/near=${fTiny.far / fTiny.near}`);
+
+  const fHuge = DimensionStory.computeFramingDistance({ distance: 10, fov: 1, near: 0.1, far: 100 }, 1280, 720, 1e6);
+  assert.ok(fHuge.near <= 0.9 * fHuge.effectiveDistance && fHuge.near < fHuge.effectiveDistance - 1e6, `R44 #7: huge near=${fHuge.near} eff=${fHuge.effectiveDistance}`);
+  assert.ok(fHuge.far >= 2 * (fHuge.effectiveDistance + 1e6) - 1, `R44 #7: huge far=${fHuge.far}`);
+  assert.ok(fHuge.far / fHuge.near <= 1e6 + 1, `R44 #7: huge far/near=${fHuge.far / fHuge.near}`);
 });
 
 

@@ -153,6 +153,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
     p.on('pageerror', e => __r40PageErrors.push(`${label}: ${e.message}`));
     p.on('console', m => { if (m.type() === 'error') __r40PageErrors.push(`${label} console: ${m.text()}`); });
     p.on('requestfailed', r => __r40PageErrors.push(`${label} reqfail: ${r.url()}`));
+    p.on('response', res => { if (res.status() >= 400 && !res.url().startsWith('file:')) __r40PageErrors.push(`${label} http ${res.status()}: ${res.url()}`); });
   };
   const { chromium } = require('playwright');
   const server = createProductServer(root);
@@ -257,11 +258,13 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
       const canvas = document.getElementById('view');
       return {
         minSmall: smalls.length ? Math.min(...smalls) : 12,
-        errBeforeCanvas: Boolean(err && canvas && (err.compareDocumentPosition(canvas) & Node.DOCUMENT_POSITION_FOLLOWING))
+        errBeforeCanvas: Boolean(err && canvas && (err.compareDocumentPosition(canvas) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        errInMain: Boolean(document.querySelector('main #error'))
       };
     });
     assert.ok(spCheck.minSmall >= 12, `R42 #14: spatial.html small must be >= 12px (got ${spCheck.minSmall})`);
     assert.equal(spCheck.errBeforeCanvas, true, 'R42 #14: spatial.html #error must sit above canvas fold');
+    assert.equal(spCheck.errInMain, true, 'R44 #11: spatial.html #error must sit inside <main> landmark');
     await page.setViewportSize({ width: 390, height: 844 });
     const spMobErrBottom = await page.evaluate(() => {
       const e = document.getElementById('error');
@@ -1027,11 +1030,16 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         const h = document.querySelector('header').getBoundingClientRect();
         const u = document.querySelector('#undo').getBoundingClientRect();
         const r = document.querySelector('#redo').getBoundingClientRect();
-        return { hTop: h.top, hBottom: h.bottom, uTop: u.top, uBottom: u.bottom, rTop: r.top, rBottom: r.bottom };
+        const st = document.querySelector('main #status');
+        let stBot = 0;
+        if (st) { const prev = st.textContent; st.textContent = 'Test status'; stBot = st.getBoundingClientRect().bottom; st.textContent = prev; }
+        return { hTop: h.top, hBottom: h.bottom, uTop: u.top, uBottom: u.bottom, rTop: r.top, rBottom: r.bottom, stInMain: Boolean(st), stBot };
       });
     } finally {
       await mobileRealityPage.close();
     }
+    assert.equal(realityHeaderBox.stInMain, true, 'R44 #11: reality/index.html #status must sit inside <main>');
+    assert.ok(realityHeaderBox.stBot > 0 && realityHeaderBox.stBot <= 844, `R44 #11: reality/index.html 390x844 #status must sit above fold (bottom=${realityHeaderBox.stBot})`);
     assert(
       realityHeaderBox.uTop >= realityHeaderBox.hTop - 0.5 &&
       realityHeaderBox.uBottom <= realityHeaderBox.hBottom + 0.5 &&
@@ -2094,8 +2102,8 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             if (rmCtx) await rmCtx.close();
           }
         }
-        // R37-UX-02 / R43 #12: 40-char unbroken badge causes 0px horizontal overflow (fresh page per viewport)
-        for (const [vw, vh] of [[1440, 900], [769, 450], [769, 381], [769, 360], [390, 844], [360, 640], [320, 640], [280, 653], [240, 300], [240, 150], [560, 320], [640, 240], [768, 700]]) {
+        // R37-UX-02 / R43 #12 / R44 #11: 40-char unbroken badge causes 0px horizontal overflow (fresh page per viewport)
+        for (const [vw, vh] of [[1440, 900], [769, 580], [769, 500], [769, 461], [769, 450], [769, 381], [769, 360], [390, 844], [360, 640], [320, 640], [320, 568], [280, 653], [240, 300], [240, 150], [560, 320], [640, 240], [768, 700]]) {
           const b40Page = await lsCtx.newPage();
           const bErrs = [];
           const bConErrs = [];
@@ -2118,14 +2126,14 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
                 hasLead: Boolean(lead && lead.textContent.trim().length > 0)
               };
             });
-            assert.equal(bErrs.length, 0, `R38-UX-05: badge40 ${vw}x${vh} page/console/request errors: ${bErrs.join('; ')}`);
+            assert.equal(bErrs.length, 0, `R38-UX-05: badge40 ${vw}x${vh} pageerrors: ${bErrs.join('; ')}`);
             assert.equal(bConErrs.length, 0, `R40 #10: badge40 ${vw}x${vh} console errors: ${bConErrs.join('; ')}`);
             assert.equal(bReqFails.length, 0, `R40 #10: badge40 ${vw}x${vh} requestfailed: ${bReqFails.join('; ')}`);
             assert.equal(bInfo.hOv, 0, `R37-UX-02: 40-char badge overflowed at ${vw}x${vh} (${bInfo.hOv}px)`);
             assert.equal(bInfo.hasLead, true, `R42 #14: #specs .specs-lead must be present at ${vw}x${vh}`);
             assert.equal(bInfo.bdgTitle.length, 40, `R42 #14: header .badge title tooltip must preserve full 40-char badge`);
             if (vw === 1440 && vh === 900) assert.ok(bInfo.bdgH <= 28, `R41 #12: 1440x900 badge40 must stay 1 line (got ${bInfo.bdgH}px)`);
-            if (vw === 769 && (vh === 360 || vh === 381 || vh === 450)) assert.ok(bInfo.hdrPct <= 16, `R43 #12: 769x${vh} badge40 header must be <= 16% (got ${bInfo.hdrPct.toFixed(1)}%)`);
+            if ((vw === 769 && (vh === 360 || vh === 381 || vh === 450 || vh === 461 || vh === 500 || vh === 580)) || (vw === 320 && vh === 568)) assert.ok(bInfo.hdrPct <= 16, `R43 #12 / R44 #11: ${vw}x${vh} badge40 header must be <= 16% (got ${bInfo.hdrPct.toFixed(1)}%)`);
             if (vw === 280 && vh === 653) assert.ok(bInfo.hdrPct <= 16, `R41 #12: 280x653 badge40 header must be <= 16% (got ${bInfo.hdrPct.toFixed(1)}%)`);
           } finally {
             await b40Page.close();
@@ -2195,8 +2203,36 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
         } finally {
           await custPage.close();
         }
-        // R43 polish #4 (UX-R42-009): pairwise monotonic .story-card width assertions
-        for (const [wLo, wHi, vh] of [[399, 400, 240], [399, 400, 241], [399, 400, 265], [480, 560, 320], [440, 769, 360]]) {
+        // R44 #11: flagship 270..280x150..160 overflow & 260x400 ch1 unclipped
+        for (const [vw, vh] of [[270, 150], [270, 160], [280, 150], [280, 160]]) {
+          const ep = await lsCtx.newPage();
+          attachR40Listeners(ep, `edge-${vw}x${vh}`);
+          try {
+            await ep.setViewportSize({ width: vw, height: vh });
+            await ep.setContent(lsHtml, { waitUntil: 'load' });
+            const ov = await ep.evaluate(() => ({
+              hOv: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+              navOv: (() => { const hn = document.querySelector('header nav'); return hn ? Math.max(0, hn.scrollWidth - hn.clientWidth) : 0; })()
+            }));
+            assert.equal(ov.hOv, 0, `R44 #11: ${vw}x${vh} hOv=${ov.hOv}`);
+            assert.equal(ov.navOv, 0, `R44 #11: ${vw}x${vh} navOv=${ov.navOv}`);
+          } finally {
+            await ep.close();
+          }
+        }
+        const cp260 = await lsCtx.newPage();
+        attachR40Listeners(cp260, 'flagship-260x400');
+        try {
+          await cp260.setViewportSize({ width: 260, height: 400 });
+          await cp260.setContent(lsHtml, { waitUntil: 'load' });
+          await cp260.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+          const ch1 = await cp260.evaluate(() => { const c = document.querySelectorAll('.story-card')[1]; return { cl: c.clientHeight, sc: c.scrollHeight }; });
+          assert.ok(ch1.cl >= ch1.sc, `R44 #11: flagship 260x400 ch1 must be unclipped (${ch1.cl} < ${ch1.sc})`);
+        } finally {
+          await cp260.close();
+        }
+        // R43 polish #4 / R44 #11: pairwise monotonic .story-card width assertions
+        for (const [wLo, wHi, vh] of [[399, 400, 240], [399, 400, 241], [399, 400, 265], [440, 441, 266], [440, 441, 320], [440, 441, 360], [480, 560, 320], [440, 769, 360], [559, 560, 450], [559, 560, 520], [768, 769, 520], [768, 769, 700], [768, 769, 701], [861, 1080, 900]]) {
           const mp = await lsCtx.newPage();
           attachR40Listeners(mp, `mono-${wLo}-${wHi}x${vh}`);
           try {
@@ -2206,7 +2242,7 @@ async function runBrowserChecks(root = DEFAULT_ROOT) {
             await mp.setViewportSize({ width: wHi, height: vh });
             await mp.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
             const hiW = await mp.evaluate(() => document.querySelector('.story-card').getBoundingClientRect().width);
-            assert.ok(hiW >= loW - 0.01, `R43 polish #4: .story-card width must be monotonic ${wLo}->${wHi} at vh=${vh} (${loW} -> ${hiW})`);
+            assert.ok(hiW >= loW - 0.01, `R43 polish #4 / R44 #11: .story-card width must be monotonic ${wLo}->${wHi} at vh=${vh} (${loW} -> ${hiW})`);
           } finally {
             await mp.close();
           }

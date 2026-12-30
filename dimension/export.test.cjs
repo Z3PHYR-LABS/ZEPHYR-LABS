@@ -975,7 +975,8 @@ test('PR #73 R28 falsification: exact HTML5 foreign content & noscript, allowlis
 
   // 3. Strict CSP hash lengths & base-uri/form-action requirement for non-'none' default-src
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'self'")).pass, false);
-  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'self'; base-uri 'none'; form-action 'none'")).pass, true);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'self'; base-uri 'none'; form-action 'none'")).pass, false);
+  assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'none'; img-src 'self'; base-uri 'none'; form-action 'none'")).pass, true);
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', "default-src 'none'; script-src 'sha256-abc'")).pass, false);
   const validSha256 = "'sha256-" + 'A'.repeat(42) + "A='";
   assert.equal(DimensionExport.auditAccessibility(mkDoc('body{background:#000;color:#fff;}', '', 'T', `default-src 'none'; base-uri 'none'; form-action 'none'; script-src ${validSha256}`)).pass, true);
@@ -2564,7 +2565,7 @@ test('PR #73 R43 falsification: SEC-R42-001 raw comment bypass closed + raw @sup
   // R43 polish #2: AAA tailNodes.length > 1 keeps fb.isLastChild=true, tailNodes[1].isFirstChild=true, and tailNodes[1..] open on domStack
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div:last-child{background:#000;color:#fff;}'), '<b><i><div><span id="s">T1</b><span style="color:#fff">T2</span></div>')).pass, true, 'R43 polish #2: fb.isLastChild stays true when tailNodes.length > 1');
   assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}span:first-child{background:#000;color:#fff;}'), '<b><i><div><span id="s" style="color:#fff">T1</b>T2</span></div>')).pass, true, 'R43 polish #2: tailNodes[1].isFirstChild stays true when reparented from fb._kids');
-  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.dk{background:#000;color:#fff;}'), '<b><i><div><span class="dk">T1</b><span style="color:#fff">T2</span></span></div>')).pass, true, 'R43 polish #2: tailNodes[1] stays on domStack across </b>');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.dk{background:#000;color:#fff;}'), '<b><i><div><span class="dk">T1</b><span style="color:#fff">T2</span></span></div>')).pass, false, 'R44 #1: closed span.dk must not stay open on domStack across </b>');
 
   // R43 polish #3: font shorthand cascade order & fail-closed null inhFontPx/rootFontPx
   assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}h1{font-size:32px;font:12px sans-serif;color:#777;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R43 polish #3: font-size:32px overridden by font:12px sans-serif requires 4.5:1');
@@ -2574,4 +2575,52 @@ test('PR #73 R43 falsification: SEC-R42-001 raw comment bypass closed + raw @sup
   assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<div style="font-size:calc(16px)"><h1 style="color:#777">H</h1></div>')).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R43 polish #3: h1 inside calc() parent keeps curFontPx=null (4.5:1)');
   assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<div style="font-size:calc(16px)"><span style="font-size:2em;color:#777">E</span></div>')).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R43 polish #3: 2em with parentPx=null fails closed to 4.5:1');
   assert.ok(DimensionExport.auditAccessibility(mkDoc(st('html{font-size:calc(16px);}body{background:#fff;color:#000;}'), '<p style="font-size:2rem;color:#777">R</p>')).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R43 polish #3: 2rem with rootPx=null fails closed to 4.5:1');
+
+  // R44 #1: AAA all 6 Chromium-verified cases + foreign _kids + uncapped survivors when furthestIdx < 0
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div>span#s2{color:#fff;}'), '<b><div><a id="a1"></a><span id="s1">T1</b><span id="s2" style="opacity:1">T2</span></div>')).pass, false, 'R44 #1 case 2');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<b style="background:#000"><div><span id="s1">T1</b><svg><text y="20" style="fill:#fff">T2</text></svg></div>')).pass, false, 'R44 #1 case 3');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<b><div><p><span>x</b><span id="t" style="color:#fff">X</span></span></p></div>')).pass, false, 'R44 #1 case 4');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}b p{background:#000;color:#fff;}'), '<b><div><p>x</b><span id="t" style="color:#fff">Y</span></p></div>')).pass, false, 'R44 #1 case 5');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.dk{background:#000;color:#fff;}'), '<a class="dk" href="#1"><div><a href="#2">x</a><span style="color:#fff">Y</span></a></div>')).pass, false, 'R44 #1 case 6');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div>span:first-child{background:#000;color:#fff;}'), '<b><div><svg><text y="20">T1</text></svg></b><span id="after" style="color:#fff">T2</span></div>')).pass, false, 'R44 #1: svg in div._kids prevents span#after from matching :first-child');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}i.dk{background:#000;color:#fff;}'), '<b><i class="dk"><u><em><s>T1</b><span style="color:#fff">T2</span>')).pass, true, 'R44 #1: furthestIdx<0 keeps all 4 survivors');
+
+  // R44 #2: extractRawRuleHeaders non-ident @supports-foo & skip @keyframes
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports-foo{a:1;}@supports (--a:1/*c*/2){footer{color:#fff;}}@supports (--a:1 2){footer{background:#000;}}'))).violations.some(v => /1\.00:1/.test(v.message)), 'R44 #2: @supports-foo does not misalign');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@keyframes k{0%{@supports (x:1){color:red;}}}@supports (--a:1/*c*/2){footer{color:#fff;}}@supports (--a:1 2){footer{background:#000;}}'))).violations.some(v => /1\.00:1/.test(v.message)), 'R44 #2: @keyframes inner @supports skipped');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@keyframes k{ @supports (--a:1/*c*/2){ from{opacity:0;} } }@supports (--a:1/*c*/2){footer{color:#fff;}}@supports (--a:1/*c*/2){footer{background:#000;color:#fff;}}'))).pass, true, 'R44 #2: @keyframes skipped without misaligning later equal @supports');
+
+  // R44 #3: html em/rem no double-scale, lighter cutoffs, strict parseFontShorthand, parseFontLen overflow
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('html{font-size:1.25em;}body{background:#fff;color:#000;}p{color:#777;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R44 #3: html 1.25em is 20px (not 25px)');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('html{font-size:1.25rem;}body{background:#fff;color:#000;}p{color:#777;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R44 #3: html 1.25rem is 20px (not 25px)');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;font-weight:720;font-size:20px;}p{font-weight:lighter;color:#777;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R44 #3: 720+lighter=400 (<700 so 4.5:1)');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}p{font-size:1e308rem;color:#777;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R44 #3: 1e308rem overflow fails closed to 4.5:1');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}p{font:700 400 19px sans-serif;color:#777;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R44 #3: duplicate weight rejected');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}h1{font:32px;color:#777;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R44 #3: missing family rejected');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}h1{font:32px / 1.5;color:#777;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R44 #3: /line-height without family rejected');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}h1{font:32px 900;color:#777;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R44 #3: bare numeric family rejected');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}h1{font:32px inherit;color:#777;}'))).violations.some(v => /requires >= 4\.5:1/.test(v.message)), 'R44 #3: CSS-wide keyword family rejected');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st(':root{--w:700;}body{background:#fff;color:#000;}p{font:var(--w) 24px sans-serif;color:#777;}'))).pass, true, 'R44 #3: font: var(--w) 24px sans-serif keeps size 24px');
+
+  // R44 #4: normHeader selector(/*c*/), stripSelComments div/*c*/.dk, steps() scoping, container, cp whitespace
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports selector(div/*c*/.x){footer{color:#fff;}}@supports selector(div .x){footer{background:#000;}}'))).violations.some(v => /1\.00:1/.test(v.message)), 'R44 #4: selector(div/*c*/.x) !== selector(div .x)');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports selector(div/*c*/.x){footer{color:#fff;}}@supports selector(div.x){footer{background:#000;color:#fff;}}'))).pass, true, 'R44 #4: selector(div/*c*/.x) === selector(div.x)');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}div/*c*/.dk{background:#000;color:#fff;}'), '<div class="dk"><span style="color:#fff">Hi</span></div>')).pass, true, 'R44 #4: div/*c*/.dk matches <div class="dk">');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (animation: 1s Start){footer{color:#fff;}}@supports (animation: 1s start){footer{background:#000;}}'))).violations.some(v => /1\.00:1/.test(v.message)), 'R44 #4: Start outside steps() is case-sensitive');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (animation: 1s steps(2, Start)){footer{color:#fff;}}@supports (animation: 1s steps(2, start)){footer{background:#000;color:#fff;}}'))).pass, true, 'R44 #4: Start inside steps() lowercased');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (container: none){footer{color:#fff;}}@supports (container: NONE){footer{background:#000;color:#fff;}}'))).pass, true, 'R44 #4: container: none === NONE');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (container: MyBox / inline-size){footer{color:#fff;}}@supports (container: MyBox/inline-size){footer{background:#000;color:#fff;}}'))).pass, true, 'R44 #4: container MyBox / inline-size === MyBox/inline-size');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}@supports (--a: \t){footer{color:#fff;}}@supports (--a: ){footer{background:#000;color:#fff;}}'))).pass, true, 'R44 #4: (--a: \\t) === (--a: )');
+
+  // R44 #5: SVG <defs>+<use>, display:none wrapper around <main>, strict CSP no-'self'
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<svg><defs><g id="bad"><text y="20" fill="#fff">Ref</text></g></defs><use href="#bad"/></svg>')).pass, false, 'R44 #5: referenced <defs> via <use href> audited');
+  assert.equal(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}'), '<svg><defs><g id="unused"><text y="20" fill="#fff">No</text></g></defs></svg>')).pass, true, 'R44 #5: unreferenced <defs> skipped');
+  assert.ok(DimensionExport.auditAccessibility(mkDoc(st('body{background:#fff;color:#000;}.wrap{display:none;}'), '<div class="wrap"><main><h1>Hidden</h1></main></div>')).violations.some(v => /display: none/.test(v.message)), 'R44 #5: display:none wrapper around <main> flagged');
+  for (const dir of ['default-src', 'connect-src', 'script-src', 'worker-src', 'frame-src', 'object-src', 'base-uri', 'form-action']) {
+    const csp = dir === 'default-src'
+      ? "default-src 'self'; base-uri 'none'; form-action 'none'"
+      : `default-src 'none'; base-uri 'none'; form-action 'none'; ${dir} 'self'`;
+    const cspDoc = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>T</title><style>body{background:#000;color:#fff;}</style></head><body><a href="#main" class="skip-link">S</a><main id="main" tabindex="-1"><h1>H</h1><canvas role="img" aria-label="3D"></canvas></main></body></html>`;
+    assert.equal(DimensionExport.auditAccessibility(cspDoc).pass, false, `R44 #5: ${dir} 'self' rejected`);
+  }
 });

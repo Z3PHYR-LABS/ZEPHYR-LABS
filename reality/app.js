@@ -355,7 +355,6 @@
 
   function setStatus(text, isError = false) {
     const el = $('status');
-    const inlineEl = $('status-inline');
     if (el) {
       el.textContent = text;
       if (el.classList && typeof el.classList.toggle === 'function') {
@@ -364,9 +363,6 @@
       if (typeof el.setAttribute === 'function') {
         el.setAttribute('role', (isError && text) ? 'alert' : 'status');
       }
-    }
-    if (inlineEl) {
-      inlineEl.textContent = (isError && text) ? text : '';
     }
   }
 
@@ -498,25 +494,28 @@
   function applyHistorySnapshot(raw) {
     const parsed = JSON.parse(raw);
     const validScene = C.validate(parsed.scene);
+    resetScene(validScene);
     currentPreset = VALID_PRESETS.has(parsed.preset) ? parsed.preset : 'pendulum';
     integratorMethod = Object.hasOwn(INTEGRATOR_LABELS, parsed.integrator) ? parsed.integrator : 'semi-implicit';
     if (presetSelect) presetSelect.value = currentPreset;
     syncIntegratorUI();
-    resetScene(validScene);
     saveDraft();
     syncHistoryButtons();
   }
 
   function undo() {
-    pendingParamSnapshot = null;
     if (!undoStack.length) return;
     try {
-      const current = snapshotState();
+      let current = null;
+      try { current = snapshotState(); } catch (_) { current = null; }
       const target = undoStack[undoStack.length - 1];
       applyHistorySnapshot(target);
+      pendingParamSnapshot = null;
       undoStack.pop();
-      redoStack.push(current);
-      if (redoStack.length > MAX_HISTORY) redoStack.shift();
+      if (current !== null) {
+        redoStack.push(current);
+        if (redoStack.length > MAX_HISTORY) redoStack.shift();
+      }
       syncHistoryButtons();
       setStatus('Undid last change.');
     } catch (err) {
@@ -525,12 +524,12 @@
   }
 
   function redo() {
-    pendingParamSnapshot = null;
     if (!redoStack.length) return;
     try {
       const current = snapshotState();
       const target = redoStack[redoStack.length - 1];
       applyHistorySnapshot(target);
+      pendingParamSnapshot = null;
       redoStack.pop();
       undoStack.push(current);
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
@@ -871,7 +870,7 @@
     const prevSteps = stepCount;
     const prevWork = accumulatedStepWork;
     const prevBodies = (scene && Array.isArray(scene.bodies)) ? scene.bodies.map(b => Object.assign({}, b)) : null;
-    const prevGhostCount = (ghostTrail && typeof ghostTrail.getSnapshotCount === 'function') ? ghostTrail.getSnapshotCount() : null;
+    const prevGhostCp = (ghostTrail && typeof ghostTrail.captureCheckpoint === 'function') ? ghostTrail.captureCheckpoint() : null;
     try {
       const stepWork = stepWithSelectedIntegrator(scene, dt);
       if (!Number.isFinite(stepWork)) throw new Error('Non-finite step work detected.');
@@ -897,7 +896,7 @@
       stepCount = prevSteps;
       accumulatedStepWork = prevWork;
       if (prevBodies && scene && Array.isArray(scene.bodies)) scene.bodies = prevBodies;
-      if (prevGhostCount !== null && ghostTrail && typeof ghostTrail.truncateSnapshots === 'function') ghostTrail.truncateSnapshots(prevGhostCount);
+      if (prevGhostCp !== null && ghostTrail && typeof ghostTrail.restoreCheckpoint === 'function') ghostTrail.restoreCheckpoint(prevGhostCp);
       running = false;
       last = null;
       acc = 0;
