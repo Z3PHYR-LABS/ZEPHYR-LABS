@@ -1053,6 +1053,15 @@ test('AUD-PR35-005 / ARB-CR1-001 falsification: escapeXml strips XML 1.0 control
       /FoundryCore|electrical validation unavailable/i,
       'exportKiCad must fail closed when FoundryCore.inspect() is absent'
     );
+    // ARB-001 regression: invalid inspect() return shapes must fail closed
+    for (const badInspectResult of [{}, { errors: 'bad' }]) {
+      require.cache[corePath].exports = { inspect: () => badInspectResult };
+      assert.throws(
+        () => standaloneFab.exportKiCad({ ...base, parts: [{ id: 'led1', type: 'led', pin: 18, resistance: 330 }] }),
+        /FoundryCore\.inspect\(\) returned invalid result/i,
+        `exportKiCad must fail closed when inspect() returns ${JSON.stringify(badInspectResult)}`
+      );
+    }
   } finally {
     if (origGlobalCore === undefined) delete globalThis.FoundryCore;
     else globalThis.FoundryCore = origGlobalCore;

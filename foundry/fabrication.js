@@ -1386,7 +1386,10 @@ ${apertures.length > 0 ? `        print("Button Apertures: ${apertures.map(a => 
       throw new Error('Electrical validation unavailable: FoundryCore.inspect() is required for KiCad export.');
     }
     const inspectResult = core.inspect(project);
-    if (inspectResult.errors && inspectResult.errors.length > 0) {
+    if (!inspectResult || typeof inspectResult !== 'object' || !Array.isArray(inspectResult.errors)) {
+      throw new Error('FoundryCore.inspect() returned invalid result (expected object with errors array).');
+    }
+    if (inspectResult.errors.length > 0) {
       throw new Error('Electrical validation failed: ' + inspectResult.errors.join(' '));
     }
 

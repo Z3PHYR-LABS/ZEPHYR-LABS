@@ -13,9 +13,10 @@
       "51882228303",
       "51892344205",
       "51894217083",
-      "52777516754"
+      "52777516754",
+      "52784642686"
     ],
-    "note": "macos-26 run 52777516754 timed out; native Apple Silicon ARM64 remains unverified."
+    "note": "macos-26 run 52777516754 timed out; xcode-27 probe run 52784642686 failed preflight (\"Verify progress accounting (full history)\") due to post-PR #74 ledger lag; native Apple Silicon ARM64 remains unverified."
   },
   "summary": {
     "totalFindings": 151,
@@ -3380,6 +3381,14 @@
         "AUD-UX-PR73-59ffec04-R58",
         "ARB-PR73-R58-59ffec04-FINAL"
       ]
+    }
+  ],
+  "reconciledMaintenancePrs": [
+    {
+      "prNumber": 74,
+      "headSha": "109211a788de0a16e58ee55c43566b7d3d57a42b",
+      "mergeCommit": "093362e12da79aa15f7134b7c5a3a61a0f0014c7",
+      "scope": "HD-2026-12-26-02 R15 consolidated P2/P3 remediation (ARB-CR1-001/002, UX-CR1-001/002, UX-R15-01..05, ARB-001..003, SCI-R15-02-001/002, SCI-R15-001/002, ARB-R15-001/003, SEC-0001/0002, ARB-PR74-001..003, SCI-PR74-001/002) and R14 register closure (SCI-R14-01..04, SEC-R14-001)"
     }
   ],
   "unattendedScheduledExecutions": []

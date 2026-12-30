@@ -443,7 +443,7 @@ function collectLockfileInventory(repoDir) {
       }
       const pkgName = meta.name || extractPkgNameFromLockKey(lockKey);
       const version = meta.version || '';
-      const isDev = Boolean(meta.dev);
+      const isDev = Boolean(meta.dev) && !meta.bundled && !meta.inBundle;
       const rawLicense = Array.isArray(meta.licenses)
         ? meta.licenses.map(l => (typeof l === 'string' ? l : l?.type || '')).filter(Boolean).join(' AND ')
         : typeof meta.license === 'string'
