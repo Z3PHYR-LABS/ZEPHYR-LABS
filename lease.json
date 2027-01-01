@@ -1,1 +1,6 @@
-null
+{
+  "owner": "vm:2345:2fc62972",
+  "acquiredAtMs": 1798774312232,
+  "acquiredAt": "2027-01-01T03:31:52.232Z",
+  "expiresAtMs": 1798775212232
+}
